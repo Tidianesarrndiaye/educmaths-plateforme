@@ -144,6 +144,20 @@ Va dans **Assistant IA → Réglages → Sauvegarde de mes données** pour :
 - **Exporter** un fichier `.json` complet (à garder de côté régulièrement) ;
 - **Importer** un fichier exporté précédemment pour restaurer/fusionner tes données.
 
+## Tests rapides
+
+Pour vérifier les fonctions critiques du navigateur sans installer de dépendance lourde :
+
+```bash
+node tests/critical.test.js
+```
+
+Cela contrôle des points sensibles comme :
+- validation de la slugification et de l'échappement HTML,
+- calcul des dates de l'emploi du temps,
+- présence des fonctions critiques de stockage/import,
+- message d'erreur lisible quand l'API Claude échoue.
+
 ## Notes techniques
 
 - Aucune dépendance externe, aucun CDN : tout le CSS/JS est en local, le site fonctionne

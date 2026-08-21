@@ -165,11 +165,20 @@ async function sendMessage() {
   document.getElementById("import-data-input").addEventListener("change", async (e) => {
     const file = e.target.files[0];
     if (!file) return;
+    const approved = window.confirm(
+      "⚠️ L'import de sauvegarde remplace les données locales actuelles. Pour une restauration propre, il est recommandé de vider d'abord les données actuelles. Continuer ?"
+    );
+    if (!approved) {
+      e.target.value = "";
+      return;
+    }
     try {
       const text = await EM_DB.fileToText(file);
       const dump = JSON.parse(text);
+      await EM_DB.clearAllData();
       await EM_DB.importAllData(dump);
       EM_COMMON.toast("Sauvegarde importée ✅ — recharge la page pour tout voir à jour.");
+      setTimeout(() => window.location.reload(), 600);
     } catch (err) {
       EM_COMMON.toast("Erreur d'import : " + err.message, 5000);
     }

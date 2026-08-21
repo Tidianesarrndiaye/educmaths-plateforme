@@ -244,10 +244,31 @@ async function importAllData(dump) {
   }
 }
 
+async function clearAllData() {
+  const db = await openDB();
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction(Object.keys(STORES), "readwrite");
+    let pending = Object.keys(STORES).length;
+    let hadError = false;
+    for (const storeName of Object.keys(STORES)) {
+      const store = tx.objectStore(storeName);
+      const req = store.clear();
+      req.onsuccess = () => {
+        pending -= 1;
+        if (!pending && !hadError) resolve();
+      };
+      req.onerror = () => {
+        hadError = true;
+        reject(req.error || new Error(`Erreur lors du vidage du store ${storeName}`));
+      };
+    }
+  });
+}
+
 window.EM_DB = {
   DB, getAllSubjects, getSubject, saveSubject,
   getProgress, saveProgress, getAllProgressForSubject, progressKey,
   getSetting, setSetting, fileToBase64, fileToText,
-  exportAllData, importAllData,
+  exportAllData, importAllData, clearAllData,
   getScheduleWeeks, getScheduleMeta, setScheduleWeeks,
 };

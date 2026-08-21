@@ -16,8 +16,8 @@ async function getSemesterStart() {
 }
 
 function addDays(iso, n) {
-  const d = new Date(iso + "T00:00:00");
-  d.setDate(d.getDate() + n);
+  const d = new Date(`${iso}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString().slice(0, 10);
 }
 
@@ -31,10 +31,11 @@ async function realDateFor(weekIndex, dayOffset) {
 /** Renvoie l'index de semaine courant (0-based), clampé à [0, maxIndex]. */
 async function currentWeekIndex(maxIndex) {
   const start = await getSemesterStart();
-  const startDate = new Date(start + "T00:00:00");
+  const startDate = new Date(`${start}T12:00:00Z`);
   const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const diffDays = Math.floor((today - startDate) / 86400000);
+  const todayUtc = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
+  const startUtc = Date.UTC(startDate.getUTCFullYear(), startDate.getUTCMonth(), startDate.getUTCDate());
+  const diffDays = Math.floor((todayUtc - startUtc) / 86400000);
   let idx = Math.floor(diffDays / 7);
   if (idx < 0) idx = 0;
   if (maxIndex != null && idx > maxIndex) idx = maxIndex;
@@ -42,10 +43,11 @@ async function currentWeekIndex(maxIndex) {
 }
 
 function daysUntil(iso) {
-  const target = new Date(iso + "T00:00:00");
+  const target = new Date(`${iso}T12:00:00Z`);
   const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  return Math.round((target - today) / 86400000);
+  const todayUtc = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
+  const targetUtc = Date.UTC(target.getUTCFullYear(), target.getUTCMonth(), target.getUTCDate());
+  return Math.round((targetUtc - todayUtc) / 86400000);
 }
 
 window.EM_DATE = { getSemesterStart, realDateFor, currentWeekIndex, addDays, daysUntil, DEFAULT_SEMESTER_START };

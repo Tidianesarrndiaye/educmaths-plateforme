@@ -1,0 +1,2 @@
+# Dependencies required by the local Python utility used to regenerate Excel-based timetable data.
+openpyxl==3.1.5

@@ -14,6 +14,23 @@
 const CLAUDE_ENDPOINT = "https://api.anthropic.com/v1/messages";
 const DEFAULT_MODEL = "claude-sonnet-5";
 
+function friendlyFallbackMessage(error) {
+  const message = String(error && error.message ? error.message : error || "");
+  if (/401|refusée|clé API|key/i.test(message)) {
+    return "La clé API Claude est refusée ou invalide. Vérifie-la dans les Réglages, puis réessaie.";
+  }
+  if (/404|model|modèle/i.test(message)) {
+    return "Le modèle sélectionné est introuvable. Choisis un autre modèle dans les Réglages et réessaie.";
+  }
+  if (/network|fetch|hors-ligne|connexion|failed to fetch|réseau/i.test(message)) {
+    return "Le service IA n’est pas joignable pour le moment : vérifie ta connexion internet, puis réessaie.";
+  }
+  if (/429|rate limit|quota|trop de requêtes/i.test(message)) {
+    return "Le quota ou la limite de requêtes Claude est dépassé. Réessaie un peu plus tard.";
+  }
+  return "Une erreur est survenue avec Claude. Vérifie ton accès internet et ta clé API, puis réessaie.";
+}
+
 async function claudeApiKey() {
   return EM_DB.getSetting("claude_api_key", "");
 }
@@ -58,8 +75,7 @@ async function callClaude({ system, messages, maxTokens = 2048 }) {
     });
   } catch (networkErr) {
     throw new Error(
-      "Impossible de joindre l'API Claude (réseau bloqué, ou tu es hors-ligne). Détail : " +
-        networkErr.message
+      friendlyFallbackMessage(networkErr) + " Détail : " + networkErr.message
     );
   }
 
@@ -72,15 +88,14 @@ async function callClaude({ system, messages, maxTokens = 2048 }) {
       detail = await res.text();
     }
     if (res.status === 401) {
-      throw new Error("Clé API refusée (401). Vérifie qu'elle est correcte dans les Réglages.");
+      throw new Error(friendlyFallbackMessage(new Error("401: clé API refusée")) + " Détail : " + detail);
     }
     if (res.status === 404 && /model/i.test(detail)) {
       throw new Error(
-        `Modèle "${model}" introuvable (404). Vérifie le nom du modèle dans les Réglages ` +
-          `(voir platform.claude.com/docs pour la liste à jour). Détail : ${detail}`
+        friendlyFallbackMessage(new Error("404: modèle introuvable")) + " Détail : " + detail
       );
     }
-    throw new Error(`Erreur API Claude (${res.status}) : ${detail}`);
+    throw new Error(friendlyFallbackMessage(new Error(`Erreur API Claude (${res.status})`)) + " Détail : " + detail);
   }
 
   const data = await res.json();
@@ -114,4 +129,4 @@ async function fileToContentBlock(file) {
   }
 }
 
-window.EM_CLAUDE = { callClaude, fileToContentBlock, claudeApiKey, claudeModel, DEFAULT_MODEL };
+window.EM_CLAUDE = { callClaude, fileToContentBlock, claudeApiKey, claudeModel, DEFAULT_MODEL, friendlyFallbackMessage };
