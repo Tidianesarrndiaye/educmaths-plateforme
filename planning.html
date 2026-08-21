@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>EducMaths — Emploi du temps</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+<div class="app-shell">
+  <div id="sidebar-mount"></div>
+
+  <main class="main">
+    <div class="page-header">
+      <div>
+        <h1>Emploi du temps</h1>
+        <div class="desc">Basé sur la trame de l'EDT S7 (structure), dates recalculées depuis la rentrée réelle.</div>
+      </div>
+      <div style="display:flex; gap:8px; align-items:center;">
+        <button class="btn sm" id="prev-week">← Précédente</button>
+        <select id="week-select" style="width:auto;"></select>
+        <button class="btn sm" id="next-week">Suivante →</button>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:20px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+        <div>
+          <h3 style="font-size:14px; margin:0;">📥 Importer un nouvel EDT</h3>
+          <div id="import-info" style="font-size:12px; color:var(--muted); margin-top:4px;"></div>
+        </div>
+        <label class="btn primary sm" style="cursor:pointer;" id="import-edt-btn">
+          <span id="import-edt-label">Choisir un fichier .xlsx</span>
+          <input type="file" id="import-edt-input" accept=".xlsx" style="display:none;" />
+        </label>
+      </div>
+      <p style="font-size:12px; color:var(--muted); margin-top:10px; margin-bottom:0;">
+        Dès que l'école republie l'EDT (même format que le prototype), télécharge le fichier puis importe-le ici :
+        tout se reconstruit dans ton navigateur (aucun envoi sur internet). Tes notes/résumés/TDs/tests déjà faits
+        ne sont pas affectés.
+      </p>
+    </div>
+
+    <div class="card" style="overflow-x:auto; margin-bottom:20px;">
+      <div id="week-range" style="font-weight:600; margin-bottom:12px;"></div>
+      <table class="edt" id="edt-table"></table>
+    </div>
+
+    <div class="card">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+        <h3 style="font-size:14px; margin:0;">🤖 Planning de travail proposé par l'IA pour cette semaine</h3>
+        <button class="btn primary sm" id="gen-plan-btn">Générer / mettre à jour le planning</button>
+      </div>
+      <div id="plan-box" style="margin-top:14px; font-size:13.5px; white-space:pre-wrap; line-height:1.6;"></div>
+    </div>
+  </main>
+</div>
+
+<script src="js/data-schedule.js"></script>
+<script src="js/data-subjects.js"></script>
+<script src="js/xlsx-lite.js"></script>
+<script src="js/edt-import.js"></script>
+<script src="js/db.js"></script>
+<script src="js/date-utils.js"></script>
+<script src="js/claude-api.js"></script>
+<script src="js/stats.js"></script>
+<script src="js/common.js"></script>
+<script src="js/app-planning.js"></script>
+</body>
+</html>

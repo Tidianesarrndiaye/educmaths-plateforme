@@ -1,0 +1,451 @@
+/* ============================================================
+   EducMaths — logique de la page Cours (contenu, résumé, TDs, test, terminé)
+   ============================================================ */
+
+function qsc(name) { return new URLSearchParams(location.search).get(name); }
+
+const SLUG = qsc("slug");
+const COURSE_ID = qsc("id");
+
+let SUBJECT = null;
+let COURSE = null;
+let PROGRESS = null;
+
+/* ---------------- Utilitaires blocs de contenu depuis pièce jointe stockée ---------------- */
+
+function blockFromStoredAttachment(att) {
+  if (att.mime && att.mime.startsWith("image/")) {
+    return { type: "image", source: { type: "base64", media_type: att.mime, data: att.data } };
+  }
+  if (att.mime === "application/pdf") {
+    return { type: "document", source: { type: "base64", media_type: "application/pdf", data: att.data } };
+  }
+  try {
+    const text = decodeURIComponent(escape(atob(att.data)));
+    return { type: "text", text: `[Pièce jointe "${att.name}"]\n\n${text}` };
+  } catch (_) {
+    return { type: "text", text: `[Pièce jointe "${att.name}" — contenu binaire non affichable en texte]` };
+  }
+}
+
+function base64ToBlobUrl(base64, mime) {
+  const byteChars = atob(base64);
+  const bytes = new Uint8Array(byteChars.length);
+  for (let i = 0; i < byteChars.length; i++) bytes[i] = byteChars.charCodeAt(i);
+  const blob = new Blob([bytes], { type: mime || "application/octet-stream" });
+  return URL.createObjectURL(blob);
+}
+
+async function fileInputToAttachment(file) {
+  const data = await EM_DB.fileToBase64(file);
+  return { name: file.name, mime: file.type || "application/octet-stream", data, addedAt: new Date().toISOString() };
+}
+
+/* ---------------- Tabs ---------------- */
+
+function initTabs() {
+  document.querySelectorAll(".section-tabs button").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".section-tabs button").forEach((b) => b.classList.remove("active"));
+      document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
+      btn.classList.add("active");
+      document.getElementById("panel-" + btn.dataset.tab).classList.add("active");
+    });
+  });
+}
+
+/* ---------------- Header ---------------- */
+
+async function renderHeader() {
+  document.getElementById("bc-subject").textContent = SUBJECT.shortName;
+  document.getElementById("bc-subject").href = `matiere.html?slug=${encodeURIComponent(SLUG)}`;
+  document.getElementById("bc-course").textContent = COURSE.title;
+  document.getElementById("course-title").textContent = COURSE.title;
+
+  let dateStr = "";
+  if (COURSE.week_index != null) {
+    const iso = await EM_DATE.realDateFor(COURSE.week_index, COURSE.day_offset || 0);
+    dateStr = `${EM_COMMON.fmtDate(iso)}${COURSE.time ? " · " + COURSE.time : ""}${COURSE.room ? " · " + COURSE.room : ""}`;
+  } else if (COURSE.date) {
+    dateStr = EM_COMMON.fmtDate(COURSE.date);
+  }
+  document.getElementById("course-meta").textContent = `${SUBJECT.name}${dateStr ? " — " + dateStr : ""}`;
+
+  updateDoneButton();
+}
+
+function updateDoneButton() {
+  const btn = document.getElementById("done-btn");
+  if (PROGRESS.completed) {
+    btn.textContent = "✓ Terminé";
+    btn.classList.add("success");
+  } else {
+    btn.textContent = "Marquer comme terminé";
+    btn.classList.remove("success");
+  }
+}
+
+async function toggleDone() {
+  PROGRESS.completed = !PROGRESS.completed;
+  PROGRESS.completedAt = PROGRESS.completed ? new Date().toISOString() : null;
+  await EM_DB.saveProgress(PROGRESS);
+  updateDoneButton();
+  EM_COMMON.toast(PROGRESS.completed ? "Cours marqué comme terminé 🎉" : "Cours marqué comme non terminé");
+}
+
+function initRename() {
+  const titleEl = document.getElementById("course-title");
+  const editEl = document.getElementById("course-title-edit");
+  const btn = document.getElementById("rename-btn");
+  btn.addEventListener("click", () => {
+    const editing = editEl.style.display !== "none";
+    if (!editing) {
+      editEl.value = COURSE.title;
+      editEl.style.display = "inline-block";
+      editEl.focus();
+    } else {
+      commitRename();
+    }
+  });
+  editEl.addEventListener("keydown", (e) => { if (e.key === "Enter") commitRename(); });
+  async function commitRename() {
+    const val = editEl.value.trim();
+    if (val) {
+      COURSE.title = val;
+      const idx = SUBJECT.courses.findIndex((c) => c.id === COURSE_ID);
+      SUBJECT.courses[idx] = COURSE;
+      await EM_DB.saveSubject(SUBJECT);
+      document.getElementById("course-title").textContent = val;
+      document.getElementById("bc-course").textContent = val;
+    }
+    editEl.style.display = "none";
+  }
+}
+
+/* ---------------- Onglet Contenu ---------------- */
+
+function renderAttachments() {
+  const atts = PROGRESS.content.attachments || [];
+  const box = document.getElementById("attach-list");
+  if (!atts.length) { box.innerHTML = `<span style="color:var(--muted); font-size:12.5px;">Aucune pièce jointe.</span>`; return; }
+  box.innerHTML = atts.map((att, i) => `
+    <div style="display:flex; justify-content:space-between; align-items:center; padding:6px 0; border-bottom:1px solid var(--border); font-size:12.5px;">
+      <span>📎 ${EM_COMMON.escapeHtml(att.name)}</span>
+      <span>
+        <button class="btn sm ghost" data-dl="${i}">Télécharger</button>
+        <button class="btn sm danger" data-rm="${i}">Suppr.</button>
+      </span>
+    </div>
+  `).join("");
+  box.querySelectorAll("[data-dl]").forEach((b) => b.addEventListener("click", () => {
+    const att = atts[Number(b.dataset.dl)];
+    const url = base64ToBlobUrl(att.data, att.mime);
+    const a = document.createElement("a"); a.href = url; a.download = att.name; a.click();
+  }));
+  box.querySelectorAll("[data-rm]").forEach((b) => b.addEventListener("click", async () => {
+    atts.splice(Number(b.dataset.rm), 1);
+    await EM_DB.saveProgress(PROGRESS);
+    renderAttachments();
+  }));
+}
+
+function initContentTab() {
+  document.getElementById("content-text").value = PROGRESS.content.text || "";
+  renderAttachments();
+
+  document.getElementById("save-content-btn").addEventListener("click", async () => {
+    PROGRESS.content.text = document.getElementById("content-text").value;
+    PROGRESS.content.updatedAt = new Date().toISOString();
+    await EM_DB.saveProgress(PROGRESS);
+    EM_COMMON.toast("Contenu enregistré ✅");
+  });
+
+  document.getElementById("attach-input").addEventListener("change", async (e) => {
+    const files = Array.from(e.target.files || []);
+    if (!PROGRESS.content.attachments) PROGRESS.content.attachments = [];
+    for (const f of files) PROGRESS.content.attachments.push(await fileInputToAttachment(f));
+    await EM_DB.saveProgress(PROGRESS);
+    e.target.value = "";
+    renderAttachments();
+    EM_COMMON.toast("Pièce(s) jointe(s) ajoutée(s) ✅");
+  });
+}
+
+/* ---------------- Onglet Résumé ---------------- */
+
+function courseContextBlocks() {
+  const blocks = [];
+  if (PROGRESS.content.text && PROGRESS.content.text.trim()) {
+    blocks.push({ type: "text", text: `Notes de cours saisies par l'étudiant :\n\n${PROGRESS.content.text}` });
+  }
+  for (const att of PROGRESS.content.attachments || []) {
+    blocks.push(blockFromStoredAttachment(att));
+  }
+  return blocks;
+}
+
+function initResumeTab() {
+  document.getElementById("resume-text").value = PROGRESS.resume.text || "";
+  document.getElementById("resume-meta").textContent = PROGRESS.resume.generatedAt
+    ? `Généré le ${new Date(PROGRESS.resume.generatedAt).toLocaleString("fr-FR")}` : "";
+
+  document.getElementById("save-resume-btn").addEventListener("click", async () => {
+    PROGRESS.resume.text = document.getElementById("resume-text").value;
+    await EM_DB.saveProgress(PROGRESS);
+    EM_COMMON.toast("Résumé enregistré ✅");
+  });
+
+  document.getElementById("gen-resume-btn").addEventListener("click", async () => {
+    const blocks = courseContextBlocks();
+    if (!blocks.length) {
+      EM_COMMON.toast("⚠️ Ajoute d'abord du contenu ou une pièce jointe dans l'onglet Cours.");
+      return;
+    }
+    const btn = document.getElementById("gen-resume-btn");
+    btn.disabled = true; btn.textContent = "Génération...";
+    try {
+      const { text } = await EM_CLAUDE.callClaude({
+        system:
+          `Tu es un professeur de mathématiques qui aide un étudiant ingénieur (S7, École Centrale Casablanca) à réviser. ` +
+          `Matière : ${SUBJECT.name}. Cours : "${COURSE.title}". ` +
+          `À partir du contenu fourni, rédige un résumé de révision clair et structuré (définitions clés, théorèmes/résultats importants, ` +
+          `méthodes de résolution, pièges classiques). Réponds en français. Utilise des tirets simples pour les listes, pas de gros titres markdown.`,
+        messages: [{ role: "user", content: [...blocks, { type: "text", text: "Génère le résumé de ce cours." }] }],
+        maxTokens: 2000,
+      });
+      document.getElementById("resume-text").value = text;
+      PROGRESS.resume = { text, generatedAt: new Date().toISOString() };
+      await EM_DB.saveProgress(PROGRESS);
+      document.getElementById("resume-meta").textContent = `Généré le ${new Date().toLocaleString("fr-FR")}`;
+      EM_COMMON.toast("Résumé généré ✅");
+    } catch (err) {
+      EM_COMMON.toast("Erreur : " + err.message, 5000);
+    } finally {
+      btn.disabled = false; btn.textContent = "🤖 Générer / régénérer avec l'IA";
+    }
+  });
+}
+
+/* ---------------- Onglet TDs ---------------- */
+
+function renderTdSlots() {
+  if (!PROGRESS.tds) PROGRESS.tds = [];
+  const count = PROGRESS.tdSlotCount || 3;
+  while (PROGRESS.tds.length < count) PROGRESS.tds.push({});
+
+  const box = document.getElementById("td-slots");
+  box.innerHTML = PROGRESS.tds.slice(0, count).map((slot, i) => `
+    <div class="td-slot" data-slot="${i}">
+      <div class="row">
+        <b>TD ${i + 1}${slot.label ? " — " + EM_COMMON.escapeHtml(slot.label) : ""}</b>
+        <button class="btn sm danger" data-clear="${i}">Effacer</button>
+      </div>
+      <div class="grid cols-2" style="margin-top:10px;">
+        <div>
+          <label class="field-label">Énoncé (optionnel)</label>
+          <input type="file" data-statement="${i}" />
+          ${slot.statement ? `<div class="filename">📎 ${EM_COMMON.escapeHtml(slot.statement.name)}</div>` : ""}
+        </div>
+        <div>
+          <label class="field-label">Ma réponse</label>
+          <input type="file" data-submission="${i}" />
+          ${slot.submission ? `<div class="filename">📎 ${EM_COMMON.escapeHtml(slot.submission.name)}</div>` : ""}
+        </div>
+      </div>
+      <div style="margin-top:10px; display:flex; justify-content:flex-end;">
+        <button class="btn primary sm" data-correct="${i}" ${slot.submission ? "" : "disabled"}>🤖 Corriger avec l'IA</button>
+      </div>
+      ${slot.correction ? `<div class="correction-box">${EM_COMMON.escapeHtml(slot.correction.text)}</div>
+        <div style="font-size:11px; color:var(--muted); margin-top:4px;">Corrigé le ${new Date(slot.correction.date).toLocaleString("fr-FR")}</div>` : ""}
+    </div>
+  `).join("");
+
+  box.querySelectorAll("[data-statement]").forEach((inp) => inp.addEventListener("change", async (e) => {
+    const i = Number(inp.dataset.statement);
+    const f = e.target.files[0]; if (!f) return;
+    PROGRESS.tds[i].statement = await fileInputToAttachment(f);
+    await EM_DB.saveProgress(PROGRESS);
+    renderTdSlots();
+  }));
+  box.querySelectorAll("[data-submission]").forEach((inp) => inp.addEventListener("change", async (e) => {
+    const i = Number(inp.dataset.submission);
+    const f = e.target.files[0]; if (!f) return;
+    PROGRESS.tds[i].submission = await fileInputToAttachment(f);
+    await EM_DB.saveProgress(PROGRESS);
+    renderTdSlots();
+  }));
+  box.querySelectorAll("[data-clear]").forEach((b) => b.addEventListener("click", async () => {
+    const i = Number(b.dataset.clear);
+    PROGRESS.tds[i] = {};
+    await EM_DB.saveProgress(PROGRESS);
+    renderTdSlots();
+  }));
+  box.querySelectorAll("[data-correct]").forEach((b) => b.addEventListener("click", () => correctTd(Number(b.dataset.correct))));
+}
+
+async function correctTd(i) {
+  const slot = PROGRESS.tds[i];
+  if (!slot.submission) return;
+  const blocks = [];
+  blocks.push({ type: "text", text: "Voici l'énoncé du TD (si fourni) puis la réponse de l'étudiant à corriger." });
+  if (slot.statement) blocks.push(blockFromStoredAttachment(slot.statement));
+  blocks.push(blockFromStoredAttachment(slot.submission));
+
+  const btn = document.querySelector(`[data-correct="${i}"]`);
+  btn.disabled = true; btn.textContent = "Correction en cours...";
+  try {
+    const { text } = await EM_CLAUDE.callClaude({
+      system:
+        `Tu es un enseignant qui corrige un TD de mathématiques pour un étudiant ingénieur (S7, École Centrale Casablanca). ` +
+        `Matière : ${SUBJECT.name}. Cours : "${COURSE.title}". ` +
+        `Corrige la réponse de l'étudiant comme le ferait un professeur : indique ce qui est correct, ce qui est faux ou incomplet et pourquoi, ` +
+        `propose la méthode/solution correcte si besoin, et termine par une note indicative sur 20 (format "Note : X/20") ainsi que 2-3 conseils concrets. ` +
+        `Réponds en français, texte clair, pas de markdown lourd.`,
+      messages: [{ role: "user", content: blocks }],
+      maxTokens: 2000,
+    });
+    slot.correction = { text, date: new Date().toISOString() };
+    await EM_DB.saveProgress(PROGRESS);
+    renderTdSlots();
+    EM_COMMON.toast("TD corrigé ✅");
+  } catch (err) {
+    EM_COMMON.toast("Erreur : " + err.message, 5000);
+    btn.disabled = false; btn.textContent = "🤖 Corriger avec l'IA";
+  }
+}
+
+function initTdsTab() {
+  renderTdSlots();
+  document.getElementById("add-td-slot-btn").addEventListener("click", async () => {
+    PROGRESS.tdSlotCount = (PROGRESS.tdSlotCount || 3) + 1;
+    await EM_DB.saveProgress(PROGRESS);
+    renderTdSlots();
+  });
+}
+
+/* ---------------- Onglet Test de maîtrise ---------------- */
+
+function parseQuizJson(raw) {
+  let cleaned = raw.trim().replace(/^```json\s*/i, "").replace(/^```\s*/, "").replace(/```\s*$/, "");
+  try { return JSON.parse(cleaned); } catch (_) {}
+  const match = cleaned.match(/\{[\s\S]*\}/);
+  if (match) {
+    try { return JSON.parse(match[0]); } catch (_) {}
+  }
+  throw new Error("Réponse de l'IA illisible (format JSON invalide). Réessaie.");
+}
+
+function renderQuiz(quiz) {
+  const box = document.getElementById("quiz-box");
+  box.innerHTML = `<div class="card">` + quiz.questions.map((q, qi) => `
+    <div class="quiz-q">
+      <div class="stem">${qi + 1}. ${EM_COMMON.escapeHtml(q.question)}</div>
+      ${q.options.map((opt, oi) => `
+        <label class="quiz-opt" data-q="${qi}" data-o="${oi}">
+          <input type="radio" name="q${qi}" value="${oi}" /> ${EM_COMMON.escapeHtml(opt)}
+        </label>
+      `).join("")}
+    </div>
+  `).join("") + `<button class="btn primary" id="submit-quiz-btn">Valider mes réponses</button></div>`;
+
+  document.getElementById("submit-quiz-btn").addEventListener("click", () => submitQuiz(quiz));
+}
+
+async function submitQuiz(quiz) {
+  let correctCount = 0;
+  const answers = [];
+  quiz.questions.forEach((q, qi) => {
+    const checked = document.querySelector(`input[name="q${qi}"]:checked`);
+    const chosen = checked ? Number(checked.value) : null;
+    answers.push(chosen);
+    if (chosen === q.correctIndex) correctCount++;
+    document.querySelectorAll(`[data-q="${qi}"]`).forEach((label) => {
+      const oi = Number(label.dataset.o);
+      if (oi === q.correctIndex) label.classList.add("correct");
+      else if (oi === chosen) label.classList.add("incorrect");
+    });
+    if (q.explanation) {
+      const expl = document.createElement("div");
+      expl.style.cssText = "font-size:12.5px; color:var(--muted); margin-top:6px;";
+      expl.textContent = "💡 " + q.explanation;
+      document.querySelectorAll(`[data-q="${qi}"]`)[document.querySelectorAll(`[data-q="${qi}"]`).length - 1].after(expl);
+    }
+  });
+  document.getElementById("submit-quiz-btn").disabled = true;
+
+  const attempt = {
+    slug: SLUG, courseId: COURSE_ID,
+    score: correctCount, total: quiz.questions.length,
+    date: new Date().toISOString(), answers,
+  };
+  await EM_DB.DB.add("attempts", attempt);
+  EM_COMMON.toast(`Score : ${correctCount}/${quiz.questions.length} 🎯`);
+  await renderAttemptsList();
+}
+
+async function renderAttemptsList() {
+  const all = (await EM_DB.DB.getAll("attempts")).filter((a) => a.slug === SLUG && a.courseId === COURSE_ID);
+  all.sort((a, b) => new Date(b.date) - new Date(a.date));
+  const box = document.getElementById("attempts-list");
+  if (!all.length) { box.innerHTML = `<span style="color:var(--muted); font-size:12.5px;">Aucune tentative pour l'instant.</span>`; return; }
+  box.innerHTML = all.map((a) => `
+    <div class="settings-row">
+      <span>${new Date(a.date).toLocaleString("fr-FR")}</span>
+      <span><b>${Math.round((a.score / a.total) * 100)}%</b> (${a.score}/${a.total})</span>
+    </div>
+  `).join("");
+}
+
+function initTestTab() {
+  renderAttemptsList();
+  document.getElementById("gen-test-btn").addEventListener("click", async () => {
+    const contentBlocks = courseContextBlocks();
+    const btn = document.getElementById("gen-test-btn");
+    btn.disabled = true; btn.textContent = "Génération...";
+    try {
+      const promptText = contentBlocks.length
+        ? "Génère le test à partir du contenu ci-dessus."
+        : `Aucun contenu de cours n'a été fourni : base-toi sur tes connaissances générales du sujet "${COURSE.title}" en ${SUBJECT.name} pour un étudiant ingénieur de S7.`;
+
+      const { text } = await EM_CLAUDE.callClaude({
+        system:
+          `Tu génères un QCM de 6 questions pour tester la maîtrise d'un cours de mathématiques (matière : ${SUBJECT.name}, cours : "${COURSE.title}"), ` +
+          `niveau ingénieur (École Centrale). Réponds STRICTEMENT avec un JSON valide, sans texte autour, sans balises markdown, de la forme exacte : ` +
+          `{"questions":[{"question":"...","options":["...","...","...","..."],"correctIndex":0,"explanation":"..."}]}. ` +
+          `4 options par question, une seule correcte, explication brève en français.`,
+        messages: [{ role: "user", content: [...contentBlocks, { type: "text", text: promptText }] }],
+        maxTokens: 2500,
+      });
+      const quiz = parseQuizJson(text);
+      if (!quiz.questions || !quiz.questions.length) throw new Error("Le test généré est vide.");
+      renderQuiz(quiz);
+      EM_COMMON.toast("Test généré ✅");
+    } catch (err) {
+      EM_COMMON.toast("Erreur : " + err.message, 5000);
+    } finally {
+      btn.disabled = false; btn.textContent = "🤖 Générer un nouveau test";
+    }
+  });
+}
+
+/* ---------------- Init ---------------- */
+
+(async function init() {
+  if (!SLUG || !COURSE_ID) { location.href = "index.html"; return; }
+  EM_COMMON.renderSidebar("matiere");
+
+  SUBJECT = await EM_DB.getSubject(SLUG);
+  if (!SUBJECT) { location.href = "index.html"; return; }
+  COURSE = SUBJECT.courses.find((c) => c.id === COURSE_ID);
+  if (!COURSE) { location.href = `matiere.html?slug=${encodeURIComponent(SLUG)}`; return; }
+  PROGRESS = await EM_DB.getProgress(SLUG, COURSE_ID);
+
+  initTabs();
+  await renderHeader();
+  initRename();
+  document.getElementById("done-btn").addEventListener("click", toggleDone);
+  initContentTab();
+  initResumeTab();
+  initTdsTab();
+  initTestTab();
+})();

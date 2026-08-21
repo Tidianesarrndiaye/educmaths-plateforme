@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>EducMaths — Matière</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+<div class="app-shell">
+  <div id="sidebar-mount"></div>
+
+  <main class="main">
+    <div class="breadcrumb"><a href="index.html">Accueil</a> / <span id="bc-name"></span></div>
+    <div class="page-header">
+      <div>
+        <h1 id="subject-title">…</h1>
+        <div class="desc" id="subject-prof"></div>
+      </div>
+      <div style="display:flex; gap:8px;">
+        <button class="btn sm" id="edit-subject-btn">✏️ Modifier</button>
+        <button class="btn primary sm" id="add-course-btn">＋ Ajouter un cours</button>
+      </div>
+    </div>
+
+    <div class="grid cols-3" id="subject-stats" style="margin-bottom:22px;"></div>
+
+    <div class="card" style="margin-bottom:20px;" id="exam-card"></div>
+
+    <h2 style="font-size:16px; margin-bottom:12px;">Cours</h2>
+    <div id="courses-list" style="display:flex; flex-direction:column; gap:10px;"></div>
+  </main>
+</div>
+
+<!-- Modale ajout / édition de cours -->
+<div id="course-modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,.4); align-items:center; justify-content:center; z-index:100;">
+  <div class="card" style="width:420px; max-width:92vw;">
+    <h3 style="margin-bottom:14px;">Nouveau cours</h3>
+    <div class="field">
+      <label class="field-label">Titre du cours</label>
+      <input type="text" id="new-course-title" placeholder="Ex. Chapitre 3 — Éléments finis" />
+    </div>
+    <div class="field">
+      <label class="field-label">Date (optionnel)</label>
+      <input type="text" id="new-course-date" placeholder="AAAA-MM-JJ" />
+    </div>
+    <div style="display:flex; gap:8px; justify-content:flex-end;">
+      <button class="btn" id="cancel-course-btn">Annuler</button>
+      <button class="btn primary" id="save-course-btn">Ajouter</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modale édition matière -->
+<div id="subject-modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,.4); align-items:center; justify-content:center; z-index:100;">
+  <div class="card" style="width:420px; max-width:92vw;">
+    <h3 style="margin-bottom:14px;">Modifier la matière</h3>
+    <div class="field">
+      <label class="field-label">Nom complet</label>
+      <input type="text" id="edit-subject-name" />
+    </div>
+    <div class="field">
+      <label class="field-label">Nom court</label>
+      <input type="text" id="edit-subject-short" />
+    </div>
+    <div class="field">
+      <label class="field-label">Enseignant</label>
+      <input type="text" id="edit-subject-prof" />
+    </div>
+    <div class="field">
+      <label class="field-label">Couleur</label>
+      <input type="text" id="edit-subject-color" placeholder="#4f6df5" />
+    </div>
+    <div style="display:flex; gap:8px; justify-content:space-between;">
+      <button class="btn danger" id="delete-subject-btn">Supprimer la matière</button>
+      <div style="display:flex; gap:8px;">
+        <button class="btn" id="cancel-subject-btn">Annuler</button>
+        <button class="btn primary" id="save-subject-btn">Enregistrer</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="js/data-schedule.js"></script>
+<script src="js/data-subjects.js"></script>
+<script src="js/db.js"></script>
+<script src="js/date-utils.js"></script>
+<script src="js/claude-api.js"></script>
+<script src="js/stats.js"></script>
+<script src="js/common.js"></script>
+<script src="js/app-matiere.js"></script>
+</body>
+</html>

@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>EducMaths — Accueil</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+<div class="app-shell">
+  <div id="sidebar-mount"></div>
+
+  <main class="main">
+    <div class="page-header">
+      <div>
+        <h1 id="greeting">Bonjour 👋</h1>
+        <div class="desc" id="subheading">Semestre 7 — École Centrale Casablanca</div>
+      </div>
+      <div id="countdown-box" class="stat-tile" style="min-width:200px;"></div>
+    </div>
+
+    <div class="grid cols-3" id="overall-stats" style="margin-bottom:22px;"></div>
+
+    <div class="two-col">
+      <div>
+        <h2 style="font-size:16px; margin-bottom:12px;">Mes matières</h2>
+        <div class="grid cols-3" id="subjects-grid"></div>
+      </div>
+
+      <div class="card">
+        <h3 style="font-size:14px;">📅 Aujourd'hui / cette semaine</h3>
+        <div id="today-box" style="margin-top:10px; font-size:13px;"></div>
+        <hr class="sep" />
+        <h3 style="font-size:14px;">⏰ Prochaines échéances</h3>
+        <div id="deadlines-box" style="margin-top:10px; font-size:13px;"></div>
+        <a href="planning.html" class="btn sm block" style="margin-top:14px;">Voir l'emploi du temps complet →</a>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script src="js/data-schedule.js"></script>
+<script src="js/data-subjects.js"></script>
+<script src="js/db.js"></script>
+<script src="js/date-utils.js"></script>
+<script src="js/claude-api.js"></script>
+<script src="js/stats.js"></script>
+<script src="js/common.js"></script>
+<script src="js/app-dashboard.js"></script>
+</body>
+</html>

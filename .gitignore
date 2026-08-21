@@ -1,0 +1,39 @@
+# Python virtual environments
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.pytest_cache/
+
+# Local editor settings
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS files
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Logs and temporary files
+*.log
+*.tmp
+*.bak
+
+# Local test or scratch artifacts
+scratch/
+local/
+
+# Optional: ignore exported local backups if you don't want them in Git
+# *.json
+
+# Keep project source files tracked
+!js/
+!css/
+!outils/
+!*.html
+!README.md

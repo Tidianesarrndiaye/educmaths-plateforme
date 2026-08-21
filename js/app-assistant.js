@@ -1,0 +1,189 @@
+/* ============================================================
+   EducMaths — logique de la page Assistant IA
+   ============================================================ */
+
+function isMathEntryAssistant(text) {
+  const low = text.toLowerCase();
+  return ["bifurcation", "dérivées partielles", "optimisation stochastique", "edp"].some((k) => low.includes(k));
+}
+
+async function loadSettings() {
+  document.getElementById("s-apikey").value = await EM_DB.getSetting("claude_api_key", "");
+  document.getElementById("s-model").value = await EM_DB.getSetting("claude_model", EM_CLAUDE.DEFAULT_MODEL);
+  document.getElementById("s-semester-start").value = await EM_DATE.getSemesterStart();
+  document.getElementById("s-td-count").value = await EM_DB.getSetting("default_td_slots", 3);
+}
+async function saveSettings() {
+  await EM_DB.setSetting("claude_api_key", document.getElementById("s-apikey").value.trim());
+  await EM_DB.setSetting("claude_model", document.getElementById("s-model").value);
+  await EM_DB.setSetting("semestre_start", document.getElementById("s-semester-start").value.trim() || EM_DATE.DEFAULT_SEMESTER_START);
+  await EM_DB.setSetting("default_td_slots", Number(document.getElementById("s-td-count").value) || 3);
+  EM_COMMON.toast("Réglages enregistrés ✅");
+}
+
+async function populateCourseSelect() {
+  const sel = document.getElementById("ctx-course");
+  const subjects = await EM_DB.getAllSubjects();
+  let html = `<option value="">— aucun —</option>`;
+  for (const s of subjects) {
+    for (const c of s.courses) {
+      html += `<option value="${s.slug}::${c.id}">${EM_COMMON.escapeHtml(s.shortName)} — ${EM_COMMON.escapeHtml(c.title)}</option>`;
+    }
+  }
+  sel.innerHTML = html;
+}
+
+async function renderChatHistory() {
+  const win = document.getElementById("chat-window");
+  const all = await EM_DB.DB.getAll("chat");
+  all.sort((a, b) => a.id - b.id);
+  win.innerHTML = all.map((m) => `<div class="msg ${m.role === "user" ? "user" : "bot"}">${EM_COMMON.escapeHtml(m.text)}</div>`).join("");
+  win.scrollTop = win.scrollHeight;
+}
+
+async function buildContextBlocks() {
+  const blocks = [];
+
+  if (document.getElementById("ctx-schedule").checked) {
+    const weeks = await EM_DB.getScheduleWeeks();
+    const wi = await EM_DATE.currentWeekIndex(weeks.length - 1);
+    const week = weeks[wi];
+    const start = await EM_DATE.getSemesterStart();
+    const dayNames = ["Lun", "Mar", "Mer", "Jeu", "Ven"];
+    let s = `Emploi du temps de la semaine en cours :\n`;
+    for (const slot of week.slots) {
+      for (const d of dayNames) {
+        const entries = (slot.entries[d] || []).filter((t) => t.trim().toLowerCase() !== "pause");
+        if (entries.length) s += `- ${d} ${slot.time} : ${entries.join(" | ")}\n`;
+      }
+    }
+    blocks.push({ type: "text", text: s });
+  }
+
+  if (document.getElementById("ctx-stats").checked) {
+    const overall = await EM_STATS.computeOverallStats();
+    let s = "Statistiques de progression actuelles en mathématiques :\n";
+    for (const st of overall.perSubject) {
+      s += `- ${st.subject.shortName} : ${st.completionPct}% des cours terminés, niveau ${st.level.label}` +
+        (st.avgTestScore !== null ? `, moyenne tests ${st.avgTestScore}%` : "") + "\n";
+    }
+    blocks.push({ type: "text", text: s });
+  }
+
+  const courseVal = document.getElementById("ctx-course").value;
+  if (courseVal) {
+    const [slug, courseId] = courseVal.split("::");
+    const progress = await EM_DB.getProgress(slug, courseId);
+    const subject = await EM_DB.getSubject(slug);
+    const course = subject.courses.find((c) => c.id === courseId);
+    let s = `Cours de référence : "${course.title}" (${subject.name}).\n`;
+    if (progress.content.text) s += `Notes de cours :\n${progress.content.text}\n`;
+    if (progress.resume.text) s += `Résumé existant :\n${progress.resume.text}\n`;
+    blocks.push({ type: "text", text: s });
+  }
+
+  return blocks;
+}
+
+async function sendMessage() {
+  const input = document.getElementById("chat-input");
+  const text = input.value.trim();
+  if (!text) return;
+  input.value = "";
+  input.disabled = true;
+  document.getElementById("send-btn").disabled = true;
+
+  await EM_DB.DB.add("chat", { role: "user", text, date: new Date().toISOString() });
+  await renderChatHistory();
+
+  const win = document.getElementById("chat-window");
+  const thinkingEl = document.createElement("div");
+  thinkingEl.className = "msg bot";
+  thinkingEl.textContent = "…";
+  win.appendChild(thinkingEl);
+  win.scrollTop = win.scrollHeight;
+
+  try {
+    const ctxBlocks = await buildContextBlocks();
+    const history = await EM_DB.DB.getAll("chat");
+    history.sort((a, b) => a.id - b.id);
+    const recentHistory = history.slice(-16, -1); // historique récent, hors le message qu'on vient d'ajouter
+
+    const messages = recentHistory.map((m) => ({ role: m.role === "user" ? "user" : "assistant", content: m.text }));
+    messages.push({ role: "user", content: ctxBlocks.length ? [...ctxBlocks, { type: "text", text }] : text });
+
+    const { text: reply } = await EM_CLAUDE.callClaude({
+      system:
+        "Tu es un tuteur de mathématiques pour un étudiant en cycle ingénieur (Semestre 7, École Centrale Casablanca), " +
+        "spécialisé en instabilité et bifurcation de structures minces, équations aux dérivées partielles, et optimisation stochastique. " +
+        "Explique les notions clairement, avec rigueur mathématique mais de façon pédagogique, des exemples si utile, en français. " +
+        "Si le contexte fourni contient un emploi du temps ou des statistiques, utilise-les pour personnaliser tes conseils.",
+      messages,
+      maxTokens: 1800,
+    });
+
+    thinkingEl.remove();
+    await EM_DB.DB.add("chat", { role: "assistant", text: reply, date: new Date().toISOString() });
+    await renderChatHistory();
+  } catch (err) {
+    thinkingEl.remove();
+    await EM_DB.DB.add("chat", { role: "assistant", text: "⚠️ " + err.message, date: new Date().toISOString() });
+    await renderChatHistory();
+  } finally {
+    input.disabled = false;
+    document.getElementById("send-btn").disabled = false;
+    input.focus();
+  }
+}
+
+(async function init() {
+  EM_COMMON.renderSidebar("assistant");
+  await loadSettings();
+  await populateCourseSelect();
+  await renderChatHistory();
+
+  document.getElementById("toggle-settings-btn").addEventListener("click", () => {
+    const card = document.getElementById("settings-card");
+    card.style.display = card.style.display === "none" ? "block" : "none";
+  });
+  document.getElementById("save-settings-btn").addEventListener("click", saveSettings);
+  document.getElementById("send-btn").addEventListener("click", sendMessage);
+  document.getElementById("chat-input").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMessage(); }
+  });
+  document.getElementById("export-data-btn").addEventListener("click", async () => {
+    const dump = await EM_DB.exportAllData();
+    const blob = new Blob([JSON.stringify(dump, null, 1)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `educmaths-sauvegarde-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    EM_COMMON.toast("Sauvegarde exportée ✅");
+  });
+
+  document.getElementById("import-data-input").addEventListener("change", async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    try {
+      const text = await EM_DB.fileToText(file);
+      const dump = JSON.parse(text);
+      await EM_DB.importAllData(dump);
+      EM_COMMON.toast("Sauvegarde importée ✅ — recharge la page pour tout voir à jour.");
+    } catch (err) {
+      EM_COMMON.toast("Erreur d'import : " + err.message, 5000);
+    }
+    e.target.value = "";
+  });
+
+  document.getElementById("clear-chat-btn").addEventListener("click", async () => {
+    if (!confirm("Effacer tout l'historique de chat ?")) return;
+    const all = await EM_DB.DB.getAll("chat");
+    for (const m of all) await EM_DB.DB.delete("chat", m.id);
+    await renderChatHistory();
+  });
+
+  // ouvrir les réglages automatiquement si pas de clé API définie
+  const key = await EM_DB.getSetting("claude_api_key", "");
+  if (!key) document.getElementById("settings-card").style.display = "block";
+})();

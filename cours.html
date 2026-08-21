@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>EducMaths — Cours</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+<div class="app-shell">
+  <div id="sidebar-mount"></div>
+
+  <main class="main">
+    <div class="breadcrumb"><a href="index.html">Accueil</a> / <a id="bc-subject" href="#"></a> / <span id="bc-course"></span></div>
+    <div class="page-header">
+      <div>
+        <h1 id="course-title">…</h1>
+        <div class="desc" id="course-meta"></div>
+      </div>
+      <div style="display:flex; gap:8px; align-items:center;">
+        <input type="text" id="course-title-edit" style="display:none; width:260px;" />
+        <button class="btn sm" id="rename-btn">✏️ Renommer</button>
+        <button class="btn success" id="done-btn">✓ Terminé</button>
+      </div>
+    </div>
+
+    <div class="section-tabs">
+      <button class="active" data-tab="contenu">📘 Cours</button>
+      <button data-tab="resume">📝 Résumé</button>
+      <button data-tab="tds">🧮 TDs</button>
+      <button data-tab="test">✅ Test de maîtrise</button>
+    </div>
+
+    <!-- CONTENU -->
+    <div class="tab-panel active" id="panel-contenu">
+      <div class="two-col">
+        <div class="card">
+          <label class="field-label">Notes / contenu du cours</label>
+          <textarea id="content-text" placeholder="Colle ici tes notes de cours, le plan, des extraits importants..."></textarea>
+          <div style="display:flex; justify-content:flex-end; margin-top:10px;">
+            <button class="btn primary sm" id="save-content-btn">Enregistrer</button>
+          </div>
+        </div>
+        <div class="card">
+          <label class="field-label">Pièces jointes (PDF, images, .txt)</label>
+          <input type="file" id="attach-input" multiple />
+          <div id="attach-list" style="margin-top:12px;"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- RESUME -->
+    <div class="tab-panel" id="panel-resume">
+      <div class="card">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <label class="field-label" style="margin:0;">Résumé du cours</label>
+          <button class="btn primary sm" id="gen-resume-btn">🤖 Générer / régénérer avec l'IA</button>
+        </div>
+        <div id="resume-meta" style="font-size:12px; color:var(--muted); margin:6px 0;"></div>
+        <textarea id="resume-text" style="min-height:260px;" placeholder="Le résumé généré apparaîtra ici (modifiable)."></textarea>
+        <div style="display:flex; justify-content:flex-end; margin-top:10px;">
+          <button class="btn sm" id="save-resume-btn">Enregistrer le résumé</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- TDs -->
+    <div class="tab-panel" id="panel-tds">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+        <div class="desc">Uploade ton énoncé (optionnel) et ta réponse, puis demande une correction à l'IA.</div>
+        <button class="btn sm" id="add-td-slot-btn">＋ Ajouter un TD</button>
+      </div>
+      <div id="td-slots"></div>
+    </div>
+
+    <!-- TEST -->
+    <div class="tab-panel" id="panel-test">
+      <div class="card" style="margin-bottom:16px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+          <div class="desc" style="margin:0;">Génère un test à choix multiples pour vérifier ta maîtrise du cours. Le score compte dans tes statistiques.</div>
+          <button class="btn primary sm" id="gen-test-btn">🤖 Générer un nouveau test</button>
+        </div>
+      </div>
+      <div id="quiz-box"></div>
+      <div class="card" style="margin-top:16px;">
+        <h3 style="font-size:14px;">Historique des tentatives</h3>
+        <div id="attempts-list" style="margin-top:8px;"></div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script src="js/data-schedule.js"></script>
+<script src="js/data-subjects.js"></script>
+<script src="js/db.js"></script>
+<script src="js/date-utils.js"></script>
+<script src="js/claude-api.js"></script>
+<script src="js/stats.js"></script>
+<script src="js/common.js"></script>
+<script src="js/app-cours.js"></script>
+</body>
+</html>

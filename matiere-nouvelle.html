@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>EducMaths — Nouvelle matière</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+<div class="app-shell">
+  <div id="sidebar-mount"></div>
+  <main class="main" style="max-width:560px;">
+    <div class="breadcrumb"><a href="index.html">Accueil</a> / Nouvelle matière</div>
+    <div class="page-header"><div><h1>Ajouter une matière</h1><div class="desc">Le site n'est pas limité aux 3 matières de départ — ajoute n'importe quel module de l'école.</div></div></div>
+
+    <div class="card">
+      <div class="field">
+        <label class="field-label">Nom complet</label>
+        <input type="text" id="f-name" placeholder="Ex. Analyse Numérique Avancée" />
+      </div>
+      <div class="field">
+        <label class="field-label">Nom court (affiché dans le menu)</label>
+        <input type="text" id="f-short" placeholder="Ex. Analyse Num." />
+      </div>
+      <div class="field">
+        <label class="field-label">Enseignant·e</label>
+        <input type="text" id="f-prof" placeholder="Ex. A. Dupont" />
+      </div>
+      <div class="field">
+        <label class="field-label">Couleur (code hex)</label>
+        <input type="text" id="f-color" value="#e2711d" />
+      </div>
+      <button class="btn primary block" id="create-btn">Créer la matière</button>
+    </div>
+  </main>
+</div>
+
+<script src="js/data-schedule.js"></script>
+<script src="js/data-subjects.js"></script>
+<script src="js/db.js"></script>
+<script src="js/date-utils.js"></script>
+<script src="js/claude-api.js"></script>
+<script src="js/stats.js"></script>
+<script src="js/common.js"></script>
+<script>
+EM_COMMON.renderSidebar("matiere");
+document.getElementById("create-btn").addEventListener("click", async () => {
+  const name = document.getElementById("f-name").value.trim();
+  if (!name) return;
+  const shortName = document.getElementById("f-short").value.trim() || name;
+  const prof = document.getElementById("f-prof").value.trim();
+  const color = document.getElementById("f-color").value.trim() || "#e2711d";
+  const slug = EM_COMMON.slugify(name) + "-" + Date.now().toString(36).slice(-4);
+  await EM_DB.saveSubject({ slug, name, shortName, prof, color, courses: [] });
+  location.href = `matiere.html?slug=${encodeURIComponent(slug)}`;
+});
+</script>
+</body>
+</html>

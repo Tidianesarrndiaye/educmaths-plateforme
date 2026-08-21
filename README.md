@@ -1,0 +1,165 @@
+# EducMaths — plateforme de suivi S7 (ECC Casablanca)
+
+Plateforme 100% locale (HTML/CSS/JS pur, aucun serveur requis) pour préparer et suivre
+tes cours de mathématiques du Semestre 7 : Instabilité et bifurcation de structures minces,
+Équations aux dérivées partielles (EDP), Optimisation Stochastique — et toute autre matière
+que tu ajoutes ensuite.
+
+## Démarrage rapide
+
+**Option recommandée (plus fiable pour le stockage et les appels API) :** lance un petit
+serveur local dans ce dossier, puis ouvre l'adresse indiquée dans ton navigateur.
+
+```bash
+# Python (déjà installé sur la plupart des machines)
+python3 -m http.server 8000
+# puis ouvre http://localhost:8000/index.html
+
+# ou avec Node
+npx serve .
+```
+
+**Option la plus simple :** double-clique directement sur `index.html`. Ça fonctionne dans
+la plupart des cas (Chrome/Edge), mais certains navigateurs restreignent le stockage local
+en mode `file://` — si tes données ne se sauvegardent pas d'une session à l'autre, passe par
+un serveur local comme ci-dessus.
+
+Aucune installation, aucune dépendance, aucun compte à créer. Tout tourne dans ton navigateur.
+
+## Ce que tu dois faire au premier lancement
+
+1. Va dans **Assistant IA → ⚙️ Réglages**.
+2. Colle ta clé API Claude (Anthropic) — récupérable sur [console.anthropic.com](https://console.anthropic.com).
+3. Vérifie/ajuste la **date de rentrée S7** (par défaut : 2026-09-02).
+4. (Optionnel) Ajuste le nombre de TD par défaut par cours (3 par défaut, modifiable aussi
+   au cas par cas depuis chaque page de cours avec "＋ Ajouter un TD").
+
+⚠️ **Ta clé API reste uniquement sur ta machine**, dans le stockage local du navigateur
+(IndexedDB). Elle n'est envoyée qu'à l'API officielle d'Anthropic quand tu déclenches
+toi-même une action (chat, résumé, correction de TD, génération de test, planning de
+semaine). Ne publie jamais ce site en ligne avec ta clé enregistrée dedans, et ne le
+partage pas tel quel — chaque appel à l'IA consomme des crédits sur ton compte Anthropic
+(facturation à l'usage, voir la tarification sur anthropic.com).
+
+## Où mettre le contenu de tes cours
+
+Tout se fait **depuis l'interface**, page d'un cours (`Matière → Cours`) :
+
+- Onglet **Cours** : colle tes notes/texte de cours, et/ou uploade des pièces jointes
+  (PDF, images, .txt) — polycopiés, diapos, photos de tableau...
+- Onglet **Résumé** : bouton "Générer avec l'IA" — résume automatiquement à partir de ce
+  que tu as mis dans l'onglet Cours (modifiable ensuite à la main).
+- Onglet **TDs** : 3 emplacements par défaut (ajustable). Pour chaque TD : upload de
+  l'énoncé (optionnel) + upload de ta réponse, puis "Corriger avec l'IA" → correction
+  détaillée avec note indicative.
+- Onglet **Test de maîtrise** : génère un QCM sur le cours, réponds, valide → le score est
+  enregistré et alimente tes statistiques.
+- Bouton **Marquer comme terminé** en haut de la page : compte dans ton % de maîtrise.
+
+Il n'y a pas de dossier de fichiers à gérer à la main : tout est stocké dans la base locale
+du navigateur (IndexedDB), y compris les pièces jointes.
+
+## Emploi du temps
+
+`js/data-schedule.js` contient la **structure** de l'emploi du temps S7 (jours/heures/cours
+par semaine), extraite du fichier Excel prévisionnel que tu as fourni — qui est celui de
+l'année précédente (2025-2026), donné comme **prototype/modèle de mise en page**.
+
+Le site recalcule automatiquement les **vraies dates** de cette année à partir de la date
+de rentrée que tu as réglée (Assistant IA → Réglages), en gardant le même déroulé
+jour-par-jour/heure-par-heure. Le "Cours 1", "Cours 2"... de chaque matière et les dates
+d'examen/rattrapage sont positionnés de la même façon.
+
+**Dès que tu reçois le véritable EDT S7 2026-2027** (Excel, y compris à chaque nouvelle
+version "prévisionnelle" republiée par l'école) :
+
+1. **Solution recommandée — directement dans le site :** va dans **Emploi du temps →
+   Importer un nouvel EDT**, choisis le fichier `.xlsx` téléchargé. Tout est relu et
+   reconstruit dans ton navigateur (aucun envoi sur internet, aucune installation) :
+   la grille se met à jour, et les dates des cours de Bifurcation/EDP/Optimisation
+   Stochastique sont resynchronisées automatiquement (nouvelles séances ajoutées si besoin).
+   Tes notes/résumés/TDs/tests déjà faits ne sont pas touchés — ils restent liés aux mêmes
+   identifiants de cours (cm1, cm2...). Tu peux répéter cette opération autant de fois que
+   l'EDT change dans l'année.
+
+   Ça fonctionne dans tout navigateur récent (Chrome, Edge, Firefox, Safari). Si jamais ça
+   ne marche pas sur ta machine (très vieux navigateur), utilise la solution de secours
+   ci-dessous.
+
+2. **Solution de secours — script Python (si l'import direct ne fonctionne pas, ou si le
+   format du fichier a trop changé) :**
+   ```bash
+   cd outils
+   pip install openpyxl
+   python3 regenerer_donnees.py chemin/vers/nouvel_EDT.xlsx
+   ```
+   Ça régénère `js/data-schedule.js` et `js/data-subjects.js` (le "modèle de départ" que le
+   site recharge si sa base est vide). Ou plus simple encore : envoie-moi le fichier dans le
+   chat et je m'en occupe.
+
+## Structure du projet
+
+```
+index.html              Page d'accueil (statistiques, matières, aujourd'hui, échéances)
+planning.html           Emploi du temps complet + planning de travail généré par l'IA
+matiere.html            Liste des cours d'une matière (?slug=...)
+matiere-nouvelle.html   Ajouter une nouvelle matière
+cours.html              Détail d'un cours (contenu, résumé, TDs, test, terminé)
+assistant.html          Chat IA + réglages (clé API, modèle, rentrée, sauvegarde)
+
+css/style.css           Design system (clair/sombre automatique)
+
+js/db.js                Couche de stockage (IndexedDB) — subjects, progress, tds,
+                         attempts, chat, settings
+js/date-utils.js        Calcul des vraies dates à partir de la rentrée réglée
+js/claude-api.js        Appels à l'API Claude (Anthropic) depuis le navigateur
+js/stats.js             Calcul des statistiques de maîtrise
+js/common.js            Sidebar, thème, utilitaires partagés
+js/data-schedule.js     Trame de départ de l'EDT (générée depuis l'Excel fourni au lancement)
+js/data-subjects.js     Matières/cours de départ (générés depuis l'Excel fourni)
+js/xlsx-lite.js         Lecteur .xlsx maison (ZIP + XML), sans dépendance externe
+js/edt-import.js        Reconstruction de l'EDT + mise à jour des matières depuis un import
+js/app-*.js             Logique propre à chaque page
+
+outils/regenerer_donnees.py   Script de secours (Python) pour régénérer les données
+                               hors-ligne si l'import direct dans le site ne suffit pas
+```
+
+## Ajouter une matière / un cours
+
+- **Nouvelle matière** : lien "＋ Ajouter une matière" dans le menu de gauche. Le site
+  n'est pas limité aux 3 matières de départ — ajoute n'importe quel module de l'école.
+- **Nouveau cours** dans une matière existante : bouton "＋ Ajouter un cours" en haut de
+  la page de la matière.
+- **Modifier/supprimer une matière** : bouton "✏️ Modifier" sur sa page.
+- **Renommer un cours** : bouton "✏️ Renommer" sur sa page.
+
+## Sauvegarde de tes données
+
+Tout est stocké **uniquement dans ce navigateur, sur cette machine** (IndexedDB). Si tu
+changes d'ordinateur/navigateur, ou si tu vides les données de site, tu perds tout ce qui
+n'a pas été exporté.
+
+Va dans **Assistant IA → Réglages → Sauvegarde de mes données** pour :
+- **Exporter** un fichier `.json` complet (à garder de côté régulièrement) ;
+- **Importer** un fichier exporté précédemment pour restaurer/fusionner tes données.
+
+## Notes techniques
+
+- Aucune dépendance externe, aucun CDN : tout le CSS/JS est en local, le site fonctionne
+  hors-ligne (sauf les appels volontaires à l'API Claude, qui nécessitent une connexion
+  internet).
+- L'appel à l'API Claude se fait directement depuis le navigateur avec l'en-tête
+  `anthropic-dangerous-direct-browser-access`. C'est adapté à un usage personnel/local —
+  n'héberge pas ce site en ligne avec ta clé API dedans.
+- Les corrections de TD acceptent PDF, images (photo de copie) et fichiers texte.
+  Les PDF et images sont envoyés tels quels au modèle (vision/document), qui les lit
+  directement.
+- Les tests de maîtrise sont générés en JSON par le modèle puis rendus en QCM interactif ;
+  si la génération échoue (réponse mal formée), clique simplement à nouveau sur
+  "Générer un nouveau test".
+- L'import direct d'EDT (`js/xlsx-lite.js`) lit le fichier `.xlsx` "à la main" (c'est un ZIP
+  contenant des XML) avec l'API navigateur native `DecompressionStream` — pas de librairie
+  tierce à charger. Il ne s'intéresse qu'aux cellules texte (jours, horaires, libellés de
+  cours) ; les cellules numériques/dates du fichier ne sont pas utilisées, puisque les vraies
+  dates sont de toute façon recalculées depuis la rentrée réglée.
