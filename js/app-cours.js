@@ -237,29 +237,37 @@ function initContentTab() {
 
 /* ---------------- Onglet Résumé ---------------- */
 
-async function libraryContentBlocks() {
-  if (!COURSE.libraryFile) return [];
+// Convertit un fichier connecté depuis le dossier local (chemin relatif servi par le
+// site) en bloc de contenu utilisable dans un appel IA — même logique pour le contenu
+// officiel d'un cours et pour un énoncé de TD connecté.
+async function fetchLibraryFileBlock(filePath, kind, label) {
   try {
-    const res = await fetch(encodeURI(COURSE.libraryFile));
+    const res = await fetch(encodeURI(filePath));
     const blob = await res.blob();
-    const kind = COURSE.libraryKind || fileKindFromExt(COURSE.libraryFile);
-    const name = COURSE.libraryFile.split("/").pop();
-    if (kind === "pdf" || kind === "image") {
+    const resolvedKind = kind || fileKindFromExt(filePath);
+    const name = filePath.split("/").pop();
+    if (resolvedKind === "pdf" || resolvedKind === "image") {
       const base64 = await new Promise((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(reader.result.split(",")[1]);
         reader.onerror = reject;
         reader.readAsDataURL(blob);
       });
-      const mime = kind === "pdf" ? "application/pdf" : (blob.type || "image/png");
-      return [blockFromStoredAttachment({ name, mime, data: base64 })];
+      const mime = resolvedKind === "pdf" ? "application/pdf" : (blob.type || "image/png");
+      return blockFromStoredAttachment({ name, mime, data: base64 });
     }
-    if (kind === "text") {
+    if (resolvedKind === "text") {
       const text = await blob.text();
-      return [{ type: "text", text: `[Contenu officiel "${name}"]\n\n${text}` }];
+      return { type: "text", text: `[${label || "Contenu officiel"} "${name}"]\n\n${text}` };
     }
   } catch (_) { /* fichier local introuvable ou illisible : on ignore silencieusement */ }
-  return [];
+  return null;
+}
+
+async function libraryContentBlocks() {
+  if (!COURSE.libraryFile) return [];
+  const block = await fetchLibraryFileBlock(COURSE.libraryFile, COURSE.libraryKind);
+  return block ? [block] : [];
 }
 
 // Marque le dernier bloc d'un tableau comme fin de préfixe réutilisable (Claude uniquement —
@@ -342,8 +350,16 @@ function renderTdSlots() {
       <div class="grid cols-2" style="margin-top:10px;">
         <div>
           <label class="field-label">Énoncé (optionnel)</label>
-          <input type="file" data-statement="${i}" />
-          ${slot.statement ? `<div class="filename">📎 ${EM_COMMON.escapeHtml(slot.statement.name)}</div>` : ""}
+          ${slot.statementLibraryFile ? `
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              <span class="filename">📄 ${EM_COMMON.escapeHtml(slot.statementLibraryFile.split("/").pop())} (dossier local)</span>
+              <button class="btn sm ghost" data-read-statement="${i}">▶ Lire</button>
+              <button class="btn sm ghost" data-unlink-statement="${i}" title="Ce n'est pas le bon énoncé ? Le détacher">🗑</button>
+            </div>
+          ` : `
+            <input type="file" data-statement="${i}" />
+            ${slot.statement ? `<div class="filename">📎 ${EM_COMMON.escapeHtml(slot.statement.name)}</div>` : ""}
+          `}
         </div>
         <div>
           <label class="field-label">Ma réponse</label>
@@ -375,9 +391,24 @@ function renderTdSlots() {
   }));
   box.querySelectorAll("[data-clear]").forEach((b) => b.addEventListener("click", async () => {
     const i = Number(b.dataset.clear);
+    if (PROGRESS.tds[i].statementLibraryFile) {
+      await EM_DB.removeTdStatementLink(SLUG, COURSE_ID, i, { exclude: true });
+    }
     PROGRESS.tds[i] = {};
     await EM_DB.saveProgress(PROGRESS);
     renderTdSlots();
+  }));
+  box.querySelectorAll("[data-read-statement]").forEach((b) => b.addEventListener("click", () => {
+    const i = Number(b.dataset.readStatement);
+    window.open(encodeURI(PROGRESS.tds[i].statementLibraryFile), "_blank");
+  }));
+  box.querySelectorAll("[data-unlink-statement]").forEach((b) => b.addEventListener("click", async () => {
+    const i = Number(b.dataset.unlinkStatement);
+    if (!confirm("Détacher cet énoncé ? Ce n'est pas le bon cours pour ce TD, il ne sera plus jamais reconnecté automatiquement.")) return;
+    await EM_DB.removeTdStatementLink(SLUG, COURSE_ID, i, { exclude: true });
+    PROGRESS = await EM_DB.getProgress(SLUG, COURSE_ID);
+    renderTdSlots();
+    EM_COMMON.toast("Énoncé détaché ✅");
   }));
   box.querySelectorAll("[data-correct]").forEach((b) => b.addEventListener("click", () => correctTd(Number(b.dataset.correct))));
 }
@@ -387,9 +418,12 @@ async function correctTd(i) {
   if (!slot.submission) return;
   const blocks = [];
   blocks.push({ type: "text", text: "Voici l'énoncé du TD (si fourni) puis la réponse de l'étudiant à corriger." });
-  if (slot.statement) {
+  if (slot.statementLibraryFile) {
+    const block = await fetchLibraryFileBlock(slot.statementLibraryFile, slot.statementLibraryKind, "Énoncé du TD");
     // L'énoncé est réutilisé si l'étudiant se corrige plusieurs fois sur le même TD :
     // le marquer (lui, pas la réponse qui change) permet un cache hit partiel côté Claude.
+    if (block) blocks.push({ ...block, cache_control: { type: "ephemeral" } });
+  } else if (slot.statement) {
     blocks.push({ ...blockFromStoredAttachment(slot.statement), cache_control: { type: "ephemeral" } });
   }
   blocks.push(blockFromStoredAttachment(slot.submission));

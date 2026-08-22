@@ -161,7 +161,8 @@ function ensureLibrarySynced() {
     const library = window.COURSE_LIBRARY || {};
     for (const [slug, entry] of Object.entries(library)) {
       const chapters = entry.chapters || [];
-      if (!chapters.length) continue;
+      const tdStatements = entry.tdStatements || [];
+      if (!chapters.length && !tdStatements.length) continue;
 
       let subject = await DB.get("subjects", slug);
       let isNew = false;
@@ -200,9 +201,60 @@ function ensureLibrarySynced() {
         }
       }
       if (changed) await DB.put("subjects", subject);
+
+      // Énoncés de TD (ex: "TD1-Gradient.pdf") : pré-remplis dans le slot 1 de l'onglet
+      // TDs du cours "cmN" du même numéro, quand ce cours existe. On ne touche jamais un
+      // énoncé déjà uploadé à la main, et on respecte les exclusions définitives.
+      const excludedTdFiles = new Set(subject.excludedTdFiles || []);
+      for (const td of tdStatements) {
+        if (excludedTdFiles.has(td.file)) continue;
+        const targetCourseId = `cm${td.number}`;
+        if (!subject.courses.some((c) => c.id === targetCourseId)) continue;
+
+        const key = progressKey(slug, targetCourseId);
+        let progress = await DB.get("progress", key);
+        if (!progress) {
+          const defaultSlots = await getSetting("default_td_slots", 3);
+          progress = {
+            key, slug, courseId: targetCourseId, completed: false, completedAt: null,
+            content: { text: "", updatedAt: null }, resume: { text: "", generatedAt: null },
+            tdSlotCount: Number(defaultSlots) || 3, tds: [],
+          };
+        }
+        if (!progress.tds) progress.tds = [];
+        if (!progress.tds.length) progress.tds.push({});
+        const slot = progress.tds[0];
+        if (!slot.statement && (slot.statementLibraryFile !== td.file || slot.statementLibraryKind !== td.kind)) {
+          slot.statementLibraryFile = td.file;
+          slot.statementLibraryKind = td.kind;
+          await DB.put("progress", progress);
+        }
+      }
     }
   })();
   return _librarySyncPromise;
+}
+
+// Détache l'énoncé de TD connecté depuis le dossier local d'un slot (l'algo a associé le
+// mauvais cours, ou l'étudiant préfère uploader le sien). exclude=true empêche toute
+// reconnexion future pour ce fichier ; exclude=false le laisse réapparaître si le dossier
+// est resynchronisé.
+async function removeTdStatementLink(slug, courseId, tdIndex, { exclude = false } = {}) {
+  const key = progressKey(slug, courseId);
+  const progress = await DB.get("progress", key);
+  if (!progress || !progress.tds || !progress.tds[tdIndex]) return;
+  const filePath = progress.tds[tdIndex].statementLibraryFile;
+  delete progress.tds[tdIndex].statementLibraryFile;
+  delete progress.tds[tdIndex].statementLibraryKind;
+  await DB.put("progress", progress);
+
+  if (exclude && filePath) {
+    const subject = await DB.get("subjects", slug);
+    if (subject) {
+      subject.excludedTdFiles = Array.from(new Set([...(subject.excludedTdFiles || []), filePath]));
+      await DB.put("subjects", subject);
+    }
+  }
 }
 
 // Supprime un cours (quel qu'il soit — séance programmée, cours ajouté à la main, ou
@@ -400,6 +452,6 @@ window.EM_DB = {
   getSetting, setSetting, fileToBase64, fileToText,
   exportAllData, importAllData, clearAllData,
   getScheduleWeeks, getScheduleMeta, setScheduleWeeks,
-  ensureLibrarySynced, removeLibraryCourse, deleteCourseData,
+  ensureLibrarySynced, removeLibraryCourse, deleteCourseData, removeTdStatementLink,
   putViewerTransfer, getViewerTransfer, deleteViewerTransfer,
 };
