@@ -9,7 +9,12 @@
 ============================================================
 */
 
-const GEMINI_DEFAULT_MODEL = "gemini-2.0-flash";
+// Les identifiants de modèles Gemini (contrairement à Mistral, qui propose des alias
+// "-latest" stables) sont datés et finissent par être retirés par Google — si ce modèle
+// par défaut renvoie un jour une erreur "no longer available", Google indique lui-même
+// le nouveau nom dans le message d'erreur : mets simplement à jour le champ "Modèle"
+// dans les Réglages avec ce nom-là, pas besoin d'attendre une mise à jour du site.
+const GEMINI_DEFAULT_MODEL = "gemini-3.6-flash";
 
 function geminiFriendlyMessage(status, detail) {
   const msg = String(detail || "");
