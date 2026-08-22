@@ -1,35 +1,41 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Connecte le contenu de cours d'un dossier local (ex: ton dossier S7*) à la plateforme.
+Connecte le contenu de cours du dossier local S7-2026-2027/ (à la racine du projet) à
+la plateforme.
 
 Ce script :
-  1. Repère, dans le(s) dossier(s) donné(s), les fichiers de cours à afficher
-     (PDF, images, .txt, .md) — en excluant TD/TP/QCM/examens/corrections/rendus,
-     qui n'ont pas leur place dans l'onglet "Cours".
-  2. Copie ces fichiers dans cours-source/<slug-matière>/ (à côté du site).
-  3. Met à jour js/data-library.js, que le site fusionne automatiquement dans la
-     matière correspondante à chaque chargement (ajout des nouveaux chapitres,
-     mise à jour de ceux déjà connectés) — sans jamais toucher aux notes, résumés,
-     TDs ou tests déjà enregistrés dans le navigateur.
+  1. Repère, dans S7-2026-2027/<matière>/ (ou dans un sous-dossier "Cours"/"Slides" s'il
+     y en a un), les fichiers de cours à afficher (PDF, images, .txt, .md) — en excluant
+     TD/TP/QCM/examens/corrections/rendus, qui n'ont pas leur place dans l'onglet "Cours".
+  2. Référence ces fichiers directement à leur emplacement (aucune copie : le site les
+     sert tels quels depuis S7-2026-2027/, qui vit dans le projet).
+  3. Met à jour js/data-library.js, que le site fusionne automatiquement dans la matière
+     correspondante à chaque chargement (ajout des nouveaux chapitres, mise à jour de
+     ceux déjà connectés) — sans jamais toucher aux notes, résumés, TDs ou tests déjà
+     enregistrés dans le navigateur.
 
 Usage :
-    # Repasse sur tout un dossier racine (ex: ton dossier "S7...") : chaque
-    # sous-dossier reconnu (voir KNOWN_SUBJECTS ci-dessous) est resynchronisé.
-    python3 importer_cours.py "chemin/vers/S7-25-26"
+    # Repasse sur tout S7-2026-2027/ : chaque sous-dossier reconnu (voir KNOWN_SUBJECTS
+    # ci-dessous) est resynchronisé. C'est le cas d'usage par défaut, sans argument :
+    python3 importer_cours.py
 
     # Un seul sous-dossier / matière :
-    python3 importer_cours.py "chemin/vers/S7-25-26/Bifurcation"
+    python3 importer_cours.py ../S7-2026-2027/Bifurcation
 
     # Nouvelle matière pas encore connue du script (slug obligatoire) :
-    python3 importer_cours.py "chemin/vers/Analyse numérique" --slug analyse-numerique \
+    python3 importer_cours.py ../S7-2026-2027/Analyse_numerique --slug analyse-numerique \
         --name "Analyse numérique" --prof "X. Y." --color "#e0704f"
 
-Relance ce script à chaque fois que tu ajoutes des chapitres dans ton dossier local :
-il est sans danger de le relancer autant de fois que tu veux (idempotent), et il ne
-touche jamais aux matières/dossiers qu'on ne lui a pas demandé de scanner.
+Relance ce script à chaque fois que tu ajoutes des chapitres dans S7-2026-2027/ : il est
+sans danger de le relancer autant de fois que tu veux (idempotent), et il ne touche jamais
+aux matières/dossiers qu'on ne lui a pas demandé de scanner.
+
+Important : le dossier scanné doit se trouver À L'INTÉRIEUR du projet (sous S7-2026-2027/),
+car le site sert les fichiers directement depuis là — un dossier ailleurs sur le disque
+(ex: un dossier OneDrive externe) ne serait pas accessible au navigateur.
 """
-import sys, os, re, json, shutil, argparse, unicodedata
+import sys, os, re, json, argparse, unicodedata
 
 # Certaines consoles Windows (cp1252) plantent sur les emoji/accents utilisés dans
 # les messages ci-dessous : on force stdout/stderr en UTF-8 quand c'est possible.
@@ -38,7 +44,8 @@ for _stream in (sys.stdout, sys.stderr):
         _stream.reconfigure(encoding="utf-8")
 
 # Matières déjà connues par le site (js/data-subjects.js) : reconnues automatiquement
-# par le nom de leur sous-dossier quand on pointe le script sur le dossier racine.
+# par le nom de leur sous-dossier (qu'il soit nommé par son slug, ex "edp", ou par son
+# nom complet, ex "EDP") quand on pointe le script sur S7-2026-2027/.
 # Ajoute une entrée ici pour qu'une nouvelle matière soit détectée automatiquement
 # la prochaine fois (sinon, passe --slug/--name/--prof/--color explicitement).
 KNOWN_SUBJECTS = [
@@ -48,7 +55,7 @@ KNOWN_SUBJECTS = [
     {"pattern": r"^edp$|équations?\s+aux\s+dérivées\s+partielles", "slug": "edp",
      "name": "Équations aux dérivées partielles",
      "shortName": "EDP", "prof": "B. Bensiali", "color": "#0ea5a3"},
-    {"pattern": r"optimisation\s+stochastique|optim\.?\s+stochastique", "slug": "optim-stochastique",
+    {"pattern": r"optimisation\s+stochastique|optim[\s.-]+stochastique", "slug": "optim-stochastique",
      "name": "Optimisation Stochastique",
      "shortName": "Optim. Stochastique", "prof": "G. Talbi", "color": "#8b5cf6"},
 ]
@@ -85,8 +92,9 @@ def looks_like_excluded(filename):
 
 
 def detect_known_subject(folder_name):
+    folder_slug = slugify(folder_name)
     for meta in KNOWN_SUBJECTS:
-        if re.search(meta["pattern"], folder_name, re.IGNORECASE):
+        if re.search(meta["pattern"], folder_name, re.IGNORECASE) or folder_slug == meta["slug"]:
             return meta
     return None
 
@@ -149,43 +157,41 @@ def load_existing_library(js_path):
 def write_library(js_path, library):
     with open(js_path, "w", encoding="utf-8") as f:
         f.write("// Régénéré par outils/importer_cours.py — NE PAS éditer à la main.\n")
-        f.write("// Bibliothèque des chapitres/documents de cours trouvés dans tes dossiers locaux\n")
-        f.write("// (ex: dossier S7*). js/db.js fusionne ce contenu dans les matières existantes\n")
-        f.write("// à chaque chargement du site (sans jamais toucher tes notes/TDs/tests déjà faits).\n")
+        f.write("// Bibliothèque des chapitres/documents de cours trouvés dans S7-2026-2027/.\n")
+        f.write("// js/db.js fusionne ce contenu dans les matières existantes à chaque\n")
+        f.write("// chargement du site (sans jamais toucher tes notes/TDs/tests déjà faits).\n")
         f.write("window.COURSE_LIBRARY = ")
         json.dump(library, f, ensure_ascii=False, indent=1)
         f.write(";\n")
 
 
 def import_subject(subject_dir, slug, meta, repo_root, library):
-    print(f"→ {meta.get('name', slug)} ({slug})")
+    print(f"-> {meta.get('name', slug)} ({slug})")
     files = collect_eligible_files(subject_dir)
     if not files:
         print("    aucun fichier de cours éligible trouvé.")
         return
 
-    dest_dir = os.path.join(repo_root, "cours-source", slug)
-    os.makedirs(dest_dir, exist_ok=True)
-
     chapters = []
     for i, src in enumerate(files):
+        rel_path = os.path.relpath(src, repo_root).replace(os.sep, "/")
+        if rel_path.startswith(".."):
+            sys.exit(
+                f"Erreur : \"{src}\" est en dehors du projet.\n"
+                "Le site sert les fichiers directement depuis le projet : place tes cours\n"
+                "dans S7-2026-2027/ (à la racine du projet), pas ailleurs sur le disque."
+            )
         filename = os.path.basename(src)
-        dest = os.path.join(dest_dir, filename)
-        if not os.path.exists(dest) or os.path.getmtime(src) > os.path.getmtime(dest) or os.path.getsize(src) != os.path.getsize(dest):
-            shutil.copy2(src, dest)
-            print(f"    copié : {filename}")
-        else:
-            print(f"    déjà à jour : {filename}")
-
         stem = filename.rsplit(".", 1)[0]
         ext = filename.rsplit(".", 1)[-1].lower()
         chapters.append({
             "id": "doc-" + slugify(stem),
             "title": prettify_title(stem),
-            "file": f"cours-source/{slug}/{filename}",
+            "file": rel_path,
             "kind": PREVIEWABLE_EXT[ext],
             "order": chapter_order(filename) * 100 + i,
         })
+        print(f"    connecté : {filename}")
 
     chapters.sort(key=lambda c: c["order"])
     library[slug] = {
@@ -200,7 +206,8 @@ def import_subject(subject_dir, slug, meta, repo_root, library):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("dossier", help="Dossier d'une matière, ou dossier racine contenant plusieurs matières")
+    parser.add_argument("dossier", nargs="?", default=None,
+                         help="Dossier d'une matière, ou dossier racine (par défaut : S7-2026-2027/ à la racine du projet)")
     parser.add_argument("--slug", help="Identifiant de la matière (obligatoire si non reconnue automatiquement)")
     parser.add_argument("--name", help="Nom complet de la matière")
     parser.add_argument("--short", dest="short_name", help="Nom court de la matière")
@@ -208,11 +215,16 @@ def main():
     parser.add_argument("--color", default="#4f6df5", help="Couleur (hex), ex: #4f6df5")
     args = parser.parse_args()
 
-    src_root = os.path.abspath(args.dossier)
-    if not os.path.isdir(src_root):
-        sys.exit(f"Dossier introuvable : {src_root}")
-
     repo_root = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+    src_root = os.path.abspath(args.dossier) if args.dossier else os.path.join(repo_root, "S7-2026-2027")
+
+    if not os.path.isdir(src_root):
+        sys.exit(
+            f"Dossier introuvable : {src_root}\n"
+            "Crée le dossier S7-2026-2027/ à la racine du projet et organise-le par matière\n"
+            "(ex: S7-2026-2027/Bifurcation/Cours/...), puis relance ce script."
+        )
+
     js_path = os.path.join(repo_root, "js", "data-library.js")
     library = load_existing_library(js_path)
 

@@ -65,43 +65,60 @@ Page d'un cours (`Matière → Cours`) :
 
 Ces pièces jointes sont stockées dans la base locale du navigateur (IndexedDB).
 
-### 2. Depuis ton dossier local de cours (ex: ton dossier "S7...")
+### 2. Depuis le dossier S7-2026-2027/ (à la racine du projet)
 
 C'est la solution pour ne rien re-uploader à la main à chaque fois que tu reçois/ajoutes
-un chapitre : dis-moi (à Claude) d'aller chercher le contenu dans tel dossier, ou lance
-le script toi-même :
+un chapitre. Le dossier `S7-2026-2027/` vit **directement à la racine du projet** (à côté
+de `js/`, `css/`...) — organise-le par matière, ex :
+
+```
+S7-2026-2027/
+  Bifurcation/
+    Cours/
+      Chap1_Intro.pdf
+      Chap2_...pdf
+  EDP/
+    Cours/
+      EDP_Ch1.pdf
+  Optimisation Stochastique/
+    Cours-Opti-stochastique.pdf
+```
+
+Dis-moi (à Claude) d'aller chercher le contenu dedans, ou lance le script toi-même :
 
 ```bash
-# Repasse sur tout le dossier racine d'une année : chaque sous-dossier reconnu
+# Repasse sur tout S7-2026-2027/ : chaque sous-dossier reconnu
 # (Bifurcation, EDP, Optimisation Stochastique, ...) est resynchronisé d'un coup.
-python3 outils/importer_cours.py "chemin/vers/ton/dossier S7"
+python3 outils/importer_cours.py
 
 # Ou juste une matière en particulier :
-python3 outils/importer_cours.py "chemin/vers/ton/dossier S7/Bifurcation"
+python3 outils/importer_cours.py S7-2026-2027/Bifurcation
 
 # Nouvelle matière pas encore reconnue automatiquement (slug obligatoire) :
-python3 outils/importer_cours.py "chemin/vers/Analyse numérique" \
+python3 outils/importer_cours.py S7-2026-2027/Analyse_numerique \
   --slug analyse-numerique --name "Analyse numérique" --prof "X. Y." --color "#e0704f"
 ```
 
 Ce que ça fait :
-- Il repère les fichiers de cours (PDF, images, `.txt`, `.md`) dans le dossier — en
-  ignorant automatiquement les TD/TP/QCM/examens/corrections/rendus, qui n'ont pas leur
+- Il repère les fichiers de cours (PDF, images, `.txt`, `.md`) dans chaque sous-dossier —
+  en ignorant automatiquement les TD/TP/QCM/examens/corrections/rendus, qui n'ont pas leur
   place dans l'onglet "Cours".
-- Il les copie dans `cours-source/<matière>/` (à côté du site, non versionné dans Git —
-  ce sont tes propres documents de cours, potentiellement soumis à droit d'auteur).
+- Il les **référence directement à leur emplacement** dans `S7-2026-2027/` — aucune copie :
+  le site les sert tels quels depuis là. Ce dossier n'est pas versionné dans Git (ce sont
+  tes propres documents de cours, potentiellement soumis à droit d'auteur), voir `.gitignore`.
 - Il régénère `js/data-library.js`, que le site relit à chaque chargement pour créer/mettre
   à jour automatiquement les "cours" correspondants dans la matière — **sans jamais toucher**
   à tes notes, résumés, TDs ou tests déjà enregistrés.
-- Chaque chapitre ainsi connecté s'affiche en lecture directe (PDF/image intégré) dans
-  l'onglet "Cours" du site, et sert aussi de contexte pour "Générer avec l'IA" (résumé,
+- Chaque chapitre ainsi connecté a un bouton "▶ Lire" qui l'ouvre directement dans le
+  navigateur (nouvel onglet), et sert aussi de contexte pour "Générer avec l'IA" (résumé,
   test de maîtrise).
 
-**Pour ajouter des chapitres au fil du semestre :** dépose-les simplement dans le même
-dossier (ou dans un sous-dossier `Cours`/`Slides` si tu en as un), puis relance la commande
-ci-dessus (ou demande-le-moi) — c'est sans danger de le relancer autant de fois que tu veux :
-seuls les nouveaux fichiers/matières scannés sont ajoutés ou mis à jour, le reste ne bouge pas.
-Recharge ensuite la page du site dans ton navigateur pour voir le nouveau contenu.
+**Pour ajouter des chapitres au fil du semestre :** dépose-les simplement dans le bon
+sous-dossier de `S7-2026-2027/` (ou dans un sous-dossier `Cours`/`Slides` si tu en as un),
+puis relance `python3 outils/importer_cours.py` (ou demande-le-moi) — c'est sans danger de
+le relancer autant de fois que tu veux : seuls les nouveaux fichiers/matières scannés sont
+ajoutés ou mis à jour, le reste ne bouge pas. Recharge ensuite la page du site dans ton
+navigateur pour voir le nouveau contenu.
 
 **Si l'algo se trompe** (ex: une simple note ou un fichier annexe pris pour un vrai
 chapitre) : chaque chapitre connecté a un bouton **🗑** (sur la page du cours, ou sur la
@@ -163,6 +180,7 @@ matiere.html            Liste des cours d'une matière (?slug=...)
 matiere-nouvelle.html   Ajouter une nouvelle matière
 cours.html              Détail d'un cours (contenu, résumé, TDs, test, terminé)
 assistant.html          Chat IA + réglages (clé API, modèle, rentrée, sauvegarde)
+lecteur.html            Lecteur de pièces jointes indépendant (nouvel onglet, plein écran)
 
 css/style.css           Design system (clair/sombre automatique)
 
@@ -180,8 +198,9 @@ js/xlsx-lite.js         Lecteur .xlsx maison (ZIP + XML), sans dépendance exter
 js/edt-import.js        Reconstruction de l'EDT + mise à jour des matières depuis un import
 js/app-*.js             Logique propre à chaque page
 
-cours-source/           Fichiers de cours (PDF/images) copiés depuis ton dossier local par
-                         importer_cours.py — non versionné dans Git (voir .gitignore)
+S7-2026-2027/           Tes fichiers de cours (PDF/images), organisés par matière — c'est
+                         ce dossier qu'importer_cours.py scanne ; non versionné dans Git
+                         (voir .gitignore)
 
 outils/regenerer_donnees.py   Script de secours (Python) pour régénérer les données
                                hors-ligne si l'import direct dans le site ne suffit pas
