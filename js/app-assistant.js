@@ -128,6 +128,12 @@ async function sendMessage() {
     const recentHistory = history.slice(-16, -1); // historique récent, hors le message qu'on vient d'ajouter
 
     const messages = recentHistory.map((m) => ({ role: m.role === "user" ? "user" : "assistant", content: m.text }));
+    if (messages.length) {
+      // Marque la fin de l'historique déjà envoyé aux tours précédents : Claude peut relire
+      // ce préfixe (identique à chaque nouveau tour) depuis le cache plutôt qu'à plein tarif.
+      const last = messages[messages.length - 1];
+      last.content = [{ type: "text", text: last.content, cache_control: { type: "ephemeral" } }];
+    }
     messages.push({ role: "user", content: ctxBlocks.length ? [...ctxBlocks, { type: "text", text }] : text });
 
     const { text: reply } = await EM_AI.callAI({
@@ -138,6 +144,7 @@ async function sendMessage() {
         "Si le contexte fourni contient un emploi du temps ou des statistiques, utilise-les pour personnaliser tes conseils.",
       messages,
       maxTokens: 1800,
+      cacheKey: "chat", // l'historique renvoyé à chaque tour partage un long préfixe commun
     });
 
     thinkingEl.remove();

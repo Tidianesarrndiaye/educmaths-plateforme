@@ -262,6 +262,15 @@ async function libraryContentBlocks() {
   return [];
 }
 
+// Marque le dernier bloc d'un tableau comme fin de préfixe réutilisable (Claude uniquement —
+// Gemini/Mistral ignorent ce champ). Utile quand le même contenu de cours est renvoyé
+// plusieurs fois (résumé régénéré, nouveau test généré) : Claude facture la lecture du
+// cache à ~10% du prix normal au lieu de renvoyer tout le contenu à plein tarif.
+function markLastBlockCacheable(blocks) {
+  if (blocks.length) blocks[blocks.length - 1] = { ...blocks[blocks.length - 1], cache_control: { type: "ephemeral" } };
+  return blocks;
+}
+
 async function courseContextBlocks() {
   const blocks = [...await libraryContentBlocks()];
   if (PROGRESS.content.text && PROGRESS.content.text.trim()) {
@@ -270,7 +279,7 @@ async function courseContextBlocks() {
   for (const att of PROGRESS.content.attachments || []) {
     blocks.push(blockFromStoredAttachment(att));
   }
-  return blocks;
+  return markLastBlockCacheable(blocks);
 }
 
 function initResumeTab() {
@@ -301,6 +310,7 @@ function initResumeTab() {
           `méthodes de résolution, pièges classiques). Réponds en français. Utilise des tirets simples pour les listes, pas de gros titres markdown.`,
         messages: [{ role: "user", content: [...blocks, { type: "text", text: "Génère le résumé de ce cours." }] }],
         maxTokens: 2000,
+        cacheKey: `${SLUG}::${COURSE_ID}`,
       });
       document.getElementById("resume-text").value = text;
       PROGRESS.resume = { text, generatedAt: new Date().toISOString() };
@@ -377,7 +387,11 @@ async function correctTd(i) {
   if (!slot.submission) return;
   const blocks = [];
   blocks.push({ type: "text", text: "Voici l'énoncé du TD (si fourni) puis la réponse de l'étudiant à corriger." });
-  if (slot.statement) blocks.push(blockFromStoredAttachment(slot.statement));
+  if (slot.statement) {
+    // L'énoncé est réutilisé si l'étudiant se corrige plusieurs fois sur le même TD :
+    // le marquer (lui, pas la réponse qui change) permet un cache hit partiel côté Claude.
+    blocks.push({ ...blockFromStoredAttachment(slot.statement), cache_control: { type: "ephemeral" } });
+  }
   blocks.push(blockFromStoredAttachment(slot.submission));
 
   const btn = document.querySelector(`[data-correct="${i}"]`);
@@ -392,6 +406,7 @@ async function correctTd(i) {
         `Réponds en français, texte clair, pas de markdown lourd.`,
       messages: [{ role: "user", content: blocks }],
       maxTokens: 2000,
+      cacheKey: `${SLUG}::${COURSE_ID}::td${i}`,
     });
     slot.correction = { text, date: new Date().toISOString() };
     await EM_DB.saveProgress(PROGRESS);
@@ -504,6 +519,7 @@ function initTestTab() {
           `4 options par question, une seule correcte, explication brève en français.`,
         messages: [{ role: "user", content: [...contentBlocks, { type: "text", text: promptText }] }],
         maxTokens: 2500,
+        cacheKey: `${SLUG}::${COURSE_ID}`,
       });
       const quiz = parseQuizJson(text);
       if (!quiz.questions || !quiz.questions.length) throw new Error("Le test généré est vide.");

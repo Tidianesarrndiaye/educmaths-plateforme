@@ -56,8 +56,11 @@ function blockToMistralPart(block) {
  * @param {string} [opts.system]
  * @param {Array} opts.messages - [{role:'user'|'assistant', content: string | Array<block>}]
  * @param {number} [opts.maxTokens]
+ * @param {string} [opts.cacheKey] - identifiant stable (ex: `${slug}::${courseId}`) pour
+ *   augmenter les chances de cache hit sur les appels qui repartagent le même préfixe
+ *   (même cours régénéré, même conversation de chat) — tokens en cache facturés à ~10%.
  */
-async function callMistral({ system, messages, maxTokens = 2048 }) {
+async function callMistral({ system, messages, maxTokens = 2048, cacheKey }) {
   const apiKey = await mistralApiKey();
   if (!apiKey) {
     throw new Error("Aucune clé API Mistral configurée. Va dans 'Assistant IA' → Réglages pour l'ajouter.");
@@ -73,12 +76,15 @@ async function callMistral({ system, messages, maxTokens = 2048 }) {
     });
   }
 
+  const body = { model, messages: outMessages, max_tokens: maxTokens };
+  if (cacheKey) body.prompt_cache_key = cacheKey;
+
   let res;
   try {
     res = await fetch("https://api.mistral.ai/v1/chat/completions", {
       method: "POST",
       headers: { "content-type": "application/json", "authorization": `Bearer ${apiKey}` },
-      body: JSON.stringify({ model, messages: outMessages, max_tokens: maxTokens }),
+      body: JSON.stringify(body),
     });
   } catch (networkErr) {
     throw new Error(mistralFriendlyMessage(0, networkErr.message) + " Détail : " + networkErr.message);

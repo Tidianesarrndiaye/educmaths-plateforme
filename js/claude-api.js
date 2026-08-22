@@ -43,6 +43,9 @@ async function claudeModel() {
  * @param {Object} opts
  * @param {string} [opts.system] - prompt système
  * @param {Array} opts.messages - [{role:'user'|'assistant', content: string | Array<block>}]
+ *   Un bloc de `content` peut porter `cache_control: {type:"ephemeral"}` (mis par l'appelant)
+ *   pour marquer la fin d'un préfixe réutilisable (ex: le contenu d'un cours, avant
+ *   l'instruction finale qui varie) — voir js/app-cours.js.
  * @param {number} [opts.maxTokens]
  */
 async function callClaude({ system, messages, maxTokens = 2048 }) {
@@ -59,7 +62,10 @@ async function callClaude({ system, messages, maxTokens = 2048 }) {
     max_tokens: maxTokens,
     messages,
   };
-  if (system) body.system = system;
+  // Le prompt système est statique pour un même cours/tâche (seul le titre du cours change
+  // d'un appel à l'autre) : le marquer comme cache réduit le coût des régénérations
+  // (ex: "Générer un nouveau test" cliqué plusieurs fois) à ~10% de son prix normal.
+  if (system) body.system = [{ type: "text", text: system, cache_control: { type: "ephemeral" } }];
 
   let res;
   try {
