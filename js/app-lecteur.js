@@ -1,0 +1,68 @@
+/* ============================================================
+   EducMaths — lecteur.html : mini lecteur de fichiers indépendant
+   (PDF/image/texte), ouvert dans son propre onglet.
+   Utilisé uniquement pour les pièces jointes uploadées (stockées en base64 dans
+   IndexedDB, donc sans fichier réel sur le disque) : elles transitent une fois par
+   le store "viewer_transfer" (voir js/db.js) puis sont affichées ici depuis un blob.
+   Le contenu connecté depuis un dossier local, lui, est un vrai fichier sur le disque :
+   il s'ouvre directement dans un nouvel onglet par le navigateur (voir app-cours.js),
+   sans passer par cette page.
+   ============================================================ */
+
+function qsl(name) { return new URLSearchParams(location.search).get(name); }
+
+function base64ToBlobUrl(base64, mime) {
+  const byteChars = atob(base64);
+  const bytes = new Uint8Array(byteChars.length);
+  for (let i = 0; i < byteChars.length; i++) bytes[i] = byteChars.charCodeAt(i);
+  const blob = new Blob([bytes], { type: mime || "application/octet-stream" });
+  return URL.createObjectURL(blob);
+}
+
+function showError(msg) {
+  document.getElementById("viewer-box").innerHTML =
+    `<div style="padding:40px; text-align:center; color:var(--muted);">${EM_COMMON.escapeHtml(msg)}</div>`;
+}
+
+function renderViewer(url, kind, name) {
+  const box = document.getElementById("viewer-box");
+  if (kind === "pdf") {
+    box.innerHTML = `<embed src="${url}" type="application/pdf" />`;
+  } else if (kind === "image") {
+    box.innerHTML = `<div style="width:100%; height:100%; display:flex; align-items:center; justify-content:center; overflow:auto;"><img src="${url}" style="max-width:100%; max-height:100%;" /></div>`;
+  } else if (kind === "text") {
+    fetch(url).then((r) => r.text()).then((txt) => {
+      box.innerHTML = `<pre style="width:100%; height:100%; margin:0; padding:24px; overflow:auto; white-space:pre-wrap; font-size:14px; box-sizing:border-box;">${EM_COMMON.escapeHtml(txt)}</pre>`;
+    }).catch(() => showError(`Impossible de lire "${name}".`));
+  } else {
+    box.innerHTML =
+      `<div style="padding:40px; text-align:center;">Format non prévisualisable dans le navigateur.<br>` +
+      `<a class="btn sm" href="${url}" download="${name}" style="margin-top:12px; display:inline-flex;">Télécharger "${EM_COMMON.escapeHtml(name)}"</a></div>`;
+  }
+}
+
+(async function init() {
+  const kind = qsl("kind") || "other";
+  const name = qsl("name") || "Document";
+  document.title = "Lecteur — " + name;
+  document.getElementById("viewer-title").textContent = name;
+
+  document.getElementById("close-btn").addEventListener("click", () => window.close());
+  document.getElementById("fullscreen-btn").addEventListener("click", () => {
+    if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
+    else document.exitFullscreen();
+  });
+
+  const transferId = qsl("transferId");
+  if (!transferId) {
+    showError("Aucun fichier à afficher.");
+    return;
+  }
+  const rec = await EM_DB.getViewerTransfer(transferId);
+  if (!rec) {
+    showError("Fichier introuvable — l'onglet d'origine a peut-être été fermé ou rechargé. Réessaie depuis la page du cours.");
+    return;
+  }
+  renderViewer(base64ToBlobUrl(rec.data, rec.mime), kind, name);
+  EM_DB.deleteViewerTransfer(transferId);
+})();

@@ -29,6 +29,10 @@ Desktop.ini
 scratch/
 local/
 
+# Fichiers de cours copiés depuis ton dossier local (PDF/images de tes profs) :
+# contenu personnel/soumis à droits d'auteur, on ne le pousse pas sur Git.
+cours-source/
+
 # Optional: ignore exported local backups if you don't want them in Git
 # *.json
 

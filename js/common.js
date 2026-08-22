@@ -11,49 +11,59 @@ const NAV_ITEMS = [
 function renderSidebar(activeId) {
   const mount = document.getElementById("sidebar-mount");
   if (!mount) return;
+  const collapsed = localStorage.getItem("em_sidebar_collapsed") === "1";
   mount.innerHTML = `
-    <aside class="sidebar">
+    <aside class="sidebar ${collapsed ? "collapsed" : ""}">
       <div class="brand">
         <div class="logo">Σ</div>
-        <div>
+        <div class="label">
           <div class="name">EducMaths</div>
           <div class="sub">S7 · ECC Casablanca</div>
         </div>
       </div>
+      <button class="sidebar-toggle-btn" id="sidebar-toggle" title="Réduire/Étendre le menu">${collapsed ? "»" : "«"}</button>
       <nav id="nav-links"></nav>
       <div id="subjects-nav"></div>
       <div class="sidebar-footer">
-        <button class="btn ghost sm block" id="theme-toggle">🌓 Thème</button>
+        <button class="btn ghost sm block" id="theme-toggle">🌓 <span class="label">Thème</span></button>
       </div>
     </aside>
   `;
   const navLinks = document.getElementById("nav-links");
   navLinks.innerHTML = NAV_ITEMS.map(
     (item) => `
-    <a class="nav-link ${item.id === activeId ? "active" : ""}" href="${item.href}">
-      <span class="ic">${item.icon}</span> ${item.label}
+    <a class="nav-link ${item.id === activeId ? "active" : ""}" href="${item.href}" title="${item.label}">
+      <span class="ic">${item.icon}</span><span class="label"> ${item.label}</span>
     </a>`
   ).join("");
 
   document.getElementById("theme-toggle").addEventListener("click", toggleTheme);
+
+  const sidebarEl = mount.querySelector(".sidebar");
+  const toggleBtn = document.getElementById("sidebar-toggle");
+  toggleBtn.addEventListener("click", () => {
+    const isCollapsed = sidebarEl.classList.toggle("collapsed");
+    localStorage.setItem("em_sidebar_collapsed", isCollapsed ? "1" : "0");
+    toggleBtn.textContent = isCollapsed ? "»" : "«";
+  });
 
   // liste des matières sous la nav principale
   EM_DB.getAllSubjects().then((subjects) => {
     const box = document.getElementById("subjects-nav");
     if (!box) return;
     box.innerHTML =
-      `<div style="font-size:11px; text-transform:uppercase; letter-spacing:.03em; color:var(--muted); font-weight:700; padding:14px 12px 4px;">Matières</div>` +
+      `<div class="label" style="font-size:11px; text-transform:uppercase; letter-spacing:.03em; color:var(--muted); font-weight:700; padding:14px 12px 4px;">Matières</div>` +
       subjects
         .map((s) => {
           const isActive =
             activeId === "matiere" &&
             new URLSearchParams(location.search).get("slug") === s.slug;
-          return `<a class="nav-link ${isActive ? "active" : ""}" href="matiere.html?slug=${encodeURIComponent(s.slug)}">
-            <span class="badge-dot" style="background:${s.color}"></span> ${s.shortName || s.name}
+          return `<a class="nav-link ${isActive ? "active" : ""}" href="matiere.html?slug=${encodeURIComponent(s.slug)}" title="${escapeHtml(s.shortName || s.name)}">
+            <span class="badge-dot" style="background:${s.color}"></span><span class="label"> ${s.shortName || s.name}</span>
           </a>`;
         })
         .join("") +
-      `<a class="nav-link" href="matiere-nouvelle.html"><span class="ic">＋</span> Ajouter une matière</a>`;
+      `<a class="nav-link" href="matiere-nouvelle.html" title="Ajouter une matière"><span class="ic">＋</span><span class="label"> Ajouter une matière</span></a>`;
   });
 }
 

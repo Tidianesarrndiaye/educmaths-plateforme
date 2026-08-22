@@ -63,30 +63,87 @@ async function renderCourses() {
     return;
   }
 
-  const rows = [];
-  for (const c of subject.courses) {
+  function courseCard(c) {
     const p = progressByCourse[c.id];
-    const iso = await courseRealDate(c);
     const attempts = allAttempts.filter((a) => a.courseId === c.id);
     const lastScore = attempts.length
       ? Math.round((attempts.sort((a, b) => new Date(b.date) - new Date(a.date))[0].score / attempts[0].total) * 100)
       : null;
-    rows.push(`
-      <a href="cours.html?slug=${encodeURIComponent(CURRENT_SLUG)}&id=${encodeURIComponent(c.id)}" class="card" style="display:flex; justify-content:space-between; align-items:center; text-decoration:none;">
-        <div>
+    return { c, p, lastScore };
+  }
+
+  function rowHtml({ c, p, lastScore }, iso) {
+    return `
+      <div class="card" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
+        <a href="cours.html?slug=${encodeURIComponent(CURRENT_SLUG)}&id=${encodeURIComponent(c.id)}" style="flex:1; min-width:0; text-decoration:none; color:inherit;">
           <div style="font-weight:600; font-size:14px;">${EM_COMMON.escapeHtml(c.title)}</div>
           <div style="font-size:12px; color:var(--muted); margin-top:2px;">
             ${iso ? EM_COMMON.fmtDate(iso) : "date libre"} ${c.time ? "· " + c.time : ""} ${c.room ? "· " + c.room : ""}
           </div>
-        </div>
-        <div style="display:flex; gap:8px; align-items:center;">
+        </a>
+        <div style="display:flex; gap:8px; align-items:center; flex-shrink:0;">
           ${lastScore !== null ? `<span class="chip">Test ${lastScore}%</span>` : ""}
           <span class="chip ${p?.completed ? "done" : "pending"}">${p?.completed ? "✓ Terminé" : "En cours"}</span>
+          <button class="btn sm ghost" data-remove-course="${c.id}" title="Supprimer ce cours">🗑</button>
         </div>
-      </a>
-    `);
+      </div>
+    `;
   }
-  list.innerHTML = rows.join("");
+
+  const sessions = subject.courses.filter((c) => !c.libraryFile);
+  const docs = subject.courses.filter((c) => c.libraryFile);
+  const showSections = sessions.length > 0 && docs.length > 0;
+
+  const parts = [];
+  if (docs.length) {
+    if (showSections) parts.push(`<h3 style="font-size:13px; color:var(--muted); margin:4px 0 2px;">📚 Chapitres connectés (dossier local)</h3>`);
+    for (const c of docs) parts.push(rowHtml(courseCard(c), await courseRealDate(c)));
+  }
+  if (sessions.length) {
+    if (showSections) parts.push(`<h3 style="font-size:13px; color:var(--muted); margin:16px 0 2px;">Séances programmées</h3>`);
+    for (const c of sessions) parts.push(rowHtml(courseCard(c), await courseRealDate(c)));
+  }
+  list.innerHTML = parts.join("");
+  list.querySelectorAll("[data-remove-course]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.preventDefault();
+      const c = subject.courses.find((x) => x.id === btn.dataset.removeCourse);
+      if (!c) return;
+      if (c.libraryFile) {
+        openRemoveDocModal(c);
+      } else {
+        deleteGenericCourse(c);
+      }
+    });
+  });
+}
+
+async function deleteGenericCourse(c) {
+  if (!confirm(`Supprimer définitivement le cours "${c.title}" ? Cette action est irréversible.`)) return;
+  await EM_DB.deleteCourseData(CURRENT_SLUG, c.id);
+  await refreshAll();
+  EM_COMMON.toast("Cours supprimé ✅");
+}
+
+/* ---------- Modale : retirer un cours connecté depuis un dossier local ---------- */
+
+let _removeDocTarget = null;
+
+function openRemoveDocModal(course) {
+  _removeDocTarget = course;
+  document.getElementById("remove-doc-title").textContent = course.title;
+  document.getElementById("remove-doc-modal").style.display = "flex";
+}
+function closeRemoveDocModal() {
+  _removeDocTarget = null;
+  document.getElementById("remove-doc-modal").style.display = "none";
+}
+async function removeDocConfirmed(exclude) {
+  if (!_removeDocTarget) return;
+  await EM_DB.removeLibraryCourse(CURRENT_SLUG, _removeDocTarget.id, { exclude });
+  closeRemoveDocModal();
+  await refreshAll();
+  EM_COMMON.toast(exclude ? "Cours exclu définitivement ✅" : "Cours retiré ✅");
 }
 
 /* ---------- Modale : ajouter un cours ---------- */
@@ -150,6 +207,10 @@ async function refreshAll() {
   if (!CURRENT_SLUG) { location.href = "index.html"; return; }
   EM_COMMON.renderSidebar("matiere");
   await refreshAll();
+
+  document.getElementById("remove-doc-once-btn").addEventListener("click", () => removeDocConfirmed(false));
+  document.getElementById("remove-doc-exclude-btn").addEventListener("click", () => removeDocConfirmed(true));
+  document.getElementById("remove-doc-cancel-btn").addEventListener("click", closeRemoveDocModal);
 
   document.getElementById("add-course-btn").addEventListener("click", openCourseModal);
   document.getElementById("cancel-course-btn").addEventListener("click", closeCourseModal);

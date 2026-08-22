@@ -82,8 +82,36 @@
   </div>
 </div>
 
+<!-- Modale retrait d'un cours connecté depuis un dossier local -->
+<div id="remove-doc-modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,.4); align-items:center; justify-content:center; z-index:100;">
+  <div class="card" style="width:460px; max-width:92vw;">
+    <h3 style="margin-bottom:6px;">Retirer « <span id="remove-doc-title"></span> »</h3>
+    <p class="desc" style="margin-bottom:16px;">
+      Ce n'est pas vraiment un chapitre de cours ? Choisis comment le retirer :
+    </p>
+    <div style="display:flex; flex-direction:column; gap:10px;">
+      <button class="btn" id="remove-doc-once-btn" style="text-align:left;">
+        <b>Retirer maintenant</b>
+        <div style="font-weight:400; font-size:12px; color:var(--muted); margin-top:2px;">
+          Simple et rapide, mais si tu relances la connexion du dossier, il peut réapparaître.
+        </div>
+      </button>
+      <button class="btn danger" id="remove-doc-exclude-btn" style="text-align:left;">
+        <b>Exclure définitivement</b>
+        <div style="font-weight:400; font-size:12px; color:var(--muted); margin-top:2px;">
+          Ne sera plus jamais reconnecté automatiquement, même après une nouvelle synchronisation.
+        </div>
+      </button>
+    </div>
+    <div style="display:flex; justify-content:flex-end; margin-top:16px;">
+      <button class="btn ghost" id="remove-doc-cancel-btn">Annuler</button>
+    </div>
+  </div>
+</div>
+
 <script src="js/data-schedule.js"></script>
 <script src="js/data-subjects.js"></script>
+<script src="js/data-library.js"></script>
 <script src="js/db.js"></script>
 <script src="js/date-utils.js"></script>
 <script src="js/claude-api.js"></script>

@@ -28,6 +28,66 @@ function blockFromStoredAttachment(att) {
   }
 }
 
+/* ---------------- Lecture de fichiers (contenu officiel + pièces jointes) ----------------
+   Contenu connecté depuis le dossier local (importer_cours.py) : le fichier existe
+   réellement sur le disque, à un chemin connu — on laisse simplement le navigateur
+   l'ouvrir nativement dans un nouvel onglet (comme un double-clic), rien d'autre.
+   Pièce jointe uploadée (stockée en base64 dans IndexedDB, pas de fichier réel sur le
+   disque) : on passe par lecteur.html, le seul moyen de la lui présenter. */
+
+function fileKindFromExt(name) {
+  const ext = (name.split(".").pop() || "").toLowerCase();
+  if (ext === "pdf") return "pdf";
+  if (["png", "jpg", "jpeg", "gif", "webp"].includes(ext)) return "image";
+  if (["txt", "md"].includes(ext)) return "text";
+  return "other";
+}
+
+async function openViewerForAttachment(att) {
+  const kind = att.mime && att.mime.startsWith("image/") ? "image"
+    : att.mime === "application/pdf" ? "pdf"
+    : fileKindFromExt(att.name);
+  const id = await EM_DB.putViewerTransfer({ name: att.name, mime: att.mime, data: att.data });
+  const params = new URLSearchParams({ transferId: id, kind, name: att.name });
+  window.open(`lecteur.html?${params.toString()}`, "_blank");
+}
+
+async function renderLibraryContent() {
+  const card = document.getElementById("library-content-card");
+  if (!COURSE.libraryFile) { card.style.display = "none"; return; }
+  card.style.display = "block";
+  const name = COURSE.libraryFile.split("/").pop();
+  document.getElementById("library-content-meta").textContent = name;
+  document.getElementById("library-content-read-btn").onclick = () => {
+    window.open(encodeURI(COURSE.libraryFile), "_blank");
+  };
+}
+
+/* ---------------- Suppression du cours ---------------- */
+
+function initDeleteCourse() {
+  document.getElementById("delete-course-btn").addEventListener("click", () => {
+    if (COURSE.libraryFile) {
+      // Chapitre connecté depuis un dossier local : proposer retrait ponctuel ou exclusion définitive.
+      document.getElementById("remove-doc-modal").style.display = "flex";
+    } else {
+      if (!confirm(`Supprimer définitivement le cours "${COURSE.title}" ? Cette action est irréversible.`)) return;
+      EM_DB.deleteCourseData(SLUG, COURSE_ID).then(() => {
+        location.href = `matiere.html?slug=${encodeURIComponent(SLUG)}`;
+      });
+    }
+  });
+  document.getElementById("remove-doc-cancel-btn").addEventListener("click", () => {
+    document.getElementById("remove-doc-modal").style.display = "none";
+  });
+  const confirmRemoval = (exclude) => async () => {
+    await EM_DB.removeLibraryCourse(SLUG, COURSE_ID, { exclude });
+    location.href = `matiere.html?slug=${encodeURIComponent(SLUG)}`;
+  };
+  document.getElementById("remove-doc-once-btn").addEventListener("click", confirmRemoval(false));
+  document.getElementById("remove-doc-exclude-btn").addEventListener("click", confirmRemoval(true));
+}
+
 function base64ToBlobUrl(base64, mime) {
   const byteChars = atob(base64);
   const bytes = new Uint8Array(byteChars.length);
@@ -132,11 +192,15 @@ function renderAttachments() {
     <div style="display:flex; justify-content:space-between; align-items:center; padding:6px 0; border-bottom:1px solid var(--border); font-size:12.5px;">
       <span>📎 ${EM_COMMON.escapeHtml(att.name)}</span>
       <span>
+        <button class="btn sm ghost" data-preview="${i}">▶ Lire</button>
         <button class="btn sm ghost" data-dl="${i}">Télécharger</button>
         <button class="btn sm danger" data-rm="${i}">Suppr.</button>
       </span>
     </div>
   `).join("");
+  box.querySelectorAll("[data-preview]").forEach((b) => b.addEventListener("click", () => {
+    openViewerForAttachment(atts[Number(b.dataset.preview)]);
+  }));
   box.querySelectorAll("[data-dl]").forEach((b) => b.addEventListener("click", () => {
     const att = atts[Number(b.dataset.dl)];
     const url = base64ToBlobUrl(att.data, att.mime);
@@ -173,8 +237,33 @@ function initContentTab() {
 
 /* ---------------- Onglet Résumé ---------------- */
 
-function courseContextBlocks() {
-  const blocks = [];
+async function libraryContentBlocks() {
+  if (!COURSE.libraryFile) return [];
+  try {
+    const res = await fetch(encodeURI(COURSE.libraryFile));
+    const blob = await res.blob();
+    const kind = COURSE.libraryKind || fileKindFromExt(COURSE.libraryFile);
+    const name = COURSE.libraryFile.split("/").pop();
+    if (kind === "pdf" || kind === "image") {
+      const base64 = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result.split(",")[1]);
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+      });
+      const mime = kind === "pdf" ? "application/pdf" : (blob.type || "image/png");
+      return [blockFromStoredAttachment({ name, mime, data: base64 })];
+    }
+    if (kind === "text") {
+      const text = await blob.text();
+      return [{ type: "text", text: `[Contenu officiel "${name}"]\n\n${text}` }];
+    }
+  } catch (_) { /* fichier local introuvable ou illisible : on ignore silencieusement */ }
+  return [];
+}
+
+async function courseContextBlocks() {
+  const blocks = [...await libraryContentBlocks()];
   if (PROGRESS.content.text && PROGRESS.content.text.trim()) {
     blocks.push({ type: "text", text: `Notes de cours saisies par l'étudiant :\n\n${PROGRESS.content.text}` });
   }
@@ -196,7 +285,7 @@ function initResumeTab() {
   });
 
   document.getElementById("gen-resume-btn").addEventListener("click", async () => {
-    const blocks = courseContextBlocks();
+    const blocks = await courseContextBlocks();
     if (!blocks.length) {
       EM_COMMON.toast("⚠️ Ajoute d'abord du contenu ou une pièce jointe dans l'onglet Cours.");
       return;
@@ -399,7 +488,7 @@ async function renderAttemptsList() {
 function initTestTab() {
   renderAttemptsList();
   document.getElementById("gen-test-btn").addEventListener("click", async () => {
-    const contentBlocks = courseContextBlocks();
+    const contentBlocks = await courseContextBlocks();
     const btn = document.getElementById("gen-test-btn");
     btn.disabled = true; btn.textContent = "Génération...";
     try {
@@ -444,6 +533,8 @@ function initTestTab() {
   await renderHeader();
   initRename();
   document.getElementById("done-btn").addEventListener("click", toggleDone);
+  await renderLibraryContent();
+  initDeleteCourse();
   initContentTab();
   initResumeTab();
   initTdsTab();

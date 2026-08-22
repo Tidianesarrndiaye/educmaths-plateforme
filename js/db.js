@@ -5,7 +5,7 @@
    ============================================================ */
 
 const DB_NAME = "educmaths";
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 const STORES = {
   subjects: "slug",          // matières + cours (bootstrap depuis SUBJECTS_SEED puis modifiable)
@@ -16,6 +16,7 @@ const STORES = {
   chat: "id",                // historique de chat avec l'assistant (autoIncrement)
   settings: "key",           // clé API, modèle, thème, préférences
   schedule: "id",            // emploi du temps courant (1 seul enregistrement, id='current')
+  viewer_transfer: "id",     // transfert éphémère d'une pièce jointe vers l'onglet lecteur.html
 };
 
 let _dbPromise = null;
@@ -113,13 +114,104 @@ function ensureSubjectsBootstrapped() {
 }
 
 async function getAllSubjects() {
+  await ensureLibrarySynced();
   const subs = await ensureSubjectsBootstrapped();
   return subs.sort((a, b) => (a.order || 0) - (b.order || 0) || a.name.localeCompare(b.name));
 }
 
 async function getSubject(slug) {
+  await ensureLibrarySynced();
   await ensureSubjectsBootstrapped();
   return DB.get("subjects", slug);
+}
+
+/* ---------- Bibliothèque de cours (bootstrap + resynchro depuis un dossier local) ----------
+   window.COURSE_LIBRARY est régénéré par outils/importer_cours.py à partir d'un dossier
+   local (ex: S7*) : { [slug]: { subjectMeta, chapters: [{ id, title, file, kind, order }] } }.
+   À chaque chargement, on fusionne les chapitres détectés dans les matières existantes
+   (ajout des nouveaux, mise à jour du fichier lié pour les existants), sans jamais toucher
+   aux notes/résumés/TDs/tests déjà enregistrés par ailleurs. */
+
+let _librarySyncPromise = null;
+
+function ensureLibrarySynced() {
+  if (_librarySyncPromise) return _librarySyncPromise;
+  _librarySyncPromise = (async () => {
+    await ensureSubjectsBootstrapped();
+    const library = window.COURSE_LIBRARY || {};
+    for (const [slug, entry] of Object.entries(library)) {
+      const chapters = entry.chapters || [];
+      if (!chapters.length) continue;
+
+      let subject = await DB.get("subjects", slug);
+      let isNew = false;
+      if (!subject) {
+        const meta = entry.subjectMeta || {};
+        subject = {
+          slug,
+          name: meta.name || slug,
+          shortName: meta.shortName || meta.name || slug,
+          prof: meta.prof || "",
+          color: meta.color || "#4f6df5",
+          exam: null,
+          rattrapage: null,
+          courses: [],
+        };
+        isNew = true;
+      }
+      if (!subject.courses) subject.courses = [];
+      const excluded = new Set(subject.excludedLibraryIds || []);
+
+      let changed = isNew;
+      for (const ch of chapters) {
+        if (excluded.has(ch.id)) continue; // retiré définitivement par l'utilisateur : on ne le reconnecte jamais
+        const existing = subject.courses.find((c) => c.id === ch.id);
+        if (!existing) {
+          subject.courses.push({
+            id: ch.id, title: ch.title, type: "cours",
+            libraryFile: ch.file, libraryKind: ch.kind, libraryOrder: ch.order,
+          });
+          changed = true;
+        } else if (existing.libraryFile !== ch.file || existing.libraryKind !== ch.kind || existing.libraryOrder !== ch.order) {
+          existing.libraryFile = ch.file;
+          existing.libraryKind = ch.kind;
+          existing.libraryOrder = ch.order;
+          changed = true;
+        }
+      }
+      if (changed) await DB.put("subjects", subject);
+    }
+  })();
+  return _librarySyncPromise;
+}
+
+// Supprime un cours (quel qu'il soit — séance programmée, cours ajouté à la main, ou
+// chapitre connecté depuis un dossier local) et purge tout ce qui lui est rattaché
+// (avancement, pièces jointes, TDs, tentatives de test), pour qu'il n'influence plus
+// jamais les statistiques de la matière une fois supprimé.
+async function deleteCourseData(slug, courseId) {
+  const subject = await DB.get("subjects", slug);
+  if (!subject) return null;
+  subject.courses = (subject.courses || []).filter((c) => c.id !== courseId);
+  await DB.put("subjects", subject);
+
+  await DB.delete("progress", progressKey(slug, courseId));
+  const attempts = await DB.getAll("attempts");
+  for (const a of attempts) {
+    if (a.slug === slug && a.courseId === courseId) await DB.delete("attempts", a.id);
+  }
+  return subject;
+}
+
+// Retire spécifiquement un cours connecté depuis la bibliothèque (dossier local).
+// exclude=false : retrait ponctuel, peut être reconnecté par une future synchronisation.
+// exclude=true  : retrait définitif, jamais reconnecté même si le dossier local est rescanné.
+async function removeLibraryCourse(slug, courseId, { exclude = false } = {}) {
+  const subject = await deleteCourseData(slug, courseId);
+  if (subject && exclude) {
+    subject.excludedLibraryIds = Array.from(new Set([...(subject.excludedLibraryIds || []), courseId]));
+    await DB.put("subjects", subject);
+  }
 }
 
 /* ---------- Emploi du temps (bootstrap depuis data-schedule.js puis remplaçable) ---------- */
@@ -222,6 +314,23 @@ function fileToText(file) {
   });
 }
 
+/* ---------- Transfert vers l'onglet lecteur.html ----------
+   lecteur.html s'ouvre dans un nouvel onglet indépendant. Pour une pièce jointe stockée
+   en base64 dans IndexedDB, on ne peut pas la passer par l'URL (trop volumineux) : on la
+   dépose ici temporairement, le lecteur la relit une fois par son id puis la supprime. */
+
+async function putViewerTransfer(payload) {
+  const id = "viewer-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
+  await DB.put("viewer_transfer", { id, ...payload, createdAt: new Date().toISOString() });
+  return id;
+}
+async function getViewerTransfer(id) {
+  return DB.get("viewer_transfer", id);
+}
+async function deleteViewerTransfer(id) {
+  return DB.delete("viewer_transfer", id);
+}
+
 /* ---------- Export / import (sauvegarde complète) ---------- */
 
 async function exportAllData() {
@@ -271,4 +380,6 @@ window.EM_DB = {
   getSetting, setSetting, fileToBase64, fileToText,
   exportAllData, importAllData, clearAllData,
   getScheduleWeeks, getScheduleMeta, setScheduleWeeks,
+  ensureLibrarySynced, removeLibraryCourse, deleteCourseData,
+  putViewerTransfer, getViewerTransfer, deleteViewerTransfer,
 };

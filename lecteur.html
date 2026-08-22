@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Lecteur — EducMaths</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="css/style.css" />
+<style>
+  html, body { height: 100%; margin: 0; }
+  body { display: flex; flex-direction: column; background: var(--bg); }
+  .lecteur-bar {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 10px 16px; border-bottom: 1px solid var(--border);
+    background: var(--surface); flex-shrink: 0;
+  }
+  .lecteur-bar .name { font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lecteur-actions { display: flex; gap: 8px; flex-shrink: 0; }
+  #viewer-box { flex: 1; min-height: 0; background: var(--surface-2); }
+  #viewer-box embed, #viewer-box iframe { display: block; width: 100%; height: 100%; border: 0; }
+</style>
+</head>
+<body>
+  <div class="lecteur-bar">
+    <div class="name" id="viewer-title">Chargement…</div>
+    <div class="lecteur-actions">
+      <button class="btn sm" id="fullscreen-btn">⛶ Plein écran</button>
+      <button class="btn sm ghost" id="close-btn">✕ Fermer</button>
+    </div>
+  </div>
+  <div id="viewer-box"></div>
+
+<script src="js/db.js"></script>
+<script src="js/common.js"></script>
+<script src="js/app-lecteur.js"></script>
+</body>
+</html>

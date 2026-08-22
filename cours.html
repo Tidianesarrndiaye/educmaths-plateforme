@@ -21,6 +21,7 @@
       <div style="display:flex; gap:8px; align-items:center;">
         <input type="text" id="course-title-edit" style="display:none; width:260px;" />
         <button class="btn sm" id="rename-btn">✏️ Renommer</button>
+        <button class="btn sm danger" id="delete-course-btn">🗑 Supprimer</button>
         <button class="btn success" id="done-btn">✓ Terminé</button>
       </div>
     </div>
@@ -34,6 +35,15 @@
 
     <!-- CONTENU -->
     <div class="tab-panel active" id="panel-contenu">
+      <div class="card" id="library-content-card" style="display:none; margin-bottom:16px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+          <div>
+            <label class="field-label" style="margin:0;">📚 Contenu officiel (depuis ton dossier local)</label>
+            <div id="library-content-meta" style="font-size:12px; color:var(--muted); margin-top:2px;"></div>
+          </div>
+          <button class="btn primary sm" id="library-content-read-btn">▶ Lire</button>
+        </div>
+      </div>
       <div class="two-col">
         <div class="card">
           <label class="field-label">Notes / contenu du cours</label>
@@ -91,8 +101,36 @@
   </main>
 </div>
 
+<!-- Modale retrait d'un cours connecté depuis un dossier local -->
+<div id="remove-doc-modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,.4); align-items:center; justify-content:center; z-index:100;">
+  <div class="card" style="width:460px; max-width:92vw;">
+    <h3 style="margin-bottom:6px;">Retirer ce cours ?</h3>
+    <p class="desc" style="margin-bottom:16px;">
+      Ce n'est pas vraiment un chapitre de cours ? Choisis comment le retirer :
+    </p>
+    <div style="display:flex; flex-direction:column; gap:10px;">
+      <button class="btn" id="remove-doc-once-btn" style="text-align:left;">
+        <b>Retirer maintenant</b>
+        <div style="font-weight:400; font-size:12px; color:var(--muted); margin-top:2px;">
+          Simple et rapide, mais si tu relances la connexion du dossier, il peut réapparaître.
+        </div>
+      </button>
+      <button class="btn danger" id="remove-doc-exclude-btn" style="text-align:left;">
+        <b>Exclure définitivement</b>
+        <div style="font-weight:400; font-size:12px; color:var(--muted); margin-top:2px;">
+          Ne sera plus jamais reconnecté automatiquement, même après une nouvelle synchronisation.
+        </div>
+      </button>
+    </div>
+    <div style="display:flex; justify-content:flex-end; margin-top:16px;">
+      <button class="btn ghost" id="remove-doc-cancel-btn">Annuler</button>
+    </div>
+  </div>
+</div>
+
 <script src="js/data-schedule.js"></script>
 <script src="js/data-subjects.js"></script>
+<script src="js/data-library.js"></script>
 <script src="js/db.js"></script>
 <script src="js/date-utils.js"></script>
 <script src="js/claude-api.js"></script>

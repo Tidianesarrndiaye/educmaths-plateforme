@@ -43,12 +43,19 @@ partage pas tel quel — chaque appel à l'IA consomme des crédits sur ton comp
 
 ## Où mettre le contenu de tes cours
 
-Tout se fait **depuis l'interface**, page d'un cours (`Matière → Cours`) :
+Deux façons de faire, qui se complètent :
+
+### 1. Depuis l'interface (pièces jointes personnelles)
+
+Page d'un cours (`Matière → Cours`) :
 
 - Onglet **Cours** : colle tes notes/texte de cours, et/ou uploade des pièces jointes
-  (PDF, images, .txt) — polycopiés, diapos, photos de tableau...
+  (PDF, images, .txt) — polycopiés, diapos, photos de tableau... Chaque pièce jointe a
+  maintenant un bouton **👁 Lire** qui l'affiche directement dans la page (PDF/image/texte),
+  sans avoir à la télécharger.
 - Onglet **Résumé** : bouton "Générer avec l'IA" — résume automatiquement à partir de ce
-  que tu as mis dans l'onglet Cours (modifiable ensuite à la main).
+  que tu as mis dans l'onglet Cours *et* du contenu officiel connecté depuis ton dossier
+  local (voir ci-dessous), modifiable ensuite à la main.
 - Onglet **TDs** : 3 emplacements par défaut (ajustable). Pour chaque TD : upload de
   l'énoncé (optionnel) + upload de ta réponse, puis "Corriger avec l'IA" → correction
   détaillée avec note indicative.
@@ -56,8 +63,58 @@ Tout se fait **depuis l'interface**, page d'un cours (`Matière → Cours`) :
   enregistré et alimente tes statistiques.
 - Bouton **Marquer comme terminé** en haut de la page : compte dans ton % de maîtrise.
 
-Il n'y a pas de dossier de fichiers à gérer à la main : tout est stocké dans la base locale
-du navigateur (IndexedDB), y compris les pièces jointes.
+Ces pièces jointes sont stockées dans la base locale du navigateur (IndexedDB).
+
+### 2. Depuis ton dossier local de cours (ex: ton dossier "S7...")
+
+C'est la solution pour ne rien re-uploader à la main à chaque fois que tu reçois/ajoutes
+un chapitre : dis-moi (à Claude) d'aller chercher le contenu dans tel dossier, ou lance
+le script toi-même :
+
+```bash
+# Repasse sur tout le dossier racine d'une année : chaque sous-dossier reconnu
+# (Bifurcation, EDP, Optimisation Stochastique, ...) est resynchronisé d'un coup.
+python3 outils/importer_cours.py "chemin/vers/ton/dossier S7"
+
+# Ou juste une matière en particulier :
+python3 outils/importer_cours.py "chemin/vers/ton/dossier S7/Bifurcation"
+
+# Nouvelle matière pas encore reconnue automatiquement (slug obligatoire) :
+python3 outils/importer_cours.py "chemin/vers/Analyse numérique" \
+  --slug analyse-numerique --name "Analyse numérique" --prof "X. Y." --color "#e0704f"
+```
+
+Ce que ça fait :
+- Il repère les fichiers de cours (PDF, images, `.txt`, `.md`) dans le dossier — en
+  ignorant automatiquement les TD/TP/QCM/examens/corrections/rendus, qui n'ont pas leur
+  place dans l'onglet "Cours".
+- Il les copie dans `cours-source/<matière>/` (à côté du site, non versionné dans Git —
+  ce sont tes propres documents de cours, potentiellement soumis à droit d'auteur).
+- Il régénère `js/data-library.js`, que le site relit à chaque chargement pour créer/mettre
+  à jour automatiquement les "cours" correspondants dans la matière — **sans jamais toucher**
+  à tes notes, résumés, TDs ou tests déjà enregistrés.
+- Chaque chapitre ainsi connecté s'affiche en lecture directe (PDF/image intégré) dans
+  l'onglet "Cours" du site, et sert aussi de contexte pour "Générer avec l'IA" (résumé,
+  test de maîtrise).
+
+**Pour ajouter des chapitres au fil du semestre :** dépose-les simplement dans le même
+dossier (ou dans un sous-dossier `Cours`/`Slides` si tu en as un), puis relance la commande
+ci-dessus (ou demande-le-moi) — c'est sans danger de le relancer autant de fois que tu veux :
+seuls les nouveaux fichiers/matières scannés sont ajoutés ou mis à jour, le reste ne bouge pas.
+Recharge ensuite la page du site dans ton navigateur pour voir le nouveau contenu.
+
+**Si l'algo se trompe** (ex: une simple note ou un fichier annexe pris pour un vrai
+chapitre) : chaque chapitre connecté a un bouton **🗑** (sur la page du cours, ou sur la
+liste de la matière) qui propose deux choix — **Retirer maintenant** (rapide, mais peut
+réapparaître si tu resynchronises le dossier) ou **Exclure définitivement** (n'est plus
+jamais reconnecté, même après une nouvelle synchronisation). Dans les deux cas, l'avancement/
+tests éventuellement enregistrés dessus sont purgés pour ne plus fausser tes statistiques de
+maîtrise.
+
+**Reconnaissance automatique des matières :** `Bifurcation`, `EDP` et `Optimisation
+Stochastique` sont déjà reconnues par leur nom de dossier. Pour qu'une nouvelle matière soit
+reconnue automatiquement la prochaine fois, ajoute une entrée dans `KNOWN_SUBJECTS` en haut
+de `outils/importer_cours.py` (demande-moi de le faire).
 
 ## Emploi du temps
 
@@ -117,12 +174,19 @@ js/stats.js             Calcul des statistiques de maîtrise
 js/common.js            Sidebar, thème, utilitaires partagés
 js/data-schedule.js     Trame de départ de l'EDT (générée depuis l'Excel fourni au lancement)
 js/data-subjects.js     Matières/cours de départ (générés depuis l'Excel fourni)
+js/data-library.js      Bibliothèque de chapitres connectés depuis ton dossier local
+                         (générée par outils/importer_cours.py, fusionnée par js/db.js)
 js/xlsx-lite.js         Lecteur .xlsx maison (ZIP + XML), sans dépendance externe
 js/edt-import.js        Reconstruction de l'EDT + mise à jour des matières depuis un import
 js/app-*.js             Logique propre à chaque page
 
+cours-source/           Fichiers de cours (PDF/images) copiés depuis ton dossier local par
+                         importer_cours.py — non versionné dans Git (voir .gitignore)
+
 outils/regenerer_donnees.py   Script de secours (Python) pour régénérer les données
                                hors-ligne si l'import direct dans le site ne suffit pas
+outils/importer_cours.py      Connecte le contenu de cours d'un dossier local (ex: S7*)
+                               à la plateforme (voir "Où mettre le contenu de tes cours")
 ```
 
 ## Ajouter une matière / un cours
