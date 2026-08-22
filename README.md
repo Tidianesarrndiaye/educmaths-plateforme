@@ -77,7 +77,7 @@ C'est la solution pour ne rien re-uploader à la main à chaque fois que tu reç
 un chapitre. Le dossier `S7-2026-2027/` vit **directement à la racine du projet** (à côté
 de `js/`, `css/`...) — organise-le par matière, ex :
 
-```
+```text
 S7-2026-2027/
   Bifurcation/
     Cours/
@@ -106,6 +106,7 @@ python3 outils/importer_cours.py S7-2026-2027/Analyse_numerique \
 ```
 
 Ce que ça fait :
+
 - Il repère les fichiers de cours (PDF, images, `.txt`, `.md`) dans chaque sous-dossier —
   en ignorant automatiquement les TD/TP/QCM/examens/corrections/rendus, qui n'ont pas leur
   place dans l'onglet "Cours".
@@ -168,18 +169,20 @@ version "prévisionnelle" republiée par l'école) :
 
 2. **Solution de secours — script Python (si l'import direct ne fonctionne pas, ou si le
    format du fichier a trop changé) :**
+
    ```bash
    cd outils
    pip install openpyxl
    python3 regenerer_donnees.py chemin/vers/nouvel_EDT.xlsx
    ```
+
    Ça régénère `js/data-schedule.js` et `js/data-subjects.js` (le "modèle de départ" que le
    site recharge si sa base est vide). Ou plus simple encore : envoie-moi le fichier dans le
    chat et je m'en occupe.
 
 ## Structure du projet
 
-```
+```text
 index.html              Page d'accueil (statistiques, matières, aujourd'hui, échéances)
 planning.html           Emploi du temps complet + planning de travail généré par l'IA
 matiere.html            Liste des cours d'une matière (?slug=...)
@@ -235,6 +238,7 @@ changes d'ordinateur/navigateur, ou si tu vides les données de site, tu perds t
 n'a pas été exporté.
 
 Va dans **Assistant IA → Réglages → Sauvegarde de mes données** pour :
+
 - **Exporter** un fichier `.json` complet (à garder de côté régulièrement) ;
 - **Importer** un fichier exporté précédemment pour restaurer/fusionner tes données.
 
@@ -247,6 +251,7 @@ node tests/critical.test.js
 ```
 
 Cela contrôle des points sensibles comme :
+
 - validation de la slugification et de l'échappement HTML,
 - calcul des dates de l'emploi du temps,
 - présence des fonctions critiques de stockage/import,
