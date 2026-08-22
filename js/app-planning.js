@@ -96,7 +96,7 @@ async function generatePlan() {
         (s.avgTestScore !== null ? `, moyenne tests ${s.avgTestScore}%` : ", pas encore de test") + "\n";
     }
 
-    const { text } = await EM_CLAUDE.callClaude({
+    const { text } = await EM_AI.callAI({
       system:
         "Tu es un assistant pédagogique pour un étudiant ingénieur en cycle Centrale (S7), spécialisé en mathématiques appliquées " +
         "(bifurcation de structures, équations aux dérivées partielles, optimisation stochastique). " +

@@ -7,15 +7,33 @@ function isMathEntryAssistant(text) {
   return ["bifurcation", "dérivées partielles", "optimisation stochastique", "edp"].some((k) => low.includes(k));
 }
 
+function updateProviderFieldsVisibility() {
+  const provider = document.getElementById("s-provider").value;
+  document.querySelectorAll("[data-provider-fields]").forEach((el) => {
+    el.style.display = el.dataset.providerFields === provider ? "" : "none";
+  });
+}
+
 async function loadSettings() {
+  document.getElementById("s-provider").value = await EM_AI.getAIProvider();
   document.getElementById("s-apikey").value = await EM_DB.getSetting("claude_api_key", "");
   document.getElementById("s-model").value = await EM_DB.getSetting("claude_model", EM_CLAUDE.DEFAULT_MODEL);
+  document.getElementById("s-gemini-apikey").value = await EM_DB.getSetting("gemini_api_key", "");
+  document.getElementById("s-gemini-model").value = await EM_DB.getSetting("gemini_model", EM_GEMINI.DEFAULT_MODEL);
+  document.getElementById("s-mistral-apikey").value = await EM_DB.getSetting("mistral_api_key", "");
+  document.getElementById("s-mistral-model").value = await EM_DB.getSetting("mistral_model", EM_MISTRAL.DEFAULT_MODEL);
+  updateProviderFieldsVisibility();
   document.getElementById("s-semester-start").value = await EM_DATE.getSemesterStart();
   document.getElementById("s-td-count").value = await EM_DB.getSetting("default_td_slots", 3);
 }
 async function saveSettings() {
+  await EM_AI.setAIProvider(document.getElementById("s-provider").value);
   await EM_DB.setSetting("claude_api_key", document.getElementById("s-apikey").value.trim());
   await EM_DB.setSetting("claude_model", document.getElementById("s-model").value);
+  await EM_DB.setSetting("gemini_api_key", document.getElementById("s-gemini-apikey").value.trim());
+  await EM_DB.setSetting("gemini_model", document.getElementById("s-gemini-model").value.trim() || EM_GEMINI.DEFAULT_MODEL);
+  await EM_DB.setSetting("mistral_api_key", document.getElementById("s-mistral-apikey").value.trim());
+  await EM_DB.setSetting("mistral_model", document.getElementById("s-mistral-model").value.trim() || EM_MISTRAL.DEFAULT_MODEL);
   await EM_DB.setSetting("semestre_start", document.getElementById("s-semester-start").value.trim() || EM_DATE.DEFAULT_SEMESTER_START);
   await EM_DB.setSetting("default_td_slots", Number(document.getElementById("s-td-count").value) || 3);
   EM_COMMON.toast("Réglages enregistrés ✅");
@@ -112,7 +130,7 @@ async function sendMessage() {
     const messages = recentHistory.map((m) => ({ role: m.role === "user" ? "user" : "assistant", content: m.text }));
     messages.push({ role: "user", content: ctxBlocks.length ? [...ctxBlocks, { type: "text", text }] : text });
 
-    const { text: reply } = await EM_CLAUDE.callClaude({
+    const { text: reply } = await EM_AI.callAI({
       system:
         "Tu es un tuteur de mathématiques pour un étudiant en cycle ingénieur (Semestre 7, École Centrale Casablanca), " +
         "spécialisé en instabilité et bifurcation de structures minces, équations aux dérivées partielles, et optimisation stochastique. " +
@@ -146,6 +164,7 @@ async function sendMessage() {
     const card = document.getElementById("settings-card");
     card.style.display = card.style.display === "none" ? "block" : "none";
   });
+  document.getElementById("s-provider").addEventListener("change", updateProviderFieldsVisibility);
   document.getElementById("save-settings-btn").addEventListener("click", saveSettings);
   document.getElementById("send-btn").addEventListener("click", sendMessage);
   document.getElementById("chat-input").addEventListener("keydown", (e) => {
@@ -192,7 +211,9 @@ async function sendMessage() {
     await renderChatHistory();
   });
 
-  // ouvrir les réglages automatiquement si pas de clé API définie
-  const key = await EM_DB.getSetting("claude_api_key", "");
+  // ouvrir les réglages automatiquement si le fournisseur choisi n'a pas de clé API définie
+  const provider = await EM_AI.getAIProvider();
+  const keySetting = { claude: "claude_api_key", gemini: "gemini_api_key", mistral: "mistral_api_key" }[provider];
+  const key = await EM_DB.getSetting(keySetting, "");
   if (!key) document.getElementById("settings-card").style.display = "block";
 })();

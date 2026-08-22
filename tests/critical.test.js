@@ -99,4 +99,36 @@ const claudeCtx = loadScript('js/claude-api.js', {
 assert.strictEqual(typeof claudeCtx.EM_CLAUDE.friendlyFallbackMessage, 'function');
 assert.match(claudeCtx.EM_CLAUDE.friendlyFallbackMessage('401'), /clé API|réessaie|connexion/i);
 
-console.log('critical tests passed');
+// 4) Les fournisseurs IA alternatifs (Gemini, Mistral) doivent exposer la même
+// interface que Claude, et le sélecteur doit dispatcher vers le bon fournisseur.
+const fakeDb = {
+  _settings: {},
+  getSetting(key, fallback = null) { return key in this._settings ? this._settings[key] : fallback; },
+  setSetting(key, value) { this._settings[key] = value; },
+  fileToBase64() { return 'Zm9v'; },
+  fileToText() { return 'hello'; },
+};
+
+const geminiCtx = loadScript('js/ai-gemini.js', { EM_DB: fakeDb, fetch: async () => { throw new Error('network offline'); } }).window;
+assert.strictEqual(typeof geminiCtx.EM_GEMINI.callGemini, 'function');
+assert.match(geminiCtx.EM_GEMINI.friendlyFallbackMessage('network offline'), /joignable|réessaie|connexion/i);
+
+const mistralCtx = loadScript('js/ai-mistral.js', { EM_DB: fakeDb, fetch: async () => { throw new Error('network offline'); } }).window;
+assert.strictEqual(typeof mistralCtx.EM_MISTRAL.callMistral, 'function');
+assert.match(mistralCtx.EM_MISTRAL.friendlyFallbackMessage('network offline'), /joignable|réessaie|connexion/i);
+
+const providerCtx = loadScript('js/ai-providers.js', {
+  EM_DB: fakeDb,
+  EM_CLAUDE: { callClaude: async () => ({ text: 'claude' }) },
+  EM_GEMINI: { callGemini: async () => ({ text: 'gemini' }) },
+  EM_MISTRAL: { callMistral: async () => ({ text: 'mistral' }) },
+}).window;
+(async () => {
+  assert.strictEqual((await providerCtx.EM_AI.callAI({ messages: [] })).text, 'claude'); // fournisseur par défaut
+  await providerCtx.EM_AI.setAIProvider('gemini');
+  assert.strictEqual((await providerCtx.EM_AI.callAI({ messages: [] })).text, 'gemini');
+  await providerCtx.EM_AI.setAIProvider('mistral');
+  assert.strictEqual((await providerCtx.EM_AI.callAI({ messages: [] })).text, 'mistral');
+
+  console.log('critical tests passed');
+})();

@@ -29,17 +29,23 @@ Aucune installation, aucune dépendance, aucun compte à créer. Tout tourne dan
 ## Ce que tu dois faire au premier lancement
 
 1. Va dans **Assistant IA → ⚙️ Réglages**.
-2. Colle ta clé API Claude (Anthropic) — récupérable sur [console.anthropic.com](https://console.anthropic.com).
+2. Choisis ton **fournisseur IA** (Claude, Gemini ou Mistral) et colle la clé API
+   correspondante — récupérable sur [console.anthropic.com](https://console.anthropic.com)
+   (Claude), [aistudio.google.com](https://aistudio.google.com/apikey) (Gemini) ou
+   [console.mistral.ai](https://console.mistral.ai) (Mistral). Tu peux changer de
+   fournisseur à tout moment, rien d'autre à reconfigurer ailleurs sur le site.
+   Avec Mistral, choisis un modèle "pixtral" (vision) si tu veux que la correction de TD
+   par photo/PDF et la lecture des pièces jointes fonctionnent.
 3. Vérifie/ajuste la **date de rentrée S7** (par défaut : 2026-09-02).
 4. (Optionnel) Ajuste le nombre de TD par défaut par cours (3 par défaut, modifiable aussi
    au cas par cas depuis chaque page de cours avec "＋ Ajouter un TD").
 
 ⚠️ **Ta clé API reste uniquement sur ta machine**, dans le stockage local du navigateur
-(IndexedDB). Elle n'est envoyée qu'à l'API officielle d'Anthropic quand tu déclenches
-toi-même une action (chat, résumé, correction de TD, génération de test, planning de
-semaine). Ne publie jamais ce site en ligne avec ta clé enregistrée dedans, et ne le
-partage pas tel quel — chaque appel à l'IA consomme des crédits sur ton compte Anthropic
-(facturation à l'usage, voir la tarification sur anthropic.com).
+(IndexedDB). Elle n'est envoyée qu'à l'API officielle du fournisseur choisi quand tu
+déclenches toi-même une action (chat, résumé, correction de TD, génération de test,
+planning de semaine). Ne publie jamais ce site en ligne avec une clé enregistrée dedans,
+et ne le partage pas tel quel — chaque appel à l'IA consomme des crédits sur ton compte
+chez le fournisseur choisi (facturation à l'usage propre à chacun).
 
 ## Où mettre le contenu de tes cours
 
@@ -188,6 +194,11 @@ js/db.js                Couche de stockage (IndexedDB) — subjects, progress, t
                          attempts, chat, settings
 js/date-utils.js        Calcul des vraies dates à partir de la rentrée réglée
 js/claude-api.js        Appels à l'API Claude (Anthropic) depuis le navigateur
+js/ai-gemini.js         Appels à l'API Gemini (Google) depuis le navigateur
+js/ai-mistral.js        Appels à l'API Mistral depuis le navigateur
+js/ai-providers.js      Sélecteur de fournisseur IA (Claude/Gemini/Mistral) — c'est lui
+                         que le reste du site appelle (EM_AI.callAI), jamais un fournisseur
+                         directement
 js/stats.js             Calcul des statistiques de maîtrise
 js/common.js            Sidebar, thème, utilitaires partagés
 js/data-schedule.js     Trame de départ de l'EDT (générée depuis l'Excel fourni au lancement)
@@ -239,16 +250,22 @@ Cela contrôle des points sensibles comme :
 - validation de la slugification et de l'échappement HTML,
 - calcul des dates de l'emploi du temps,
 - présence des fonctions critiques de stockage/import,
-- message d'erreur lisible quand l'API Claude échoue.
+- message d'erreur lisible quand l'API Claude/Gemini/Mistral échoue,
+- le sélecteur de fournisseur IA (`EM_AI.callAI`) qui redirige bien vers le bon fournisseur.
 
 ## Notes techniques
 
 - Aucune dépendance externe, aucun CDN : tout le CSS/JS est en local, le site fonctionne
-  hors-ligne (sauf les appels volontaires à l'API Claude, qui nécessitent une connexion
-  internet).
-- L'appel à l'API Claude se fait directement depuis le navigateur avec l'en-tête
-  `anthropic-dangerous-direct-browser-access`. C'est adapté à un usage personnel/local —
-  n'héberge pas ce site en ligne avec ta clé API dedans.
+  hors-ligne (sauf les appels volontaires à l'IA, qui nécessitent une connexion internet).
+- Trois fournisseurs IA au choix (Claude, Gemini, Mistral) — voir "Ce que tu dois faire au
+  premier lancement". Chaque module (`js/claude-api.js`, `js/ai-gemini.js`, `js/ai-mistral.js`)
+  expose la même interface (`{system, messages, maxTokens} -> {text, raw}`) avec le même
+  format de blocs de contenu (texte/image/document en base64) ; `js/ai-providers.js` choisit
+  lequel appeler selon le réglage courant. Changer de fournisseur dans les Réglages ne
+  nécessite donc aucun changement ailleurs dans le site.
+- Les appels se font directement depuis le navigateur (pour Claude, avec l'en-tête
+  `anthropic-dangerous-direct-browser-access`). C'est adapté à un usage personnel/local —
+  n'héberge pas ce site en ligne avec une clé API dedans.
 - Les corrections de TD acceptent PDF, images (photo de copie) et fichiers texte.
   Les PDF et images sont envoyés tels quels au modèle (vision/document), qui les lit
   directement.

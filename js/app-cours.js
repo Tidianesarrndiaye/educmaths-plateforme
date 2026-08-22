@@ -293,7 +293,7 @@ function initResumeTab() {
     const btn = document.getElementById("gen-resume-btn");
     btn.disabled = true; btn.textContent = "Génération...";
     try {
-      const { text } = await EM_CLAUDE.callClaude({
+      const { text } = await EM_AI.callAI({
         system:
           `Tu es un professeur de mathématiques qui aide un étudiant ingénieur (S7, École Centrale Casablanca) à réviser. ` +
           `Matière : ${SUBJECT.name}. Cours : "${COURSE.title}". ` +
@@ -383,7 +383,7 @@ async function correctTd(i) {
   const btn = document.querySelector(`[data-correct="${i}"]`);
   btn.disabled = true; btn.textContent = "Correction en cours...";
   try {
-    const { text } = await EM_CLAUDE.callClaude({
+    const { text } = await EM_AI.callAI({
       system:
         `Tu es un enseignant qui corrige un TD de mathématiques pour un étudiant ingénieur (S7, École Centrale Casablanca). ` +
         `Matière : ${SUBJECT.name}. Cours : "${COURSE.title}". ` +
@@ -496,7 +496,7 @@ function initTestTab() {
         ? "Génère le test à partir du contenu ci-dessus."
         : `Aucun contenu de cours n'a été fourni : base-toi sur tes connaissances générales du sujet "${COURSE.title}" en ${SUBJECT.name} pour un étudiant ingénieur de S7.`;
 
-      const { text } = await EM_CLAUDE.callClaude({
+      const { text } = await EM_AI.callAI({
         system:
           `Tu génères un QCM de 6 questions pour tester la maîtrise d'un cours de mathématiques (matière : ${SUBJECT.name}, cours : "${COURSE.title}"), ` +
           `niveau ingénieur (École Centrale). Réponds STRICTEMENT avec un JSON valide, sans texte autour, sans balises markdown, de la forme exacte : ` +
