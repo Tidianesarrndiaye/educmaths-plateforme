@@ -21,6 +21,13 @@ const STORES = {
 
 let _dbPromise = null;
 
+// Si le site est ouvert dans plusieurs onglets à la fois, une mise à jour de version
+// (ex: ajout d'un nouveau store) ne peut aboutir tant qu'un autre onglet garde une
+// connexion à l'ancienne version ouverte — sans ça, la requête reste bloquée
+// indéfiniment et TOUTES les opérations (y compris enregistrer un réglage) semblent
+// ne jamais rien sauvegarder. onversionchange fait qu'un onglet libère sa connexion
+// dès qu'une mise à jour est en attente ailleurs, pour ne jamais bloquer les autres ;
+// onblocked prévient si ça arrive quand même (ex: onglet avec un très vieux script en cache).
 function openDB() {
   if (_dbPromise) return _dbPromise;
   _dbPromise = new Promise((resolve, reject) => {
@@ -34,8 +41,21 @@ function openDB() {
         }
       }
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onversionchange = () => {
+        db.close();
+        _dbPromise = null; // permet une reconnexion propre (avec la nouvelle version) au prochain appel
+      };
+      resolve(db);
+    };
     req.onerror = () => reject(req.error);
+    req.onblocked = () => {
+      console.warn(
+        "EducMaths : mise à jour de la base de données bloquée par un autre onglet du site. " +
+        "Ferme les autres onglets EducMaths puis recharge cette page."
+      );
+    };
   });
   return _dbPromise;
 }
