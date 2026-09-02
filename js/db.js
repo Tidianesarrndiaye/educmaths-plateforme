@@ -135,7 +135,11 @@ function ensureSubjectsBootstrapped() {
 
 async function getAllSubjects() {
   await ensureLibrarySynced();
-  const subs = await ensureSubjectsBootstrapped();
+  await ensureSubjectsBootstrapped();
+  // Relit la base directement (plutôt que de réutiliser le tableau mémoïsé par
+  // ensureSubjectsBootstrapped) : ensureLibrarySynced peut avoir ajouté une toute
+  // nouvelle matière juste avant, qui doit apparaître dès ce chargement de page.
+  const subs = await DB.getAll("subjects");
   return subs.sort((a, b) => (a.order || 0) - (b.order || 0) || a.name.localeCompare(b.name));
 }
 
