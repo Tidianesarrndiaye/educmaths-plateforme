@@ -60,7 +60,8 @@ window.COURSE_LIBRARY = {
     "kind": "pdf",
     "order": 706
    }
-  ]
+  ],
+  "tdStatements": []
  },
  "edp": {
   "subjectMeta": {
@@ -133,7 +134,8 @@ window.COURSE_LIBRARY = {
     "kind": "pdf",
     "order": 1408
    }
-  ]
+  ],
+  "tdStatements": []
  },
  "optim-stochastique": {
   "subjectMeta": {
@@ -156,6 +158,23 @@ window.COURSE_LIBRARY = {
     "file": "S7-2026-2027/optim-stochastique/Opti-Incertitude.pdf",
     "kind": "pdf",
     "order": 999901
+   }
+  ],
+  "tdStatements": [
+   {
+    "number": 1,
+    "file": "S7-2026-2027/optim-stochastique/TD1-Gradient.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 2,
+    "file": "S7-2026-2027/optim-stochastique/TD2-Online.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 5,
+    "file": "S7-2026-2027/optim-stochastique/TD5-RL.pdf",
+    "kind": "pdf"
    }
   ]
  }

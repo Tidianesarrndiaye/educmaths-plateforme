@@ -119,6 +119,12 @@ Ce que ça fait :
 - Chaque chapitre ainsi connecté a un bouton "▶ Lire" qui l'ouvre directement dans le
   navigateur (nouvel onglet), et sert aussi de contexte pour "Générer avec l'IA" (résumé,
   test de maîtrise).
+- Il repère aussi les **énoncés de TD numérotés** (ex: `TD1-Gradient.pdf`, dans un
+  sous-dossier `TD`/`TDs` si tu en as un) et pré-remplit automatiquement l'énoncé du
+  premier emplacement TD du cours du même numéro (`TD1` → "Cours 1", `TD2` → "Cours 2", ...),
+  avec le même bouton "▶ Lire". Les corrections du prof (`TD1-...-Correction.pdf`) restent
+  ignorées, comme pour les chapitres. Si aucun cours de ce numéro n'existe encore dans
+  l'emploi du temps, l'énoncé est ignoré (pas d'erreur).
 
 **Pour ajouter des chapitres au fil du semestre :** dépose-les simplement dans le bon
 sous-dossier de `S7-2026-2027/` (ou dans un sous-dossier `Cours`/`Slides` si tu en as un),
@@ -133,7 +139,9 @@ liste de la matière) qui propose deux choix — **Retirer maintenant** (rapide,
 réapparaître si tu resynchronises le dossier) ou **Exclure définitivement** (n'est plus
 jamais reconnecté, même après une nouvelle synchronisation). Dans les deux cas, l'avancement/
 tests éventuellement enregistrés dessus sont purgés pour ne plus fausser tes statistiques de
-maîtrise.
+maîtrise. Pour un énoncé de TD associé au mauvais cours, un bouton **🗑** à côté de son nom
+dans l'onglet TDs le détache définitivement (ne touche pas à ta réponse ni à ta correction
+déjà faites).
 
 **Reconnaissance automatique des matières :** `Bifurcation`, `EDP` et `Optimisation
 Stochastique` sont déjà reconnues par leur nom de dossier. Pour qu'une nouvelle matière soit

@@ -8,12 +8,14 @@ Ce script :
   1. Repère, dans S7-2026-2027/<matière>/ (ou dans un sous-dossier "Cours"/"Slides" s'il
      y en a un), les fichiers de cours à afficher (PDF, images, .txt, .md) — en excluant
      TD/TP/QCM/examens/corrections/rendus, qui n'ont pas leur place dans l'onglet "Cours".
-  2. Référence ces fichiers directement à leur emplacement (aucune copie : le site les
+  2. Repère aussi les énoncés de TD numérotés (ex: "TD1-Gradient.pdf", dans un sous-dossier
+     "TD"/"TDs" s'il y en a un) — les corrections restent ignorées comme pour les chapitres.
+  3. Référence ces fichiers directement à leur emplacement (aucune copie : le site les
      sert tels quels depuis S7-2026-2027/, qui vit dans le projet).
-  3. Met à jour js/data-library.js, que le site fusionne automatiquement dans la matière
-     correspondante à chaque chargement (ajout des nouveaux chapitres, mise à jour de
-     ceux déjà connectés) — sans jamais toucher aux notes, résumés, TDs ou tests déjà
-     enregistrés dans le navigateur.
+  4. Met à jour js/data-library.js, que le site fusionne automatiquement dans la matière
+     correspondante à chaque chargement : nouveaux chapitres ajoutés, énoncé de TDn
+     pré-rempli dans l'onglet TDs du cours "cmN" du même numéro s'il existe — sans jamais
+     toucher aux notes, résumés, TDs ou tests déjà enregistrés dans le navigateur.
 
 Usage :
     # Repasse sur tout S7-2026-2027/ : chaque sous-dossier reconnu (voir KNOWN_SUBJECTS
@@ -73,6 +75,12 @@ EXCLUDE_SUBSTRINGS = [
     "rapport", "rendu", "projet", "enonce", "capture", "drive-download",
 ]
 CONTENT_SUBDIR_NAMES = {"cours", "slides", "polycopié", "polycopies", "chapitres"}
+TD_SUBDIR_NAMES = {"td", "tds"}
+
+# Énoncés de TD (ex: "TD1-Gradient.pdf") : reconnus par leur numéro, en excluant les
+# corrections (ex: "TD1-Gradient-Correction.pdf" reste ignoré, comme pour les chapitres).
+TD_NUMBER_RE = re.compile(r"(^|[^a-z0-9])td[^0-9]{0,3}(\d+)", re.IGNORECASE)
+CORRECTION_RE = re.compile(r"corrig|correction", re.IGNORECASE)
 
 
 def normalize_ascii(text):
@@ -141,6 +149,34 @@ def collect_eligible_files(subject_dir):
     return files
 
 
+def collect_td_statements(subject_dir):
+    """Retourne les énoncés de TD numérotés (ex: TD1-Gradient.pdf) trouvés dans un
+    sous-dossier TD/TDs s'il y en a un, sinon à la racine du dossier de la matière.
+    Les corrections (ex: TD1-...-Correction.pdf) restent ignorées, comme les chapitres."""
+    td_dirs = []
+    for entry in sorted(os.listdir(subject_dir)):
+        full = os.path.join(subject_dir, entry)
+        if os.path.isdir(full) and entry.strip().lower() in TD_SUBDIR_NAMES:
+            td_dirs.append(full)
+
+    search_dirs = td_dirs if td_dirs else [subject_dir]
+    statements = []
+    for d in search_dirs:
+        for entry in sorted(os.listdir(d)):
+            full = os.path.join(d, entry)
+            if os.path.isdir(full):
+                continue
+            ext = entry.rsplit(".", 1)[-1].lower() if "." in entry else ""
+            if ext not in PREVIEWABLE_EXT:
+                continue
+            norm = normalize_ascii(entry)
+            m = TD_NUMBER_RE.search(norm)
+            if not m or CORRECTION_RE.search(norm):
+                continue
+            statements.append({"number": int(m.group(2)), "path": full, "ext": ext})
+    return statements
+
+
 def load_existing_library(js_path):
     if not os.path.exists(js_path):
         return {}
@@ -165,22 +201,24 @@ def write_library(js_path, library):
         f.write(";\n")
 
 
+def to_repo_relative(src, repo_root):
+    rel_path = os.path.relpath(src, repo_root).replace(os.sep, "/")
+    if rel_path.startswith(".."):
+        sys.exit(
+            f"Erreur : \"{src}\" est en dehors du projet.\n"
+            "Le site sert les fichiers directement depuis le projet : place tes cours\n"
+            "dans S7-2026-2027/ (à la racine du projet), pas ailleurs sur le disque."
+        )
+    return rel_path
+
+
 def import_subject(subject_dir, slug, meta, repo_root, library):
     print(f"-> {meta.get('name', slug)} ({slug})")
     files = collect_eligible_files(subject_dir)
-    if not files:
-        print("    aucun fichier de cours éligible trouvé.")
-        return
 
     chapters = []
     for i, src in enumerate(files):
-        rel_path = os.path.relpath(src, repo_root).replace(os.sep, "/")
-        if rel_path.startswith(".."):
-            sys.exit(
-                f"Erreur : \"{src}\" est en dehors du projet.\n"
-                "Le site sert les fichiers directement depuis le projet : place tes cours\n"
-                "dans S7-2026-2027/ (à la racine du projet), pas ailleurs sur le disque."
-            )
+        rel_path = to_repo_relative(src, repo_root)
         filename = os.path.basename(src)
         stem = filename.rsplit(".", 1)[0]
         ext = filename.rsplit(".", 1)[-1].lower()
@@ -192,16 +230,33 @@ def import_subject(subject_dir, slug, meta, repo_root, library):
             "order": chapter_order(filename) * 100 + i,
         })
         print(f"    connecté : {filename}")
-
     chapters.sort(key=lambda c: c["order"])
+    print(f"    {len(chapters)} chapitre(s) connecté(s).")
+
+    td_statements = []
+    for td in collect_td_statements(subject_dir):
+        rel_path = to_repo_relative(td["path"], repo_root)
+        td_statements.append({
+            "number": td["number"],
+            "file": rel_path,
+            "kind": PREVIEWABLE_EXT[td["ext"]],
+        })
+        print(f"    énoncé TD{td['number']} connecté : {os.path.basename(td['path'])}")
+    if td_statements:
+        print(f"    {len(td_statements)} énoncé(s) de TD connecté(s) (associés au cours du même numéro s'il existe).")
+
+    if not chapters and not td_statements:
+        print("    aucun fichier éligible trouvé.")
+        return
+
     library[slug] = {
         "subjectMeta": {
             "name": meta.get("name", slug), "shortName": meta.get("shortName", meta.get("name", slug)),
             "prof": meta.get("prof", ""), "color": meta.get("color", "#4f6df5"),
         },
         "chapters": chapters,
+        "tdStatements": td_statements,
     }
-    print(f"    {len(chapters)} chapitre(s) connecté(s).")
 
 
 def main():
