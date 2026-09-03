@@ -60,6 +60,9 @@ KNOWN_SUBJECTS = [
     {"pattern": r"optimisation\s+stochastique|optim[\s.-]+stochastique", "slug": "optim-stochastique",
      "name": "Optimisation Stochastique",
      "shortName": "Optim. Stochastique", "prof": "G. Talbi", "color": "#8b5cf6"},
+    {"pattern": r"data[\s-]*analysis|analyse\s+de\s+donn[ée]es", "slug": "data-analysis",
+     "name": "Data Analysis",
+     "shortName": "Data Analysis", "prof": "", "color": "#e0704f"},
 ]
 
 PREVIEWABLE_EXT = {"pdf": "pdf", "png": "image", "jpg": "image", "jpeg": "image", "gif": "image", "webp": "image", "txt": "text", "md": "text"}

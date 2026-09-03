@@ -301,7 +301,10 @@ function initResumeTab() {
     EM_COMMON.toast("Résumé enregistré ✅");
   });
 
-  document.getElementById("gen-resume-btn").addEventListener("click", async () => {
+  const triggerGenerateResume = async () => {
+    const existingBanner = document.getElementById("resume-error-banner");
+    if (existingBanner) existingBanner.remove();
+
     const blocks = await courseContextBlocks();
     if (!blocks.length) {
       EM_COMMON.toast("⚠️ Ajoute d'abord du contenu ou une pièce jointe dans l'onglet Cours.");
@@ -326,11 +329,22 @@ function initResumeTab() {
       document.getElementById("resume-meta").textContent = `Généré le ${new Date().toLocaleString("fr-FR")}`;
       EM_COMMON.toast("Résumé généré ✅");
     } catch (err) {
+      const meta = document.getElementById("resume-meta");
+      const errHtml = `
+        <div class="error-banner" id="resume-error-banner">
+          <div class="error-banner-text">⚠️ Échec de la génération : ${EM_COMMON.escapeHtml(err.message)}</div>
+          <button class="retry-action-btn" id="retry-resume-btn">🔄 Réessayer la génération</button>
+        </div>
+      `;
+      meta.insertAdjacentHTML("beforebegin", errHtml);
+      document.getElementById("retry-resume-btn")?.addEventListener("click", triggerGenerateResume);
       EM_COMMON.toast("Erreur : " + err.message, 5000);
     } finally {
       btn.disabled = false; btn.textContent = "🤖 Générer / régénérer avec l'IA";
     }
-  });
+  };
+
+  document.getElementById("gen-resume-btn").addEventListener("click", triggerGenerateResume);
 }
 
 /* ---------------- Onglet TDs ---------------- */
@@ -430,6 +444,10 @@ async function correctTd(i) {
 
   const btn = document.querySelector(`[data-correct="${i}"]`);
   btn.disabled = true; btn.textContent = "Correction en cours...";
+  const slotCard = document.querySelector(`.td-slot[data-slot="${i}"]`);
+  const existingErr = slotCard?.querySelector(`[data-td-error="${i}"]`);
+  if (existingErr) existingErr.remove();
+
   try {
     const { text } = await EM_AI.callAI({
       system:
@@ -449,6 +467,16 @@ async function correctTd(i) {
   } catch (err) {
     EM_COMMON.toast("Erreur : " + err.message, 5000);
     btn.disabled = false; btn.textContent = "🤖 Corriger avec l'IA";
+    if (slotCard) {
+      const errHtml = `
+        <div class="error-banner" data-td-error="${i}" style="margin-top:10px;">
+          <div class="error-banner-text">⚠️ Échec de la correction : ${EM_COMMON.escapeHtml(err.message)}</div>
+          <button class="retry-action-btn" data-retry-td="${i}">🔄 Réessayer la correction</button>
+        </div>
+      `;
+      slotCard.insertAdjacentHTML("beforeend", errHtml);
+      slotCard.querySelector(`[data-retry-td="${i}"]`)?.addEventListener("click", () => correctTd(i));
+    }
   }
 }
 
@@ -536,10 +564,14 @@ async function renderAttemptsList() {
 
 function initTestTab() {
   renderAttemptsList();
-  document.getElementById("gen-test-btn").addEventListener("click", async () => {
+
+  const triggerGenerateTest = async () => {
     const contentBlocks = await courseContextBlocks();
     const btn = document.getElementById("gen-test-btn");
     btn.disabled = true; btn.textContent = "Génération...";
+    const oldErr = document.getElementById("quiz-error-banner");
+    if (oldErr) oldErr.remove();
+
     try {
       const promptText = contentBlocks.length
         ? "Génère le test à partir du contenu ci-dessus."
@@ -561,10 +593,22 @@ function initTestTab() {
       EM_COMMON.toast("Test généré ✅");
     } catch (err) {
       EM_COMMON.toast("Erreur : " + err.message, 5000);
+      const quizBox = document.getElementById("quiz-box");
+      if (quizBox) {
+        quizBox.innerHTML = `
+          <div class="error-banner" id="quiz-error-banner">
+            <div class="error-banner-text">⚠️ Échec de la génération : ${EM_COMMON.escapeHtml(err.message)}</div>
+            <button class="retry-action-btn" id="retry-quiz-btn">🔄 Réessayer la génération</button>
+          </div>
+        `;
+        document.getElementById("retry-quiz-btn")?.addEventListener("click", triggerGenerateTest);
+      }
     } finally {
       btn.disabled = false; btn.textContent = "🤖 Générer un nouveau test";
     }
-  });
+  };
+
+  document.getElementById("gen-test-btn").addEventListener("click", triggerGenerateTest);
 }
 
 /* ---------------- Init ---------------- */

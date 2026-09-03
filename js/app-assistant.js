@@ -16,11 +16,11 @@ function updateProviderFieldsVisibility() {
 
 async function loadSettings() {
   document.getElementById("s-provider").value = await EM_AI.getAIProvider();
-  document.getElementById("s-apikey").value = await EM_DB.getSetting("claude_api_key", "");
+  document.getElementById("s-apikey").value = await EM_CLAUDE.claudeApiKey();
   document.getElementById("s-model").value = await EM_DB.getSetting("claude_model", EM_CLAUDE.DEFAULT_MODEL);
-  document.getElementById("s-gemini-apikey").value = await EM_DB.getSetting("gemini_api_key", "");
+  document.getElementById("s-gemini-apikey").value = await EM_GEMINI.geminiApiKey();
   document.getElementById("s-gemini-model").value = await EM_DB.getSetting("gemini_model", EM_GEMINI.DEFAULT_MODEL);
-  document.getElementById("s-mistral-apikey").value = await EM_DB.getSetting("mistral_api_key", "");
+  document.getElementById("s-mistral-apikey").value = await EM_MISTRAL.mistralApiKey();
   document.getElementById("s-mistral-model").value = await EM_DB.getSetting("mistral_model", EM_MISTRAL.DEFAULT_MODEL);
   updateProviderFieldsVisibility();
   document.getElementById("s-semester-start").value = await EM_DATE.getSemesterStart();
@@ -51,11 +51,45 @@ async function populateCourseSelect() {
   sel.innerHTML = html;
 }
 
+let isSendingChat = false;
+
 async function renderChatHistory() {
   const win = document.getElementById("chat-window");
   const all = await EM_DB.DB.getAll("chat");
   all.sort((a, b) => a.id - b.id);
-  win.innerHTML = all.map((m) => `<div class="msg ${m.role === "user" ? "user" : "bot"}">${EM_COMMON.escapeHtml(m.text)}</div>`).join("");
+
+  win.innerHTML = all
+    .map((m) => {
+      if (m.isError) {
+        return `
+          <div class="msg error" data-msg-id="${m.id}">
+            <div class="msg-error-header">⚠️ Échec de la réponse</div>
+            <div class="msg-error-text">${EM_COMMON.escapeHtml(m.text)}</div>
+            <div class="msg-error-actions">
+              <button class="retry-chat-btn" data-retry-id="${m.id}">
+                🔄 Réessayer ce prompt
+              </button>
+            </div>
+          </div>
+        `;
+      }
+      return `<div class="msg ${m.role === "user" ? "user" : "bot"}">${EM_COMMON.escapeHtml(m.text)}</div>`;
+    })
+    .join("");
+
+  // Attache les événements de relance automatique
+  win.querySelectorAll(".retry-chat-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const msgId = Number(btn.dataset.retryId);
+      const msg = all.find((item) => item.id === msgId);
+      if (!msg) return;
+      const promptToRetry = msg.failedPrompt || "";
+      if (promptToRetry) {
+        await executeChatTurn(promptToRetry, msgId);
+      }
+    });
+  });
+
   win.scrollTop = win.scrollHeight;
 }
 
@@ -103,15 +137,28 @@ async function buildContextBlocks() {
   return blocks;
 }
 
-async function sendMessage() {
-  const input = document.getElementById("chat-input");
-  const text = input.value.trim();
-  if (!text) return;
-  input.value = "";
-  input.disabled = true;
-  document.getElementById("send-btn").disabled = true;
+/**
+ * Exécute un tour de conversation avec l'IA.
+ * @param {string} userText - Le texte de la question / du prompt utilisateur.
+ * @param {number|null} [failedMsgId] - ID du message d'échec s'il s'agit d'une relance (bouton Réessayer).
+ */
+async function executeChatTurn(userText, failedMsgId = null) {
+  if (isSendingChat) return;
+  isSendingChat = true;
 
-  await EM_DB.DB.add("chat", { role: "user", text, date: new Date().toISOString() });
+  const input = document.getElementById("chat-input");
+  const sendBtn = document.getElementById("send-btn");
+  input.disabled = true;
+  sendBtn.disabled = true;
+
+  if (failedMsgId) {
+    try {
+      await EM_DB.DB.delete("chat", failedMsgId);
+    } catch (_) {}
+  } else {
+    await EM_DB.DB.add("chat", { role: "user", text: userText, date: new Date().toISOString() });
+    input.value = "";
+  }
   await renderChatHistory();
 
   const win = document.getElementById("chat-window");
@@ -125,26 +172,32 @@ async function sendMessage() {
     const ctxBlocks = await buildContextBlocks();
     const history = await EM_DB.DB.getAll("chat");
     history.sort((a, b) => a.id - b.id);
-    const recentHistory = history.slice(-16, -1); // historique récent, hors le message qu'on vient d'ajouter
+    // On exclut les messages d'erreur de l'historique envoyé au modèle
+    const validHistory = history.filter((m) => !m.isError);
+    const recentHistory = validHistory.slice(-16, -1);
 
     const messages = recentHistory.map((m) => ({ role: m.role === "user" ? "user" : "assistant", content: m.text }));
     if (messages.length) {
-      // Marque la fin de l'historique déjà envoyé aux tours précédents : Claude peut relire
-      // ce préfixe (identique à chaque nouveau tour) depuis le cache plutôt qu'à plein tarif.
+      // Marque la fin de l'historique pour Claude et Mistral
       const last = messages[messages.length - 1];
       last.content = [{ type: "text", text: last.content, cache_control: { type: "ephemeral" } }];
     }
-    messages.push({ role: "user", content: ctxBlocks.length ? [...ctxBlocks, { type: "text", text }] : text });
+    messages.push({ role: "user", content: ctxBlocks.length ? [...ctxBlocks, { type: "text", text: userText }] : userText });
+
+    const subjects = await EM_DB.getAllSubjects();
+    const subjectList = subjects.map((s) => s.name).join(", ");
 
     const { text: reply } = await EM_AI.callAI({
       system:
         "Tu es un tuteur de mathématiques pour un étudiant en cycle ingénieur (Semestre 7, École Centrale Casablanca), " +
-        "spécialisé en instabilité et bifurcation de structures minces, équations aux dérivées partielles, et optimisation stochastique. " +
+        `spécialisé dans les matières suivantes : ${subjectList}. ` +
+        "Si on te demande quelles matières tu couvres, cite-les TOUTES explicitement, sans en omettre ni en résumer certaines sous couvert d'autres : " +
+        "chacune des matières listées ci-dessus mérite sa propre entrée, même celle avec peu de contenu pour l'instant. " +
         "Explique les notions clairement, avec rigueur mathématique mais de façon pédagogique, des exemples si utile, en français. " +
         "Si le contexte fourni contient un emploi du temps ou des statistiques, utilise-les pour personnaliser tes conseils.",
       messages,
       maxTokens: 1800,
-      cacheKey: "chat", // l'historique renvoyé à chaque tour partage un long préfixe commun
+      cacheKey: "chat",
     });
 
     thinkingEl.remove();
@@ -152,13 +205,28 @@ async function sendMessage() {
     await renderChatHistory();
   } catch (err) {
     thinkingEl.remove();
-    await EM_DB.DB.add("chat", { role: "assistant", text: "⚠️ " + err.message, date: new Date().toISOString() });
+    // Enregistre l'échec pour afficher la bannière d'erreur et le bouton Réessayer ce prompt
+    await EM_DB.DB.add("chat", {
+      role: "assistant",
+      text: err.message,
+      isError: true,
+      failedPrompt: userText,
+      date: new Date().toISOString(),
+    });
     await renderChatHistory();
   } finally {
+    isSendingChat = false;
     input.disabled = false;
-    document.getElementById("send-btn").disabled = false;
+    sendBtn.disabled = false;
     input.focus();
   }
+}
+
+async function sendMessage() {
+  const input = document.getElementById("chat-input");
+  const text = input.value.trim();
+  if (!text || isSendingChat) return;
+  await executeChatTurn(text);
 }
 
 (async function init() {
@@ -220,7 +288,7 @@ async function sendMessage() {
 
   // ouvrir les réglages automatiquement si le fournisseur choisi n'a pas de clé API définie
   const provider = await EM_AI.getAIProvider();
-  const keySetting = { claude: "claude_api_key", gemini: "gemini_api_key", mistral: "mistral_api_key" }[provider];
-  const key = await EM_DB.getSetting(keySetting, "");
+  const keyGetter = { claude: EM_CLAUDE.claudeApiKey, gemini: EM_GEMINI.geminiApiKey, mistral: EM_MISTRAL.mistralApiKey }[provider];
+  const key = await keyGetter();
   if (!key) document.getElementById("settings-card").style.display = "block";
 })();

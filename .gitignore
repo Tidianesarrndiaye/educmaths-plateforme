@@ -42,3 +42,6 @@ S7-2026-2027/
 !outils/
 !*.html
 !README.md
+
+# Clés API par défaut (voir js/config.local.example.js) : jamais sur Git
+js/config.local.js

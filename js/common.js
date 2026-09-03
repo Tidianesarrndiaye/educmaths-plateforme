@@ -13,6 +13,11 @@ function renderSidebar(activeId) {
   if (!mount) return;
   const collapsed = localStorage.getItem("em_sidebar_collapsed") === "1";
   mount.innerHTML = `
+    <div class="mobile-topbar">
+      <button class="hamburger-btn" id="mobile-menu-toggle" aria-label="Ouvrir le menu">☰</button>
+      <span class="title">EducMaths</span>
+    </div>
+    <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
     <aside class="sidebar ${collapsed ? "collapsed" : ""}">
       <div class="brand">
         <div class="logo">Σ</div>
@@ -46,6 +51,18 @@ function renderSidebar(activeId) {
     localStorage.setItem("em_sidebar_collapsed", isCollapsed ? "1" : "0");
     toggleBtn.textContent = isCollapsed ? "»" : "«";
   });
+
+  const backdrop = document.getElementById("sidebar-backdrop");
+  const mobileMenuToggle = document.getElementById("mobile-menu-toggle");
+  const closeMobileSidebar = () => {
+    sidebarEl.classList.remove("mobile-open");
+    backdrop.classList.remove("open");
+  };
+  mobileMenuToggle.addEventListener("click", () => {
+    sidebarEl.classList.add("mobile-open");
+    backdrop.classList.add("open");
+  });
+  backdrop.addEventListener("click", closeMobileSidebar);
 
   // liste des matières sous la nav principale
   EM_DB.getAllSubjects().then((subjects) => {

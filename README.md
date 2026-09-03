@@ -12,12 +12,29 @@ serveur local dans ce dossier, puis ouvre l'adresse indiquée dans ton navigateu
 
 ```bash
 # Python (déjà installé sur la plupart des machines)
-python3 -m http.server 8000
-# puis ouvre http://localhost:8000/index.html
-
-# ou avec Node
-npx serve .
+python3 -m http.server 8743 --bind 0.0.0.0
+# puis ouvre http://localhost:8743/index.html
 ```
+
+Port **8743** choisi volontairement (au lieu de 8000/3000/8080...) car ces ports-là sont
+déjà pris par d'autres projets sur cette machine — garde ce port pour ce site, ne le change
+pas sans mettre à jour cette ligne.
+
+**Accès depuis le téléphone (même réseau Wi-Fi / point d'accès partagé par le PC) :**
+
+1. Sur le PC, récupère l'IP locale : `ipconfig` (Windows) → adresse IPv4 de la carte Wi-Fi
+   ou du point d'accès partagé (ex. `192.168.137.1` en mode point d'accès Windows, ou l'IP
+   Wi-Fi normale si le PC est simple client du réseau).
+2. Lance le serveur avec `--bind 0.0.0.0` (comme ci-dessus) pour qu'il écoute sur toutes les
+   interfaces, pas seulement `localhost`.
+3. Sur le téléphone (connecté au même réseau), ouvre `http://<IP-du-PC>:8743/index.html`.
+
+Le navigateur affichera "connexion non sécurisée" (normal, c'est du HTTP pas HTTPS) — c'est
+sans danger ici : seuls les appareils connectés à ce point d'accès personnel y accèdent, et
+les appels aux API IA (Claude/Gemini/Mistral) passent en HTTPS directement depuis le
+navigateur, quel que soit le protocole de la page elle-même. Décision assumée : pas de
+certificat HTTPS local (ça demanderait d'installer un certificat de confiance sur le
+téléphone en plus du PC, sans gain réel dans ce contexte).
 
 **Option la plus simple :** double-clique directement sur `index.html`. Ça fonctionne dans
 la plupart des cas (Chrome/Edge), mais certains navigateurs restreignent le stockage local

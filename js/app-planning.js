@@ -119,7 +119,15 @@ async function generatePlan() {
     await loadSavedPlan(CURRENT_WEEK_IDX);
     EM_COMMON.toast("Planning généré ✅");
   } catch (err) {
-    document.getElementById("plan-box").innerHTML = `<span style="color:var(--danger)">${EM_COMMON.escapeHtml(err.message)}</span>`;
+    document.getElementById("plan-box").innerHTML = `
+      <div class="error-banner">
+        <div class="error-banner-text">⚠️ Échec de la génération : ${EM_COMMON.escapeHtml(err.message)}</div>
+        <button class="retry-action-btn" id="retry-plan-btn">🔄 Réessayer la génération</button>
+      </div>
+    `;
+    document.getElementById("retry-plan-btn")?.addEventListener("click", () => {
+      document.getElementById("gen-plan-btn").click();
+    });
   } finally {
     btn.disabled = false;
     btn.textContent = "Générer / mettre à jour le planning";

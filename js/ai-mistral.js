@@ -34,7 +34,11 @@ function mistralFriendlyMessage(status, detail) {
 }
 
 async function mistralApiKey() {
-  return EM_DB.getSetting("mistral_api_key", "");
+  const stored = await EM_DB.getSetting("mistral_api_key", "");
+  if (stored) return stored;
+  const fallback = window.EM_DEFAULT_KEYS?.mistral || "";
+  if (fallback) await EM_DB.setSetting("mistral_api_key", fallback);
+  return fallback;
 }
 async function mistralModel() {
   return EM_DB.getSetting("mistral_model", MISTRAL_DEFAULT_MODEL);

@@ -177,5 +177,23 @@ window.COURSE_LIBRARY = {
     "kind": "pdf"
    }
   ]
+ },
+ "data-analysis": {
+  "subjectMeta": {
+   "name": "Data Analysis",
+   "shortName": "Data Analysis",
+   "prof": "",
+   "color": "#e0704f"
+  },
+  "chapters": [
+   {
+    "id": "doc-cours-data-analysis",
+    "title": "Cours Data Analysis",
+    "file": "S7-2026-2027/Data-Analysis/Cours Data Analysis.pdf",
+    "kind": "pdf",
+    "order": 999900
+   }
+  ],
+  "tdStatements": []
  }
 };

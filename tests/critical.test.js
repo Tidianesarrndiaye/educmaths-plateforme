@@ -112,6 +112,10 @@ const fakeDb = {
 const geminiCtx = loadScript('js/ai-gemini.js', { EM_DB: fakeDb, fetch: async () => { throw new Error('network offline'); } }).window;
 assert.strictEqual(typeof geminiCtx.EM_GEMINI.callGemini, 'function');
 assert.match(geminiCtx.EM_GEMINI.friendlyFallbackMessage('network offline'), /joignable|réessaie|connexion/i);
+assert.strictEqual(geminiCtx.EM_GEMINI.DEFAULT_MODEL, 'gemini-flash-lite-latest');
+assert.ok(Array.isArray(geminiCtx.EM_GEMINI.AVAILABLE_MODELS));
+assert.ok(geminiCtx.EM_GEMINI.AVAILABLE_MODELS.some(m => m.id === 'gemini-flash-lite-latest'));
+assert.ok(geminiCtx.EM_GEMINI.AVAILABLE_MODELS.some(m => m.id === 'gemini-3.5-flash-lite'));
 
 const mistralCtx = loadScript('js/ai-mistral.js', { EM_DB: fakeDb, fetch: async () => { throw new Error('network offline'); } }).window;
 assert.strictEqual(typeof mistralCtx.EM_MISTRAL.callMistral, 'function');
