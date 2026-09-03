@@ -9,26 +9,37 @@
 ============================================================
 */
 
-// Les identifiants de modèles Gemini (contrairement à Mistral, qui propose des alias
-// "-latest" stables) sont datés et finissent par être retirés par Google — si ce modèle
-// par défaut renvoie un jour une erreur "no longer available", Google indique lui-même
-// le nouveau nom dans le message d'erreur : mets simplement à jour le champ "Modèle"
-// dans les Réglages avec ce nom-là, pas besoin d'attendre une mise à jour du site.
-const GEMINI_DEFAULT_MODEL = "gemini-3.6-flash";
+// Modèles Gemini officiellement disponibles et optimisés pour la plateforme.
+// Privilégie les modèles "-flash-lite" pour une latence minimale (< 2s) et une très faible
+// exposition aux erreurs "503 High Demand", idéaux pour les requêtes interactives.
+const GEMINI_DEFAULT_MODEL = "gemini-flash-lite-latest";
+
+const GEMINI_AVAILABLE_MODELS = [
+  { id: "gemini-flash-lite-latest", label: "gemini-flash-lite-latest (recommandé — ultra-rapide & faible demande)" },
+  { id: "gemini-3.5-flash-lite", label: "gemini-3.5-flash-lite (ultra-rapide, réponse < 1s)" },
+  { id: "gemini-3.1-flash-lite", label: "gemini-3.1-flash-lite (léger & stable)" },
+  { id: "gemini-flash-latest", label: "gemini-flash-latest (standard équilibré)" },
+  { id: "gemini-3.7-flash", label: "gemini-3.7-flash (récent & multimodal)" },
+  { id: "gemini-3.6-flash", label: "gemini-3.6-flash (raisonnement étendu)" },
+  { id: "gemini-pro-latest", label: "gemini-pro-latest (raisonnement maximal)" },
+];
 
 function geminiFriendlyMessage(status, detail) {
   const msg = String(detail || "");
+  if (status === 503 || /high demand|overloaded|unavailable/i.test(msg)) {
+    return "Le modèle Gemini est temporairement surchargé (503 High Demand). Utilise le bouton 'Réessayer' ci-dessous ou choisis un modèle plus léger comme 'gemini-flash-lite-latest' dans les Réglages.";
+  }
+  if (status === 429 || /quota|rate limit|resource exhausted/i.test(msg)) {
+    return "Le quota ou la limite de requêtes Gemini est atteint (429 Rate Limit). Attends quelques secondes puis clique sur 'Réessayer'.";
+  }
   if (status === 400 && /api key not valid|api_key_invalid/i.test(msg)) {
     return "La clé API Gemini est invalide. Vérifie-la dans les Réglages, puis réessaie.";
   }
   if (status === 403) {
     return "La clé API Gemini est refusée (droits insuffisants ou clé désactivée). Vérifie-la dans les Réglages.";
   }
-  if (status === 404) {
-    return "Le modèle Gemini sélectionné est introuvable. Vérifie son nom dans les Réglages, puis réessaie.";
-  }
-  if (status === 429) {
-    return "Le quota Gemini est dépassé (limite gratuite ou facturation). Réessaie un peu plus tard.";
+  if (status === 404 || /not found|no longer available/i.test(msg)) {
+    return "Le modèle Gemini sélectionné est introuvable ou obsolète. Choisis un autre modèle dans les Réglages (ex. gemini-flash-lite-latest), puis réessaie.";
   }
   if (/network|fetch|failed to fetch|hors-ligne|connexion|réseau/i.test(msg)) {
     return "Le service Gemini n’est pas joignable pour le moment : vérifie ta connexion internet, puis réessaie.";
@@ -44,7 +55,13 @@ async function geminiApiKey() {
   return fallback;
 }
 async function geminiModel() {
-  return EM_DB.getSetting("gemini_model", GEMINI_DEFAULT_MODEL);
+  const stored = await EM_DB.getSetting("gemini_model", "");
+  // Si l'utilisateur avait l'ancien modèle par défaut (3.6-flash ou 2.0-flash), bascule
+  // automatiquement sur gemini-flash-lite-latest pour garantir réactivité et disponibilité.
+  if (!stored || stored === "gemini-3.6-flash" || stored === "gemini-2.0-flash") {
+    return GEMINI_DEFAULT_MODEL;
+  }
+  return stored;
 }
 
 /* Traduit un bloc de contenu (même format que pour Claude : text/image/document en
@@ -60,6 +77,13 @@ function blockToGeminiPart(block) {
 
 /**
  * Appelle l'API Gemini (generateContent), avec la même signature que callClaude.
+ *
+ * NOTE IMPORTANTE SUR LA GESTION D'ERREUR :
+ * Au lieu de faire des tentatives automatiques espacées par des pauses silencieuses qui bloquent
+ * l'interface pendant des dizaines de secondes lors de saturations (503/429), la requête échoue
+ * immédiatement avec un message clair. L'interface affiche l'échec et propose un bouton "Réessayer"
+ * pour relancer le même prompt instantanément d'un simple clic.
+ *
  * @param {Object} opts
  * @param {string} [opts.system]
  * @param {Array} opts.messages - [{role:'user'|'assistant', content: string | Array<block>}]
@@ -82,32 +106,34 @@ async function callGemini({ system, messages, maxTokens = 2048 }) {
 
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
-  // Gemini renvoie parfois 503 ("high demand") sur un modèle très sollicité : une ou deux
-  // nouvelles tentatives espacées suffisent en général, sans que l'utilisateur ait à relancer.
-  const maxAttempts = 3;
-  let res, lastDetail = "";
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    try {
-      res = await fetch(url, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-      });
-    } catch (networkErr) {
-      throw new Error(geminiFriendlyMessage(0, networkErr.message) + " Détail : " + networkErr.message);
-    }
-    if (res.ok) break;
+  let res;
+  try {
+    res = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  } catch (networkErr) {
+    const friendly = geminiFriendlyMessage(0, networkErr.message);
+    const err = new Error(friendly + " (Détail : " + networkErr.message + ")");
+    err.status = 0;
+    err.isRetryable = true;
+    throw err;
+  }
+
+  if (!res.ok) {
+    let detail = "";
     try {
       const j = await res.json();
-      lastDetail = j.error?.message || JSON.stringify(j);
+      detail = j.error?.message || JSON.stringify(j);
     } catch (_) {
-      lastDetail = await res.text();
+      detail = await res.text();
     }
-    const retryable = res.status === 503 || res.status === 429;
-    if (!retryable || attempt === maxAttempts) {
-      throw new Error(geminiFriendlyMessage(res.status, lastDetail) + " Détail : " + lastDetail);
-    }
-    await new Promise((r) => setTimeout(r, 1500 * attempt));
+    const friendly = geminiFriendlyMessage(res.status, detail);
+    const err = new Error(friendly + " (Détail : " + detail + ")");
+    err.status = res.status;
+    err.isRetryable = res.status === 503 || res.status === 429 || res.status >= 500;
+    throw err;
   }
 
   const data = await res.json();
@@ -117,7 +143,10 @@ async function callGemini({ system, messages, maxTokens = 2048 }) {
 }
 
 window.EM_GEMINI = {
-  callGemini, geminiApiKey, geminiModel,
+  callGemini,
+  geminiApiKey,
+  geminiModel,
   DEFAULT_MODEL: GEMINI_DEFAULT_MODEL,
+  AVAILABLE_MODELS: GEMINI_AVAILABLE_MODELS,
   friendlyFallbackMessage: (err) => geminiFriendlyMessage(0, err && err.message ? err.message : err),
 };
