@@ -16,11 +16,11 @@ function updateProviderFieldsVisibility() {
 
 async function loadSettings() {
   document.getElementById("s-provider").value = await EM_AI.getAIProvider();
-  document.getElementById("s-apikey").value = await EM_DB.getSetting("claude_api_key", "");
+  document.getElementById("s-apikey").value = await EM_CLAUDE.claudeApiKey();
   document.getElementById("s-model").value = await EM_DB.getSetting("claude_model", EM_CLAUDE.DEFAULT_MODEL);
-  document.getElementById("s-gemini-apikey").value = await EM_DB.getSetting("gemini_api_key", "");
+  document.getElementById("s-gemini-apikey").value = await EM_GEMINI.geminiApiKey();
   document.getElementById("s-gemini-model").value = await EM_DB.getSetting("gemini_model", EM_GEMINI.DEFAULT_MODEL);
-  document.getElementById("s-mistral-apikey").value = await EM_DB.getSetting("mistral_api_key", "");
+  document.getElementById("s-mistral-apikey").value = await EM_MISTRAL.mistralApiKey();
   document.getElementById("s-mistral-model").value = await EM_DB.getSetting("mistral_model", EM_MISTRAL.DEFAULT_MODEL);
   updateProviderFieldsVisibility();
   document.getElementById("s-semester-start").value = await EM_DATE.getSemesterStart();
@@ -136,10 +136,15 @@ async function sendMessage() {
     }
     messages.push({ role: "user", content: ctxBlocks.length ? [...ctxBlocks, { type: "text", text }] : text });
 
+    const subjects = await EM_DB.getAllSubjects();
+    const subjectList = subjects.map((s) => s.name).join(", ");
+
     const { text: reply } = await EM_AI.callAI({
       system:
         "Tu es un tuteur de mathématiques pour un étudiant en cycle ingénieur (Semestre 7, École Centrale Casablanca), " +
-        "spécialisé en instabilité et bifurcation de structures minces, équations aux dérivées partielles, et optimisation stochastique. " +
+        `spécialisé dans les matières suivantes : ${subjectList}. ` +
+        "Si on te demande quelles matières tu couvres, cite-les TOUTES explicitement, sans en omettre ni en résumer certaines sous couvert d'autres : " +
+        "chacune des matières listées ci-dessus mérite sa propre entrée, même celle avec peu de contenu pour l'instant. " +
         "Explique les notions clairement, avec rigueur mathématique mais de façon pédagogique, des exemples si utile, en français. " +
         "Si le contexte fourni contient un emploi du temps ou des statistiques, utilise-les pour personnaliser tes conseils.",
       messages,
@@ -220,7 +225,7 @@ async function sendMessage() {
 
   // ouvrir les réglages automatiquement si le fournisseur choisi n'a pas de clé API définie
   const provider = await EM_AI.getAIProvider();
-  const keySetting = { claude: "claude_api_key", gemini: "gemini_api_key", mistral: "mistral_api_key" }[provider];
-  const key = await EM_DB.getSetting(keySetting, "");
+  const keyGetter = { claude: EM_CLAUDE.claudeApiKey, gemini: EM_GEMINI.geminiApiKey, mistral: EM_MISTRAL.mistralApiKey }[provider];
+  const key = await keyGetter();
   if (!key) document.getElementById("settings-card").style.display = "block";
 })();

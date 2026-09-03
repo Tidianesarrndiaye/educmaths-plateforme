@@ -82,26 +82,32 @@ async function callGemini({ system, messages, maxTokens = 2048 }) {
 
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
-  let res;
-  try {
-    res = await fetch(url, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-    });
-  } catch (networkErr) {
-    throw new Error(geminiFriendlyMessage(0, networkErr.message) + " Détail : " + networkErr.message);
-  }
-
-  if (!res.ok) {
-    let detail = "";
+  // Gemini renvoie parfois 503 ("high demand") sur un modèle très sollicité : une ou deux
+  // nouvelles tentatives espacées suffisent en général, sans que l'utilisateur ait à relancer.
+  const maxAttempts = 3;
+  let res, lastDetail = "";
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      res = await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    } catch (networkErr) {
+      throw new Error(geminiFriendlyMessage(0, networkErr.message) + " Détail : " + networkErr.message);
+    }
+    if (res.ok) break;
     try {
       const j = await res.json();
-      detail = j.error?.message || JSON.stringify(j);
+      lastDetail = j.error?.message || JSON.stringify(j);
     } catch (_) {
-      detail = await res.text();
+      lastDetail = await res.text();
     }
-    throw new Error(geminiFriendlyMessage(res.status, detail) + " Détail : " + detail);
+    const retryable = res.status === 503 || res.status === 429;
+    if (!retryable || attempt === maxAttempts) {
+      throw new Error(geminiFriendlyMessage(res.status, lastDetail) + " Détail : " + lastDetail);
+    }
+    await new Promise((r) => setTimeout(r, 1500 * attempt));
   }
 
   const data = await res.json();
