@@ -32,7 +32,11 @@ function friendlyFallbackMessage(error) {
 }
 
 async function claudeApiKey() {
-  return EM_DB.getSetting("claude_api_key", "");
+  const stored = await EM_DB.getSetting("claude_api_key", "");
+  if (stored) return stored;
+  const fallback = window.EM_DEFAULT_KEYS?.claude || "";
+  if (fallback) await EM_DB.setSetting("claude_api_key", fallback);
+  return fallback;
 }
 async function claudeModel() {
   return EM_DB.getSetting("claude_model", DEFAULT_MODEL);

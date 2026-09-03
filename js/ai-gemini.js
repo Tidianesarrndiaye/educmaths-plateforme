@@ -37,7 +37,11 @@ function geminiFriendlyMessage(status, detail) {
 }
 
 async function geminiApiKey() {
-  return EM_DB.getSetting("gemini_api_key", "");
+  const stored = await EM_DB.getSetting("gemini_api_key", "");
+  if (stored) return stored;
+  const fallback = window.EM_DEFAULT_KEYS?.gemini || "";
+  if (fallback) await EM_DB.setSetting("gemini_api_key", fallback);
+  return fallback;
 }
 async function geminiModel() {
   return EM_DB.getSetting("gemini_model", GEMINI_DEFAULT_MODEL);
