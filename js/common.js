@@ -64,23 +64,68 @@ function renderSidebar(activeId) {
   });
   backdrop.addEventListener("click", closeMobileSidebar);
 
-  // liste des matières sous la nav principale
+  // liste des matières sous la nav principale, avec cours pliables par matière
   EM_DB.getAllSubjects().then((subjects) => {
     const box = document.getElementById("subjects-nav");
     if (!box) return;
+    const params = new URLSearchParams(location.search);
+    const currentSlug = params.get("slug");
+    const currentCourseId = params.get("id");
+    const onSubjectPage = activeId === "matiere" && !!currentSlug;
+
+    let expandedMap = {};
+    try { expandedMap = JSON.parse(localStorage.getItem("em_sidebar_expanded") || "{}"); } catch { expandedMap = {}; }
+
     box.innerHTML =
       `<div class="label" style="font-size:11px; text-transform:uppercase; letter-spacing:.03em; color:var(--muted); font-weight:700; padding:14px 12px 4px;">Matières</div>` +
       subjects
         .map((s) => {
-          const isActive =
-            activeId === "matiere" &&
-            new URLSearchParams(location.search).get("slug") === s.slug;
-          return `<a class="nav-link ${isActive ? "active" : ""}" href="matiere.html?slug=${encodeURIComponent(s.slug)}" title="${escapeHtml(s.shortName || s.name)}">
-            <span class="badge-dot" style="background:${s.color}"></span><span class="label"> ${s.shortName || s.name}</span>
-          </a>`;
+          const isSubjectPage = onSubjectPage && currentSlug === s.slug;
+          const courses = (s.courses || []).slice().sort((a, b) => (a.order || 0) - (b.order || 0));
+          const hasCourses = courses.length > 0;
+          // La matière ouverte (page matière ou un de ses cours) se déplie toujours,
+          // même si elle avait été repliée manuellement lors d'une visite précédente —
+          // sinon on peut se retrouver coincé sans voir ses propres cours dans la nav.
+          const expanded = isSubjectPage || (expandedMap[s.slug] ?? false);
+          const label = escapeHtml(s.shortName || s.name);
+
+          const courseLinks = hasCourses
+            ? `<div class="subject-courses" ${expanded ? "" : "hidden"}>` +
+              courses
+                .map((c) => {
+                  const active = isSubjectPage && currentCourseId === c.id;
+                  return `<a class="course-link ${active ? "active" : ""}" href="cours.html?slug=${encodeURIComponent(s.slug)}&id=${encodeURIComponent(c.id)}" title="${escapeHtml(c.title)}">${escapeHtml(c.title)}</a>`;
+                })
+                .join("") +
+              `</div>`
+            : "";
+
+          return `<div class="subject-nav-group ${expanded ? "open" : ""}">
+            <div class="subject-link ${isSubjectPage && !currentCourseId ? "active" : ""}">
+              <a class="subject-link-main" href="matiere.html?slug=${encodeURIComponent(s.slug)}" title="${label}">
+                <span class="badge-dot" style="background:${s.color}"></span><span class="label"> ${label}</span>
+              </a>
+              ${hasCourses ? `<button type="button" class="subject-toggle-btn" data-slug="${s.slug}" aria-expanded="${expanded}" aria-label="Déplier les cours de ${label}">›</button>` : ""}
+            </div>
+            ${courseLinks}
+          </div>`;
         })
         .join("") +
       `<a class="nav-link" href="matiere-nouvelle.html" title="Ajouter une matière"><span class="ic">＋</span><span class="label"> Ajouter une matière</span></a>`;
+
+    box.querySelectorAll(".subject-toggle-btn").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.preventDefault();
+        const group = btn.closest(".subject-nav-group");
+        const list = group.querySelector(".subject-courses");
+        const nowOpen = !group.classList.contains("open");
+        group.classList.toggle("open", nowOpen);
+        btn.setAttribute("aria-expanded", String(nowOpen));
+        if (list) list.hidden = !nowOpen;
+        expandedMap[btn.dataset.slug] = nowOpen;
+        localStorage.setItem("em_sidebar_expanded", JSON.stringify(expandedMap));
+      });
+    });
   });
 }
 

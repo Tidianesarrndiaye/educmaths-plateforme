@@ -18,6 +18,8 @@ async function courseRealDate(course) {
 
 async function renderSubjectHeader(stat) {
   document.getElementById("bc-name").textContent = stat.subject.shortName;
+  const bcDot = document.getElementById("bc-name-dot");
+  if (bcDot) bcDot.style.background = stat.subject.color || "var(--primary)";
   document.getElementById("subject-title").textContent = stat.subject.name;
   document.getElementById("subject-prof").textContent = stat.subject.prof ? `Enseignant·e : ${stat.subject.prof}` : "";
 
