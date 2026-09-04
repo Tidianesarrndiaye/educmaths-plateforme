@@ -12,7 +12,13 @@
   <div id="sidebar-mount"></div>
 
   <main class="main">
-    <div class="breadcrumb"><a href="index.html">Accueil</a> / <a id="bc-subject" href="#"></a> / <span id="bc-course"></span></div>
+    <nav class="breadcrumb">
+      <a href="index.html">Accueil</a>
+      <span class="crumb-sep">›</span>
+      <a id="bc-subject" href="#" class="crumb-subject"><span id="bc-subject-dot" class="crumb-dot"></span><span id="bc-subject-text"></span></a>
+      <span class="crumb-sep">›</span>
+      <span id="bc-course" class="crumb-current"></span>
+    </nav>
     <div class="page-header">
       <div>
         <h1 id="course-title">…</h1>

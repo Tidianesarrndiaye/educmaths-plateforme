@@ -117,7 +117,9 @@ function initTabs() {
 /* ---------------- Header ---------------- */
 
 async function renderHeader() {
-  document.getElementById("bc-subject").textContent = SUBJECT.shortName;
+  document.getElementById("bc-subject-text").textContent = SUBJECT.shortName;
+  const bcDot = document.getElementById("bc-subject-dot");
+  if (bcDot) bcDot.style.background = SUBJECT.color || "var(--primary)";
   document.getElementById("bc-subject").href = `matiere.html?slug=${encodeURIComponent(SLUG)}`;
   document.getElementById("bc-course").textContent = COURSE.title;
   document.getElementById("course-title").textContent = COURSE.title;
