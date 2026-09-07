@@ -195,5 +195,84 @@ window.COURSE_LIBRARY = {
    }
   ],
   "tdStatements": []
+ },
+ "recherche-operationnelle-et-optimisation-combinatoire-lzsa": {
+  "subjectMeta": {
+   "name": "Recherche opérationnelle et optimisation combinatoire",
+   "shortName": "RO",
+   "prof": "",
+   "color": "#e2711d"
+  },
+  "chapters": [
+   {
+    "id": "doc-01-intro-rooc",
+    "title": "01 Intro ROOC",
+    "file": "S7-2026-2027/RO/01_Intro_ROOC.pdf",
+    "kind": "pdf",
+    "order": 100
+   },
+   {
+    "id": "doc-02-plne",
+    "title": "02 PLNE",
+    "file": "S7-2026-2027/RO/02_PLNE.pdf",
+    "kind": "pdf",
+    "order": 201
+   },
+   {
+    "id": "doc-03-progdyn",
+    "title": "03 ProgDyn",
+    "file": "S7-2026-2027/RO/03_ProgDyn.pdf",
+    "kind": "pdf",
+    "order": 302
+   },
+   {
+    "id": "doc-04-genrationdecolonnes",
+    "title": "04 GenrationDeColonnes",
+    "file": "S7-2026-2027/RO/04_GenrationDeColonnes.pdf",
+    "kind": "pdf",
+    "order": 403
+   },
+   {
+    "id": "doc-05-heuristiquemeta",
+    "title": "05 HeuristiqueMeta",
+    "file": "S7-2026-2027/RO/05_HeuristiqueMeta.pdf",
+    "kind": "pdf",
+    "order": 504
+   },
+   {
+    "id": "doc-optimcomb-intro",
+    "title": "OptimComb Intro",
+    "file": "S7-2026-2027/RO/OptimComb_Intro.pdf",
+    "kind": "pdf",
+    "order": 999905
+   }
+  ],
+  "tdStatements": [
+   {
+    "number": 4,
+    "file": "S7-2026-2027/RO/TD/Ordonnancement d’un atelier robotisé_article2004_TD4.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 1,
+    "file": "S7-2026-2027/RO/TD/TD1_FMS.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 2,
+    "file": "S7-2026-2027/RO/TD/TD2_Problème de Maintenance.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 3,
+    "file": "S7-2026-2027/RO/TD/TD3-HoraireStandardistes.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 4,
+    "file": "S7-2026-2027/RO/TD/TD4.pdf",
+    "kind": "pdf"
+   }
+  ]
  }
 };

@@ -170,4 +170,69 @@ function slugify(str) {
     .replace(/(^-|-$)/g, "");
 }
 
-window.EM_COMMON = { renderSidebar, toast, fmtDate, escapeHtml, slugify, toggleTheme };
+/* ---------- Rendu Markdown + maths (LaTeX/KaTeX) des réponses de l'IA ----------
+   Sous-ensemble volontairement limité (titres #/##, **gras**, `code`, listes) : les
+   prompts envoyés à l'IA (voir js/app-cours.js, js/app-assistant.js, js/app-planning.js)
+   demandent explicitement de rester dans ce sous-ensemble et d'utiliser $...$/$$...$$
+   pour les formules. Les underscores ne sont PAS convertis en italique pour ne pas
+   casser les indices LaTeX (ex: x_i). */
+function inlineMd(text) {
+  return text
+    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/`([^`]+)`/g, "<code>$1</code>");
+}
+
+function renderMarkdown(raw) {
+  if (!raw) return "";
+  const lines = escapeHtml(raw).split(/\r?\n/);
+  let html = "", inList = false, listType = null;
+  const closeList = () => { if (inList) { html += listType === "ol" ? "</ol>" : "</ul>"; inList = false; listType = null; } };
+  for (const line of lines) {
+    const heading = line.match(/^(#{1,4})\s+(.*)$/);
+    const ol = line.match(/^\s*\d+[.)]\s+(.*)$/);
+    const ul = line.match(/^\s*[-*]\s+(.*)$/);
+    if (!line.trim()) { closeList(); continue; }
+    if (heading) {
+      closeList();
+      const level = Math.min(heading[1].length + 2, 6);
+      html += `<h${level}>${inlineMd(heading[2])}</h${level}>`;
+    } else if (ol) {
+      if (!inList || listType !== "ol") { closeList(); html += "<ol>"; inList = true; listType = "ol"; }
+      html += `<li>${inlineMd(ol[1])}</li>`;
+    } else if (ul) {
+      if (!inList || listType !== "ul") { closeList(); html += "<ul>"; inList = true; listType = "ul"; }
+      html += `<li>${inlineMd(ul[1])}</li>`;
+    } else {
+      closeList();
+      html += `<p>${inlineMd(line)}</p>`;
+    }
+  }
+  closeList();
+  return html;
+}
+
+// Convertit le HTML de `el` (déjà inséré via renderMarkdown) en maths rendues KaTeX.
+// Ne fait rien si KaTeX n'est pas chargé sur la page (ex: page sans réponse IA).
+function renderMath(el) {
+  if (!el || typeof window.renderMathInElement !== "function") return;
+  try {
+    window.renderMathInElement(el, {
+      delimiters: [
+        { left: "$$", right: "$$", display: true },
+        { left: "\\[", right: "\\]", display: true },
+        { left: "$", right: "$", display: false },
+        { left: "\\(", right: "\\)", display: false },
+      ],
+      throwOnError: false,
+    });
+  } catch (e) { /* formule mal formée : on laisse le texte brut */ }
+}
+
+// Raccourci: rend le markdown+maths d'un texte IA directement dans un conteneur.
+function renderAiText(el, raw) {
+  if (!el) return;
+  el.innerHTML = renderMarkdown(raw);
+  renderMath(el);
+}
+
+window.EM_COMMON = { renderSidebar, toast, fmtDate, escapeHtml, slugify, toggleTheme, renderMarkdown, renderMath, renderAiText };

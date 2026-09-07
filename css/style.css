@@ -477,6 +477,23 @@ label.field-label { font-size: 12.5px; font-weight: 600; color: var(--muted); di
   line-height: 1.5;
 }
 
+/* ---------- rendu markdown + maths (résumés, corrections, chat, planning IA) ---------- */
+.markdown-body { font-size: 13.5px; line-height: 1.6; }
+.markdown-body p { margin: 0 0 10px; }
+.markdown-body p:last-child { margin-bottom: 0; }
+.markdown-body h3, .markdown-body h4, .markdown-body h5, .markdown-body h6 {
+  margin: 16px 0 8px; font-size: 13.5px; text-transform: uppercase; letter-spacing: .03em;
+  color: var(--primary);
+}
+.markdown-body h3:first-child, .markdown-body h4:first-child { margin-top: 0; }
+.markdown-body ul, .markdown-body ol { margin: 0 0 10px; padding-left: 22px; }
+.markdown-body li { margin-bottom: 4px; }
+.markdown-body code {
+  background: var(--surface-2); border-radius: 4px; padding: 1px 5px; font-size: 12.5px;
+}
+.markdown-body .katex-display { overflow-x: auto; overflow-y: hidden; padding: 4px 0; margin: 10px 0; }
+.markdown-body .katex { font-size: 1.02em; }
+
 .quiz-q { margin-bottom: 18px; padding-bottom: 16px; border-bottom: 1px solid var(--border); }
 .quiz-q .stem { font-weight: 600; margin-bottom: 8px; }
 .quiz-opt { display: flex; align-items: center; gap: 8px; padding: 6px 0; cursor: pointer; font-size: 13.5px; }

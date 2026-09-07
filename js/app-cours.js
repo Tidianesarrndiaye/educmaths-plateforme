@@ -216,13 +216,29 @@ function renderAttachments() {
 }
 
 function initContentTab() {
-  document.getElementById("content-text").value = PROGRESS.content.text || "";
+  const textEl = document.getElementById("content-text");
+  textEl.value = PROGRESS.content.text || "";
   renderAttachments();
 
-  document.getElementById("save-content-btn").addEventListener("click", async () => {
-    PROGRESS.content.text = document.getElementById("content-text").value;
+  // Sauvegarde auto (debounce 800ms) : évite de perdre la frappe si l'utilisateur
+  // recharge/ferme l'onglet avant d'avoir cliqué "Enregistrer" (ex: Ctrl+Maj+R).
+  let autosaveTimer = null;
+  const autosaveMeta = document.getElementById("content-autosave-meta");
+  const doSave = async () => {
+    PROGRESS.content.text = textEl.value;
     PROGRESS.content.updatedAt = new Date().toISOString();
     await EM_DB.saveProgress(PROGRESS);
+    if (autosaveMeta) autosaveMeta.textContent = `Sauvegardé automatiquement à ${new Date().toLocaleTimeString("fr-FR")}`;
+  };
+  textEl.addEventListener("input", () => {
+    clearTimeout(autosaveTimer);
+    if (autosaveMeta) autosaveMeta.textContent = "Frappe en cours…";
+    autosaveTimer = setTimeout(doSave, 800);
+  });
+
+  document.getElementById("save-content-btn").addEventListener("click", async () => {
+    clearTimeout(autosaveTimer);
+    await doSave();
     EM_COMMON.toast("Contenu enregistré ✅");
   });
 
@@ -293,12 +309,48 @@ async function courseContextBlocks() {
 }
 
 function initResumeTab() {
-  document.getElementById("resume-text").value = PROGRESS.resume.text || "";
-  document.getElementById("resume-meta").textContent = PROGRESS.resume.generatedAt
+  const textEl = document.getElementById("resume-text");
+  const renderEl = document.getElementById("resume-render");
+  const toggleBtn = document.getElementById("toggle-resume-view-btn");
+
+  const showPreview = () => {
+    EM_COMMON.renderAiText(renderEl, textEl.value);
+    renderEl.style.display = "";
+    textEl.style.display = "none";
+    toggleBtn.textContent = "✏️ Modifier";
+  };
+  const showEdit = () => {
+    renderEl.style.display = "none";
+    textEl.style.display = "";
+    toggleBtn.textContent = "👁 Aperçu";
+  };
+  toggleBtn.addEventListener("click", () => {
+    if (textEl.style.display === "none") showEdit(); else showPreview();
+  });
+
+  textEl.value = PROGRESS.resume.text || "";
+  const metaEl = document.getElementById("resume-meta");
+  metaEl.textContent = PROGRESS.resume.generatedAt
     ? `Généré le ${new Date(PROGRESS.resume.generatedAt).toLocaleString("fr-FR")}` : "";
+  if (textEl.value) showPreview(); else showEdit();
+
+  // Sauvegarde auto (debounce 800ms), même logique que pour les notes de cours : évite
+  // de perdre une modification manuelle du résumé si l'onglet est rechargé/fermé avant
+  // d'avoir cliqué "Enregistrer".
+  let autosaveTimer = null;
+  const doSaveResume = async () => {
+    PROGRESS.resume.text = textEl.value;
+    await EM_DB.saveProgress(PROGRESS);
+    metaEl.textContent = `Sauvegardé automatiquement à ${new Date().toLocaleTimeString("fr-FR")}`;
+  };
+  textEl.addEventListener("input", () => {
+    clearTimeout(autosaveTimer);
+    autosaveTimer = setTimeout(doSaveResume, 800);
+  });
 
   document.getElementById("save-resume-btn").addEventListener("click", async () => {
-    PROGRESS.resume.text = document.getElementById("resume-text").value;
+    clearTimeout(autosaveTimer);
+    PROGRESS.resume.text = textEl.value;
     await EM_DB.saveProgress(PROGRESS);
     EM_COMMON.toast("Résumé enregistré ✅");
   });
@@ -320,15 +372,18 @@ function initResumeTab() {
           `Tu es un professeur de mathématiques qui aide un étudiant ingénieur (S7, École Centrale Casablanca) à réviser. ` +
           `Matière : ${SUBJECT.name}. Cours : "${COURSE.title}". ` +
           `À partir du contenu fourni, rédige un résumé de révision clair et structuré (définitions clés, théorèmes/résultats importants, ` +
-          `méthodes de résolution, pièges classiques). Réponds en français. Utilise des tirets simples pour les listes, pas de gros titres markdown.`,
+          `méthodes de résolution, pièges classiques). Réponds en français. ` +
+          `Formatage : utilise "## " pour les titres de section, "- " pour les listes, "**mot**" pour les termes clés. ` +
+          `Toute formule ou notation mathématique DOIT être écrite en LaTeX entre $...$ (en ligne) ou $$...$$ (bloc isolé), jamais en texte brut.`,
         messages: [{ role: "user", content: [...blocks, { type: "text", text: "Génère le résumé de ce cours." }] }],
         maxTokens: 2000,
         cacheKey: `${SLUG}::${COURSE_ID}`,
       });
-      document.getElementById("resume-text").value = text;
+      textEl.value = text;
       PROGRESS.resume = { text, generatedAt: new Date().toISOString() };
       await EM_DB.saveProgress(PROGRESS);
       document.getElementById("resume-meta").textContent = `Généré le ${new Date().toLocaleString("fr-FR")}`;
+      showPreview();
       EM_COMMON.toast("Résumé généré ✅");
     } catch (err) {
       const meta = document.getElementById("resume-meta");
@@ -386,10 +441,15 @@ function renderTdSlots() {
       <div style="margin-top:10px; display:flex; justify-content:flex-end;">
         <button class="btn primary sm" data-correct="${i}" ${slot.submission ? "" : "disabled"}>🤖 Corriger avec l'IA</button>
       </div>
-      ${slot.correction ? `<div class="correction-box">${EM_COMMON.escapeHtml(slot.correction.text)}</div>
+      ${slot.correction ? `<div class="correction-box markdown-body" data-correction-text="${i}"></div>
         <div style="font-size:11px; color:var(--muted); margin-top:4px;">Corrigé le ${new Date(slot.correction.date).toLocaleString("fr-FR")}</div>` : ""}
     </div>
   `).join("");
+
+  box.querySelectorAll("[data-correction-text]").forEach((el) => {
+    const i = Number(el.dataset.correctionText);
+    EM_COMMON.renderAiText(el, PROGRESS.tds[i].correction.text);
+  });
 
   box.querySelectorAll("[data-statement]").forEach((inp) => inp.addEventListener("change", async (e) => {
     const i = Number(inp.dataset.statement);
@@ -457,7 +517,8 @@ async function correctTd(i) {
         `Matière : ${SUBJECT.name}. Cours : "${COURSE.title}". ` +
         `Corrige la réponse de l'étudiant comme le ferait un professeur : indique ce qui est correct, ce qui est faux ou incomplet et pourquoi, ` +
         `propose la méthode/solution correcte si besoin, et termine par une note indicative sur 20 (format "Note : X/20") ainsi que 2-3 conseils concrets. ` +
-        `Réponds en français, texte clair, pas de markdown lourd.`,
+        `Réponds en français. Formatage : "## " pour les titres de section, "- " pour les listes, "**mot**" pour les termes clés. ` +
+        `Toute formule ou notation mathématique DOIT être écrite en LaTeX entre $...$ (en ligne) ou $$...$$ (bloc isolé), jamais en texte brut.`,
       messages: [{ role: "user", content: blocks }],
       maxTokens: 2000,
       cacheKey: `${SLUG}::${COURSE_ID}::td${i}`,
