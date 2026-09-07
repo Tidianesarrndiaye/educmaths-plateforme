@@ -6,6 +6,7 @@
 <title>EducMaths — Cours</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="css/style.css" />
+<link rel="stylesheet" href="vendor/katex/katex.min.css" />
 </head>
 <body>
 <div class="app-shell">
@@ -54,7 +55,8 @@
         <div class="card">
           <label class="field-label">Notes / contenu du cours</label>
           <textarea id="content-text" placeholder="Colle ici tes notes de cours, le plan, des extraits importants..."></textarea>
-          <div style="display:flex; justify-content:flex-end; margin-top:10px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-top:10px;">
+            <span id="content-autosave-meta" style="font-size:11.5px; color:var(--muted);"></span>
             <button class="btn primary sm" id="save-content-btn">Enregistrer</button>
           </div>
         </div>
@@ -74,8 +76,10 @@
           <button class="btn primary sm" id="gen-resume-btn">🤖 Générer / régénérer avec l'IA</button>
         </div>
         <div id="resume-meta" style="font-size:12px; color:var(--muted); margin:6px 0;"></div>
-        <textarea id="resume-text" style="min-height:260px;" placeholder="Le résumé généré apparaîtra ici (modifiable)."></textarea>
-        <div style="display:flex; justify-content:flex-end; margin-top:10px;">
+        <div id="resume-render" class="markdown-body" style="display:none;"></div>
+        <textarea id="resume-text" style="min-height:260px;" placeholder="Le résumé généré apparaîtra ici (modifiable). Formules en LaTeX entre $...$ (inline) ou $$...$$ (bloc)."></textarea>
+        <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:10px;">
+          <button class="btn sm" id="toggle-resume-view-btn">👁 Aperçu</button>
           <button class="btn sm" id="save-resume-btn">Enregistrer le résumé</button>
         </div>
       </div>
@@ -145,6 +149,8 @@
 <script src="js/ai-mistral.js"></script>
 <script src="js/ai-providers.js"></script>
 <script src="js/stats.js"></script>
+<script src="vendor/katex/katex.min.js"></script>
+<script src="vendor/katex/auto-render.min.js"></script>
 <script src="js/common.js"></script>
 <script src="js/app-cours.js"></script>
 </body>

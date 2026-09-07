@@ -64,7 +64,8 @@ async function loadSavedPlan(idx) {
   const saved = await EM_DB.getSetting(`weekplan::${idx}`, null);
   const box = document.getElementById("plan-box");
   if (saved) {
-    box.innerHTML = `<div style="color:var(--muted); font-size:12px; margin-bottom:8px;">Généré le ${new Date(saved.generatedAt).toLocaleString("fr-FR")}</div>${EM_COMMON.escapeHtml(saved.text)}`;
+    box.innerHTML = `<div style="color:var(--muted); font-size:12px; margin-bottom:8px;">Généré le ${new Date(saved.generatedAt).toLocaleString("fr-FR")}</div><div class="markdown-body" id="plan-text"></div>`;
+    EM_COMMON.renderAiText(document.getElementById("plan-text"), saved.text);
   } else {
     box.innerHTML = `<span style="color:var(--muted)">Pas encore de planning généré pour cette semaine. Clique sur "Générer".</span>`;
   }
@@ -102,7 +103,9 @@ async function generatePlan() {
         "(bifurcation de structures, équations aux dérivées partielles, optimisation stochastique). " +
         "Tu proposes des plannings de travail personnel réalistes, concis, avec des créneaux concrets (jour + heure) qui tiennent " +
         "compte des cours déjà présents à l'emploi du temps (ne propose rien pendant les créneaux occupés). " +
-        "Réponds en français, de façon structurée mais sans formatage markdown lourd (pas de gros titres), style clair et direct.",
+        "Réponds en français, de façon structurée, style clair et direct. " +
+        "Formatage : \"## \" pour les titres de section, \"- \" pour les listes, \"**mot**\" pour les termes clés. " +
+        "Toute formule ou notation mathématique DOIT être écrite en LaTeX entre $...$ (en ligne) ou $$...$$ (bloc isolé), jamais en texte brut.",
       messages: [
         {
           role: "user",

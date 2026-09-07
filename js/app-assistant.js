@@ -73,9 +73,17 @@ async function renderChatHistory() {
           </div>
         `;
       }
-      return `<div class="msg ${m.role === "user" ? "user" : "bot"}">${EM_COMMON.escapeHtml(m.text)}</div>`;
+      if (m.role === "user") {
+        return `<div class="msg user">${EM_COMMON.escapeHtml(m.text)}</div>`;
+      }
+      return `<div class="msg bot markdown-body" data-bot-msg-id="${m.id}"></div>`;
     })
     .join("");
+
+  win.querySelectorAll("[data-bot-msg-id]").forEach((el) => {
+    const msg = all.find((item) => item.id === Number(el.dataset.botMsgId));
+    if (msg) EM_COMMON.renderAiText(el, msg.text);
+  });
 
   // Attache les événements de relance automatique
   win.querySelectorAll(".retry-chat-btn").forEach((btn) => {
@@ -194,7 +202,9 @@ async function executeChatTurn(userText, failedMsgId = null) {
         "Si on te demande quelles matières tu couvres, cite-les TOUTES explicitement, sans en omettre ni en résumer certaines sous couvert d'autres : " +
         "chacune des matières listées ci-dessus mérite sa propre entrée, même celle avec peu de contenu pour l'instant. " +
         "Explique les notions clairement, avec rigueur mathématique mais de façon pédagogique, des exemples si utile, en français. " +
-        "Si le contexte fourni contient un emploi du temps ou des statistiques, utilise-les pour personnaliser tes conseils.",
+        "Si le contexte fourni contient un emploi du temps ou des statistiques, utilise-les pour personnaliser tes conseils. " +
+        "Formatage : \"## \" pour les titres de section, \"- \" pour les listes, \"**mot**\" pour les termes clés. " +
+        "Toute formule ou notation mathématique DOIT être écrite en LaTeX entre $...$ (en ligne) ou $$...$$ (bloc isolé), jamais en texte brut.",
       messages,
       maxTokens: 1800,
       cacheKey: "chat",

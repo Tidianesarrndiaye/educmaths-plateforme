@@ -63,6 +63,9 @@ KNOWN_SUBJECTS = [
     {"pattern": r"data[\s-]*analysis|analyse\s+de\s+donn[ée]es", "slug": "data-analysis",
      "name": "Data Analysis",
      "shortName": "Data Analysis", "prof": "", "color": "#e0704f"},
+    {"pattern": r"^ro$|recherche\s+op[ée]rationnelle", "slug": "recherche-operationnelle-et-optimisation-combinatoire-lzsa",
+     "name": "Recherche opérationnelle et optimisation combinatoire",
+     "shortName": "RO", "prof": "", "color": "#e2711d"},
 ]
 
 PREVIEWABLE_EXT = {"pdf": "pdf", "png": "image", "jpg": "image", "jpeg": "image", "gif": "image", "webp": "image", "txt": "text", "md": "text"}
