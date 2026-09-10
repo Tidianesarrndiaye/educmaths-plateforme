@@ -45,3 +45,7 @@ S7-2026-2027/
 
 # Clés API par défaut (voir js/config.local.example.js) : jamais sur Git
 js/config.local.js
+
+# État persistant du serveur local (outils/serveur.py) : données perso (notes, résumés,
+# réglages IA dont la clé API) sauvegardées sur disque à la place d'IndexedDB — jamais sur Git.
+data/

@@ -120,6 +120,33 @@ async function renderCourses() {
   });
 }
 
+function renderTds() {
+  const title = document.getElementById("tds-title");
+  const list = document.getElementById("tds-list");
+  const statements = (window.COURSE_LIBRARY?.[CURRENT_SLUG]?.tdStatements || [])
+    .slice()
+    .sort((a, b) => a.number - b.number || (a.label || "TD").localeCompare(b.label || "TD"));
+
+  if (!statements.length) {
+    title.hidden = true;
+    list.innerHTML = "";
+    return;
+  }
+  title.hidden = false;
+  list.innerHTML = statements.map((td) => `
+    <div class="card" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
+      <div style="flex:1; min-width:0;">
+        <div style="font-weight:600; font-size:14px;">${td.label || "TD"} ${td.number}</div>
+        <div style="font-size:12px; color:var(--muted); margin-top:2px;">${EM_COMMON.escapeHtml(td.file.split("/").pop())}</div>
+      </div>
+      <button class="btn sm ghost" data-read-td="${EM_COMMON.escapeHtml(td.file)}">▶ Lire</button>
+    </div>
+  `).join("");
+  list.querySelectorAll("[data-read-td]").forEach((btn) => {
+    btn.addEventListener("click", () => window.open(encodeURI(btn.dataset.readTd), "_blank"));
+  });
+}
+
 async function deleteGenericCourse(c) {
   if (!confirm(`Supprimer définitivement le cours "${c.title}" ? Cette action est irréversible.`)) return;
   await EM_DB.deleteCourseData(CURRENT_SLUG, c.id);
@@ -203,6 +230,7 @@ async function refreshAll() {
   CURRENT_SUBJECT = stat.subject;
   await renderSubjectHeader(stat);
   await renderCourses();
+  renderTds();
 }
 
 (async function init() {

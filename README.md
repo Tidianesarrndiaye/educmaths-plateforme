@@ -12,13 +12,22 @@ serveur local dans ce dossier, puis ouvre l'adresse indiquée dans ton navigateu
 
 ```bash
 # Python (déjà installé sur la plupart des machines)
-python3 -m http.server 8743 --bind 0.0.0.0
+python3 outils/serveur.py
 # puis ouvre http://localhost:8743/index.html
 ```
 
 Port **8743** choisi volontairement (au lieu de 8000/3000/8080...) car ces ports-là sont
 déjà pris par d'autres projets sur cette machine — garde ce port pour ce site, ne le change
 pas sans mettre à jour cette ligne.
+
+`outils/serveur.py` sert les fichiers du site (comme `python3 -m http.server`) et ajoute une
+petite API (`/api/state`) qui sauvegarde l'état complet du site (matières, notes, résumés,
+TDs, tests, réglages) dans `data/state.json`, à la racine du projet — pas seulement dans
+IndexedDB. Résultat : les données ne dépendent plus d'un navigateur/profil précis, et
+survivent à un "Effacer les données de navigation". `data/` est exclu de Git (données
+personnelles, dont la clé API si tu en as configuré une). Si le serveur n'est pas lancé
+(ex: site ouvert en double-clic sur `index.html`), tout continue de fonctionner avec
+IndexedDB seul, comme avant.
 
 **Accès depuis le téléphone (même réseau Wi-Fi / point d'accès partagé par le PC) :**
 

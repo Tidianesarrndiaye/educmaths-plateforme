@@ -72,9 +72,9 @@ window.COURSE_LIBRARY = {
   },
   "chapters": [
    {
-    "id": "doc-edp1-2025-2026",
-    "title": "EDP1 2025 2026",
-    "file": "S7-2026-2027/edp/EDP1__2025_2026_.pdf",
+    "id": "doc-edp1-2026-2027",
+    "title": "EDP1 2026 2027",
+    "file": "S7-2026-2027/edp/EDP1__2026_2027_.pdf",
     "kind": "pdf",
     "order": 100
    },
@@ -163,16 +163,19 @@ window.COURSE_LIBRARY = {
   "tdStatements": [
    {
     "number": 1,
+    "label": "TD",
     "file": "S7-2026-2027/optim-stochastique/TD1-Gradient.pdf",
     "kind": "pdf"
    },
    {
     "number": 2,
+    "label": "TD",
     "file": "S7-2026-2027/optim-stochastique/TD2-Online.pdf",
     "kind": "pdf"
    },
    {
     "number": 5,
+    "label": "TD",
     "file": "S7-2026-2027/optim-stochastique/TD5-RL.pdf",
     "kind": "pdf"
    }
@@ -194,7 +197,20 @@ window.COURSE_LIBRARY = {
     "order": 999900
    }
   ],
-  "tdStatements": []
+  "tdStatements": [
+   {
+    "number": 1,
+    "label": "TP",
+    "file": "S7-2026-2027/Data-Analysis/TPs/TP1 - Part 2 PowerBI.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 1,
+    "label": "TP",
+    "file": "S7-2026-2027/Data-Analysis/TPs/TP1.pdf",
+    "kind": "pdf"
+   }
+  ]
  },
  "recherche-operationnelle-et-optimisation-combinatoire-lzsa": {
   "subjectMeta": {
@@ -245,32 +261,104 @@ window.COURSE_LIBRARY = {
     "file": "S7-2026-2027/RO/OptimComb_Intro.pdf",
     "kind": "pdf",
     "order": 999905
+   },
+   {
+    "id": "doc-presentation-scilab",
+    "title": "Presentation Scilab",
+    "file": "S7-2026-2027/RO/Presentation Scilab.pdf",
+    "kind": "pdf",
+    "order": 999906
+   },
+   {
+    "id": "doc-tutorial-algorithmesimplexe",
+    "title": "Tutorial AlgorithmeSimplexe",
+    "file": "S7-2026-2027/RO/Tutorial_AlgorithmeSimplexe.pdf",
+    "kind": "pdf",
+    "order": 999907
    }
   ],
   "tdStatements": [
    {
     "number": 4,
+    "label": "TD",
     "file": "S7-2026-2027/RO/TD/Ordonnancement d’un atelier robotisé_article2004_TD4.pdf",
     "kind": "pdf"
    },
    {
     "number": 1,
+    "label": "TD",
     "file": "S7-2026-2027/RO/TD/TD1_FMS.pdf",
     "kind": "pdf"
    },
    {
     "number": 2,
+    "label": "TD",
     "file": "S7-2026-2027/RO/TD/TD2_Problème de Maintenance.pdf",
     "kind": "pdf"
    },
    {
     "number": 3,
+    "label": "TD",
     "file": "S7-2026-2027/RO/TD/TD3-HoraireStandardistes.pdf",
     "kind": "pdf"
    },
    {
     "number": 4,
+    "label": "TD",
     "file": "S7-2026-2027/RO/TD/TD4.pdf",
+    "kind": "pdf"
+   }
+  ]
+ },
+ "modelisation-et-simulation-des-systemes-dynamiques-sfje": {
+  "subjectMeta": {
+   "name": "Modélisation et simulation des systèmes dynamiques",
+   "shortName": "Modé. & Sim. SD",
+   "prof": "",
+   "color": "#2e9c5c"
+  },
+  "chapters": [
+   {
+    "id": "doc-0-sommaire",
+    "title": "0. Sommaire",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/0. Sommaire.pdf",
+    "kind": "pdf",
+    "order": 0
+   },
+   {
+    "id": "doc-1-introduction-a-la-simulation",
+    "title": "1. Introduction à la simulation",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/1. Introduction à la simulation.pdf",
+    "kind": "pdf",
+    "order": 101
+   },
+   {
+    "id": "doc-2-modeles-statistiques-en-simulation",
+    "title": "2.Modèles statistiques en simulation",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/2.Modèles statistiques en simulation.pdf",
+    "kind": "pdf",
+    "order": 202
+   },
+   {
+    "id": "doc-3-theorie-des-files-d-attente",
+    "title": "3. Théorie des files d'attente",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/3. Théorie des files d'attente.pdf",
+    "kind": "pdf",
+    "order": 303
+   },
+   {
+    "id": "doc-4-generation-de-nombres-aleatoires",
+    "title": "4. Génération de nombres aléatoires",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/4. Génération de nombres aléatoires.pdf",
+    "kind": "pdf",
+    "order": 404
+   }
+  ],
+  "tdStatements": [
+   {
+    "number": 1,
+    "label": "TD",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/TD1_Generation de nombre et de variables aleatoires.pdf",
     "kind": "pdf"
    }
   ]

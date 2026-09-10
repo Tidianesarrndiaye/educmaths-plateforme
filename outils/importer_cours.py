@@ -66,6 +66,9 @@ KNOWN_SUBJECTS = [
     {"pattern": r"^ro$|recherche\s+op[ée]rationnelle", "slug": "recherche-operationnelle-et-optimisation-combinatoire-lzsa",
      "name": "Recherche opérationnelle et optimisation combinatoire",
      "shortName": "RO", "prof": "", "color": "#e2711d"},
+    {"pattern": r"mod[ée]lisation\s+et\s+simulation\s+des\s+sd", "slug": "modelisation-et-simulation-des-systemes-dynamiques-sfje",
+     "name": "Modélisation et simulation des systèmes dynamiques",
+     "shortName": "Modé. & Sim. SD", "prof": "", "color": "#2e9c5c"},
 ]
 
 PREVIEWABLE_EXT = {"pdf": "pdf", "png": "image", "jpg": "image", "jpeg": "image", "gif": "image", "webp": "image", "txt": "text", "md": "text"}
@@ -81,11 +84,13 @@ EXCLUDE_SUBSTRINGS = [
     "rapport", "rendu", "projet", "enonce", "capture", "drive-download",
 ]
 CONTENT_SUBDIR_NAMES = {"cours", "slides", "polycopié", "polycopies", "chapitres"}
-TD_SUBDIR_NAMES = {"td", "tds"}
+TD_SUBDIR_NAMES = {"td", "tds", "tp", "tps"}
 
-# Énoncés de TD (ex: "TD1-Gradient.pdf") : reconnus par leur numéro, en excluant les
-# corrections (ex: "TD1-Gradient-Correction.pdf" reste ignoré, comme pour les chapitres).
-TD_NUMBER_RE = re.compile(r"(^|[^a-z0-9])td[^0-9]{0,3}(\d+)", re.IGNORECASE)
+# Énoncés de TD/TP (ex: "TD1-Gradient.pdf", "TP2-Simulation.pdf") : reconnus par leur
+# préfixe (TD ou TP) et leur numéro, en excluant les corrections (ex:
+# "TD1-Gradient-Correction.pdf" reste ignoré, comme pour les chapitres). Les TP sont
+# classés au même endroit que les TD côté site (même liste "TDs").
+TD_NUMBER_RE = re.compile(r"(^|[^a-z0-9])(td|tp)[^0-9]{0,3}(\d+)", re.IGNORECASE)
 CORRECTION_RE = re.compile(r"corrig|correction", re.IGNORECASE)
 
 
@@ -156,9 +161,10 @@ def collect_eligible_files(subject_dir):
 
 
 def collect_td_statements(subject_dir):
-    """Retourne les énoncés de TD numérotés (ex: TD1-Gradient.pdf) trouvés dans un
-    sous-dossier TD/TDs s'il y en a un, sinon à la racine du dossier de la matière.
-    Les corrections (ex: TD1-...-Correction.pdf) restent ignorées, comme les chapitres."""
+    """Retourne les énoncés de TD/TP numérotés (ex: TD1-Gradient.pdf, TP2-Simulation.pdf)
+    trouvés dans un sous-dossier TD/TDs/TP/TPs s'il y en a un, sinon à la racine du
+    dossier de la matière. Les corrections (ex: TD1-...-Correction.pdf) restent
+    ignorées, comme les chapitres."""
     td_dirs = []
     for entry in sorted(os.listdir(subject_dir)):
         full = os.path.join(subject_dir, entry)
@@ -179,7 +185,7 @@ def collect_td_statements(subject_dir):
             m = TD_NUMBER_RE.search(norm)
             if not m or CORRECTION_RE.search(norm):
                 continue
-            statements.append({"number": int(m.group(2)), "path": full, "ext": ext})
+            statements.append({"number": int(m.group(3)), "label": m.group(2).upper(), "path": full, "ext": ext})
     return statements
 
 
@@ -244,16 +250,16 @@ def import_subject(subject_dir, slug, meta, repo_root, library):
         rel_path = to_repo_relative(td["path"], repo_root)
         td_statements.append({
             "number": td["number"],
+            "label": td["label"],
             "file": rel_path,
             "kind": PREVIEWABLE_EXT[td["ext"]],
         })
-        print(f"    énoncé TD{td['number']} connecté : {os.path.basename(td['path'])}")
+        print(f"    énoncé {td['label']}{td['number']} connecté : {os.path.basename(td['path'])}")
     if td_statements:
-        print(f"    {len(td_statements)} énoncé(s) de TD connecté(s) (associés au cours du même numéro s'il existe).")
+        print(f"    {len(td_statements)} énoncé(s) de TD/TP connecté(s) (associés au cours du même numéro s'il existe pour les TD).")
 
     if not chapters and not td_statements:
-        print("    aucun fichier éligible trouvé.")
-        return
+        print("    aucun fichier éligible trouvé (matière tout de même enregistrée, sans contenu).")
 
     library[slug] = {
         "subjectMeta": {
