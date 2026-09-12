@@ -21,6 +21,68 @@ const STORES = {
 
 let _dbPromise = null;
 
+/* ---------- Synchro avec le serveur local (outils/serveur.py) ----------
+   IndexedDB reste un cache local rapide, mais data/state.json (dans le dossier du
+   projet, servi via /api/state) est la source de vérité : elle ne dépend d'aucun
+   navigateur/profil précis et survit à un "Effacer les données de navigation".
+   Au chargement, on importe l'état serveur AVANT tout bootstrap/lecture ; après
+   chaque écriture, on repousse l'état complet vers le serveur — et DB.put/add/delete
+   attendent que ce push soit bien parti avant de rendre la main à l'appelant (ex:
+   deleteCourseData, removeLibraryCourse), pour qu'une suppression ne soit JAMAIS
+   perdue si l'utilisateur navigue vers une autre page juste après (ce site est
+   multi-pages, pas une SPA : chaque navigation recharge db.js et re-tire l'état
+   depuis le serveur — un push resté en attente au moment de la navigation serait
+   sinon écrasé par l'ancien état, et la suppression semblerait "revenir"). Les push
+   successifs sont chaînés (jamais deux requêtes concurrentes) plutôt que debounced,
+   pour rester corrects même en rafale ; sur un serveur local, le coût est négligeable.
+   Si le serveur n'est pas lancé (ex: site ouvert en double-clic sur index.html), tout
+   continue de fonctionner avec IndexedDB seul — c'est juste alors de nouveau propre
+   au navigateur, comme avant. */
+const SYNC_ENDPOINT = "/api/state";
+let _isApplyingServerState = false;
+let _pushChain = Promise.resolve();
+
+function scheduleServerPush() {
+  if (_isApplyingServerState) return _pushChain;
+  _pushChain = _pushChain.then(async () => {
+    try {
+      const dump = await exportAllData();
+      await fetch(SYNC_ENDPOINT, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(dump),
+      });
+    } catch (e) {
+      console.warn("EducMaths : échec de la sauvegarde vers le serveur local (data/state.json).", e);
+    }
+  });
+  return _pushChain;
+}
+
+async function pullFromServer() {
+  try {
+    const res = await fetch(SYNC_ENDPOINT, { cache: "no-store" });
+    if (!res.ok) return false;
+    const dump = await res.json();
+    if (dump && dump.stores && Object.keys(dump.stores).length) {
+      _isApplyingServerState = true;
+      await importAllData(dump);
+      _isApplyingServerState = false;
+    }
+    return true;
+  } catch (e) {
+    console.warn("EducMaths : serveur local (outils/serveur.py) injoignable au démarrage — utilisation d'IndexedDB seul pour cette session.", e);
+    return false;
+  }
+}
+
+// Démarré immédiatement au chargement du script, avant tout bootstrap : les fonctions
+// qui lisent les données (ensureSubjectsBootstrapped, ensureScheduleBootstrapped,
+// getSetting...) l'attendent en premier pour ne jamais lire un IndexedDB pas encore
+// à jour avec l'état serveur. Ne JAMAIS attendre cette promesse depuis l'intérieur de
+// pullFromServer/importAllData/DB.put (elle ne serait alors jamais résolue).
+const _initialSyncPromise = pullFromServer();
+
 // Si le site est ouvert dans plusieurs onglets à la fois, une mise à jour de version
 // (ex: ajout d'un nouveau store) ne peut aboutir tant qu'un autre onglet garde une
 // connexion à l'ancienne version ouverte — sans ça, la requête reste bloquée
@@ -83,27 +145,32 @@ const DB = {
   },
   async put(store, value) {
     const os = await tx(store, "readwrite");
-    return new Promise((resolve, reject) => {
+    const result = await new Promise((resolve, reject) => {
       const r = os.put(value);
       r.onsuccess = () => resolve(r.result);
       r.onerror = () => reject(r.error);
     });
+    await scheduleServerPush();
+    return result;
   },
   async add(store, value) {
     const os = await tx(store, "readwrite");
-    return new Promise((resolve, reject) => {
+    const result = await new Promise((resolve, reject) => {
       const r = os.add(value);
       r.onsuccess = () => resolve(r.result);
       r.onerror = () => reject(r.error);
     });
+    await scheduleServerPush();
+    return result;
   },
   async delete(store, key) {
     const os = await tx(store, "readwrite");
-    return new Promise((resolve, reject) => {
+    await new Promise((resolve, reject) => {
       const r = os.delete(key);
       r.onsuccess = () => resolve();
       r.onerror = () => reject(r.error);
     });
+    await scheduleServerPush();
   },
   async getByIndexAll(store, predicate) {
     const all = await this.getAll(store);
@@ -122,6 +189,7 @@ let _bootstrapPromise = null;
 function ensureSubjectsBootstrapped() {
   if (_bootstrapPromise) return _bootstrapPromise;
   _bootstrapPromise = (async () => {
+    await _initialSyncPromise;
     const existing = await DB.getAll("subjects");
     if (existing.length > 0) return existing;
     const seed = (window.SUBJECTS_SEED && window.SUBJECTS_SEED.subjects) || [];
@@ -166,7 +234,12 @@ function ensureLibrarySynced() {
     for (const [slug, entry] of Object.entries(library)) {
       const chapters = entry.chapters || [];
       const tdStatements = entry.tdStatements || [];
-      if (!chapters.length && !tdStatements.length) continue;
+      // Une matière déjà connue de l'utilisateur mais sans nouveau contenu à fusionner
+      // n'a rien à faire ici ; en revanche une matière tout à fait nouvelle (créée via
+      // outils/importer_cours.py, même sans fichier pour l'instant) doit être créée
+      // pour apparaître sur tous les navigateurs, pas seulement celui où on l'a ajoutée.
+      const alreadyExists = !!(await DB.get("subjects", slug));
+      if (!chapters.length && !tdStatements.length && alreadyExists) continue;
 
       let subject = await DB.get("subjects", slug);
       let isNew = false;
@@ -297,6 +370,7 @@ let _scheduleBootstrapPromise = null;
 function ensureScheduleBootstrapped() {
   if (_scheduleBootstrapPromise) return _scheduleBootstrapPromise;
   _scheduleBootstrapPromise = (async () => {
+    await _initialSyncPromise;
     const existing = await DB.get("schedule", "current");
     if (existing) return existing;
     const seedWeeks = window.EDT_WEEKS || [];
@@ -335,6 +409,7 @@ function progressKey(slug, courseId) {
 }
 
 async function getProgress(slug, courseId) {
+  await _initialSyncPromise;
   const key = progressKey(slug, courseId);
   const existing = await DB.get("progress", key);
   if (existing) return existing;
@@ -356,6 +431,7 @@ async function saveProgress(progress) {
 }
 
 async function getAllProgressForSubject(slug) {
+  await _initialSyncPromise;
   const all = await DB.getAll("progress");
   return all.filter((p) => p.slug === slug);
 }
@@ -363,6 +439,7 @@ async function getAllProgressForSubject(slug) {
 /* ---------- Settings ---------- */
 
 async function getSetting(key, fallback = null) {
+  await _initialSyncPromise;
   const row = await DB.get("settings", key);
   return row ? row.value : fallback;
 }

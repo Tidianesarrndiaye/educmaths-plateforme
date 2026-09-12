@@ -85,6 +85,8 @@ p { line-height: 1.55; }
   height: 100vh;
   transition: width .15s ease, padding .15s ease;
   overflow-x: hidden;
+  overflow-y: auto;
+  overflow-anchor: none;
 }
 
 .sidebar-toggle-btn {

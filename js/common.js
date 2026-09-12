@@ -113,6 +113,12 @@ function renderSidebar(activeId) {
         .join("") +
       `<a class="nav-link" href="matiere-nouvelle.html" title="Ajouter une matière"><span class="ic">＋</span><span class="label"> Ajouter une matière</span></a>`;
 
+    // Fait apparaître la matière/le cours actif directement à l'écran dans le menu,
+    // même après un rechargement de page complet (navigation classique multi-pages) :
+    // sans ça, le menu redémarre toujours en haut et il faut re-scroller à chaque clic.
+    const activeNavEl = box.querySelector(".course-link.active, .subject-link.active");
+    if (activeNavEl) activeNavEl.scrollIntoView({ block: "center" });
+
     box.querySelectorAll(".subject-toggle-btn").forEach((btn) => {
       btn.addEventListener("click", (e) => {
         e.preventDefault();
@@ -235,4 +241,42 @@ function renderAiText(el, raw) {
   renderMath(el);
 }
 
-window.EM_COMMON = { renderSidebar, toast, fmtDate, escapeHtml, slugify, toggleTheme, renderMarkdown, renderMath, renderAiText };
+/* ---------- Lecture du contenu officiel (PDF/image/texte) d'un cours, depuis le
+   dossier local servi par le site, en bloc de contenu utilisable dans un appel IA.
+   Partagé entre js/app-cours.js et js/app-assistant.js. ---------- */
+function fileKindFromExt(name) {
+  const ext = (name.split(".").pop() || "").toLowerCase();
+  if (ext === "pdf") return "pdf";
+  if (["png", "jpg", "jpeg", "gif", "webp"].includes(ext)) return "image";
+  if (["txt", "md"].includes(ext)) return "text";
+  return "other";
+}
+
+async function fetchLibraryFileBlock(filePath, kind, label) {
+  try {
+    const res = await fetch(encodeURI(filePath));
+    const blob = await res.blob();
+    const resolvedKind = kind || fileKindFromExt(filePath);
+    const name = filePath.split("/").pop();
+    if (resolvedKind === "pdf" || resolvedKind === "image") {
+      const base64 = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result.split(",")[1]);
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+      });
+      const mime = resolvedKind === "pdf" ? "application/pdf" : (blob.type || "image/png");
+      return { type: resolvedKind === "pdf" ? "document" : "image", source: { type: "base64", media_type: mime, data: base64 } };
+    }
+    if (resolvedKind === "text") {
+      const text = await blob.text();
+      return { type: "text", text: `[${label || "Contenu officiel"} "${name}"]\n\n${text}` };
+    }
+  } catch (_) { /* fichier local introuvable ou illisible : on ignore silencieusement */ }
+  return null;
+}
+
+window.EM_COMMON = {
+  renderSidebar, toast, fmtDate, escapeHtml, slugify, toggleTheme, renderMarkdown, renderMath, renderAiText,
+  fileKindFromExt, fetchLibraryFileBlock,
+};
