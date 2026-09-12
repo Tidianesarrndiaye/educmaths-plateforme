@@ -714,6 +714,20 @@ hr.sep { border: none; border-top: 1px solid var(--border); margin: 20px 0; }
 .ctx-course-field { margin-top: 6px; margin-bottom: 0; }
 .ctx-card hr.sep { margin: 12px 0; }
 
+/* ---------- Notes de cours (fichiers .md, plusieurs par cours) ---------- */
+.notes-list { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.note-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 9px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm);
+  cursor: pointer; font-size: 13px; transition: background .12s, border-color .12s;
+}
+.note-item:hover { background: var(--surface-2); }
+.note-item.active { border-color: var(--primary); background: var(--surface-2); }
+.note-item-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.note-item-meta { font-size: 11px; color: var(--muted); flex-shrink: 0; }
+.note-item-empty { font-size: 12.5px; color: var(--muted); line-height: 1.5; padding: 8px 2px; }
+.note-title-input { font-weight: 600; font-size: 14px; }
+
 .settings-row { display: flex; justify-content: space-between; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--border); }
 .settings-row:last-child { border-bottom: none; }
 

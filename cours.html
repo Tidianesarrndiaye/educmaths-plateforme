@@ -54,14 +54,25 @@
       <div class="two-col">
         <div class="card">
           <div style="display:flex; justify-content:space-between; align-items:center;">
-            <label class="field-label" style="margin:0;">Notes / contenu du cours</label>
-            <button class="btn sm" id="toggle-content-view-btn">👁 Aperçu</button>
+            <label class="field-label" style="margin:0;">Notes</label>
+            <button class="btn sm" id="new-note-btn">＋ Nouvelle note</button>
           </div>
-          <div id="content-render" class="markdown-body" style="display:none; margin-top:10px;"></div>
-          <textarea id="content-text" style="margin-top:10px;" placeholder="Colle ici tes notes de cours, le plan, des extraits importants (tu peux coller une réponse de l'Assistant IA telle quelle : titres, listes et formules $...$ s'afficheront proprement en mode Aperçu)..."></textarea>
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-top:10px;">
-            <span id="content-autosave-meta" style="font-size:11.5px; color:var(--muted);"></span>
-            <button class="btn primary sm" id="save-content-btn">Enregistrer</button>
+          <div id="notes-list" class="notes-list"></div>
+
+          <div id="note-editor" style="display:none; margin-top:16px; padding-top:16px; border-top:1px solid var(--border);">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+              <input type="text" id="note-title-input" class="note-title-input" placeholder="Titre de la note" />
+              <div style="display:flex; gap:8px; flex-shrink:0;">
+                <button class="btn sm" id="toggle-note-view-btn">👁 Aperçu</button>
+                <button class="btn sm danger" id="delete-note-btn" title="Supprimer cette note">🗑</button>
+              </div>
+            </div>
+            <div id="note-render" class="markdown-body" style="display:none; margin-top:10px;"></div>
+            <textarea id="note-text" style="margin-top:10px;" placeholder="Contenu de la note (tu peux coller une réponse de l'Assistant IA telle quelle : titres, listes et formules $...$ s'afficheront proprement en mode Aperçu)..."></textarea>
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-top:10px;">
+              <span id="note-autosave-meta" style="font-size:11.5px; color:var(--muted);"></span>
+              <button class="btn primary sm" id="save-note-btn">Enregistrer</button>
+            </div>
           </div>
         </div>
         <div class="card">

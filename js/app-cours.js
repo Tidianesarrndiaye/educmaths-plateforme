@@ -215,52 +215,137 @@ function renderAttachments() {
   }));
 }
 
+/* ---------------- Notes de cours (fichiers .md, plusieurs par cours) ----------------
+   Chaque note est un fichier réel sous data/notes/<slug>/<courseId>/ (voir outils/
+   serveur.py) : elles survivent au navigateur/à la machine utilisée (tant que le
+   serveur local tourne dessus), et un fichier .md ajouté à la main dans ce dossier
+   apparaît lui aussi dans la liste. currentNoteName === null tant qu'une note n'a
+   pas encore été enregistrée une première fois (pas de fichier créé avant "Enregistrer",
+   pour ne pas laisser de notes fantômes vides). */
+let currentNoteName = null;
+
+function fmtNoteDate(iso) {
+  try { return new Date(iso).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }); }
+  catch (_) { return ""; }
+}
+
+function showNotePreview() {
+  const textEl = document.getElementById("note-text");
+  const renderEl = document.getElementById("note-render");
+  const toggleBtn = document.getElementById("toggle-note-view-btn");
+  EM_COMMON.renderAiText(renderEl, textEl.value);
+  renderEl.style.display = "";
+  textEl.style.display = "none";
+  toggleBtn.textContent = "✏️ Modifier";
+}
+function showNoteEdit() {
+  document.getElementById("note-render").style.display = "none";
+  document.getElementById("note-text").style.display = "";
+  document.getElementById("toggle-note-view-btn").textContent = "👁 Aperçu";
+}
+
+async function refreshNotesList(selectedName) {
+  const listEl = document.getElementById("notes-list");
+  let notes = [];
+  try {
+    notes = await EM_DB.listCourseNotes(SUBJECT.slug, COURSE.id);
+  } catch (err) {
+    listEl.innerHTML = `<div class="note-item-empty">⚠️ ${EM_COMMON.escapeHtml(err.message)}</div>`;
+    return notes;
+  }
+  if (!notes.length) {
+    listEl.innerHTML = `<div class="note-item-empty">Aucune note pour ce cours pour l'instant. Clique sur "＋ Nouvelle note", ou dépose directement un fichier .md dans data/notes/${EM_COMMON.escapeHtml(SUBJECT.slug)}/${EM_COMMON.escapeHtml(COURSE.id)}/ pour qu'il apparaisse ici.</div>`;
+  } else {
+    listEl.innerHTML = notes.map((n) => `
+      <div class="note-item ${n.name === selectedName ? "active" : ""}" data-note-name="${EM_COMMON.escapeHtml(n.name)}">
+        <span class="note-item-title">${EM_COMMON.escapeHtml(n.title)}</span>
+        <span class="note-item-meta">${fmtNoteDate(n.updatedAt)}</span>
+      </div>
+    `).join("");
+    listEl.querySelectorAll(".note-item").forEach((el) => {
+      el.addEventListener("click", () => openNote(el.dataset.noteName));
+    });
+  }
+  return notes;
+}
+
+async function openNote(name) {
+  currentNoteName = name || null;
+  const editor = document.getElementById("note-editor");
+  const titleInput = document.getElementById("note-title-input");
+  const textEl = document.getElementById("note-text");
+  const metaEl = document.getElementById("note-autosave-meta");
+  editor.style.display = "";
+  if (name) {
+    const note = await EM_DB.readCourseNote(SUBJECT.slug, COURSE.id, name);
+    titleInput.value = note.title;
+    textEl.value = note.text;
+  } else {
+    titleInput.value = "";
+    textEl.value = "";
+  }
+  metaEl.textContent = "";
+  if (textEl.value) showNotePreview(); else showNoteEdit();
+  await refreshNotesList(currentNoteName);
+  if (!name) titleInput.focus();
+}
+
 function initContentTab() {
-  const textEl = document.getElementById("content-text");
-  const renderEl = document.getElementById("content-render");
-  const toggleBtn = document.getElementById("toggle-content-view-btn");
-  textEl.value = PROGRESS.content.text || "";
   renderAttachments();
+  refreshNotesList(null);
 
-  // Bascule lecture/édition, même principe que l'onglet Résumé : permet de coller une
-  // sortie de l'Assistant IA (markdown + LaTeX) et de la relire proprement mise en forme.
-  const showPreview = () => {
-    EM_COMMON.renderAiText(renderEl, textEl.value);
-    renderEl.style.display = "";
-    textEl.style.display = "none";
-    toggleBtn.textContent = "✏️ Modifier";
-  };
-  const showEdit = () => {
-    renderEl.style.display = "none";
-    textEl.style.display = "";
-    toggleBtn.textContent = "👁 Aperçu";
-  };
+  const toggleBtn = document.getElementById("toggle-note-view-btn");
   toggleBtn.addEventListener("click", () => {
-    if (textEl.style.display === "none") showEdit(); else showPreview();
+    const textEl = document.getElementById("note-text");
+    if (textEl.style.display === "none") showNoteEdit(); else showNotePreview();
   });
-  if (textEl.value) showPreview(); else showEdit();
 
-  // Sauvegarde auto (debounce 800ms) : évite de perdre la frappe si l'utilisateur
-  // recharge/ferme l'onglet avant d'avoir cliqué "Enregistrer" (ex: Ctrl+Maj+R).
+  document.getElementById("new-note-btn").addEventListener("click", () => openNote(null));
+
   let autosaveTimer = null;
-  const autosaveMeta = document.getElementById("content-autosave-meta");
-  const doSave = async () => {
-    PROGRESS.content.text = textEl.value;
-    PROGRESS.content.updatedAt = new Date().toISOString();
-    await EM_DB.saveProgress(PROGRESS);
-    if (autosaveMeta) autosaveMeta.textContent = `Sauvegardé automatiquement à ${new Date().toLocaleTimeString("fr-FR")}`;
+  const autosaveMeta = document.getElementById("note-autosave-meta");
+  const doSaveNote = async () => {
+    const titleInput = document.getElementById("note-title-input");
+    const textEl = document.getElementById("note-text");
+    const title = titleInput.value.trim() || "Note sans titre";
+    const saved = await EM_DB.saveCourseNote(SUBJECT.slug, COURSE.id, currentNoteName, title, textEl.value);
+    currentNoteName = saved.name;
+    titleInput.value = saved.title;
+    if (autosaveMeta) autosaveMeta.textContent = `Sauvegardé à ${new Date().toLocaleTimeString("fr-FR")}`;
+    await refreshNotesList(currentNoteName);
   };
-  textEl.addEventListener("input", () => {
+  document.getElementById("note-text").addEventListener("input", () => {
     clearTimeout(autosaveTimer);
     if (autosaveMeta) autosaveMeta.textContent = "Frappe en cours…";
-    autosaveTimer = setTimeout(doSave, 800);
+    autosaveTimer = setTimeout(() => doSaveNote().catch((err) => EM_COMMON.toast(`⚠️ ${err.message}`)), 900);
   });
 
-  document.getElementById("save-content-btn").addEventListener("click", async () => {
+  document.getElementById("save-note-btn").addEventListener("click", async () => {
     clearTimeout(autosaveTimer);
-    await doSave();
-    EM_COMMON.toast("Contenu enregistré ✅");
-    if (textEl.style.display !== "none") showPreview();
+    try {
+      await doSaveNote();
+      EM_COMMON.toast("Note enregistrée ✅");
+      const textEl = document.getElementById("note-text");
+      if (textEl.style.display !== "none") showNotePreview();
+    } catch (err) {
+      EM_COMMON.toast(`⚠️ ${err.message}`);
+    }
+  });
+
+  document.getElementById("delete-note-btn").addEventListener("click", async () => {
+    if (!currentNoteName) {
+      document.getElementById("note-editor").style.display = "none";
+      return;
+    }
+    try {
+      await EM_DB.deleteCourseNote(SUBJECT.slug, COURSE.id, currentNoteName);
+      EM_COMMON.toast("Note supprimée ✅");
+      currentNoteName = null;
+      document.getElementById("note-editor").style.display = "none";
+      await refreshNotesList(null);
+    } catch (err) {
+      EM_COMMON.toast(`⚠️ ${err.message}`);
+    }
   });
 
   document.getElementById("attach-input").addEventListener("change", async (e) => {
@@ -320,9 +405,15 @@ function markLastBlockCacheable(blocks) {
 
 async function courseContextBlocks() {
   const blocks = [...await libraryContentBlocks()];
-  if (PROGRESS.content.text && PROGRESS.content.text.trim()) {
-    blocks.push({ type: "text", text: `Notes de cours saisies par l'étudiant :\n\n${PROGRESS.content.text}` });
-  }
+  try {
+    const notes = await EM_DB.listCourseNotes(SUBJECT.slug, COURSE.id);
+    for (const n of notes) {
+      const note = await EM_DB.readCourseNote(SUBJECT.slug, COURSE.id, n.name);
+      if (note.text && note.text.trim()) {
+        blocks.push({ type: "text", text: `Note de cours saisie par l'étudiant, "${note.title}" :\n\n${note.text}` });
+      }
+    }
+  } catch (_) { /* serveur local indisponible : on continue sans les notes */ }
   for (const att of PROGRESS.content.attachments || []) {
     blocks.push(blockFromStoredAttachment(att));
   }

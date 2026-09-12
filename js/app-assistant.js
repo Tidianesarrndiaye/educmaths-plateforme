@@ -158,9 +158,20 @@ async function buildContextBlocks() {
     const subject = await EM_DB.getSubject(slug);
     const course = subject.courses.find((c) => c.id === courseId);
     let s = `Cours de référence : "${course.title}" (${subject.name}).\n`;
-    if (progress.content.text) s += `Notes de cours :\n${progress.content.text}\n`;
     if (progress.resume.text) s += `Résumé existant :\n${progress.resume.text}\n`;
     blocks.push({ type: "text", text: s });
+
+    // Notes de cours : plusieurs fichiers .md possibles par cours (data/notes/<slug>/<id>/) —
+    // voir outils/serveur.py. Si le serveur local n'est pas lancé, on continue sans elles.
+    try {
+      const notes = await EM_DB.listCourseNotes(slug, courseId);
+      for (const n of notes) {
+        const note = await EM_DB.readCourseNote(slug, courseId, n.name);
+        if (note.text && note.text.trim()) {
+          blocks.push({ type: "text", text: `Note de cours "${note.title}" :\n\n${note.text}` });
+        }
+      }
+    } catch (_) { /* serveur local indisponible : on continue sans les notes */ }
 
     // Contenu officiel (PDF/support de cours) : envoyé en entier, comme sur la page
     // Cours, pour que l'étudiant puisse référencer une notation ou une partie précise
