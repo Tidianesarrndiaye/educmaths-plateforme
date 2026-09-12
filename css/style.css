@@ -58,6 +58,17 @@ body {
   flex-direction: column;
 }
 
+/* ---------- Scrollbars fines et discrètes, partout sur le site ---------- */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+*::-webkit-scrollbar { width: 9px; height: 9px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb { background: var(--border); border-radius: 8px; border: 2px solid transparent; background-clip: padding-box; }
+*::-webkit-scrollbar-thumb:hover { background: var(--muted); background-clip: padding-box; }
+*::-webkit-scrollbar-corner { background: transparent; }
+
 a { color: inherit; text-decoration: none; }
 
 h1, h2, h3, h4 { margin: 0 0 .4em 0; line-height: 1.2; }
@@ -495,6 +506,12 @@ label.field-label { font-size: 12.5px; font-weight: 600; color: var(--muted); di
 }
 .markdown-body .katex-display { overflow-x: auto; overflow-y: hidden; padding: 4px 0; margin: 10px 0; }
 .markdown-body .katex { font-size: 1.02em; }
+/* KaTeX positionne son rendu MathML caché en "position:absolute" sans conteneur
+   positionné : sans ce `relative`, ce span invisible se cale par rapport à la page
+   entière (pas à la zone de chat qui défile), ce qui gonflait artificiellement la
+   hauteur de la page et rendait la barre de défilement du site énorme/étrange dès
+   qu'une formule apparaissait loin dans un historique de chat. */
+.markdown-body .katex { position: relative; }
 
 .quiz-q { margin-bottom: 18px; padding-bottom: 16px; border-bottom: 1px solid var(--border); }
 .quiz-q .stem { font-weight: 600; margin-bottom: 8px; }
@@ -513,7 +530,14 @@ label.field-label { font-size: 12.5px; font-weight: 600; color: var(--muted); di
 }
 .msg { max-width: 78%; padding: 10px 14px; border-radius: 14px; font-size: 13.5px; line-height: 1.5; white-space: pre-wrap; }
 .msg.user { align-self: flex-end; background: var(--primary); color: #fff; border-bottom-right-radius: 4px; }
-.msg.bot { align-self: flex-start; background: var(--surface); border: 1px solid var(--border); border-bottom-left-radius: 4px; }
+.msg.bot { align-self: flex-start; background: var(--surface); border: 1px solid var(--border); border-bottom-left-radius: 4px; position: relative; padding-right: 34px; }
+.msg-copy-btn {
+  position: absolute; top: 6px; right: 6px; width: 24px; height: 24px;
+  display: flex; align-items: center; justify-content: center;
+  border: none; background: transparent; color: var(--muted); cursor: pointer;
+  border-radius: 6px; font-size: 12.5px; opacity: .55; transition: opacity .15s, background .15s;
+}
+.msg-copy-btn:hover { opacity: 1; background: var(--surface-2); color: var(--text); }
 .msg.error {
   align-self: flex-start;
   background: #fef2f2;
@@ -659,8 +683,36 @@ label.field-label { font-size: 12.5px; font-weight: 600; color: var(--muted); di
 
 hr.sep { border: none; border-top: 1px solid var(--border); margin: 20px 0; }
 
-.two-col { display: grid; grid-template-columns: 1fr 340px; gap: 20px; align-items: start; }
+.two-col { display: grid; grid-template-columns: 1fr 260px; gap: 20px; align-items: start; }
 @media (max-width: 980px) { .two-col { grid-template-columns: 1fr; } }
+
+/* ---------- Page Assistant IA : le chat prend toute la hauteur disponible,
+   le panneau "Contexte à inclure" reste compact et repliable. ---------- */
+.chat-col { display: flex; flex-direction: column; height: calc(100vh - 190px); min-height: 360px; }
+.chat-col .chat-window { flex: 1; height: auto; min-height: 0; margin-bottom: 12px; }
+.chat-col .chat-input-row { flex-shrink: 0; display: flex; gap: 10px; align-items: flex-end; }
+.chat-col .chat-input-row textarea { min-height: 52px; max-height: 160px; }
+@media (max-width: 980px) { .chat-col { height: 60vh; } }
+
+.ctx-card { padding: 14px 16px; }
+.ctx-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ctx-card-head h3 { font-size: 13.5px; margin: 0; }
+.ctx-toggle-btn {
+  border: none; background: transparent; color: var(--muted); cursor: pointer;
+  font-size: 13px; width: 22px; height: 22px; border-radius: 6px; flex-shrink: 0;
+  transition: transform .15s ease, background .15s ease;
+}
+.ctx-toggle-btn:hover { background: var(--surface-2); color: var(--text); }
+.ctx-toggle-btn.collapsed { transform: rotate(-90deg); }
+#ctx-card-body { margin-top: 10px; }
+#ctx-card-body[hidden] { display: none; }
+.ctx-check {
+  display: flex; align-items: center; gap: 8px; font-size: 12.5px;
+  padding: 5px 0; cursor: pointer; color: var(--text);
+}
+.ctx-check input { width: auto; }
+.ctx-course-field { margin-top: 6px; margin-bottom: 0; }
+.ctx-card hr.sep { margin: 12px 0; }
 
 .settings-row { display: flex; justify-content: space-between; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--border); }
 .settings-row:last-child { border-bottom: none; }

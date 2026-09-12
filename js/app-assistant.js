@@ -76,13 +76,34 @@ async function renderChatHistory() {
       if (m.role === "user") {
         return `<div class="msg user">${EM_COMMON.escapeHtml(m.text)}</div>`;
       }
-      return `<div class="msg bot markdown-body" data-bot-msg-id="${m.id}"></div>`;
+      return `
+        <div class="msg bot">
+          <button type="button" class="msg-copy-btn" data-copy-id="${m.id}" title="Copier la réponse" aria-label="Copier la réponse">📋</button>
+          <div class="markdown-body" data-bot-msg-id="${m.id}"></div>
+        </div>
+      `;
     })
     .join("");
 
   win.querySelectorAll("[data-bot-msg-id]").forEach((el) => {
     const msg = all.find((item) => item.id === Number(el.dataset.botMsgId));
     if (msg) EM_COMMON.renderAiText(el, msg.text);
+  });
+
+  // Bouton copier sur chaque réponse de l'IA (copie le texte brut, pas le HTML rendu)
+  win.querySelectorAll(".msg-copy-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const msg = all.find((item) => item.id === Number(btn.dataset.copyId));
+      if (!msg) return;
+      try {
+        await navigator.clipboard.writeText(msg.text);
+        const original = btn.textContent;
+        btn.textContent = "✅";
+        setTimeout(() => { btn.textContent = original; }, 1200);
+      } catch (_) {
+        EM_COMMON.toast("Impossible de copier ⚠️");
+      }
+    });
   });
 
   // Attache les événements de relance automatique
@@ -268,6 +289,21 @@ async function sendMessage() {
   document.getElementById("toggle-settings-btn").addEventListener("click", () => {
     const card = document.getElementById("settings-card");
     card.style.display = card.style.display === "none" ? "block" : "none";
+  });
+
+  // Panneau "Contexte à inclure" repliable, pour laisser plus de place au chat
+  const ctxBody = document.getElementById("ctx-card-body");
+  const ctxToggleBtn = document.getElementById("ctx-toggle-btn");
+  const ctxCollapsed = localStorage.getItem("em_ctx_collapsed") === "1";
+  ctxBody.hidden = ctxCollapsed;
+  ctxToggleBtn.classList.toggle("collapsed", ctxCollapsed);
+  ctxToggleBtn.setAttribute("aria-expanded", String(!ctxCollapsed));
+  ctxToggleBtn.addEventListener("click", () => {
+    const nowCollapsed = !ctxBody.hidden;
+    ctxBody.hidden = nowCollapsed;
+    ctxToggleBtn.classList.toggle("collapsed", nowCollapsed);
+    ctxToggleBtn.setAttribute("aria-expanded", String(!nowCollapsed));
+    localStorage.setItem("em_ctx_collapsed", nowCollapsed ? "1" : "0");
   });
   document.getElementById("s-provider").addEventListener("change", updateProviderFieldsVisibility);
   document.getElementById("save-settings-btn").addEventListener("click", saveSettings);

@@ -217,8 +217,28 @@ function renderAttachments() {
 
 function initContentTab() {
   const textEl = document.getElementById("content-text");
+  const renderEl = document.getElementById("content-render");
+  const toggleBtn = document.getElementById("toggle-content-view-btn");
   textEl.value = PROGRESS.content.text || "";
   renderAttachments();
+
+  // Bascule lecture/édition, même principe que l'onglet Résumé : permet de coller une
+  // sortie de l'Assistant IA (markdown + LaTeX) et de la relire proprement mise en forme.
+  const showPreview = () => {
+    EM_COMMON.renderAiText(renderEl, textEl.value);
+    renderEl.style.display = "";
+    textEl.style.display = "none";
+    toggleBtn.textContent = "✏️ Modifier";
+  };
+  const showEdit = () => {
+    renderEl.style.display = "none";
+    textEl.style.display = "";
+    toggleBtn.textContent = "👁 Aperçu";
+  };
+  toggleBtn.addEventListener("click", () => {
+    if (textEl.style.display === "none") showEdit(); else showPreview();
+  });
+  if (textEl.value) showPreview(); else showEdit();
 
   // Sauvegarde auto (debounce 800ms) : évite de perdre la frappe si l'utilisateur
   // recharge/ferme l'onglet avant d'avoir cliqué "Enregistrer" (ex: Ctrl+Maj+R).
@@ -240,6 +260,7 @@ function initContentTab() {
     clearTimeout(autosaveTimer);
     await doSave();
     EM_COMMON.toast("Contenu enregistré ✅");
+    if (textEl.style.display !== "none") showPreview();
   });
 
   document.getElementById("attach-input").addEventListener("change", async (e) => {
