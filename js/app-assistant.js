@@ -140,7 +140,27 @@ async function buildContextBlocks() {
     if (progress.content.text) s += `Notes de cours :\n${progress.content.text}\n`;
     if (progress.resume.text) s += `Résumé existant :\n${progress.resume.text}\n`;
     blocks.push({ type: "text", text: s });
+
+    // Contenu officiel (PDF/support de cours) : envoyé en entier, comme sur la page
+    // Cours, pour que l'étudiant puisse référencer une notation ou une partie précise
+    // du document (numéro de section, page...) et que l'IA la voie réellement.
+    if (course.libraryFile) {
+      const fileBlock = await EM_COMMON.fetchLibraryFileBlock(course.libraryFile, course.libraryKind, "Support de cours officiel");
+      if (fileBlock) blocks.push(fileBlock);
+    }
+    for (const att of progress.content.attachments || []) {
+      if (att.mime && att.mime.startsWith("image/")) {
+        blocks.push({ type: "image", source: { type: "base64", media_type: att.mime, data: att.data } });
+      } else if (att.mime === "application/pdf") {
+        blocks.push({ type: "document", source: { type: "base64", media_type: "application/pdf", data: att.data } });
+      }
+    }
   }
+
+  // Marque le dernier bloc de contexte comme fin de préfixe réutilisable (Claude/Mistral) :
+  // le PDF du cours ne change pas d'un message à l'autre dans une même conversation, le
+  // cache évite de le refacturer plein tarif à chaque tour.
+  if (blocks.length) blocks[blocks.length - 1] = { ...blocks[blocks.length - 1], cache_control: { type: "ephemeral" } };
 
   return blocks;
 }
