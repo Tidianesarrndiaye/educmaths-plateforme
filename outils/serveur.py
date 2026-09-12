@@ -33,7 +33,8 @@ PORT = 8743
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 DATA_DIR = os.path.join(REPO_ROOT, "data")
 STATE_PATH = os.path.join(DATA_DIR, "state.json")
-NOTES_DIR = os.path.join(DATA_DIR, "notes")
+LIBRARY_DIR_NAME = "S7-2026-2027"
+LIBRARY_PREFIX = LIBRARY_DIR_NAME + "/"
 
 # Un segment de chemin (slug de matière, id de cours, nom de fichier de note) ne doit
 # jamais pouvoir sortir de data/notes/ (pas de "..", pas de "/" ou "\") : ces valeurs
@@ -67,6 +68,41 @@ def _unique_note_filename(dir_path, base, exclude=None):
         if candidate == exclude or not os.path.exists(os.path.join(dir_path, candidate)):
             return candidate
         i += 1
+
+
+def load_state():
+    if not os.path.exists(STATE_PATH):
+        raise ValueError("data/state.json introuvable — enregistre au moins une fois depuis la plateforme avant d'utiliser les notes")
+    with open(STATE_PATH, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def resolve_subject_folder(state, slug):
+    # Les notes d'une matière vivent dans SON dossier sous S7-2026-2027/ (celui de ses
+    # PDF de cours), pas dans data/ : on le retrouve via le chemin libraryFile de
+    # n'importe lequel de ses cours déjà connectés à un PDF local. À défaut (matière
+    # 100% créée à la main, sans PDF importé), on crée un dossier à son nom.
+    subjects = state.get("stores", {}).get("subjects", [])
+    subject = next((s for s in subjects if s.get("slug") == slug), None)
+    if subject is None:
+        raise ValueError(f"matière introuvable : {slug!r}")
+    for c in subject.get("courses", []):
+        lib = c.get("libraryFile") or ""
+        if lib.startswith(LIBRARY_PREFIX):
+            folder = lib[len(LIBRARY_PREFIX):].split("/", 1)[0]
+            if folder:
+                return subject, _safe_segment(folder)
+    fallback = _slugify_note_title(subject.get("shortName") or subject.get("name") or slug)
+    return subject, _safe_segment(fallback)
+
+
+def resolve_course_notes_location(slug, course_id):
+    state = load_state()
+    subject, folder = resolve_subject_folder(state, slug)
+    course = next((c for c in subject.get("courses", []) if c.get("id") == course_id), None)
+    course_title = _slugify_note_title(course.get("title") if course else course_id)
+    notes_dir = os.path.join(REPO_ROOT, LIBRARY_DIR_NAME, folder, "notes")
+    return notes_dir, course_title
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -156,7 +192,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         raw = self.rfile.read(length) if length else b""
         return json.loads(raw.decode("utf-8")) if raw else {}
 
-    def _notes_dir(self, params_or_body):
+    def _course_from(self, params_or_body):
         # params_or_body vient soit de parse_qs (valeurs = listes), soit d'un corps JSON
         # (valeurs = chaînes) : on gère les deux formes.
         def get(name):
@@ -164,23 +200,26 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return v[0] if isinstance(v, list) else v
         slug = _safe_segment(get("slug"))
         course = _safe_segment(get("course"))
-        return os.path.join(NOTES_DIR, slug, course)
+        return resolve_course_notes_location(slug, course)
 
-    # ---- Notes de cours : chaque note est un simple fichier .md dans
-    # data/notes/<slug>/<courseId>/ — un étudiant peut donc aussi créer/modifier ces
-    # fichiers directement avec un éditeur de texte externe ; ils apparaîtront dans
-    # la liste des notes du cours correspondant au prochain chargement de la page. ----
+    # ---- Notes de cours : chaque note est un simple fichier .md dans le dossier de
+    # la matière concernée, sous S7-2026-2027/<dossier matière>/notes/, nommé
+    # "<Titre du cours> — <Titre de la note>.md" pour qu'on puisse les distinguer et
+    # les retrouver facilement même hors de la plateforme (explorateur de fichiers,
+    # éditeur de texte...) ; un fichier .md ajouté à la main dans ce dossier avec ce
+    # même format de nom apparaîtra dans la liste des notes du cours correspondant. ----
 
     def _handle_list_notes(self, query):
         try:
-            dir_path = self._notes_dir(query)
+            dir_path, course_title = self._course_from(query)
         except ValueError as exc:
             self.send_error(400, str(exc))
             return
+        prefix = f"{course_title} — "
         notes = []
         if os.path.isdir(dir_path):
             for name in os.listdir(dir_path):
-                if not name.lower().endswith(".md"):
+                if not (name.startswith(prefix) and name.lower().endswith(".md")):
                     continue
                 full = os.path.join(dir_path, name)
                 if not os.path.isfile(full):
@@ -188,7 +227,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 stat = os.stat(full)
                 notes.append({
                     "name": name,
-                    "title": name[:-3],
+                    "title": name[len(prefix):-3],
                     "updatedAt": datetime.datetime.fromtimestamp(stat.st_mtime).isoformat(),
                     "size": stat.st_size,
                 })
@@ -197,7 +236,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def _handle_read_note(self, query):
         try:
-            dir_path = self._notes_dir(query)
+            dir_path, course_title = self._course_from(query)
             name = _safe_segment(query.get("name", [""])[0])
         except ValueError as exc:
             self.send_error(400, str(exc))
@@ -208,13 +247,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return
         with open(full, "r", encoding="utf-8") as f:
             text = f.read()
-        self._send_json(200, {"name": name, "title": name[:-3] if name.lower().endswith(".md") else name, "text": text})
+        prefix = f"{course_title} — "
+        title = name[len(prefix):-3] if name.startswith(prefix) and name.lower().endswith(".md") else name
+        self._send_json(200, {"name": name, "title": title, "text": text})
 
     def _handle_save_note(self):
         try:
             body = self._read_json_body()
-            dir_path = self._notes_dir(body)
-            title = _slugify_note_title(body.get("title") or "")
+            dir_path, course_title = self._course_from(body)
+            note_title = _slugify_note_title(body.get("title") or "")
             text = body.get("text") or ""
             old_name = body.get("name") or None
             if old_name:
@@ -224,8 +265,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return
 
         os.makedirs(dir_path, exist_ok=True)
+        base = f"{course_title} — {note_title}"
         old_path = os.path.join(dir_path, old_name) if old_name else None
-        desired_name = old_name if old_name and old_name[:-3] == title else _unique_note_filename(dir_path, title, exclude=old_name)
+        desired_name = old_name if old_name and old_name[:-3] == base else _unique_note_filename(dir_path, base, exclude=old_name)
 
         if old_path and os.path.exists(old_path) and desired_name != old_name:
             new_path = os.path.join(dir_path, desired_name)
@@ -237,14 +279,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         stat = os.stat(final_path)
         self._send_json(200, {
             "name": desired_name,
-            "title": desired_name[:-3],
+            "title": desired_name[len(f"{course_title} — "):-3],
             "updatedAt": datetime.datetime.fromtimestamp(stat.st_mtime).isoformat(),
         })
 
     def _handle_delete_note(self):
         try:
             body = self._read_json_body()
-            dir_path = self._notes_dir(body)
+            dir_path, _course_title = self._course_from(body)
             name = _safe_segment(body.get("name") or "")
         except Exception as exc:
             self.send_error(400, f"Corps invalide : {exc}")
