@@ -678,16 +678,57 @@ function parseQuizJson(raw) {
 
 function renderQuiz(quiz) {
   const box = document.getElementById("quiz-box");
-  box.innerHTML = `<div class="card">` + quiz.questions.map((q, qi) => `
-    <div class="quiz-q">
-      <div class="stem">${qi + 1}. ${EM_COMMON.escapeHtml(q.question)}</div>
-      ${q.options.map((opt, oi) => `
-        <label class="quiz-opt" data-q="${qi}" data-o="${oi}">
-          <input type="radio" name="q${qi}" value="${oi}" /> ${EM_COMMON.escapeHtml(opt)}
-        </label>
-      `).join("")}
-    </div>
-  `).join("") + `<button class="btn primary" id="submit-quiz-btn">Valider mes réponses</button></div>`;
+  box.innerHTML = `<div class="card quiz-container"></div>`;
+  const container = box.querySelector('.quiz-container');
+
+  quiz.questions.forEach((q, qi) => {
+    // Créer la structure de la question
+    const qEl = document.createElement('div');
+    qEl.className = 'quiz-q';
+
+    // Éléments pour la question (stem)
+    const stemEl = document.createElement('div');
+    stemEl.className = 'stem';
+    stemEl.textContent = (qi + 1) + '. ' + q.question;
+    qEl.appendChild(stemEl);
+
+    // Container pour les options
+    const optionsEl = document.createElement('div');
+    optionsEl.className = 'quiz-options';
+    qEl.appendChild(optionsEl);
+
+    // Ajouter chaque option
+    q.options.forEach((opt, oi) => {
+      const labelEl = document.createElement('label');
+      labelEl.className = 'quiz-opt';
+      labelEl.dataset.q = qi;
+      labelEl.dataset.o = oi;
+
+      const inputEl = document.createElement('input');
+      inputEl.type = 'radio';
+      inputEl.name = `q${qi}`;
+      inputEl.value = oi;
+
+      const textSpan = document.createElement('span');
+      textSpan.className = 'opt-text';
+      textSpan.textContent = opt;
+
+      labelEl.appendChild(inputEl);
+      labelEl.appendChild(textSpan);
+      optionsEl.appendChild(labelEl);
+    });
+
+    container.appendChild(qEl);
+  });
+
+  const submitBtn = document.createElement('button');
+  submitBtn.className = 'btn primary';
+  submitBtn.id = 'submit-quiz-btn';
+  submitBtn.textContent = 'Valider mes réponses';
+  container.appendChild(submitBtn);
+
+  // Rendre toutes les formules LaTeX dans le quiz
+  EM_COMMON.renderMath(container);
 
   document.getElementById("submit-quiz-btn").addEventListener("click", () => submitQuiz(quiz));
 }
@@ -707,9 +748,11 @@ async function submitQuiz(quiz) {
     });
     if (q.explanation) {
       const expl = document.createElement("div");
+      expl.className = "quiz-explanation markdown-body";
       expl.style.cssText = "font-size:12.5px; color:var(--muted); margin-top:6px;";
       expl.textContent = "💡 " + q.explanation;
       document.querySelectorAll(`[data-q="${qi}"]`)[document.querySelectorAll(`[data-q="${qi}"]`).length - 1].after(expl);
+      EM_COMMON.renderMath(expl);
     }
   });
   document.getElementById("submit-quiz-btn").disabled = true;
