@@ -1,318 +1,338 @@
 # EducMaths — plateforme de suivi S7 (ECC Casablanca)
 
-Plateforme 100% locale (HTML/CSS/JS pur, aucun serveur requis) pour préparer et suivre
-tes cours de mathématiques du Semestre 7 : Instabilité et bifurcation de structures minces,
-Équations aux dérivées partielles (EDP), Optimisation Stochastique — et toute autre matière
-que tu ajoutes ensuite.
+Plateforme 100% locale (HTML/CSS/JS pur, aucun serveur externe requis) pour préparer et suivre
+tes cours du Semestre 7 de l'École Centrale Casablanca :
+- **Instabilité et bifurcation de structures minces** (Bifurcation)
+- **Équations aux dérivées partielles** (EDP)
+- **Optimisation Stochastique**
+- **Data Analysis**
+- **Recherche opérationnelle et optimisation combinatoire** (RO)
+- **Modélisation et simulation des systèmes dynamiques** (Modé. & Sim. SD)
+- … et toute autre matière que tu ajoutes ensuite.
+
+---
 
 ## Démarrage rapide
 
-**Option recommandée (plus fiable pour le stockage et les appels API) :** lance un petit
-serveur local dans ce dossier, puis ouvre l'adresse indiquée dans ton navigateur.
+**Option recommandée (persistance sur disque et appels API fluides) :** lance le serveur
+local fourni dans le dossier du projet, puis ouvre l'adresse indiquée dans ton navigateur.
 
 ```bash
-# Python (déjà installé sur la plupart des machines)
+# Avec Python 3 standard :
 python3 outils/serveur.py
-# puis ouvre http://localhost:8743/index.html
+
+# Ou avec uv (si installé) :
+uv run python outils/serveur.py
+
+# Puis ouvre dans ton navigateur :
+# http://localhost:8743/index.html
 ```
 
-Port **8743** choisi volontairement (au lieu de 8000/3000/8080...) car ces ports-là sont
-déjà pris par d'autres projets sur cette machine — garde ce port pour ce site, ne le change
-pas sans mettre à jour cette ligne.
+> **Pourquoi le port 8743 ?** Ce port a été choisi pour éviter tout conflit avec d'autres
+> services de développement courants (8000, 3000, 8080, etc.).
 
-`outils/serveur.py` sert les fichiers du site (comme `python3 -m http.server`) et ajoute une
-petite API (`/api/state`) qui sauvegarde l'état complet du site (matières, notes, résumés,
-TDs, tests, réglages) dans `data/state.json`, à la racine du projet — pas seulement dans
-IndexedDB. Résultat : les données ne dépendent plus d'un navigateur/profil précis, et
-survivent à un "Effacer les données de navigation". `data/` est exclu de Git (données
-personnelles, dont la clé API si tu en as configuré une). Si le serveur n'est pas lancé
-(ex: site ouvert en double-clic sur `index.html`), tout continue de fonctionner avec
-IndexedDB seul, comme avant.
+### Comment fonctionne `outils/serveur.py` ?
+- Il sert tous les fichiers statiques du site (HTML, CSS, JS, KaTeX local, supports de cours).
+- Il fournit l'API `/api/state` qui sauvegarde l'état complet du site (matières, cours, résumés,
+  TDs, tests, réglages) dans le fichier **`data/state.json`**, à la racine du projet, en plus
+  d'IndexedDB. Résultat : tes données ne dépendent plus d'un navigateur ou d'un profil précis, et
+  survivent à un nettoyage de cache ("Effacer les données de navigation"). `data/` est exclu de Git.
+- Il fournit l'API `/api/notes` qui gère un véritable **système de notes Markdown multi-fichiers**
+  stockées directement sur disque sous `S7-2026-2027/<dossier matière>/notes/` (voir détails plus bas).
+- Il intègre un système de **double journalisation (console + fichier conservé)** : les requêtes
+  et événements s'affichent en temps réel dans ton terminal tout en étant enregistrés et conservés dans
+  **`data/serveur.log`** (rotation automatique par tranches de 5 Mo pour préserver l'espace disque).
+- Pour analyser l'activité du serveur (appareils connectés, pages les plus vues, erreurs éventuelles) :
+  ```bash
+  python3 outils/analyser_logs.py
+  # ou directement :
+  python3 outils/serveur.py --analyser
+  ```
+- Si le serveur n'est pas lancé (ex. double-clic direct sur `index.html`), le site fonctionne quand
+  même avec IndexedDB seul dans le navigateur.
 
-**Accès depuis le téléphone (même réseau Wi-Fi / point d'accès partagé par le PC) :**
+### Accès depuis un téléphone ou une tablette (même réseau Wi-Fi / point d'accès) :
+Le serveur écoute automatiquement sur toutes les interfaces (`0.0.0.0:8743`).
 
-1. Sur le PC, récupère l'IP locale : `ipconfig` (Windows) → adresse IPv4 de la carte Wi-Fi
-   ou du point d'accès partagé (ex. `192.168.137.1` en mode point d'accès Windows, ou l'IP
-   Wi-Fi normale si le PC est simple client du réseau).
-2. Lance le serveur avec `--bind 0.0.0.0` (comme ci-dessus) pour qu'il écoute sur toutes les
-   interfaces, pas seulement `localhost`.
-3. Sur le téléphone (connecté au même réseau), ouvre `http://<IP-du-PC>:8743/index.html`.
+1. Sur le PC, relève ton adresse IP locale : `ipconfig` (Windows) → adresse IPv4 de la carte Wi-Fi
+   ou du point d'accès mobile partagé (ex. `192.168.1.50` ou `192.168.137.1`).
+2. Lance `python3 outils/serveur.py`.
+3. Sur ton téléphone (connecté au même réseau Wi-Fi ou au point d'accès du PC), ouvre :
+   `http://<IP-du-PC>:8743/index.html`.
 
-Le navigateur affichera "connexion non sécurisée" (normal, c'est du HTTP pas HTTPS) — c'est
-sans danger ici : seuls les appareils connectés à ce point d'accès personnel y accèdent, et
-les appels aux API IA (Claude/Gemini/Mistral) passent en HTTPS directement depuis le
-navigateur, quel que soit le protocole de la page elle-même. Décision assumée : pas de
-certificat HTTPS local (ça demanderait d'installer un certificat de confiance sur le
-téléphone en plus du PC, sans gain réel dans ce contexte).
+> [!NOTE]
+> Le navigateur mobile affichera "Non sécurisé" car la connexion locale est en HTTP. C'est tout à fait
+> normal et sans risque : la liaison reste cantonnée à ton réseau personnel local, et les requêtes
+> vers les API d'IA (Claude, Gemini, Mistral) partent toujours en HTTPS direct depuis le navigateur.
 
-**Option la plus simple :** double-clique directement sur `index.html`. Ça fonctionne dans
-la plupart des cas (Chrome/Edge), mais certains navigateurs restreignent le stockage local
-en mode `file://` — si tes données ne se sauvegardent pas d'une session à l'autre, passe par
-un serveur local comme ci-dessus.
-
-Aucune installation, aucune dépendance, aucun compte à créer. Tout tourne dans ton navigateur.
+---
 
 ## Ce que tu dois faire au premier lancement
 
-1. Va dans **Assistant IA → ⚙️ Réglages**.
-2. Choisis ton **fournisseur IA** (Claude, Gemini ou Mistral) et colle la clé API
-   correspondante — récupérable sur [console.anthropic.com](https://console.anthropic.com)
-   (Claude), [aistudio.google.com](https://aistudio.google.com/apikey) (Gemini) ou
-   [console.mistral.ai](https://console.mistral.ai) (Mistral). Tu peux changer de
-   fournisseur à tout moment, rien d'autre à reconfigurer ailleurs sur le site.
-   Avec Mistral, choisis un modèle "pixtral" (vision) si tu veux que la correction de TD
-   par photo/PDF et la lecture des pièces jointes fonctionnent.
-3. Vérifie/ajuste la **date de rentrée S7** (par défaut : 2026-09-02).
-4. (Optionnel) Ajuste le nombre de TD par défaut par cours (3 par défaut, modifiable aussi
-   au cas par cas depuis chaque page de cours avec "＋ Ajouter un TD").
+### 1. Configurer ta clé API IA (Deux options au choix)
 
-⚠️ **Ta clé API reste uniquement sur ta machine**, dans le stockage local du navigateur
-(IndexedDB). Elle n'est envoyée qu'à l'API officielle du fournisseur choisi quand tu
-déclenches toi-même une action (chat, résumé, correction de TD, génération de test,
-planning de semaine). Ne publie jamais ce site en ligne avec une clé enregistrée dedans,
-et ne le partage pas tel quel — chaque appel à l'IA consomme des crédits sur ton compte
-chez le fournisseur choisi (facturation à l'usage propre à chacun).
+#### Option A : Fichier de configuration locale (Recommandée — pérenne)
+Pour ne pas avoir à ressaisir tes clés à chaque changement de navigateur ou d'appareil sur cette machine :
+1. Copie le fichier exemple :
+   ```bash
+   cp js/config.local.example.js js/config.local.js
+   ```
+2. Édite `js/config.local.js` et renseigne tes clés API :
+   ```javascript
+   window.EM_DEFAULT_KEYS = {
+     claude: "sk-ant-...",
+     gemini: "AIza...",
+     mistral: "...",
+   };
+   ```
+3. Ce fichier est ignoré par Git (`.gitignore`) : ta clé reste strictement confidentielle sur ta machine.
+   Au premier chargement, la plateforme injecte automatiquement ces clés dans tes réglages.
 
-## Où mettre le contenu de tes cours
+#### Option B : Directement depuis l'interface
+1. Ouvre la page **Assistant IA**, puis clique sur **⚙️ Réglages** en haut à droite.
+2. Choisis ton **fournisseur IA** (Claude, Gemini ou Mistral) et colle ta clé API :
+   - [console.anthropic.com](https://console.anthropic.com) pour **Claude** (Anthropic)
+   - [aistudio.google.com/apikey](https://aistudio.google.com/apikey) pour **Gemini** (Google AI Studio)
+   - [console.mistral.ai](https://console.mistral.ai) pour **Mistral** (La Plateforme)
+3. Clique sur **Enregistrer les réglages**.
 
-Deux façons de faire, qui se complètent :
+### 2. Modèles disponibles et recommandations
+- **Claude (Anthropic) :**
+  - `claude-sonnet-5` (Recommandé — équilibre parfait capacités / vitesse)
+  - `claude-opus-5` (Raisonnement maximal pour démonstrations complexes)
+  - `claude-haiku-4-5` (Ultra-rapide et économique)
+  - `claude-fable-5` (Capacités avancées)
+  - *Prompt caching éphémère activé automatiquement* : le support de cours n'est facturé qu'une fois dans une conversation.
+- **Gemini (Google AI Studio) :**
+  - `gemini-flash-lite-latest` (Recommandé — réponse en < 2s, évite les saturations *503 High Demand*)
+  - `gemini-3.5-flash-lite`, `gemini-3.1-flash-lite`, `gemini-flash-latest`, `gemini-3.7-flash`
+  - *Prompt caching natif et gratuit sur Gemini*.
+- **Mistral :**
+  - `mistral-large-latest` (Excellent pour le texte et le raisonnement)
+  - `pixtral-large-latest` (**Recommandé pour la vision** : obligatoire si tu souhaites que l'IA lise tes photos de copies ou PDFs de TD)
+  - `mistral-small-latest` (Économique)
+  - *Prompt caching activé automatiquement*.
 
-### 1. Depuis l'interface (pièces jointes personnelles)
+### 3. Date de rentrée et paramètres pédagogiques
+- Ajuste la **date de rentrée S7** (par défaut : `2026-09-02`) pour recalculer l'ensemble de l'emploi du temps.
+- Ajuste le **nombre de TD par défaut par cours** (3 par défaut, personnalisable par la suite).
 
-Page d'un cours (`Matière → Cours`) :
+---
 
-- Onglet **Cours** : colle tes notes/texte de cours, et/ou uploade des pièces jointes
-  (PDF, images, .txt) — polycopiés, diapos, photos de tableau... Chaque pièce jointe a
-  maintenant un bouton **👁 Lire** qui l'affiche directement dans la page (PDF/image/texte),
-  sans avoir à la télécharger.
-- Onglet **Résumé** : bouton "Générer avec l'IA" — résume automatiquement à partir de ce
-  que tu as mis dans l'onglet Cours *et* du contenu officiel connecté depuis ton dossier
-  local (voir ci-dessous), modifiable ensuite à la main.
-- Onglet **TDs** : 3 emplacements par défaut (ajustable). Pour chaque TD : upload de
-  l'énoncé (optionnel) + upload de ta réponse, puis "Corriger avec l'IA" → correction
-  détaillée avec note indicative.
-- Onglet **Test de maîtrise** : génère un QCM sur le cours, réponds, valide → le score est
-  enregistré et alimente tes statistiques.
-- Bouton **Marquer comme terminé** en haut de la page : compte dans ton % de maîtrise.
+## Prise de notes et gestion des cours
 
-Ces pièces jointes sont stockées dans la base locale du navigateur (IndexedDB).
+Pour chaque cours (`Matière → Cours`), l'interface te propose 4 onglets :
 
-### 2. Depuis le dossier S7-2026-2027/ (à la racine du projet)
+### 1. Onglet Cours : Notes multiples & Pièces jointes
+- **Système de notes multiples Markdown & LaTeX :**
+  - Crée autant de notes que nécessaire par cours via **＋ Nouvelle note**.
+  - Chaque note possède son propre titre, sa date de dernière modification et un bouton de suppression **🗑**.
+  - Bascule en un clic entre **✏️ Modifier** et **👁 Aperçu** : le texte Markdown est formaté proprement et toutes les formules mathématiques LaTeX (`$...$` en ligne ou `$$...$$` en bloc) sont rendues localement via KaTeX.
+  - **Sauvegarde automatique intégrée** : un mécanisme d'autosave (avec indicateur d'état) enregistre tes modifications au fil de la frappe.
+  - **Notes stockées sous forme de vrais fichiers `.md` :** lorsque `outils/serveur.py` tourne, tes notes sont écrites sur disque dans `S7-2026-2027/<dossier matière>/notes/<Titre du cours> — <Titre de la note>.md`. Tu peux ainsi les consulter ou les éditer avec un éditeur tiers (Obsidian, VS Code, Typora...) : tout fichier `.md` déposé dans ce dossier apparaît automatiquement sur la plateforme !
+- **Pièces jointes personnelles :**
+  - Dépose tes polycopiés, photos de tableau ou diapos (PDF, images, `.txt`).
+  - Chaque fichier dispose d'un bouton **👁 Lire** ouvrant le lecteur haute visibilité intégré (ou `lecteur.html` en plein écran dans un nouvel onglet).
+- **Support officiel du cours :**
+  - Lorsqu'un support officiel est connecté depuis `S7-2026-2027/`, un bandeau dédié propose le bouton **▶ Lire** et intègre automatiquement ce document au contexte de travail.
 
-C'est la solution pour ne rien re-uploader à la main à chaque fois que tu reçois/ajoutes
-un chapitre. Le dossier `S7-2026-2027/` vit **directement à la racine du projet** (à côté
-de `js/`, `css/`...) — organise-le par matière, ex :
+### 2. Onglet Résumé
+- Clique sur **🤖 Générer / régénérer avec l'IA** : l'IA synthétise automatiquement le cours en s'appuyant à la fois sur tes notes saisies et sur le PDF officiel connecté.
+- Rendu KaTeX interactif avec bascule **👁 Aperçu / ✏️ Modifier**.
+
+### 3. Onglet TDs
+- Emplacements de TD numérotés par cours.
+- Énoncé officiel pré-rempli automatiquement s'il a été détecté dans `S7-2026-2027/`, ou déposable à la main.
+- Dépose ta feuille de réponse (photo, scan PDF ou document texte), puis clique sur **Corriger avec l'IA** pour obtenir une correction pas-à-pas détaillée, avec points d'amélioration et note indicative sur 20.
+
+### 4. Onglet Test de maîtrise
+- Clique sur **🤖 Générer un nouveau test** : l'IA élabore un QCM d'évaluation ciblé sur les concepts fondamentaux du cours.
+- Valide tes réponses : le score est immédiatement calculé, commenté et consigné dans l'historique pour mettre à jour tes statistiques de maîtrise globale.
+
+---
+
+## Synchronisation des cours avec le dossier `S7-2026-2027/`
+
+Le dossier `S7-2026-2027/` situé à la racine du projet contient tes documents officiels de cours. Il est structuré par matière :
 
 ```text
 S7-2026-2027/
-  Bifurcation/
-    Cours/
-      Chap1_Intro.pdf
-      Chap2_...pdf
-  EDP/
-    Cours/
-      EDP_Ch1.pdf
-  Optimisation Stochastique/
+  bifurcation/                     # Instabilité et bifurcation
+    Chap1_Intro_modèles_simples.pdf
+    Chap2_Elasticité_non_linéaire.pdf
+    notes/                         # Notes Markdown générées par le site
+      Cours 1 — Méthodes de perturbation.md
+  edp/                             # Équations aux dérivées partielles
+    EDP_Ch1.pdf
+    notes/
+  optim-stochastique/              # Optimisation Stochastique
     Cours-Opti-stochastique.pdf
+    TD1-Gradient.pdf
+    notes/
+  Data-Analysis/                   # Data Analysis
+    Cours Data Analysis.pdf
+    TPs/
+      TP1.pdf
+  RO/                              # Recherche Opérationnelle
+    01_Intro_ROOC.pdf
+    TD/
+      TD1_FMS.pdf
+  Modelisation et simulation des SD/ # Modélisation & Simulation des SD
+    1. Introduction à la simulation.pdf
+    TD1_Generation de nombre.pdf
 ```
 
-Dis-moi (à Claude) d'aller chercher le contenu dedans, ou lance le script toi-même :
+### Lancer la synchronisation
+
+Pour synchroniser ou actualiser la bibliothèque du site avec les fichiers présents dans ce dossier :
 
 ```bash
-# Repasse sur tout S7-2026-2027/ : chaque sous-dossier reconnu
-# (Bifurcation, EDP, Optimisation Stochastique, ...) est resynchronisé d'un coup.
+# Analyse l'ensemble du dossier S7-2026-2027/ :
 python3 outils/importer_cours.py
 
-# Ou juste une matière en particulier :
-python3 outils/importer_cours.py S7-2026-2027/Bifurcation
+# Ou avec uv :
+uv run python outils/importer_cours.py
 
-# Nouvelle matière pas encore reconnue automatiquement (slug obligatoire) :
-python3 outils/importer_cours.py S7-2026-2027/Analyse_numerique \
-  --slug analyse-numerique --name "Analyse numérique" --prof "X. Y." --color "#e0704f"
+# Pour une seule matière :
+python3 outils/importer_cours.py S7-2026-2027/bifurcation
+
+# Pour déclarer une nouvelle matière non encore reconnue :
+python3 outils/importer_cours.py S7-2026-2027/NouvelleMatiere \
+  --slug nouvelle-matiere --name "Nom Complet" --prof "Prénom Nom" --color "#2e9c5c"
 ```
 
-Ce que ça fait :
+### Ce que fait ce script :
+1. **Détection intelligente des chapitres :** Il repère les fichiers de cours (PDF, images, `.txt`, `.md`) en ignorant les corrections et rendus administratifs.
+2. **Détection des TDs/TPs :** Il associe les énoncés de TD ou TP numérotés (`TD1`, `TP1`...) aux cours correspondants.
+3. **Mise à jour sans écrasement :** Il régénère `js/data-library.js` sans jamais toucher à tes notes, TDs ou résultats de tests existants.
+4. **Matières reconnues automatiquement dans `KNOWN_SUBJECTS` :**
+   - `Bifurcation`
+   - `EDP`
+   - `Optimisation Stochastique`
+   - `Data Analysis`
+   - `RO` (Recherche opérationnelle)
+   - `Modélisation et simulation des SD`
 
-- Il repère les fichiers de cours (PDF, images, `.txt`, `.md`) dans chaque sous-dossier —
-  en ignorant automatiquement les TD/TP/QCM/examens/corrections/rendus, qui n'ont pas leur
-  place dans l'onglet "Cours".
-- Il les **référence directement à leur emplacement** dans `S7-2026-2027/` — aucune copie :
-  le site les sert tels quels depuis là. Ce dossier n'est pas versionné dans Git (ce sont
-  tes propres documents de cours, potentiellement soumis à droit d'auteur), voir `.gitignore`.
-- Il régénère `js/data-library.js`, que le site relit à chaque chargement pour créer/mettre
-  à jour automatiquement les "cours" correspondants dans la matière — **sans jamais toucher**
-  à tes notes, résumés, TDs ou tests déjà enregistrés.
-- Chaque chapitre ainsi connecté a un bouton "▶ Lire" qui l'ouvre directement dans le
-  navigateur (nouvel onglet), et sert aussi de contexte pour "Générer avec l'IA" (résumé,
-  test de maîtrise).
-- Il repère aussi les **énoncés de TD numérotés** (ex: `TD1-Gradient.pdf`, dans un
-  sous-dossier `TD`/`TDs` si tu en as un) et pré-remplit automatiquement l'énoncé du
-  premier emplacement TD du cours du même numéro (`TD1` → "Cours 1", `TD2` → "Cours 2", ...),
-  avec le même bouton "▶ Lire". Les corrections du prof (`TD1-...-Correction.pdf`) restent
-  ignorées, comme pour les chapitres. Si aucun cours de ce numéro n'existe encore dans
-  l'emploi du temps, l'énoncé est ignoré (pas d'erreur).
+> **Mauvaise détection ?** Si un document annexe est pris pour un chapitre, utilise le bouton **🗑** sur la page du cours pour choisir entre **Retirer maintenant** ou **Exclure définitivement**.
 
-**Pour ajouter des chapitres au fil du semestre :** dépose-les simplement dans le bon
-sous-dossier de `S7-2026-2027/` (ou dans un sous-dossier `Cours`/`Slides` si tu en as un),
-puis relance `python3 outils/importer_cours.py` (ou demande-le-moi) — c'est sans danger de
-le relancer autant de fois que tu veux : seuls les nouveaux fichiers/matières scannés sont
-ajoutés ou mis à jour, le reste ne bouge pas. Recharge ensuite la page du site dans ton
-navigateur pour voir le nouveau contenu.
+---
 
-**Si l'algo se trompe** (ex: une simple note ou un fichier annexe pris pour un vrai
-chapitre) : chaque chapitre connecté a un bouton **🗑** (sur la page du cours, ou sur la
-liste de la matière) qui propose deux choix — **Retirer maintenant** (rapide, mais peut
-réapparaître si tu resynchronises le dossier) ou **Exclure définitivement** (n'est plus
-jamais reconnecté, même après une nouvelle synchronisation). Dans les deux cas, l'avancement/
-tests éventuellement enregistrés dessus sont purgés pour ne plus fausser tes statistiques de
-maîtrise. Pour un énoncé de TD associé au mauvais cours, un bouton **🗑** à côté de son nom
-dans l'onglet TDs le détache définitivement (ne touche pas à ta réponse ni à ta correction
-déjà faites).
+## Assistant IA & Chat interactif
 
-**Reconnaissance automatique des matières :** `Bifurcation`, `EDP` et `Optimisation
-Stochastique` sont déjà reconnues par leur nom de dossier. Pour qu'une nouvelle matière soit
-reconnue automatiquement la prochaine fois, ajoute une entrée dans `KNOWN_SUBJECTS` en haut
-de `outils/importer_cours.py` (demande-moi de le faire).
+Accessible depuis la page **Assistant IA** (`assistant.html`) :
+- **Panneau de contexte configurable et repliable :**
+  - Coche *Mon emploi du temps de la semaine* pour planifier tes révisions.
+  - Coche *Mes statistiques de progression* pour cibler tes points faibles.
+  - Sélectionne un *Cours de référence* : l'assistant charge alors en contexte **l'intégralité du support officiel de cours (PDF/document)** ainsi que **toutes tes notes de cours**, tout en activant le prompt caching pour minimiser les coûts d'appel.
+- **Rendu scientifique soigné :** Les formules mathématiques sont rendues avec KaTeX et chaque réponse comporte un bouton pour copier rapidement le contenu Markdown.
 
-## Emploi du temps
+---
 
-`js/data-schedule.js` contient la **structure** de l'emploi du temps S7 (jours/heures/cours
-par semaine), extraite du fichier Excel prévisionnel que tu as fourni — qui est celui de
-l'année précédente (2025-2026), donné comme **prototype/modèle de mise en page**.
+## Emploi du temps & Planning
 
-Le site recalcule automatiquement les **vraies dates** de cette année à partir de la date
-de rentrée que tu as réglée (Assistant IA → Réglages), en gardant le même déroulé
-jour-par-jour/heure-par-heure. Le "Cours 1", "Cours 2"... de chaque matière et les dates
-d'examen/rattrapage sont positionnés de la même façon.
+Accessible depuis la page **Emploi du temps** (`planning.html`) :
+- Grille hebdomadaire synchronisée avec la date de rentrée réglée.
+- Bouton **Générer / mettre à jour le planning** : l'IA analyse tes échéances et ton emploi du temps pour construire une feuille de route hebdomadaire équilibrée.
 
-**Dès que tu reçois le véritable EDT S7 2026-2027** (Excel, y compris à chaque nouvelle
-version "prévisionnelle" republiée par l'école) :
-
-1. **Solution recommandée — directement dans le site :** va dans **Emploi du temps →
-   Importer un nouvel EDT**, choisis le fichier `.xlsx` téléchargé. Tout est relu et
-   reconstruit dans ton navigateur (aucun envoi sur internet, aucune installation) :
-   la grille se met à jour, et les dates des cours de Bifurcation/EDP/Optimisation
-   Stochastique sont resynchronisées automatiquement (nouvelles séances ajoutées si besoin).
-   Tes notes/résumés/TDs/tests déjà faits ne sont pas touchés — ils restent liés aux mêmes
-   identifiants de cours (cm1, cm2...). Tu peux répéter cette opération autant de fois que
-   l'EDT change dans l'année.
-
-   Ça fonctionne dans tout navigateur récent (Chrome, Edge, Firefox, Safari). Si jamais ça
-   ne marche pas sur ta machine (très vieux navigateur), utilise la solution de secours
-   ci-dessous.
-
-2. **Solution de secours — script Python (si l'import direct ne fonctionne pas, ou si le
-   format du fichier a trop changé) :**
-
+### Mise à jour de l'EDT officiel :
+1. **Depuis le site (Recommandé) :** clique sur **Importer un nouvel EDT**, choisis le nouveau fichier `.xlsx`. L'analyseur embarqué `js/xlsx-lite.js` lit le classeur directement dans ton navigateur et actualise la grille sans aucune transmission réseau.
+2. **En ligne de commande (Secours) :**
    ```bash
-   cd outils
-   pip install openpyxl
-   python3 regenerer_donnees.py chemin/vers/nouvel_EDT.xlsx
+   python3 outils/regenerer_donnees.py chemin/vers/EDT.xlsx
+   # ou :
+   uv run python outils/regenerer_donnees.py chemin/vers/EDT.xlsx
    ```
 
-   Ça régénère `js/data-schedule.js` et `js/data-subjects.js` (le "modèle de départ" que le
-   site recharge si sa base est vide). Ou plus simple encore : envoie-moi le fichier dans le
-   chat et je m'en occupe.
+---
 
 ## Structure du projet
 
 ```text
 index.html              Page d'accueil (statistiques, matières, aujourd'hui, échéances)
-planning.html           Emploi du temps complet + planning de travail généré par l'IA
-matiere.html            Liste des cours d'une matière (?slug=...)
-matiere-nouvelle.html   Ajouter une nouvelle matière
-cours.html              Détail d'un cours (contenu, résumé, TDs, test, terminé)
-assistant.html          Chat IA + réglages (clé API, modèle, rentrée, sauvegarde)
-lecteur.html            Lecteur de pièces jointes indépendant (nouvel onglet, plein écran)
+planning.html           Emploi du temps complet + planning de travail proposé par l'IA
+matiere.html            Vue détaillée d'une matière (?slug=...) avec cours et TDs
+matiere-nouvelle.html   Formulaire d'ajout d'une matière personnalisée
+cours.html              Détail d'un cours (notes multiples .md, pièces jointes, résumé, TDs, test)
+assistant.html          Chat IA, panneau de contexte, réglages API & modèles, sauvegarde
+lecteur.html            Lecteur de pièces jointes plein écran (nouvel onglet)
 
-css/style.css           Design system (clair/sombre automatique)
+css/
+  style.css             Design system responsive complet, thèmes clair/sombre, scrollbars fines
 
-js/db.js                Couche de stockage (IndexedDB) — subjects, progress, tds,
-                         attempts, chat, settings
-js/date-utils.js        Calcul des vraies dates à partir de la rentrée réglée
-js/claude-api.js        Appels à l'API Claude (Anthropic) depuis le navigateur
-js/ai-gemini.js         Appels à l'API Gemini (Google) depuis le navigateur
-js/ai-mistral.js        Appels à l'API Mistral depuis le navigateur
-js/ai-providers.js      Sélecteur de fournisseur IA (Claude/Gemini/Mistral) — c'est lui
-                         que le reste du site appelle (EM_AI.callAI), jamais un fournisseur
-                         directement
-js/stats.js             Calcul des statistiques de maîtrise
-js/common.js            Sidebar, thème, utilitaires partagés
-js/data-schedule.js     Trame de départ de l'EDT (générée depuis l'Excel fourni au lancement)
-js/data-subjects.js     Matières/cours de départ (générés depuis l'Excel fourni)
-js/data-library.js      Bibliothèque de chapitres connectés depuis ton dossier local
-                         (générée par outils/importer_cours.py, fusionnée par js/db.js)
-js/xlsx-lite.js         Lecteur .xlsx maison (ZIP + XML), sans dépendance externe
-js/edt-import.js        Reconstruction de l'EDT + mise à jour des matières depuis un import
-js/app-*.js             Logique propre à chaque page
+js/
+  ai-providers.js       Sélecteur et interface unifiée d'appel IA (EM_AI.callAI)
+  claude-api.js         Client API Claude (Anthropic) avec prompt caching
+  ai-gemini.js          Client API Gemini (Google AI Studio) avec support modèles Flash-Lite
+  ai-mistral.js         Client API Mistral avec support vision (Pixtral) et prompt caching
+  config.local.example.js Modèle de configuration pour clés API par défaut
+  config.local.js       Tes clés API locales (non versionné, ignoré par Git)
+  db.js                 Couche de stockage IndexedDB + synchronisation API serveur
+  date-utils.js         Calculs calendaires et décalages relatifs à la rentrée
+  stats.js              Calcul des pourcentages de maîtrise et indicateurs
+  common.js             Sidebar responsive, utilitaires Markdown/LaTeX, toast notifications
+  data-schedule.js      Structure de référence de l'EDT
+  data-subjects.js      Données d'initialisation des matières et cours
+  data-library.js       Bibliothèque générée reliant les fichiers de S7-2026-2027/
+  xlsx-lite.js          Décompresseur et parseur .xlsx natif en JavaScript
+  edt-import.js         Logique de reconstruction de la grille EDT et des séances
+  app-*.js              Contrôleurs JavaScript propres à chaque vue
 
-S7-2026-2027/           Tes fichiers de cours (PDF/images), organisés par matière — c'est
-                         ce dossier qu'importer_cours.py scanne ; non versionné dans Git
-                         (voir .gitignore)
+vendor/
+  katex/                KaTeX 100% local (fichiers JS, CSS et polices) pour rendu mathématique hors-ligne
 
-outils/regenerer_donnees.py   Script de secours (Python) pour régénérer les données
-                               hors-ligne si l'import direct dans le site ne suffit pas
-outils/importer_cours.py      Connecte le contenu de cours d'un dossier local (ex: S7*)
-                               à la plateforme (voir "Où mettre le contenu de tes cours")
+outils/
+  serveur.py            Serveur local (port 8743), persistance data/state.json, API notes et logs
+  analyser_logs.py      Outil CLI d'analyse et de statistiques du journal de logs
+  importer_cours.py     Scanner et synchroniseur du dossier local S7-2026-2027/
+  regenerer_donnees.py  Script de secours pour reparser un fichier Excel EDT
+  migrer_notes_vers_dossiers_matieres.py  Migration des notes vers S7-2026-2027/<matière>/notes/
+  migrer_notes_existantes.py              Migration initiale des anciennes notes textuelles
+
+data/
+  state.json            État complet du site persisté sur disque (ignoré par Git)
+  serveur.log           Journal d'activité et requêtes HTTP conservé (ignoré par Git)
+
+S7-2026-2027/           Dossier des cours, TDs et notes Markdown par matière (ignoré par Git)
+
+tests/
+  critical.test.js      Tests automatisés des fonctions critiques JavaScript (Node.js)
+  test_serveur_logging.py Tests automatisés de la journalisation et de l'analyseur (Python)
+
+pyproject.toml          Configuration du projet Python (géré avec uv, Python >= 3.12)
+uv.lock                 Verrouillage reproductible des dépendances Python
+requirements.txt        Spécification standard des dépendances (openpyxl)
 ```
 
-## Ajouter une matière / un cours
+---
 
-- **Nouvelle matière** : lien "＋ Ajouter une matière" dans le menu de gauche. Le site
-  n'est pas limité aux 3 matières de départ — ajoute n'importe quel module de l'école.
-- **Nouveau cours** dans une matière existante : bouton "＋ Ajouter un cours" en haut de
-  la page de la matière.
-- **Modifier/supprimer une matière** : bouton "✏️ Modifier" sur sa page.
-- **Renommer un cours** : bouton "✏️ Renommer" sur sa page.
+## Sauvegarde et persistance des données
 
-## Sauvegarde de tes données
+La plateforme met en œuvre une architecture de persistance robuste à deux niveaux :
 
-Tout est stocké **uniquement dans ce navigateur, sur cette machine** (IndexedDB). Si tu
-changes d'ordinateur/navigateur, ou si tu vides les données de site, tu perds tout ce qui
-n'a pas été exporté.
+1. **Sur disque via `outils/serveur.py` :**
+   - L'état applicatif (matières, avancement, réglages, historiques) est synchronisé de manière atomique dans `data/state.json`.
+   - Les notes de cours sont écrites sous forme de fichiers Markdown autonomes dans `S7-2026-2027/<matière>/notes/`.
+   - Les données survivent au changement de navigateur, aux sessions privées et aux vidages de cache.
+2. **Dans le navigateur via IndexedDB :**
+   - Sert de cache local ultra-rapide et garantit le fonctionnement hors-ligne même si le serveur Python n'est pas lancé.
+3. **Exports / Imports manuels :**
+   - Rends-toi dans **Assistant IA → ⚙️ Réglages → Sauvegarde de mes données** pour exporter ou importer une archive `.json` complète de ton profil à tout moment.
 
-Va dans **Assistant IA → Réglages → Sauvegarde de mes données** pour :
+---
 
-- **Exporter** un fichier `.json` complet (à garder de côté régulièrement) ;
-- **Importer** un fichier exporté précédemment pour restaurer/fusionner tes données.
+## Tests de non-régression
 
-## Tests rapides
-
-Pour vérifier les fonctions critiques du navigateur sans installer de dépendance lourde :
+Pour vérifier le bon fonctionnement des briques critiques (sécurité des slugs, échappement HTML, calcul des dates, connecteurs IA, sélecteur de fournisseur, persistance) :
 
 ```bash
 node tests/critical.test.js
 ```
 
-Cela contrôle des points sensibles comme :
+---
 
-- validation de la slugification et de l'échappement HTML,
-- calcul des dates de l'emploi du temps,
-- présence des fonctions critiques de stockage/import,
-- message d'erreur lisible quand l'API Claude/Gemini/Mistral échoue,
-- le sélecteur de fournisseur IA (`EM_AI.callAI`) qui redirige bien vers le bon fournisseur.
+## Spécifications techniques & Sécurité
 
-## Notes techniques
-
-- Aucune dépendance externe, aucun CDN : tout le CSS/JS est en local, le site fonctionne
-  hors-ligne (sauf les appels volontaires à l'IA, qui nécessitent une connexion internet).
-- Trois fournisseurs IA au choix (Claude, Gemini, Mistral) — voir "Ce que tu dois faire au
-  premier lancement". Chaque module (`js/claude-api.js`, `js/ai-gemini.js`, `js/ai-mistral.js`)
-  expose la même interface (`{system, messages, maxTokens} -> {text, raw}`) avec le même
-  format de blocs de contenu (texte/image/document en base64) ; `js/ai-providers.js` choisit
-  lequel appeler selon le réglage courant. Changer de fournisseur dans les Réglages ne
-  nécessite donc aucun changement ailleurs dans le site.
-- Les appels se font directement depuis le navigateur (pour Claude, avec l'en-tête
-  `anthropic-dangerous-direct-browser-access`). C'est adapté à un usage personnel/local —
-  n'héberge pas ce site en ligne avec une clé API dedans.
-- Les corrections de TD acceptent PDF, images (photo de copie) et fichiers texte.
-  Les PDF et images sont envoyés tels quels au modèle (vision/document), qui les lit
-  directement.
-- Les tests de maîtrise sont générés en JSON par le modèle puis rendus en QCM interactif ;
-  si la génération échoue (réponse mal formée), clique simplement à nouveau sur
-  "Générer un nouveau test".
-- L'import direct d'EDT (`js/xlsx-lite.js`) lit le fichier `.xlsx` "à la main" (c'est un ZIP
-  contenant des XML) avec l'API navigateur native `DecompressionStream` — pas de librairie
-  tierce à charger. Il ne s'intéresse qu'aux cellules texte (jours, horaires, libellés de
-  cours) ; les cellules numériques/dates du fichier ne sont pas utilisées, puisque les vraies
-  dates sont de toute façon recalculées depuis la rentrée réglée.
+- **Zéro dépendance CDN externe :** Tout le code, les polices et KaTeX sont hébergés localement pour un fonctionnement hors-ligne garanti.
+- **Confidentialité des clés API :** Les clés restent strictement sur ta machine (`js/config.local.js` ou IndexedDB). Elles ne transitent jamais vers un serveur tiers et sont envoyées directement et uniquement aux endpoints officiels sécurisés (Anthropic, Google ou Mistral).
+- **Gestion des gros documents :** Le prompt caching (Claude, Gemini, Mistral) évite de recharger ou de refacturer inutilement les gros polycopiés de cours lors des échanges successifs avec l'assistant.
+- **Support multimodal :** Les corrections de TD et analyses de documents acceptent les PDF textuels, les scans et les photos de copies manuscrites.

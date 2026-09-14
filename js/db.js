@@ -527,6 +527,39 @@ async function clearAllData() {
   });
 }
 
+/* ---------- Notes de cours : fichiers .md réels sur le disque (data/notes/<slug>/<courseId>/),
+   servis par outils/serveur.py — pas IndexedDB. Un cours peut avoir plusieurs notes, et un
+   fichier .md ajouté à la main dans ce dossier (hors de la plateforme) apparaît lui aussi
+   dans la liste au prochain chargement. Nécessite le serveur local (voir SYNC_ENDPOINT
+   plus haut) ; sans lui, ces fonctions échouent et l'appelant doit gérer l'absence. ---------- */
+async function listCourseNotes(slug, courseId) {
+  const res = await fetch(`/api/notes?slug=${encodeURIComponent(slug)}&course=${encodeURIComponent(courseId)}`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Impossible de lister les notes (serveur local indisponible ?)");
+  return res.json();
+}
+async function readCourseNote(slug, courseId, name) {
+  const res = await fetch(`/api/notes/read?slug=${encodeURIComponent(slug)}&course=${encodeURIComponent(courseId)}&name=${encodeURIComponent(name)}`, { cache: "no-store" });
+  if (!res.ok) throw new Error("Note introuvable");
+  return res.json();
+}
+async function saveCourseNote(slug, courseId, name, title, text) {
+  const res = await fetch("/api/notes/save", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ slug, course: courseId, name: name || "", title, text }),
+  });
+  if (!res.ok) throw new Error("Échec de l'enregistrement de la note (serveur local indisponible ?)");
+  return res.json();
+}
+async function deleteCourseNote(slug, courseId, name) {
+  const res = await fetch("/api/notes/delete", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ slug, course: courseId, name }),
+  });
+  if (!res.ok) throw new Error("Échec de la suppression de la note");
+}
+
 window.EM_DB = {
   DB, getAllSubjects, getSubject, saveSubject,
   getProgress, saveProgress, getAllProgressForSubject, progressKey,
@@ -535,4 +568,5 @@ window.EM_DB = {
   getScheduleWeeks, getScheduleMeta, setScheduleWeeks,
   ensureLibrarySynced, removeLibraryCourse, deleteCourseData, removeTdStatementLink,
   putViewerTransfer, getViewerTransfer, deleteViewerTransfer,
+  listCourseNotes, readCourseNote, saveCourseNote, deleteCourseNote,
 };

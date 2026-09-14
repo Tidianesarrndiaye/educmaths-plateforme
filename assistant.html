@@ -125,31 +125,32 @@
     </div>
 
     <div class="two-col">
-      <div>
+      <div class="chat-col">
         <div class="chat-window" id="chat-window"></div>
         <div class="chat-input-row">
           <textarea id="chat-input" placeholder="Ex. Peux-tu m'expliquer la méthode des éléments finis appliquée à la bifurcation de structures minces ?"></textarea>
           <button class="btn primary" id="send-btn">Envoyer</button>
         </div>
       </div>
-      <div class="card">
-        <h3 style="font-size:14px;">Contexte à inclure</h3>
-        <div class="field" style="margin-top:10px;">
-          <label style="display:flex; align-items:center; gap:8px; font-size:13px;">
-            <input type="checkbox" id="ctx-schedule" style="width:auto;" /> Mon emploi du temps de la semaine
+      <div class="card ctx-card">
+        <div class="ctx-card-head">
+          <h3>Contexte à inclure</h3>
+          <button type="button" class="ctx-toggle-btn" id="ctx-toggle-btn" aria-expanded="true" title="Replier/déplier">▾</button>
+        </div>
+        <div id="ctx-card-body">
+          <label class="ctx-check">
+            <input type="checkbox" id="ctx-schedule" /> Mon emploi du temps de la semaine
           </label>
-        </div>
-        <div class="field">
-          <label style="display:flex; align-items:center; gap:8px; font-size:13px;">
-            <input type="checkbox" id="ctx-stats" style="width:auto;" /> Mes statistiques de progression
+          <label class="ctx-check">
+            <input type="checkbox" id="ctx-stats" /> Mes statistiques de progression
           </label>
+          <div class="field ctx-course-field">
+            <label class="field-label">Cours de référence (optionnel)</label>
+            <select id="ctx-course"><option value="">— aucun —</option></select>
+          </div>
+          <hr class="sep" />
+          <button class="btn sm block danger" id="clear-chat-btn">Effacer l'historique</button>
         </div>
-        <div class="field">
-          <label class="field-label">Cours de référence (optionnel)</label>
-          <select id="ctx-course"><option value="">— aucun —</option></select>
-        </div>
-        <hr class="sep" />
-        <button class="btn sm block danger" id="clear-chat-btn">Effacer l'historique</button>
       </div>
     </div>
   </main>
