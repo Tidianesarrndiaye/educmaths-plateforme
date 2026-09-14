@@ -117,6 +117,9 @@
     bifurcation: /bifurcation/i,
     edp: /(aux\s+d[ée]riv[ée]es\s+partielles|\bEDP\b)/i,
     "optim-stochastique": /optimisation\s+stochastique/i,
+    ro: /recherche\s+opérationnelle/i,
+    "data-analysis": /data\s+analysis|data\s+driven\s+decision\s+making|dddm/i,
+    "modelisation-sd": /modélisation\s+et\s+simulation/i,
   };
 
   function parseTimeRange(t) {

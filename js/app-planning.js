@@ -7,7 +7,7 @@ let CURRENT_WEEK_IDX = 0;
 
 function isMathEntryPlanning(text) {
   const low = text.toLowerCase();
-  return ["bifurcation", "dérivées partielles", "optimisation stochastique", "edp"].some((k) => low.includes(k));
+  return ["bifurcation", "dérivées partielles", "optimisation stochastique", "edp", "recherche opérationnelle", "data analysis", "modélisation et simulation"].some((k) => low.includes(k));
 }
 
 async function populateWeekSelect() {
