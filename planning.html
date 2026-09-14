@@ -43,6 +43,19 @@
       </p>
     </div>
 
+    <!-- Card pour le mapping automatique -->
+    <div class="card" style="margin-bottom:20px;" id="mapping-card">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+        <div>
+          <h3 style="font-size:14px; margin:0;">🔗 Mapping automatique matière-EDT</h3>
+          <div id="mapping-info" style="font-size:12px; color:var(--muted); margin-top:4px;">
+            Détecte et associe automatiquement les nouvelles matières à l'EDT
+          </div>
+        </div>
+        <button class="btn sm" id="check-mapping-btn" style="cursor:pointer;">Vérifier les correspondances</button>
+      </div>
+    </div>
+
     <div class="card" style="overflow-x:auto; margin-bottom:20px;">
       <div id="week-range" style="font-weight:600; margin-bottom:12px;"></div>
       <table class="edt" id="edt-table"></table>
@@ -58,11 +71,39 @@
   </main>
 </div>
 
+<!-- Modale de mapping matière-EDT -->
+<div id="mapping-modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,.6); align-items:center; justify-content:center; z-index:1000; padding:20px;">
+  <div class="card" style="width:90%; max-width:700px; max-height:90vh; overflow-y:auto;">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
+      <h2 style="margin:0; font-size:18px;">🔗 Mapping Matière-EDT</h2>
+      <button class="btn ghost sm" id="close-mapping-modal" style="flex-shrink:0;">✕ Fermer</button>
+    </div>
+    
+    <div id="mapping-intro" style="margin-bottom:16px; font-size:13px; color:var(--muted);">
+      <p>Cette fonctionnalité détecte automatiquement les matières qui ne sont pas encore associées à ton emploi du temps.</p>
+      <p>Si une matière existe mais n'a pas de séances EDT, tu peux l'associer manuellement ici.</p>
+    </div>
+    
+    <div id="mapping-results" style="margin-bottom:16px;"></div>
+    
+    <div id="manual-mapping-section" style="display:none; margin-top:20px; padding-top:20px; border-top:1px solid var(--border);">
+      <h3 style="font-size:14px; margin-bottom:12px;">⚙️ Mapping manuel</h3>
+      <div id="manual-mapping-form"></div>
+      <button class="btn primary sm" id="save-mapping-btn" style="margin-top:12px;">💾 Sauvegarder les associations</button>
+    </div>
+    
+    <div style="display:flex; justify-content:flex-end; margin-top:16px;">
+      <button class="btn ghost" id="cancel-mapping-btn">Annuler</button>
+    </div>
+  </div>
+</div>
+
 <script src="js/data-schedule.js"></script>
 <script src="js/data-subjects.js"></script>
 <script src="js/data-library.js"></script>
 <script src="js/xlsx-lite.js"></script>
 <script src="js/edt-import.js"></script>
+<script src="js/edt-mapping.js"></script>
 <script src="js/db.js"></script>
 <script src="js/date-utils.js"></script>
 <script src="js/config.local.js"></script>

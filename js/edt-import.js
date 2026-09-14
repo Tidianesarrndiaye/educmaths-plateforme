@@ -237,9 +237,190 @@
       throw new Error("Aucune semaine reconnue dans ce fichier (structure inattendue).");
     }
     await EM_DB.setScheduleWeeks(weeks, { importedAt: new Date().toISOString(), fileName: file.name });
-    const updatedSlugs = await syncDetectedSubjects(weeks);
+    const { updatedSlugs } = await syncAllSubjectsWithEdt(weeks);
     return { weeks, updatedSlugs };
   }
+
+  /**
+   * Synchronisation complète qui gère aussi les matières non dans SUBJECT_PATTERNS
+   * Version étendue de syncDetectedSubjects qui détecte automatiquement les nouvelles matières
+   */
+  async function syncAllSubjectsWithEdt(weeks) {
+    // D'abord, synchroniser les matières connues avec patterns
+    const detected = detectSubjectSessions(weeks);
+    const updatedSlugs = [];
+    
+    for (const slug of Object.keys(SUBJECT_PATTERNS)) {
+      const info = detected[slug];
+      const subject = await EM_DB.getSubject(slug);
+      if (!subject) continue;
+      
+      const existingIds = new Set(subject.courses.map((c) => c.id));
+      let changed = false;
+      
+      for (const [num, sess] of info.cmByNum.entries()) {
+        const id = `cm${num}`;
+        const idx = subject.courses.findIndex((c) => c.id === id);
+        if (idx >= 0) {
+          Object.assign(subject.courses[idx], {
+            week_index: sess.week_index, day_offset: sess.day_offset, time: sess.time, room: sess.room,
+          });
+          changed = true;
+        } else {
+          subject.courses.push({
+            id, title: `Cours ${num}`, type: "cours",
+            week_index: sess.week_index, day_offset: sess.day_offset, time: sess.time, room: sess.room,
+          });
+          changed = true;
+        }
+      }
+      subject.courses.sort((a, b) => {
+        const an = parseInt((a.id.match(/\d+/) || [0])[0], 10);
+        const bn = parseInt((b.id.match(/\d+/) || [0])[0], 10);
+        return an - bn;
+      });
+      
+      if (info.exam) { subject.exam = info.exam; changed = true; }
+      if (info.rattrapage) { subject.rattrapage = info.rattrapage; changed = true; }
+      
+      if (changed) {
+        await EM_DB.saveSubject(subject);
+        updatedSlugs.push(slug);
+      }
+    }
+    
+    // Ensuite, détecter les matières existantes non mappées et les associer automatiquement
+    await autoMapUnmappedSubjects(weeks);
+    
+    return { weeks, updatedSlugs };
+  }
+
+  /**
+   * Détecte automatiquement les matières non dans SUBJECT_PATTERNS mais existantes dans la base
+   * et tente de les associer aux entrées EDT correspondantes
+   */
+  async function autoMapUnmappedSubjects(weeks) {
+    const allSubjects = await EM_DB.getAllSubjects();
+    const patternSlugs = new Set(Object.keys(SUBJECT_PATTERNS));
+    
+    for (const subject of allSubjects) {
+      if (patternSlugs.has(subject.slug)) continue;
+      
+      // Chercher des correspondances dans l'EDT
+      const matches = findPotentialMatchesForSubject(subject, weeks);
+      
+      if (matches.courses.length > 0 || matches.exam || matches.rattrapage) {
+        // Appliquer le mapping
+        await applyMappingToSubject(subject, matches);
+      }
+    }
+  }
+
+  /**
+   * Trouve les entrées EDT pour une matière spécifique
+   */
+  function findPotentialMatchesForSubject(subject, weeks) {
+    const matches = { courses: [], exam: null, rattrapage: null };
+    const subjectName = subject.name.toLowerCase();
+    const subjectShort = (subject.shortName || subject.name).toLowerCase();
+    
+    for (const week of weeks) {
+      for (const slot of week.slots) {
+        for (const [day, entries] of Object.entries(slot.entries)) {
+          for (const text of entries) {
+            const low = text.toLowerCase();
+            const nameMatch = low.includes(subjectName) || low.includes(subjectShort);
+            
+            if (nameMatch) {
+              const dayOffset = DAY_OFFSET[day] ?? 0;
+              const room = extractRoom(text);
+              const time = parseTimeRange(slot.time);
+              const entry = { text, week_index: week.week_index, day_offset: dayOffset, time, room };
+              
+              if (EXAM_KEYWORDS.some(kw => low.includes(kw))) {
+                if (!matches.exam) matches.exam = entry;
+              } else if (RATTROPAGE_KEYWORDS.some(kw => low.includes(kw))) {
+                if (!matches.rattrapage) matches.rattrapage = entry;
+              } else {
+                const cmMatch = text.match(CM_PATTERN);
+                const tdMatch = text.match(TD_PATTERN);
+                
+                if (cmMatch) {
+                  const num = parseInt(cmMatch[1], 10);
+                  matches.courses.push({ ...entry, num, type: "cm" });
+                } else if (tdMatch) {
+                  const num = parseInt(tdMatch[1], 10);
+                  matches.courses.push({ ...entry, num, type: "td" });
+                } else {
+                  matches.courses.push({ ...entry, type: "cours" });
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    
+    return matches;
+  }
+
+  /**
+   * Applique le mapping à une matière
+   */
+  async function applyMappingToSubject(subject, mapping) {
+    const subjectData = await EM_DB.getSubject(subject.slug);
+    if (!subjectData) return false;
+    
+    let changed = false;
+    
+    if (mapping.exam) {
+      subjectData.exam = mapping.exam;
+      changed = true;
+    }
+    if (mapping.rattrapage) {
+      subjectData.rattrapage = mapping.rattrapage;
+      changed = true;
+    }
+    
+    if (!subjectData.courses) subjectData.courses = [];
+    
+    for (const course of mapping.courses) {
+      const id = course.type === "cm" ? `cm${course.num || 1}` : `td${course.num || 1}`;
+      const existingIdx = subjectData.courses.findIndex(c => c.id === id);
+      
+      if (existingIdx >= 0) {
+        Object.assign(subjectData.courses[existingIdx], {
+          week_index: course.week_index,
+          day_offset: course.day_offset,
+          time: course.time,
+          room: course.room,
+        });
+        changed = true;
+      } else {
+        subjectData.courses.push({
+          id,
+          title: `${course.type.toUpperCase()} ${course.num || 1}`,
+          type: "cours",
+          week_index: course.week_index,
+          day_offset: course.day_offset,
+          time: course.time,
+          room: course.room,
+        });
+        changed = true;
+      }
+    }
+    
+    if (changed) {
+      await EM_DB.saveSubject(subjectData);
+      return true;
+    }
+    
+    return false;
+  }
+
+  // Constantes pour la détection
+  const EXAM_KEYWORDS = ["examen", "exam"];
+  const RATTROPAGE_KEYWORDS = ["rattrapage", "rattrapages"];
 
   root.EM_EDT_IMPORT = { buildWeeksFromSheets, detectSubjectSessions, syncDetectedSubjects, importEdtFile };
 
