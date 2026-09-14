@@ -196,7 +196,6 @@ window.SUBJECTS_SEED = {
      "room": "Amphi2"
     }
    ]
-  }
   },
   {
    "slug": "ro",
@@ -306,4 +305,5 @@ window.SUBJECTS_SEED = {
     }
    ]
   }
+ ]
 };

@@ -15,6 +15,7 @@
   const RATTROPAGE_KEYWORDS = ["rattrapage", "rattrapages"];
   const CM_PATTERN = /\bCM\s*(\d+)/i;
   const TD_PATTERN = /\bTD\s*(\d+)/i;
+  const TP_PATTERN = /\bTP\s*(\d+)/i;
 
   /* ---------------- Storage pour les patterns personnalisés ---------------- */
   const CUSTOM_PATTERNS_KEY = "em_custom_subject_patterns";
@@ -40,9 +41,36 @@
       "optim-stochastique": /optimisation\s+stochastique/i,
       ro: /recherche\s+opérationnelle/i,
       "data-analysis": /data\s+analysis|data\s+driven\s+decision\s+making|dddm/i,
-      "modelisation-sd": /modélisation\s+et\s+simulation/i,
+      "modelisation-sd": /modélisation\s+et\s+simulation\s+des\s+syst[èe]mes/i,
     };
     return builtIn;
+  }
+
+  function normalizeSearchText(value) {
+    return String(value || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase();
+  }
+
+  function getSubjectPattern(subject) {
+    const subjectText = normalizeSearchText(`${subject.name || ""} ${subject.shortName || ""}`);
+    if (subject.slug === "modelisation-sd" || subjectText.includes("modelisation et simulation")) {
+      return /modélisation\s+et\s+simulation/i;
+    }
+    return getAllPatterns()[subject.slug] || null;
+  }
+
+  function getSubjectAliases(subject) {
+    const aliases = {
+      "modelisation-sd": ["modelisation et simulation des systemes industriels"],
+      edp: ["equations aux derivees partielles"],
+      ro: ["recherche operationnelle et optimisation combinatoire"],
+      "optim-stochastique": ["optimisation stochastique"],
+      bifurcation: ["instabilite et bifurcation", "bifurcation"],
+      "data-analysis": ["data analysis", "data driven decision making"],
+    };
+    return (aliases[subject.slug] || []).map(normalizeSearchText);
   }
 
   /* ---------------- Détection des matières non mappées ---------------- */
@@ -60,7 +88,8 @@
     const unmapped = [];
     
     for (const subject of allSubjects) {
-      if (!mappedSlugs.has(subject.slug)) {
+      const hasKnownPattern = mappedSlugs.has(subject.slug) || getSubjectPattern(subject);
+      if (!hasKnownPattern) {
         // Vérifier si la matière a déjà des cours (donc peut-être déjà mappée manuellement)
         if (subject.courses && subject.courses.length > 0) {
           const hasSchedules = subject.courses.some(c => c.week_index != null);
@@ -83,17 +112,21 @@
    */
   function findPotentialMatches(subject, weeks) {
     const matches = { courses: [], exam: null, rattrapage: null };
-    const subjectName = subject.name.toLowerCase();
-    const subjectShort = (subject.shortName || subject.name).toLowerCase();
+    const subjectName = normalizeSearchText(subject.name);
+    const subjectShort = normalizeSearchText(subject.shortName || subject.name);
+    const subjectPattern = getSubjectPattern(subject);
+    const aliases = getSubjectAliases(subject);
     
     for (const week of weeks) {
       for (const slot of week.slots) {
         for (const [day, entries] of Object.entries(slot.entries)) {
           for (const text of entries) {
-            const low = text.toLowerCase();
+            const low = normalizeSearchText(text);
             
             // Vérifier si le texte contient le nom de la matière
-            const nameMatch = low.includes(subjectName) || low.includes(subjectShort);
+            const nameMatch = low.includes(subjectName) || low.includes(subjectShort) ||
+              aliases.some((alias) => low.includes(alias)) ||
+              (subjectPattern && subjectPattern.test(text));
             
             if (nameMatch) {
               const dayOffset = DAY_OFFSET[day] ?? 0;
@@ -110,6 +143,7 @@
                 // Détecter CM
                 const cmMatch = text.match(CM_PATTERN);
                 const tdMatch = text.match(TD_PATTERN);
+                const tpMatch = text.match(TP_PATTERN);
                 
                 if (cmMatch) {
                   const num = parseInt(cmMatch[1], 10);
@@ -117,6 +151,9 @@
                 } else if (tdMatch) {
                   const num = parseInt(tdMatch[1], 10);
                   matches.courses.push({ ...entry, num, type: "td" });
+                } else if (tpMatch) {
+                  const num = parseInt(tpMatch[1], 10);
+                  matches.courses.push({ ...entry, num, type: "tp" });
                 } else {
                   // Entrée générale (sans numéro)
                   matches.courses.push({ ...entry, type: "cours" });
@@ -164,7 +201,9 @@
     if (!subjectData.courses) subjectData.courses = [];
     
     for (const course of mapping.courses) {
-      const id = course.type === "cm" ? `cm${course.num || 1}` : `td${course.num || 1}`;
+      // Traiter TP comme TD
+      const effectiveType = course.type === "tp" ? "td" : course.type;
+      const id = `${effectiveType}${course.num || 1}`;
       const existingIdx = subjectData.courses.findIndex(c => c.id === id);
       
       if (existingIdx >= 0) {
@@ -173,13 +212,14 @@
           day_offset: course.day_offset,
           time: course.time,
           room: course.room,
+          type: effectiveType,
         });
         changed = true;
       } else {
         subjectData.courses.push({
           id,
-          title: `${course.type.toUpperCase()} ${course.num || 1}`,
-          type: "cours",
+          title: `${effectiveType.toUpperCase()} ${course.num || 1}`,
+          type: effectiveType,
           week_index: course.week_index,
           day_offset: course.day_offset,
           time: course.time,

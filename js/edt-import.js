@@ -154,11 +154,29 @@
               } else if (low.includes("examen")) {
                 result[slug].exam = { week_index: week.week_index, day_offset: dayOffset, time, room, text };
               } else {
-                const m = text.match(/\bCM\s*(\d+)/i);
-                if (m) {
-                  const num = parseInt(m[1], 10);
+                const cmMatch = text.match(/\bCM\s*(\d+)/i);
+                const tdMatch = text.match(/\bTD\s*(\d+)/i);
+                const tpMatch = text.match(/\bTP\s*(\d+)/i);
+                
+                if (cmMatch) {
+                  const num = parseInt(cmMatch[1], 10);
                   if (!result[slug].cmByNum.has(num)) {
                     result[slug].cmByNum.set(num, { num, week_index: week.week_index, day_offset: dayOffset, time, room });
+                  }
+                } else if (tdMatch) {
+                  const num = parseInt(tdMatch[1], 10);
+                  const id = `td${num}`;
+                  if (!result[slug].tdByNum) result[slug].tdByNum = new Map();
+                  if (!result[slug].tdByNum.has(num)) {
+                    result[slug].tdByNum.set(num, { num, week_index: week.week_index, day_offset: dayOffset, time, room });
+                  }
+                } else if (tpMatch) {
+                  // Traiter TP comme TD
+                  const num = parseInt(tpMatch[1], 10);
+                  const id = `td${num}`;
+                  if (!result[slug].tdByNum) result[slug].tdByNum = new Map();
+                  if (!result[slug].tdByNum.has(num)) {
+                    result[slug].tdByNum.set(num, { num, week_index: week.week_index, day_offset: dayOffset, time, room });
                   }
                 }
               }
@@ -205,6 +223,27 @@
           changed = true;
         }
       }
+      
+      // Gérer les TD (y compris TP convertis en TD)
+      if (info.tdByNum) {
+        for (const [num, sess] of info.tdByNum.entries()) {
+          const id = `td${num}`;
+          const idx = subject.courses.findIndex((c) => c.id === id);
+          if (idx >= 0) {
+            Object.assign(subject.courses[idx], {
+              week_index: sess.week_index, day_offset: sess.day_offset, time: sess.time, room: sess.room,
+            });
+            changed = true;
+          } else {
+            subject.courses.push({
+              id, title: `TD ${num}`, type: "cours",
+              week_index: sess.week_index, day_offset: sess.day_offset, time: sess.time, room: sess.room,
+            });
+            changed = true;
+          }
+        }
+      }
+      
       subject.courses.sort((a, b) => {
         const an = parseInt((a.id.match(/\d+/) || [0])[0], 10);
         const bn = parseInt((b.id.match(/\d+/) || [0])[0], 10);
