@@ -1,28 +1,32 @@
 #!/usr/bin/env python3
 """
-EducMaths — serveur local avec persistance sur disque.
+EducMaths — serveur local avec persistance sur disque et journalisation.
 
-Sert les fichiers du site comme `python3 -m http.server`, avec en plus une petite
-API (`/api/state`) qui lit/écrit l'état complet du site (matières, notes, résumés,
-TDs, tests, réglages...) dans data/state.json, à la racine du projet.
+Sert les fichiers du site comme `python3 -m http.server`, avec en plus :
+1. Une API d'état (`/api/state`) qui lit/écrit l'état complet du site (matières,
+   résumés, TDs, tests, réglages...) dans data/state.json, à la racine du projet.
+2. Une API de notes (`/api/notes*`) qui stocke et sert les notes de cours sous forme
+   de fichiers Markdown (.md) sous S7-2026-2027/<matière>/notes/.
+3. Un système de journalisation complet (console + fichier de log conservé) :
+   - Tous les logs sont affichés en direct dans le terminal.
+   - Tous les logs sont également écrits et conservés dans data/serveur.log
+     (avec rotation automatique pour préserver l'espace disque).
+   - Les logs sont facilement analysables via `python3 outils/serveur.py --analyser`
+     ou `python3 outils/analyser_logs.py`.
 
-Pourquoi : auparavant, tout était stocké dans IndexedDB, propre à CHAQUE navigateur/
-profil — une matière ajoutée ou une note prise dans un navigateur n'apparaissait pas
-dans un autre, et un "Effacer les données de navigation" pouvait tout perdre. Avec ce
-serveur, js/db.js synchronise IndexedDB (cache local rapide) avec data/state.json
-(source de vérité, dans le dossier du projet) à chaque chargement et après chaque
-modification : les données survivent au navigateur utilisé et aux nettoyages de cache.
-
-Usage : identique à avant, juste le nom du script change.
+Usage :
     python3 outils/serveur.py
-    # puis ouvre http://localhost:8743/index.html
-
-data/state.json contient potentiellement une clé API (réglages IA) : il est exclu de
-Git via .gitignore, comme js/config.local.js.
+    # ou :
+    python3 outils/serveur.py --verbose     # affiche aussi les sauvegardes d'état en console
+    python3 outils/serveur.py --analyser    # affiche le rapport d'analyse des logs
 """
+import argparse
+import collections
 import datetime
 import http.server
 import json
+import logging
+from logging.handlers import RotatingFileHandler
 import os
 import re
 import socketserver
@@ -33,11 +37,62 @@ PORT = 8743
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 DATA_DIR = os.path.join(REPO_ROOT, "data")
 STATE_PATH = os.path.join(DATA_DIR, "state.json")
+LOG_PATH = os.path.join(DATA_DIR, "serveur.log")
 LIBRARY_DIR_NAME = "S7-2026-2027"
 LIBRARY_PREFIX = LIBRARY_DIR_NAME + "/"
 
+# Logger partagé par le serveur
+logger = logging.getLogger("educmaths")
+if not logger.handlers:
+    logger.addHandler(logging.NullHandler())
+
+
+def setup_logging(log_path=LOG_PATH, verbose=False):
+    """Configure la double sortie de logs : console (terminal) + fichier conservé."""
+    os.makedirs(os.path.dirname(os.path.abspath(log_path)), exist_ok=True)
+    logger.setLevel(logging.DEBUG)
+
+    # Réinitialise les handlers existants si déjà configurés
+    for handler in list(logger.handlers):
+        logger.removeHandler(handler)
+
+    # 1. Fichier de log persistant (RotatingFileHandler : max 5 Mo, 5 sauvegardes tournantes)
+    # Format standard, clair et facilement analysable avec date ISO complète et niveau
+    file_formatter = logging.Formatter(
+        "%(asctime)s [%(levelname)-7s] %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S"
+    )
+    file_handler = RotatingFileHandler(
+        log_path, maxBytes=5 * 1024 * 1024, backupCount=5, encoding="utf-8"
+    )
+    file_handler.setLevel(logging.DEBUG)  # Enregistre TOUT dans le fichier (y compris requêtes de synchro)
+    file_handler.setFormatter(file_formatter)
+    logger.addHandler(file_handler)
+
+    # 2. Sortie dans le terminal (console)
+    console_formatter = logging.Formatter(
+        "[%(asctime)s] %(message)s",
+        datefmt="%H:%M:%S"
+    )
+    console_handler = logging.StreamHandler(sys.stdout)
+    # En console, on évite le spam des sauvegardes d'état /api/state (autosave) sauf si --verbose
+    console_handler.setLevel(logging.DEBUG if verbose else logging.INFO)
+    console_handler.setFormatter(console_formatter)
+    logger.addHandler(console_handler)
+
+    # Capture des exceptions Python non interceptées dans le journal
+    def handle_exception(exc_type, exc_value, exc_traceback):
+        if issubclass(exc_type, KeyboardInterrupt):
+            sys.__excepthook__(exc_type, exc_value, exc_traceback)
+            return
+        logger.critical("Exception non interceptée :", exc_info=(exc_type, exc_value, exc_traceback))
+
+    sys.excepthook = handle_exception
+    return logger
+
+
 # Un segment de chemin (slug de matière, id de cours, nom de fichier de note) ne doit
-# jamais pouvoir sortir de data/notes/ (pas de "..", pas de "/" ou "\") : ces valeurs
+# jamais pouvoir sortir de son dossier (pas de "..", pas de "/" ou "\") : ces valeurs
 # viennent de l'URL/du corps de requête, donc potentiellement d'un client mal formé.
 _SAFE_SEGMENT_RE = re.compile(r"^[^\\/\x00]+$")
 
@@ -110,10 +165,33 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         super().__init__(*args, directory=REPO_ROOT, **kwargs)
 
     def log_message(self, fmt, *args):
-        # Coupe le bruit des requêtes /api/state répétées (autosave) dans la console.
-        if "/api/state" in (args[0] if args else ""):
+        try:
+            msg = fmt % args
+        except Exception:
+            msg = f"{fmt} {args}"
+        client_ip = self.address_string()
+        log_line = f"{client_ip} - {msg}"
+
+        # Les requêtes /api/state répétées (autosave / polling) sont enregistrées
+        # en DEBUG dans le fichier de log (conservé) sans polluer la console du terminal.
+        if "/api/state" in msg:
+            logger.debug(log_line)
             return
-        super().log_message(fmt, *args)
+
+        # Détection du code statut HTTP si présent
+        code = None
+        if len(args) >= 2:
+            try:
+                code = int(args[1])
+            except (ValueError, TypeError):
+                pass
+
+        if code and code >= 500:
+            logger.error(log_line)
+        elif code and code >= 400:
+            logger.warning(log_line)
+        else:
+            logger.info(log_line)
 
     def do_GET(self):
         parsed = urllib.parse.urlsplit(self.path)
@@ -163,6 +241,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if not isinstance(dump, dict) or dump.get("_app") != "educmaths":
                 raise ValueError("format inattendu (dump._app != 'educmaths')")
         except Exception as exc:
+            logger.warning(f"{self.address_string()} - [_handle_post_state] Corps invalide : {exc}")
             self.send_error(400, f"Corps invalide : {exc}")
             return
 
@@ -175,6 +254,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             json.dump(dump, f, ensure_ascii=False)
         os.replace(tmp_path, STATE_PATH)
 
+        logger.debug(f"{self.address_string()} - État persisté dans {STATE_PATH} ({length} octets)")
         self.send_response(204)
         self.end_headers()
 
@@ -193,8 +273,6 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         return json.loads(raw.decode("utf-8")) if raw else {}
 
     def _course_from(self, params_or_body):
-        # params_or_body vient soit de parse_qs (valeurs = listes), soit d'un corps JSON
-        # (valeurs = chaînes) : on gère les deux formes.
         def get(name):
             v = params_or_body.get(name, "")
             return v[0] if isinstance(v, list) else v
@@ -205,14 +283,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     # ---- Notes de cours : chaque note est un simple fichier .md dans le dossier de
     # la matière concernée, sous S7-2026-2027/<dossier matière>/notes/, nommé
     # "<Titre du cours> — <Titre de la note>.md" pour qu'on puisse les distinguer et
-    # les retrouver facilement même hors de la plateforme (explorateur de fichiers,
-    # éditeur de texte...) ; un fichier .md ajouté à la main dans ce dossier avec ce
-    # même format de nom apparaîtra dans la liste des notes du cours correspondant. ----
+    # les retrouver facilement même hors de la plateforme. ----
 
     def _handle_list_notes(self, query):
         try:
             dir_path, course_title = self._course_from(query)
         except ValueError as exc:
+            logger.warning(f"{self.address_string()} - [_handle_list_notes] Paramètres invalides : {exc}")
             self.send_error(400, str(exc))
             return
         prefix = f"{course_title} — "
@@ -232,6 +309,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     "size": stat.st_size,
                 })
         notes.sort(key=lambda n: n["updatedAt"], reverse=True)
+        logger.debug(f"{self.address_string()} - {len(notes)} note(s) listée(s) pour {course_title}")
         self._send_json(200, notes)
 
     def _handle_read_note(self, query):
@@ -239,16 +317,19 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             dir_path, course_title = self._course_from(query)
             name = _safe_segment(query.get("name", [""])[0])
         except ValueError as exc:
+            logger.warning(f"{self.address_string()} - [_handle_read_note] Paramètres invalides : {exc}")
             self.send_error(400, str(exc))
             return
         full = os.path.join(dir_path, name)
         if not os.path.isfile(full):
+            logger.warning(f"{self.address_string()} - Note introuvable : {full}")
             self.send_error(404, "Note introuvable")
             return
         with open(full, "r", encoding="utf-8") as f:
             text = f.read()
         prefix = f"{course_title} — "
         title = name[len(prefix):-3] if name.startswith(prefix) and name.lower().endswith(".md") else name
+        logger.debug(f"{self.address_string()} - Note lue : {name}")
         self._send_json(200, {"name": name, "title": title, "text": text})
 
     def _handle_save_note(self):
@@ -261,6 +342,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if old_name:
                 old_name = _safe_segment(old_name)
         except Exception as exc:
+            logger.warning(f"{self.address_string()} - [_handle_save_note] Corps invalide : {exc}")
             self.send_error(400, f"Corps invalide : {exc}")
             return
 
@@ -272,11 +354,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if old_path and os.path.exists(old_path) and desired_name != old_name:
             new_path = os.path.join(dir_path, desired_name)
             os.rename(old_path, new_path)
+            logger.info(f"{self.address_string()} - Note renommée : {old_name} -> {desired_name}")
+
         final_path = os.path.join(dir_path, desired_name)
         with open(final_path, "w", encoding="utf-8") as f:
             f.write(text)
 
         stat = os.stat(final_path)
+        logger.info(f"{self.address_string()} - Note enregistrée : {desired_name} ({stat.st_size} octets)")
         self._send_json(200, {
             "name": desired_name,
             "title": desired_name[len(f"{course_title} — "):-3],
@@ -289,11 +374,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             dir_path, _course_title = self._course_from(body)
             name = _safe_segment(body.get("name") or "")
         except Exception as exc:
+            logger.warning(f"{self.address_string()} - [_handle_delete_note] Corps invalide : {exc}")
             self.send_error(400, f"Corps invalide : {exc}")
             return
         full = os.path.join(dir_path, name)
         if os.path.isfile(full):
             os.remove(full)
+            logger.info(f"{self.address_string()} - Note supprimée : {name}")
         self.send_response(204)
         self.end_headers()
 
@@ -303,16 +390,144 @@ class ThreadingHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
     allow_reuse_address = True
 
 
+def analyser_logs(log_path=LOG_PATH):
+    """Analyse le fichier de log et affiche un rapport complet et structuré."""
+    if not os.path.exists(log_path):
+        print(f"⚠️ Fichier de logs introuvable : {log_path}")
+        print("Lance d'abord le serveur (python3 outils/serveur.py) pour générer des logs.")
+        return 1
+
+    file_size = os.path.getsize(log_path)
+    size_str = f"{file_size / 1024:.1f} Ko" if file_size < 1024 * 1024 else f"{file_size / (1024 * 1024):.1f} Mo"
+
+    total_lines = 0
+    level_counts = collections.Counter()
+    http_methods = collections.Counter()
+    status_counts = collections.Counter()
+    ip_counts = collections.Counter()
+    top_paths = collections.Counter()
+    notes_actions = collections.Counter()
+    errors = []
+    first_time = None
+    last_time = None
+
+    log_line_pattern = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) \[(\w+)\s*\] (.*)$")
+    req_pattern = re.compile(r"^([\d\.]+|localhost|[a-f0-9:]+) - \"([A-Z]+)\s+([^\s\"]+)\s+HTTP/[\d\.]+\"\s+(\d{3})")
+    note_pattern = re.compile(r"Note (enregistrée|supprimée|renommée)")
+
+    with open(log_path, "r", encoding="utf-8", errors="replace") as f:
+        for line in f:
+            total_lines += 1
+            m = log_line_pattern.match(line)
+            if not m:
+                continue
+            ts, level, rest = m.group(1), m.group(2).upper(), m.group(3)
+            if first_time is None:
+                first_time = ts
+            last_time = ts
+            level_counts[level] += 1
+
+            rm = req_pattern.search(rest)
+            if rm:
+                ip, method, path, status = rm.group(1), rm.group(2), rm.group(3), int(rm.group(4))
+                ip_counts[ip] += 1
+                http_methods[method] += 1
+                status_counts[status] += 1
+                clean_path = path.split("?")[0]
+                top_paths[clean_path] += 1
+
+            nm = note_pattern.search(rest)
+            if nm:
+                action = nm.group(1)
+                notes_actions[action] += 1
+
+            if level in ("WARNING", "ERROR", "CRITICAL") or (rm and int(rm.group(4)) >= 400):
+                errors.append(f"[{ts}] [{level}] {rest.strip()}")
+
+    print("=" * 64)
+    print("EducMaths — Rapport d'analyse du journal des logs")
+    print("=" * 64)
+    print(f"Fichier  : {log_path} ({size_str}, {total_lines} lignes)")
+    if first_time:
+        print(f"Période  : du {first_time} au {last_time}")
+    print()
+
+    print("📊 Répartition des événements :")
+    for lvl in ["INFO", "DEBUG", "WARNING", "ERROR", "CRITICAL"]:
+        if level_counts[lvl]:
+            print(f"  • {lvl:<9} : {level_counts[lvl]:>5}")
+
+    total_reqs = sum(http_methods.values())
+    print()
+    print(f"🌐 Requêtes HTTP ({total_reqs} au total) :")
+    if status_counts:
+        print("  Codes de statut :")
+        status_names = {
+            200: "OK", 204: "No Content", 304: "Not Modified",
+            400: "Bad Request", 404: "Not Found", 500: "Internal Error"
+        }
+        for st, count in sorted(status_counts.items()):
+            desc = status_names.get(st, "")
+            print(f"    - {st} ({desc:<12}) : {count:>5}")
+
+    if ip_counts:
+        print("  Clients connectés (adresses IP) :")
+        for ip, count in ip_counts.most_common(5):
+            kind = "(PC local)" if ip in ("127.0.0.1", "localhost", "::1") else "(Réseau/Mobile)"
+            print(f"    - {ip:<16} {kind:<16} : {count:>5} requêtes")
+
+    if top_paths:
+        print()
+        print("📄 Ressources les plus sollicitées :")
+        for p, count in top_paths.most_common(8):
+            print(f"  • {p:<36} : {count:>4} fois")
+
+    if notes_actions:
+        print()
+        print("📝 Activité sur les notes de cours :")
+        for act, count in notes_actions.items():
+            print(f"  • Notes {act:<12} : {count:>4}")
+
+    if errors:
+        print()
+        print(f"⚠️ Avertissements / Erreurs ({len(errors)} au total, 5 plus récentes) :")
+        for err in errors[-5:]:
+            print(f"  • {err}")
+    else:
+        print()
+        print("✅ Aucune erreur enregistrée dans le journal.")
+
+    print("=" * 64)
+    return 0
+
+
 def main():
+    parser = argparse.ArgumentParser(
+        description="EducMaths — serveur local avec persistance et journalisation conservée."
+    )
+    parser.add_argument("--port", "-p", type=int, default=PORT, help=f"Port d'écoute HTTP (défaut: {PORT})")
+    parser.add_argument("--verbose", "-v", action="store_true", help="Afficher tous les logs en direct dans le terminal (y compris /api/state)")
+    parser.add_argument("--log-file", default=LOG_PATH, help=f"Chemin du fichier de logs (défaut: {LOG_PATH})")
+    parser.add_argument("--analyser", "--stats", action="store_true", help="Analyser le fichier de logs conservé et afficher les statistiques")
+    args = parser.parse_args()
+
+    if args.analyser:
+        return analyser_logs(args.log_file)
+
     os.makedirs(DATA_DIR, exist_ok=True)
-    server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
-    print(f"EducMaths — serveur démarré sur http://localhost:{PORT}/")
-    print(f"Données persistées dans : {STATE_PATH}")
+    setup_logging(args.log_file, verbose=args.verbose)
+
+    server = ThreadingHTTPServer(("0.0.0.0", args.port), Handler)
+    logger.info(f"EducMaths — serveur démarré sur http://localhost:{args.port}/ (écoute 0.0.0.0:{args.port})")
+    logger.info(f"Données d'état persistées dans : {STATE_PATH}")
+    logger.info(f"Journal des logs conservé dans : {args.log_file}")
+    print(f"\n👉 Ouvre http://localhost:{args.port}/index.html dans ton navigateur (Ctrl+C pour arrêter)\n")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        print("\nArrêt du serveur.")
+        logger.info("Arrêt du serveur.")
         server.shutdown()
+    return 0
 
 
 if __name__ == "__main__":
