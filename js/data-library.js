@@ -86,23 +86,23 @@ window.COURSE_LIBRARY = {
     "order": 107
    },
    {
-    "id": "doc-edp2-2025-2026",
-    "title": "EDP2 2025 2026",
-    "file": "S7-2026-2027/edp/EDP2__2025_2026_.pdf",
+    "id": "doc-edp2-3-2026-2027-2",
+    "title": "EDP2 3 2026 2027 2",
+    "file": "S7-2026-2027/edp/EDP2_3__2026_2027_2.pdf",
     "kind": "pdf",
     "order": 201
    },
    {
-    "id": "doc-edp-2",
-    "title": "EDP 2",
-    "file": "S7-2026-2027/edp/EDP_2.pdf",
+    "id": "doc-edp-cm2",
+    "title": "EDP CM2",
+    "file": "S7-2026-2027/edp/EDP_CM2.pdf",
     "kind": "pdf",
-    "order": 204
+    "order": 206
    },
    {
-    "id": "doc-edp3-2025-2026",
-    "title": "EDP3 2025 2026",
-    "file": "S7-2026-2027/edp/EDP3__2025_2026_.pdf",
+    "id": "doc-edp3-2026-2027",
+    "title": "EDP3 2026 2027",
+    "file": "S7-2026-2027/edp/EDP3_2026_2027.pdf",
     "kind": "pdf",
     "order": 302
    },
@@ -111,14 +111,14 @@ window.COURSE_LIBRARY = {
     "title": "EDP 3",
     "file": "S7-2026-2027/edp/EDP_3.pdf",
     "kind": "pdf",
-    "order": 305
+    "order": 304
    },
    {
     "id": "doc-edp-4",
     "title": "EDP 4",
     "file": "S7-2026-2027/edp/EDP_4.pdf",
     "kind": "pdf",
-    "order": 406
+    "order": 405
    },
    {
     "id": "doc-edp5-2025-2026",
@@ -133,6 +133,13 @@ window.COURSE_LIBRARY = {
     "file": "S7-2026-2027/edp/Notes14.11.2025.pdf",
     "kind": "pdf",
     "order": 1408
+   },
+   {
+    "id": "doc-tp-ef-2026-2027",
+    "title": "TP EF 2026 2027",
+    "file": "S7-2026-2027/edp/TP_EF_2026_2027_.pdf",
+    "kind": "pdf",
+    "order": 202609
    }
   ],
   "tdStatements": []
