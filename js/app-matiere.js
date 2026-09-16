@@ -92,18 +92,9 @@ async function renderCourses() {
     `;
   }
 
-  const sessions = subject.courses.filter((c) => !c.libraryFile);
-  const docs = subject.courses.filter((c) => c.libraryFile);
-  const showSections = sessions.length > 0 && docs.length > 0;
-
   const parts = [];
-  if (docs.length) {
-    if (showSections) parts.push(`<h3 style="font-size:13px; color:var(--muted); margin:4px 0 2px;">📚 Chapitres connectés (dossier local)</h3>`);
-    for (const c of docs) parts.push(rowHtml(courseCard(c), await courseRealDate(c)));
-  }
-  if (sessions.length) {
-    if (showSections) parts.push(`<h3 style="font-size:13px; color:var(--muted); margin:16px 0 2px;">Séances programmées</h3>`);
-    for (const c of sessions) parts.push(rowHtml(courseCard(c), await courseRealDate(c)));
+  for (const c of subject.courses) {
+    parts.push(rowHtml(courseCard(c), await courseRealDate(c)));
   }
   list.innerHTML = parts.join("");
   list.querySelectorAll("[data-remove-course]").forEach((btn) => {
@@ -144,6 +135,33 @@ function renderTds() {
   `).join("");
   list.querySelectorAll("[data-read-td]").forEach((btn) => {
     btn.addEventListener("click", () => window.open(encodeURI(btn.dataset.readTd), "_blank"));
+  });
+}
+
+function renderTdCorrections() {
+  const title = document.getElementById("corrections-title");
+  const list = document.getElementById("corrections-list");
+  const corrections = (window.COURSE_LIBRARY?.[CURRENT_SLUG]?.correctionStatements || [])
+    .slice()
+    .sort((a, b) => a.number - b.number || (a.label || "TD").localeCompare(b.label || "TD"));
+
+  if (!corrections.length) {
+    title.hidden = true;
+    list.innerHTML = "";
+    return;
+  }
+  title.hidden = false;
+  list.innerHTML = corrections.map((correction) => `
+    <div class="card" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
+      <div style="flex:1; min-width:0;">
+        <div style="font-weight:600; font-size:14px;">${correction.label || "TD"} ${correction.number}</div>
+        <div style="font-size:12px; color:var(--muted); margin-top:2px;">${EM_COMMON.escapeHtml(correction.file.split("/").pop())}</div>
+      </div>
+      <button class="btn sm ghost" data-read-correction="${EM_COMMON.escapeHtml(correction.file)}">▶ Lire</button>
+    </div>
+  `).join("");
+  list.querySelectorAll("[data-read-correction]").forEach((btn) => {
+    btn.addEventListener("click", () => window.open(encodeURI(btn.dataset.readCorrection), "_blank"));
   });
 }
 
@@ -231,6 +249,7 @@ async function refreshAll() {
   await renderSubjectHeader(stat);
   await renderCourses();
   renderTds();
+  renderTdCorrections();
 }
 
 (async function init() {

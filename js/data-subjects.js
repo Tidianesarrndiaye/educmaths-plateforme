@@ -304,6 +304,23 @@ window.SUBJECTS_SEED = {
      "room": "Amphi2"
     }
    ]
+    },
+    {
+     "slug": "reflexion-numerique-informatique",
+     "name": "Réflexion sur le numérique et l’informatique",
+     "shortName": "Réflexion numérique",
+     "prof": "Mr jean pierre Noël Llored",
+     "color": "#0891b2",
+     "exam": null,
+     "rattrapage": null,
+     "courses": [
+        {
+         "id": "de-l-informatique-au-numerique",
+         "title": "De l'informatique au numérique",
+         "type": "cours",
+         "date": "2026-09-15"
+        }
+     ]
   }
  ]
 };

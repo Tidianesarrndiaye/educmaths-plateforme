@@ -61,7 +61,8 @@ window.COURSE_LIBRARY = {
     "order": 706
    }
   ],
-  "tdStatements": []
+  "tdStatements": [],
+  "correctionStatements": []
  },
  "edp": {
   "subjectMeta": {
@@ -133,16 +134,17 @@ window.COURSE_LIBRARY = {
     "file": "S7-2026-2027/edp/Notes14.11.2025.pdf",
     "kind": "pdf",
     "order": 1408
-   },
-   {
-    "id": "doc-tp-ef-2026-2027",
-    "title": "TP EF 2026 2027",
-    "file": "S7-2026-2027/edp/TP_EF_2026_2027_.pdf",
-    "kind": "pdf",
-    "order": 202609
    }
   ],
-  "tdStatements": []
+  "tdStatements": [
+   {
+    "number": 2026,
+    "label": "TP",
+    "file": "S7-2026-2027/edp/TDs/TP_EF_2026_2027_.pdf",
+    "kind": "pdf"
+   }
+  ],
+  "correctionStatements": []
  },
  "optim-stochastique": {
   "subjectMeta": {
@@ -186,7 +188,8 @@ window.COURSE_LIBRARY = {
     "file": "S7-2026-2027/optim-stochastique/TD5-RL.pdf",
     "kind": "pdf"
    }
-  ]
+  ],
+  "correctionStatements": []
  },
  "data-analysis": {
   "subjectMeta": {
@@ -217,9 +220,10 @@ window.COURSE_LIBRARY = {
     "file": "S7-2026-2027/Data-Analysis/TPs/TP1.pdf",
     "kind": "pdf"
    }
-  ]
+  ],
+  "correctionStatements": []
  },
- "recherche-operationnelle-et-optimisation-combinatoire-lzsa": {
+ "ro": {
   "subjectMeta": {
    "name": "Recherche opérationnelle et optimisation combinatoire",
    "shortName": "RO",
@@ -315,9 +319,35 @@ window.COURSE_LIBRARY = {
     "file": "S7-2026-2027/RO/TD/TD4.pdf",
     "kind": "pdf"
    }
+  ],
+  "correctionStatements": [
+   {
+    "number": 1,
+    "label": "TD",
+    "file": "S7-2026-2027/RO/TD/corr TD/CorrigTD1 (2).pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 2,
+    "label": "TD",
+    "file": "S7-2026-2027/RO/TD/corr TD/CorrigTD2 (2).pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 3,
+    "label": "TD",
+    "file": "S7-2026-2027/RO/TD/corr TD/CorrigTD3 (2).pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 1,
+    "label": "TD",
+    "file": "S7-2026-2027/RO/TD/corr TD/plan_de correction_TD1_FMS.pdf",
+    "kind": "pdf"
+   }
   ]
  },
- "modelisation-et-simulation-des-systemes-dynamiques-sfje": {
+ "modelisation-sd": {
   "subjectMeta": {
    "name": "Modélisation et simulation des systèmes dynamiques",
    "shortName": "Modé. & Sim. SD",
@@ -366,6 +396,26 @@ window.COURSE_LIBRARY = {
     "number": 1,
     "label": "TD",
     "file": "S7-2026-2027/Modelisation et simulation des SD/TD1_Generation de nombre et de variables aleatoires.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 2,
+    "label": "TD",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/TD2_Simulation d'une file d'attente MM1.pdf",
+    "kind": "pdf"
+   }
+  ],
+  "correctionStatements": [
+   {
+    "number": 1,
+    "label": "TD",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/Plan_correction_TD1_generation_aleatoire.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 2,
+    "label": "TD",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/Plan_correction_TD2_file_MM1.pdf",
     "kind": "pdf"
    }
   ]

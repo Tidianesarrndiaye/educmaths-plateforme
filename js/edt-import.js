@@ -111,7 +111,7 @@
 
   /* ---------------- Étape 2 : détecter les séances des matières connues ---------------- */
 
-  // Mêmes matières/motifs que dans outils/regenerer_donnees.py — à garder synchronisés
+  // Mêmes matières/motifs que dans outils/regenerer_donnees.py et data-subjects.js — à garder synchronisés
   // si tu changes l'un des deux fichiers.
   const SUBJECT_PATTERNS = {
     bifurcation: /bifurcation/i,
@@ -121,6 +121,9 @@
     "data-analysis": /data\s+analysis|data\s+driven\s+decision\s+making|dddm/i,
     "modelisation-sd": /modélisation\s+et\s+simulation/i,
   };
+
+  // Expression pour extraire un nom de professeur (ex: "N. Damil", "A. Ait El CADI")
+  const PROF_PATTERN = /\b([A-Z][A-Z]?\.\s+[A-Z][a-zA-Z\s-]+)/;
 
   function parseTimeRange(t) {
     const cleaned = t.replace(/\s+/g, " ").trim();
@@ -133,11 +136,11 @@
     return m ? m[1] : null;
   }
 
-  /** Renvoie { [slug]: { courses: [{num, week_index, day_offset, time, room}], exam, rattrapage } } */
+  /** Renvoie { [slug]: { prof: string|null, courses: [{num, week_index, day_offset, time, room}], exam, rattrapage } } */
   function detectSubjectSessions(weeks) {
     const result = {};
     for (const slug of Object.keys(SUBJECT_PATTERNS)) {
-      result[slug] = { cmByNum: new Map(), exam: null, rattrapage: null };
+      result[slug] = { prof: null, cmByNum: new Map(), exam: null, rattrapage: null };
     }
     for (const week of weeks) {
       for (const slot of week.slots) {
@@ -149,34 +152,25 @@
               const room = extractRoom(text);
               const time = parseTimeRange(slot.time);
               const dayOffset = DAY_OFFSET[day] ?? 0;
+              
+              // Détecter le professeur si pas encore trouvé
+              if (!result[slug].prof) {
+                const profMatch = text.match(PROF_PATTERN);
+                if (profMatch) {
+                  result[slug].prof = profMatch[1];
+                }
+              }
+              
               if (low.includes("rattrapage")) {
                 result[slug].rattrapage = { week_index: week.week_index, day_offset: dayOffset, time, room, text };
               } else if (low.includes("examen")) {
                 result[slug].exam = { week_index: week.week_index, day_offset: dayOffset, time, room, text };
               } else {
-                const cmMatch = text.match(/\bCM\s*(\d+)/i);
-                const tdMatch = text.match(/\bTD\s*(\d+)/i);
-                const tpMatch = text.match(/\bTP\s*(\d+)/i);
-                
-                if (cmMatch) {
-                  const num = parseInt(cmMatch[1], 10);
+                const m = text.match(/\bCM\s*(\d+)/i);
+                if (m) {
+                  const num = parseInt(m[1], 10);
                   if (!result[slug].cmByNum.has(num)) {
                     result[slug].cmByNum.set(num, { num, week_index: week.week_index, day_offset: dayOffset, time, room });
-                  }
-                } else if (tdMatch) {
-                  const num = parseInt(tdMatch[1], 10);
-                  const id = `td${num}`;
-                  if (!result[slug].tdByNum) result[slug].tdByNum = new Map();
-                  if (!result[slug].tdByNum.has(num)) {
-                    result[slug].tdByNum.set(num, { num, week_index: week.week_index, day_offset: dayOffset, time, room });
-                  }
-                } else if (tpMatch) {
-                  // Traiter TP comme TD
-                  const num = parseInt(tpMatch[1], 10);
-                  const id = `td${num}`;
-                  if (!result[slug].tdByNum) result[slug].tdByNum = new Map();
-                  if (!result[slug].tdByNum.has(num)) {
-                    result[slug].tdByNum.set(num, { num, week_index: week.week_index, day_offset: dayOffset, time, room });
                   }
                 }
               }
@@ -191,9 +185,8 @@
   /* ---------------- Étape 3 : fusionner dans les matières existantes ---------------- */
 
   /**
-   * Met à jour (sans rien supprimer) les matières déjà présentes dans la base
-   * (bifurcation/edp/optim-stochastique) avec les nouvelles dates détectées,
-   * et ajoute les nouvelles séances CM si le nouvel EDT en contient davantage.
+   * Met à jour UNIQUEMENT le prof, l'examen et le rattrapage des matières déjà présentes dans la base.
+   * NE CRÉE PAS de nouveaux cours - conserve les cours existants tels quels.
    * Ne touche pas aux notes/résumés/TDs/tests (stockés séparément, par id de cours).
    */
   async function syncDetectedSubjects(weeks) {
@@ -204,54 +197,25 @@
       const subject = await EM_DB.getSubject(slug);
       if (!subject) continue; // matière pas (encore) créée : on ne la crée pas automatiquement ici
 
-      const existingIds = new Set(subject.courses.map((c) => c.id));
       let changed = false;
 
-      for (const [num, sess] of info.cmByNum.entries()) {
-        const id = `cm${num}`;
-        const idx = subject.courses.findIndex((c) => c.id === id);
-        if (idx >= 0) {
-          Object.assign(subject.courses[idx], {
-            week_index: sess.week_index, day_offset: sess.day_offset, time: sess.time, room: sess.room,
-          });
-          changed = true;
-        } else {
-          subject.courses.push({
-            id, title: `Cours ${num}`, type: "cours",
-            week_index: sess.week_index, day_offset: sess.day_offset, time: sess.time, room: sess.room,
-          });
-          changed = true;
-        }
+      // Mettre à jour le professeur si détecté
+      if (info.prof && (!subject.prof || subject.prof === "")) {
+        subject.prof = info.prof;
+        changed = true;
       }
-      
-      // Gérer les TD (y compris TP convertis en TD)
-      if (info.tdByNum) {
-        for (const [num, sess] of info.tdByNum.entries()) {
-          const id = `td${num}`;
-          const idx = subject.courses.findIndex((c) => c.id === id);
-          if (idx >= 0) {
-            Object.assign(subject.courses[idx], {
-              week_index: sess.week_index, day_offset: sess.day_offset, time: sess.time, room: sess.room,
-            });
-            changed = true;
-          } else {
-            subject.courses.push({
-              id, title: `TD ${num}`, type: "cours",
-              week_index: sess.week_index, day_offset: sess.day_offset, time: sess.time, room: sess.room,
-            });
-            changed = true;
-          }
-        }
-      }
-      
-      subject.courses.sort((a, b) => {
-        const an = parseInt((a.id.match(/\d+/) || [0])[0], 10);
-        const bn = parseInt((b.id.match(/\d+/) || [0])[0], 10);
-        return an - bn;
-      });
 
-      if (info.exam) { subject.exam = info.exam; changed = true; }
-      if (info.rattrapage) { subject.rattrapage = info.rattrapage; changed = true; }
+      // Mettre à jour l'examen si détecté
+      if (info.exam) {
+        subject.exam = info.exam;
+        changed = true;
+      }
+
+      // Mettre à jour le rattrapage si détecté
+      if (info.rattrapage) {
+        subject.rattrapage = info.rattrapage;
+        changed = true;
+      }
 
       if (changed) {
         await EM_DB.saveSubject(subject);
@@ -281,185 +245,14 @@
   }
 
   /**
-   * Synchronisation complète qui gère aussi les matières non dans SUBJECT_PATTERNS
-   * Version étendue de syncDetectedSubjects qui détecte automatiquement les nouvelles matières
+   * Synchronisation complète - utilise UNIQUEMENT syncDetectedSubjects
+   * qui ne crée pas de cours, seulement met à jour prof/exam/rattrapage
+   * pour toutes les matières définies dans SUBJECT_PATTERNS.
    */
   async function syncAllSubjectsWithEdt(weeks) {
-    // D'abord, synchroniser les matières connues avec patterns
-    const detected = detectSubjectSessions(weeks);
-    const updatedSlugs = [];
-    
-    for (const slug of Object.keys(SUBJECT_PATTERNS)) {
-      const info = detected[slug];
-      const subject = await EM_DB.getSubject(slug);
-      if (!subject) continue;
-      
-      const existingIds = new Set(subject.courses.map((c) => c.id));
-      let changed = false;
-      
-      for (const [num, sess] of info.cmByNum.entries()) {
-        const id = `cm${num}`;
-        const idx = subject.courses.findIndex((c) => c.id === id);
-        if (idx >= 0) {
-          Object.assign(subject.courses[idx], {
-            week_index: sess.week_index, day_offset: sess.day_offset, time: sess.time, room: sess.room,
-          });
-          changed = true;
-        } else {
-          subject.courses.push({
-            id, title: `Cours ${num}`, type: "cours",
-            week_index: sess.week_index, day_offset: sess.day_offset, time: sess.time, room: sess.room,
-          });
-          changed = true;
-        }
-      }
-      subject.courses.sort((a, b) => {
-        const an = parseInt((a.id.match(/\d+/) || [0])[0], 10);
-        const bn = parseInt((b.id.match(/\d+/) || [0])[0], 10);
-        return an - bn;
-      });
-      
-      if (info.exam) { subject.exam = info.exam; changed = true; }
-      if (info.rattrapage) { subject.rattrapage = info.rattrapage; changed = true; }
-      
-      if (changed) {
-        await EM_DB.saveSubject(subject);
-        updatedSlugs.push(slug);
-      }
-    }
-    
-    // Ensuite, détecter les matières existantes non mappées et les associer automatiquement
-    await autoMapUnmappedSubjects(weeks);
-    
+    const updatedSlugs = await syncDetectedSubjects(weeks);
     return { weeks, updatedSlugs };
   }
-
-  /**
-   * Détecte automatiquement les matières non dans SUBJECT_PATTERNS mais existantes dans la base
-   * et tente de les associer aux entrées EDT correspondantes
-   */
-  async function autoMapUnmappedSubjects(weeks) {
-    const allSubjects = await EM_DB.getAllSubjects();
-    const patternSlugs = new Set(Object.keys(SUBJECT_PATTERNS));
-    
-    for (const subject of allSubjects) {
-      if (patternSlugs.has(subject.slug)) continue;
-      
-      // Chercher des correspondances dans l'EDT
-      const matches = findPotentialMatchesForSubject(subject, weeks);
-      
-      if (matches.courses.length > 0 || matches.exam || matches.rattrapage) {
-        // Appliquer le mapping
-        await applyMappingToSubject(subject, matches);
-      }
-    }
-  }
-
-  /**
-   * Trouve les entrées EDT pour une matière spécifique
-   */
-  function findPotentialMatchesForSubject(subject, weeks) {
-    const matches = { courses: [], exam: null, rattrapage: null };
-    const subjectName = subject.name.toLowerCase();
-    const subjectShort = (subject.shortName || subject.name).toLowerCase();
-    
-    for (const week of weeks) {
-      for (const slot of week.slots) {
-        for (const [day, entries] of Object.entries(slot.entries)) {
-          for (const text of entries) {
-            const low = text.toLowerCase();
-            const nameMatch = low.includes(subjectName) || low.includes(subjectShort);
-            
-            if (nameMatch) {
-              const dayOffset = DAY_OFFSET[day] ?? 0;
-              const room = extractRoom(text);
-              const time = parseTimeRange(slot.time);
-              const entry = { text, week_index: week.week_index, day_offset: dayOffset, time, room };
-              
-              if (EXAM_KEYWORDS.some(kw => low.includes(kw))) {
-                if (!matches.exam) matches.exam = entry;
-              } else if (RATTROPAGE_KEYWORDS.some(kw => low.includes(kw))) {
-                if (!matches.rattrapage) matches.rattrapage = entry;
-              } else {
-                const cmMatch = text.match(CM_PATTERN);
-                const tdMatch = text.match(TD_PATTERN);
-                
-                if (cmMatch) {
-                  const num = parseInt(cmMatch[1], 10);
-                  matches.courses.push({ ...entry, num, type: "cm" });
-                } else if (tdMatch) {
-                  const num = parseInt(tdMatch[1], 10);
-                  matches.courses.push({ ...entry, num, type: "td" });
-                } else {
-                  matches.courses.push({ ...entry, type: "cours" });
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-    
-    return matches;
-  }
-
-  /**
-   * Applique le mapping à une matière
-   */
-  async function applyMappingToSubject(subject, mapping) {
-    const subjectData = await EM_DB.getSubject(subject.slug);
-    if (!subjectData) return false;
-    
-    let changed = false;
-    
-    if (mapping.exam) {
-      subjectData.exam = mapping.exam;
-      changed = true;
-    }
-    if (mapping.rattrapage) {
-      subjectData.rattrapage = mapping.rattrapage;
-      changed = true;
-    }
-    
-    if (!subjectData.courses) subjectData.courses = [];
-    
-    for (const course of mapping.courses) {
-      const id = course.type === "cm" ? `cm${course.num || 1}` : `td${course.num || 1}`;
-      const existingIdx = subjectData.courses.findIndex(c => c.id === id);
-      
-      if (existingIdx >= 0) {
-        Object.assign(subjectData.courses[existingIdx], {
-          week_index: course.week_index,
-          day_offset: course.day_offset,
-          time: course.time,
-          room: course.room,
-        });
-        changed = true;
-      } else {
-        subjectData.courses.push({
-          id,
-          title: `${course.type.toUpperCase()} ${course.num || 1}`,
-          type: "cours",
-          week_index: course.week_index,
-          day_offset: course.day_offset,
-          time: course.time,
-          room: course.room,
-        });
-        changed = true;
-      }
-    }
-    
-    if (changed) {
-      await EM_DB.saveSubject(subjectData);
-      return true;
-    }
-    
-    return false;
-  }
-
-  // Constantes pour la détection
-  const EXAM_KEYWORDS = ["examen", "exam"];
-  const RATTROPAGE_KEYWORDS = ["rattrapage", "rattrapages"];
 
   root.EM_EDT_IMPORT = { buildWeeksFromSheets, detectSubjectSessions, syncDetectedSubjects, importEdtFile };
 

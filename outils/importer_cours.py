@@ -63,10 +63,10 @@ KNOWN_SUBJECTS = [
     {"pattern": r"data[\s-]*analysis|analyse\s+de\s+donn[ée]es", "slug": "data-analysis",
      "name": "Data Analysis",
      "shortName": "Data Analysis", "prof": "", "color": "#e0704f"},
-    {"pattern": r"^ro$|recherche\s+op[ée]rationnelle", "slug": "recherche-operationnelle-et-optimisation-combinatoire-lzsa",
+    {"pattern": r"^ro$|recherche\s+op[ée]rationnelle", "slug": "ro",
      "name": "Recherche opérationnelle et optimisation combinatoire",
      "shortName": "RO", "prof": "", "color": "#e2711d"},
-    {"pattern": r"mod[ée]lisation\s+et\s+simulation\s+des\s+sd", "slug": "modelisation-et-simulation-des-systemes-dynamiques-sfje",
+    {"pattern": r"mod[ée]lisation\s+et\s+simulation\s+des\s+sd", "slug": "modelisation-sd",
      "name": "Modélisation et simulation des systèmes dynamiques",
      "shortName": "Modé. & Sim. SD", "prof": "", "color": "#2e9c5c"},
 ]
@@ -82,16 +82,20 @@ EXCLUDE_TD_TP_RE = re.compile(r"(^|[^a-z0-9])(td|tp)[0-9]", re.IGNORECASE)
 EXCLUDE_SUBSTRINGS = [
     "qcm", "exam", "corrig", "correction", "corrtd", "rattrapage",
     "rapport", "rendu", "projet", "enonce", "capture", "drive-download",
+    "readme", "plan_realisation",
 ]
 CONTENT_SUBDIR_NAMES = {"cours", "slides", "polycopié", "polycopies", "chapitres"}
 TD_SUBDIR_NAMES = {"td", "tds", "tp", "tps"}
+CORRECTION_DIR_RE = re.compile(r"^(?:corr|corrig\w*|correction|solutions?|reponses?)(?:[\s_-]|$)", re.IGNORECASE)
 
-# Énoncés de TD/TP (ex: "TD1-Gradient.pdf", "TP2-Simulation.pdf") : reconnus par leur
+# Énoncés de TD/TP (ex: "TD1-Gradient.pdf", "TP2-Simulation.pdf", "TP_EF_2026_2027_.pdf") : reconnus par leur
 # préfixe (TD ou TP) et leur numéro, en excluant les corrections (ex:
 # "TD1-Gradient-Correction.pdf" reste ignoré, comme pour les chapitres). Les TP sont
 # classés au même endroit que les TD côté site (même liste "TDs").
-TD_NUMBER_RE = re.compile(r"(^|[^a-z0-9])(td|tp)[^0-9]{0,3}(\d+)", re.IGNORECASE)
+TD_NUMBER_RE = re.compile(r"(^|[^a-z0-9])(td|tp)[^0-9]*(\d+)", re.IGNORECASE)
 CORRECTION_RE = re.compile(r"corrig|correction", re.IGNORECASE)
+CORRECTION_EXCLUDE_SUBSTRINGS = ("readme", "plan_realisation", "feuille_de_route")
+CORRECTION_NUMBER_RE = re.compile(r"(?:corrig|correction)[^0-9]*(?:td|tp)?[^0-9]*(\d+)", re.IGNORECASE)
 
 
 def normalize_ascii(text):
@@ -108,6 +112,39 @@ def looks_like_excluded(filename):
     if EXCLUDE_TD_TP_RE.search(norm):
         return True
     return any(s in norm for s in EXCLUDE_SUBSTRINGS)
+
+
+def is_td_directory(dirname):
+    norm = normalize_ascii(dirname).strip()
+    return norm in TD_SUBDIR_NAMES or re.fullmatch(r"(?:td|tp)\s*\d+", norm) is not None
+
+
+def iter_td_files(subject_dir):
+    """Parcourt les fichiers situés dans une branche TD/TP ou nommés TD/TP<num>."""
+    for current, dirnames, filenames in os.walk(subject_dir):
+        relative_parts = os.path.relpath(current, subject_dir).split(os.sep)
+        normalized_parts = [normalize_ascii(part).strip() for part in relative_parts]
+        in_td_branch = any(is_td_directory(part) for part in normalized_parts)
+        in_correction_branch = any(CORRECTION_DIR_RE.match(part) for part in normalized_parts)
+        if in_correction_branch:
+            dirnames[:] = []
+            continue
+        for entry in sorted(filenames):
+            normalized_path = normalize_ascii(os.path.join(current, entry))
+            if in_td_branch or TD_NUMBER_RE.search(normalized_path):
+                yield os.path.join(current, entry)
+
+
+def iter_correction_files(subject_dir):
+    """Parcourt les corrections dans les branches dédiées ou dans les noms de fichiers."""
+    for current, dirnames, filenames in os.walk(subject_dir):
+        relative_parts = os.path.relpath(current, subject_dir).split(os.sep)
+        normalized_parts = [normalize_ascii(part).strip() for part in relative_parts]
+        in_correction_branch = any(CORRECTION_DIR_RE.match(part) for part in normalized_parts)
+        for entry in sorted(filenames):
+            norm = normalize_ascii(entry)
+            if in_correction_branch or CORRECTION_RE.search(norm):
+                yield os.path.join(current, entry)
 
 
 def detect_known_subject(folder_name):
@@ -165,28 +202,39 @@ def collect_td_statements(subject_dir):
     trouvés dans un sous-dossier TD/TDs/TP/TPs s'il y en a un, sinon à la racine du
     dossier de la matière. Les corrections (ex: TD1-...-Correction.pdf) restent
     ignorées, comme les chapitres."""
-    td_dirs = []
-    for entry in sorted(os.listdir(subject_dir)):
-        full = os.path.join(subject_dir, entry)
-        if os.path.isdir(full) and entry.strip().lower() in TD_SUBDIR_NAMES:
-            td_dirs.append(full)
-
-    search_dirs = td_dirs if td_dirs else [subject_dir]
     statements = []
-    for d in search_dirs:
-        for entry in sorted(os.listdir(d)):
-            full = os.path.join(d, entry)
-            if os.path.isdir(full):
-                continue
-            ext = entry.rsplit(".", 1)[-1].lower() if "." in entry else ""
-            if ext not in PREVIEWABLE_EXT:
-                continue
-            norm = normalize_ascii(entry)
-            m = TD_NUMBER_RE.search(norm)
-            if not m or CORRECTION_RE.search(norm):
-                continue
-            statements.append({"number": int(m.group(3)), "label": m.group(2).upper(), "path": full, "ext": ext})
+    for full in iter_td_files(subject_dir):
+        entry = os.path.basename(full)
+        ext = entry.rsplit(".", 1)[-1].lower() if "." in entry else ""
+        if ext not in PREVIEWABLE_EXT:
+            continue
+        norm = normalize_ascii(entry)
+        m = TD_NUMBER_RE.search(norm)
+        if not m or CORRECTION_RE.search(norm) or any(s in norm for s in EXCLUDE_SUBSTRINGS):
+            continue
+        statements.append({"number": int(m.group(3)), "label": m.group(2).upper(), "path": full, "ext": ext})
     return statements
+
+
+def collect_td_corrections(subject_dir):
+    """Retourne les corrections de TD/TP numérotées, sans les README/plans annexes."""
+    corrections = []
+    for full in iter_correction_files(subject_dir):
+        entry = os.path.basename(full)
+        ext = entry.rsplit(".", 1)[-1].lower() if "." in entry else ""
+        if ext not in PREVIEWABLE_EXT:
+            continue
+        norm = normalize_ascii(entry)
+        m = TD_NUMBER_RE.search(norm)
+        if not m:
+            correction_match = CORRECTION_NUMBER_RE.search(norm)
+            if correction_match:
+                corrections.append({"number": int(correction_match.group(1)), "label": "TD", "path": full, "ext": ext})
+            continue
+        if any(s in norm for s in CORRECTION_EXCLUDE_SUBSTRINGS):
+            continue
+        corrections.append({"number": int(m.group(3)), "label": m.group(2).upper(), "path": full, "ext": ext})
+    return corrections
 
 
 def load_existing_library(js_path):
@@ -258,7 +306,20 @@ def import_subject(subject_dir, slug, meta, repo_root, library):
     if td_statements:
         print(f"    {len(td_statements)} énoncé(s) de TD/TP connecté(s) (associés au cours du même numéro s'il existe pour les TD).")
 
-    if not chapters and not td_statements:
+    td_corrections = []
+    for correction in collect_td_corrections(subject_dir):
+        rel_path = to_repo_relative(correction["path"], repo_root)
+        td_corrections.append({
+            "number": correction["number"],
+            "label": correction["label"],
+            "file": rel_path,
+            "kind": PREVIEWABLE_EXT[correction["ext"]],
+        })
+        print(f"    correction {correction['label']}{correction['number']} connectée : {os.path.basename(correction['path'])}")
+    if td_corrections:
+        print(f"    {len(td_corrections)} correction(s) de TD/TP connectée(s).")
+
+    if not chapters and not td_statements and not td_corrections:
         print("    aucun fichier éligible trouvé (matière tout de même enregistrée, sans contenu).")
 
     library[slug] = {
@@ -268,6 +329,7 @@ def import_subject(subject_dir, slug, meta, repo_root, library):
         },
         "chapters": chapters,
         "tdStatements": td_statements,
+        "correctionStatements": td_corrections,
     }
 
 

@@ -191,10 +191,12 @@ function ensureSubjectsBootstrapped() {
   _bootstrapPromise = (async () => {
     await _initialSyncPromise;
     const existing = await DB.getAll("subjects");
-    if (existing.length > 0) return existing;
     const seed = (window.SUBJECTS_SEED && window.SUBJECTS_SEED.subjects) || [];
-    for (const s of seed) {
-      await DB.put("subjects", s);
+    const existingSlugs = new Set(existing.map((subject) => subject.slug));
+    for (const subject of seed) {
+      if (!existingSlugs.has(subject.slug)) {
+        await DB.put("subjects", subject);
+      }
     }
     return DB.getAll("subjects");
   })();
@@ -234,14 +236,31 @@ function ensureLibrarySynced() {
     for (const [slug, entry] of Object.entries(library)) {
       const chapters = entry.chapters || [];
       const tdStatements = entry.tdStatements || [];
+      let targetSlug = slug;
+      let duplicateSubject = null;
+      let subject = await DB.get("subjects", slug);
+      if (entry.subjectMeta && entry.subjectMeta.name) {
+        const sameName = (await DB.getAll("subjects")).filter((candidate) =>
+          candidate.name === entry.subjectMeta.name
+        );
+        const seedSlugs = new Set((window.SUBJECTS_SEED?.subjects || []).map((seedSubject) => seedSubject.slug));
+        const canonicalSubject = sameName.find((candidate) => seedSlugs.has(candidate.slug));
+        if (canonicalSubject && canonicalSubject.slug !== slug) {
+          targetSlug = canonicalSubject.slug;
+          duplicateSubject = subject;
+          subject = canonicalSubject;
+        } else if (!subject && sameName.length) {
+          targetSlug = sameName[0].slug;
+          subject = sameName[0];
+        }
+      }
       // Une matière déjà connue de l'utilisateur mais sans nouveau contenu à fusionner
       // n'a rien à faire ici ; en revanche une matière tout à fait nouvelle (créée via
       // outils/importer_cours.py, même sans fichier pour l'instant) doit être créée
       // pour apparaître sur tous les navigateurs, pas seulement celui où on l'a ajoutée.
-      const alreadyExists = !!(await DB.get("subjects", slug));
+      const alreadyExists = !!subject;
       if (!chapters.length && !tdStatements.length && alreadyExists) continue;
 
-      let subject = await DB.get("subjects", slug);
       let isNew = false;
       if (!subject) {
         const meta = entry.subjectMeta || {};
@@ -258,6 +277,13 @@ function ensureLibrarySynced() {
         isNew = true;
       }
       if (!subject.courses) subject.courses = [];
+      if (duplicateSubject) {
+        for (const course of duplicateSubject.courses || []) {
+          if (!subject.courses.some((existingCourse) => existingCourse.id === course.id)) {
+            subject.courses.push(course);
+          }
+        }
+      }
       const excluded = new Set(subject.excludedLibraryIds || []);
 
       let changed = isNew;
@@ -288,12 +314,12 @@ function ensureLibrarySynced() {
         const targetCourseId = `cm${td.number}`;
         if (!subject.courses.some((c) => c.id === targetCourseId)) continue;
 
-        const key = progressKey(slug, targetCourseId);
+        const key = progressKey(targetSlug, targetCourseId);
         let progress = await DB.get("progress", key);
         if (!progress) {
           const defaultSlots = await getSetting("default_td_slots", 3);
           progress = {
-            key, slug, courseId: targetCourseId, completed: false, completedAt: null,
+            key, slug: targetSlug, courseId: targetCourseId, completed: false, completedAt: null,
             content: { text: "", updatedAt: null }, resume: { text: "", generatedAt: null },
             tdSlotCount: Number(defaultSlots) || 3, tds: [],
           };
@@ -306,6 +332,10 @@ function ensureLibrarySynced() {
           slot.statementLibraryKind = td.kind;
           await DB.put("progress", progress);
         }
+      }
+      if (duplicateSubject) {
+        await DB.put("subjects", subject);
+        await DB.delete("subjects", slug);
       }
     }
   })();
