@@ -18,10 +18,26 @@
         <h1>Emploi du temps</h1>
         <div class="desc">Basé sur la trame de l'EDT S7 (structure), dates recalculées depuis la rentrée réelle.</div>
       </div>
-      <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; max-width:100%;">
-        <button class="btn sm" id="prev-week">← Précédente</button>
-        <select id="week-select" style="width:auto; min-width:0; max-width:100%;"></select>
-        <button class="btn sm" id="next-week">Suivante →</button>
+      <div class="edt-toolbar">
+        <label>
+          TD/TP
+          <select id="my-group-select">
+            <option value="">Tous</option>
+            <option value="1">Groupe 1</option>
+            <option value="2">Groupe 2</option>
+            <option value="3">Groupe 3</option>
+            <option value="4">Groupe 4</option>
+            <option value="5">Groupe 5</option>
+            <option value="6">Groupe 6</option>
+          </select>
+        </label>
+        <label>
+          Langues
+          <select id="my-lang-group-select"></select>
+        </label>
+        <button class="btn sm" id="prev-week" title="Semaine précédente">←</button>
+        <select id="week-select"></select>
+        <button class="btn sm" id="next-week" title="Semaine suivante">→</button>
       </div>
     </div>
 

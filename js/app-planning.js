@@ -4,23 +4,33 @@
 
 const DAY_NAMES = ["Lun", "Mar", "Mer", "Jeu", "Ven"];
 let CURRENT_WEEK_IDX = 0;
+let MY_GROUP = "";
+let MY_LANG_GROUP = "";
 
-function isMathEntryPlanning(text) {
-  const low = text.toLowerCase();
-  return ["bifurcation", "dérivées partielles", "optimisation stochastique", "edp", "recherche opérationnelle", "data analysis", "modélisation et simulation"].some((k) => low.includes(k));
+// Une ligne d'EDT propre à un groupe TD/TP commence par "GRPTD<n>" (parfois "GRPTD3EDP..."
+// sans tiret, ou "GRPTD2 -..." avec un espace). Les cours de langues utilisent un tout autre
+// système, indépendant, numéroté 1 à 12 : "G1 ANG : ...", "G12  FR :...". Les CM/examens/
+// rattrapages n'ont aucun de ces préfixes et concernent tout le monde : toujours affichés.
+const GRPTD_RE = /^GRPTD\s*(\d)/i;
+const GLANG_RE = /^G\s*(\d{1,2})\s*(?:ANG|FR)\b/i;
+
+function filterEntriesForMyGroup(entries) {
+  return entries.filter((t) => {
+    const trimmed = t.trim();
+    const mTd = GRPTD_RE.exec(trimmed);
+    if (mTd) return !MY_GROUP || mTd[1] === MY_GROUP;
+    const mLang = GLANG_RE.exec(trimmed);
+    if (mLang) return !MY_LANG_GROUP || mLang[1] === MY_LANG_GROUP;
+    return true;
+  });
 }
 
 async function populateWeekSelect() {
   const weeks = await EM_DB.getScheduleWeeks();
-  const start = await EM_DATE.getSemesterStart();
   const sel = document.getElementById("week-select");
-  sel.innerHTML = weeks
-    .map((w, i) => {
-      const monday = EM_DATE.addDays(start, i * 7);
-      const friday = EM_DATE.addDays(start, i * 7 + 4);
-      return `<option value="${i}">Semaine ${i + 1} · ${EM_COMMON.fmtDate(monday)} → ${EM_COMMON.fmtDate(friday)}</option>`;
-    })
-    .join("");
+  // Le détail des dates de la semaine est déjà affiché juste en-dessous (#week-range) :
+  // ici on garde le texte court pour que toute la barre d'outils tienne sur une ligne.
+  sel.innerHTML = weeks.map((w, i) => `<option value="${i}">Semaine ${i + 1}</option>`).join("");
 }
 
 async function renderImportInfo() {
@@ -39,19 +49,26 @@ async function renderWeek(idx) {
   document.getElementById("week-select").value = String(CURRENT_WEEK_IDX);
 
   const week = weeks[CURRENT_WEEK_IDX];
-  const start = await EM_DATE.getSemesterStart();
+  const start = await EM_DATE.getWeekGridStart();
   const dates = DAY_NAMES.map((_, d) => EM_DATE.addDays(start, CURRENT_WEEK_IDX * 7 + d));
   document.getElementById("week-range").textContent =
     `Semaine ${CURRENT_WEEK_IDX + 1} — du ${EM_COMMON.fmtDate(dates[0])} au ${EM_COMMON.fmtDate(dates[4])}`;
 
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const todayIdx = dates.indexOf(todayIso);
+
   const table = document.getElementById("edt-table");
-  let html = "<thead><tr><th>Horaire</th>" + DAY_NAMES.map((d, i) => `<th>${d}<br>${EM_COMMON.fmtDate(dates[i])}</th>`).join("") + "</tr></thead><tbody>";
+  let html = "<thead><tr><th>Horaire</th>" +
+    DAY_NAMES.map((d, i) => `<th class="${i === todayIdx ? "today-col" : ""}">${d}<br>${EM_COMMON.fmtDate(dates[i])}</th>`).join("") +
+    "</tr></thead><tbody>";
   for (const slot of week.slots) {
     html += `<tr><td class="time-col">${slot.time.replace(/ à /g, "\nà\n")}</td>`;
-    for (const day of DAY_NAMES) {
-      const entries = (slot.entries[day] || []).filter((t) => t.trim().toLowerCase() !== "pause");
-      html += "<td>" + entries.map((e) => `<div class="edt-entry ${isMathEntryPlanning(e) ? "math" : ""}">${EM_COMMON.escapeHtml(e)}</div>`).join("") + "</td>";
-    }
+    DAY_NAMES.forEach((day, i) => {
+      let entries = (slot.entries[day] || []).filter((t) => t.trim().toLowerCase() !== "pause");
+      entries = filterEntriesForMyGroup(entries);
+      html += `<td class="${i === todayIdx ? "today-col" : ""}">` +
+        entries.map((e) => `<div class="edt-entry">${EM_COMMON.escapeHtml(e)}</div>`).join("") + "</td>";
+    });
     html += "</tr>";
   }
   html += "</tbody>";
@@ -78,14 +95,15 @@ async function generatePlan() {
   try {
     const weeks = await EM_DB.getScheduleWeeks();
     const week = weeks[CURRENT_WEEK_IDX];
-    const start = await EM_DATE.getSemesterStart();
+    const start = await EM_DATE.getWeekGridStart();
     const dates = DAY_NAMES.map((_, d) => EM_DATE.addDays(start, CURRENT_WEEK_IDX * 7 + d));
 
     // résumé texte de l'EDT de la semaine
     let scheduleText = `Semaine ${CURRENT_WEEK_IDX + 1} (${dates[0]} au ${dates[4]}) :\n`;
     for (const slot of week.slots) {
       for (const day of DAY_NAMES) {
-        const entries = (slot.entries[day] || []).filter((t) => t.trim().toLowerCase() !== "pause");
+        let entries = (slot.entries[day] || []).filter((t) => t.trim().toLowerCase() !== "pause");
+        entries = filterEntriesForMyGroup(entries);
         if (entries.length) scheduleText += `- ${day} ${slot.time} : ${entries.join(" | ")}\n`;
       }
     }
@@ -163,6 +181,16 @@ async function handleImportFile(file) {
   EM_COMMON.renderSidebar("planning");
   await populateWeekSelect();
   await renderImportInfo();
+
+  MY_GROUP = await EM_DB.getSetting("mon_groupe_td", "2");
+  document.getElementById("my-group-select").value = MY_GROUP;
+
+  const langSelect = document.getElementById("my-lang-group-select");
+  langSelect.innerHTML = '<option value="">Tous</option>' +
+    Array.from({ length: 12 }, (_, i) => i + 1).map((n) => `<option value="${n}">Groupe ${n}</option>`).join("");
+  MY_LANG_GROUP = await EM_DB.getSetting("mon_groupe_langue", "12");
+  langSelect.value = MY_LANG_GROUP;
+
   const weeks = await EM_DB.getScheduleWeeks();
   const defaultIdx = await EM_DATE.currentWeekIndex(weeks.length - 1);
   await renderWeek(defaultIdx);
@@ -171,6 +199,16 @@ async function handleImportFile(file) {
   document.getElementById("prev-week").addEventListener("click", () => renderWeek(CURRENT_WEEK_IDX - 1));
   document.getElementById("next-week").addEventListener("click", () => renderWeek(CURRENT_WEEK_IDX + 1));
   document.getElementById("gen-plan-btn").addEventListener("click", generatePlan);
+  document.getElementById("my-group-select").addEventListener("change", async (e) => {
+    MY_GROUP = e.target.value;
+    await EM_DB.setSetting("mon_groupe_td", MY_GROUP);
+    await renderWeek(CURRENT_WEEK_IDX);
+  });
+  document.getElementById("my-lang-group-select").addEventListener("change", async (e) => {
+    MY_LANG_GROUP = e.target.value;
+    await EM_DB.setSetting("mon_groupe_langue", MY_LANG_GROUP);
+    await renderWeek(CURRENT_WEEK_IDX);
+  });
 
   document.getElementById("import-edt-input").addEventListener("change", (e) => {
     const file = e.target.files[0];

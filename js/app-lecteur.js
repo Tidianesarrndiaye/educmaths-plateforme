@@ -44,7 +44,7 @@ function renderViewer(url, kind, name) {
 (async function init() {
   const kind = qsl("kind") || "other";
   const name = qsl("name") || "Document";
-  document.title = "Lecteur — " + name;
+  document.title = name;
   document.getElementById("viewer-title").textContent = name;
 
   document.getElementById("close-btn").addEventListener("click", () => window.close());

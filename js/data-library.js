@@ -3,6 +3,257 @@
 // js/db.js fusionne ce contenu dans les matières existantes à chaque
 // chargement du site (sans jamais toucher tes notes/TDs/tests déjà faits).
 window.COURSE_LIBRARY = {
+ "anglais": {
+  "subjectMeta": {
+   "name": "Anglais",
+   "shortName": "Anglais",
+   "prof": "",
+   "color": "#4f6df5"
+  },
+  "chapters": [],
+  "tdStatements": [],
+  "correctionStatements": []
+ },
+ "data-analysis": {
+  "subjectMeta": {
+   "name": "Data Analysis",
+   "shortName": "Data Analysis",
+   "prof": "",
+   "color": "#e0704f"
+  },
+  "chapters": [
+   {
+    "id": "doc-cours-data-analysis",
+    "title": "Cours Data Analysis",
+    "file": "S7-2026-2027/Data-Analysis/Cours Data Analysis.pdf",
+    "kind": "pdf",
+    "order": 999900
+   }
+  ],
+  "tdStatements": [
+   {
+    "number": 1,
+    "label": "TP",
+    "file": "S7-2026-2027/Data-Analysis/TPs/TP1 - Part 2 PowerBI.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 1,
+    "label": "TP",
+    "file": "S7-2026-2027/Data-Analysis/TPs/TP1.pdf",
+    "kind": "pdf"
+   }
+  ],
+  "correctionStatements": []
+ },
+ "modelisation-sd": {
+  "subjectMeta": {
+   "name": "Modélisation et simulation des systèmes dynamiques",
+   "shortName": "Modé. & Sim. SD",
+   "prof": "",
+   "color": "#2e9c5c"
+  },
+  "chapters": [
+   {
+    "id": "doc-0-sommaire",
+    "title": "0. Sommaire",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/0. Sommaire.pdf",
+    "kind": "pdf",
+    "order": 0
+   },
+   {
+    "id": "doc-1-introduction-a-la-simulation",
+    "title": "1. Introduction à la simulation",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/1. Introduction à la simulation.pdf",
+    "kind": "pdf",
+    "order": 101
+   },
+   {
+    "id": "doc-2-modeles-statistiques-en-simulation",
+    "title": "2.Modèles statistiques en simulation",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/2.Modèles statistiques en simulation.pdf",
+    "kind": "pdf",
+    "order": 202
+   },
+   {
+    "id": "doc-3-theorie-des-files-d-attente",
+    "title": "3. Théorie des files d'attente",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/3. Théorie des files d'attente.pdf",
+    "kind": "pdf",
+    "order": 303
+   },
+   {
+    "id": "doc-4-generation-de-nombres-aleatoires",
+    "title": "4. Génération de nombres aléatoires",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/4. Génération de nombres aléatoires.pdf",
+    "kind": "pdf",
+    "order": 404
+   }
+  ],
+  "tdStatements": [
+   {
+    "number": 1,
+    "label": "TD",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/TD1_Generation de nombre et de variables aleatoires.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 2,
+    "label": "TD",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/TD2_Simulation d'une file d'attente MM1.pdf",
+    "kind": "pdf"
+   }
+  ],
+  "correctionStatements": [
+   {
+    "number": 1,
+    "label": "TD",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/Plan_correction_TD1_generation_aleatoire.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 2,
+    "label": "TD",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/Plan_correction_TD2_file_MM1.pdf",
+    "kind": "pdf"
+   }
+  ]
+ },
+ "ro": {
+  "subjectMeta": {
+   "name": "Recherche opérationnelle et optimisation combinatoire",
+   "shortName": "RO",
+   "prof": "",
+   "color": "#e2711d"
+  },
+  "chapters": [
+   {
+    "id": "doc-01-intro-rooc",
+    "title": "01 Intro ROOC",
+    "file": "S7-2026-2027/RO/01_Intro_ROOC.pdf",
+    "kind": "pdf",
+    "order": 100
+   },
+   {
+    "id": "doc-02-plne",
+    "title": "02 PLNE",
+    "file": "S7-2026-2027/RO/02_PLNE.pdf",
+    "kind": "pdf",
+    "order": 201
+   },
+   {
+    "id": "doc-03-progdyn",
+    "title": "03 ProgDyn",
+    "file": "S7-2026-2027/RO/03_ProgDyn.pdf",
+    "kind": "pdf",
+    "order": 302
+   },
+   {
+    "id": "doc-04-genrationdecolonnes",
+    "title": "04 GenrationDeColonnes",
+    "file": "S7-2026-2027/RO/04_GenrationDeColonnes.pdf",
+    "kind": "pdf",
+    "order": 403
+   },
+   {
+    "id": "doc-05-heuristiquemeta",
+    "title": "05 HeuristiqueMeta",
+    "file": "S7-2026-2027/RO/05_HeuristiqueMeta.pdf",
+    "kind": "pdf",
+    "order": 504
+   },
+   {
+    "id": "doc-optimcomb-intro",
+    "title": "OptimComb Intro",
+    "file": "S7-2026-2027/RO/OptimComb_Intro.pdf",
+    "kind": "pdf",
+    "order": 999905
+   },
+   {
+    "id": "doc-presentation-scilab",
+    "title": "Presentation Scilab",
+    "file": "S7-2026-2027/RO/Presentation Scilab.pdf",
+    "kind": "pdf",
+    "order": 999906
+   },
+   {
+    "id": "doc-tutorial-algorithmesimplexe",
+    "title": "Tutorial AlgorithmeSimplexe",
+    "file": "S7-2026-2027/RO/Tutorial_AlgorithmeSimplexe.pdf",
+    "kind": "pdf",
+    "order": 999907
+   }
+  ],
+  "tdStatements": [
+   {
+    "number": 4,
+    "label": "TD",
+    "file": "S7-2026-2027/RO/TD/Ordonnancement d’un atelier robotisé_article2004_TD4.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 1,
+    "label": "TD",
+    "file": "S7-2026-2027/RO/TD/TD1_FMS.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 2,
+    "label": "TD",
+    "file": "S7-2026-2027/RO/TD/TD2_Problème de Maintenance.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 3,
+    "label": "TD",
+    "file": "S7-2026-2027/RO/TD/TD3-HoraireStandardistes.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 4,
+    "label": "TD",
+    "file": "S7-2026-2027/RO/TD/TD4.pdf",
+    "kind": "pdf"
+   }
+  ],
+  "correctionStatements": [
+   {
+    "number": 1,
+    "label": "TD",
+    "file": "S7-2026-2027/RO/TD/corr TD/CorrigTD1 (2).pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 2,
+    "label": "TD",
+    "file": "S7-2026-2027/RO/TD/corr TD/CorrigTD2 (2).pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 3,
+    "label": "TD",
+    "file": "S7-2026-2027/RO/TD/corr TD/CorrigTD3 (2).pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 1,
+    "label": "TD",
+    "file": "S7-2026-2027/RO/TD/corr TD/plan_de correction_TD1_FMS.pdf",
+    "kind": "pdf"
+   }
+  ]
+ },
+ "reflexion-numerique": {
+  "subjectMeta": {
+   "name": "Réflexion numérique",
+   "shortName": "Réflexion numérique",
+   "prof": "",
+   "color": "#4f6df5"
+  },
+  "chapters": [],
+  "tdStatements": [],
+  "correctionStatements": []
+ },
  "bifurcation": {
   "subjectMeta": {
    "name": "Instabilité et bifurcation de structures minces",
@@ -146,6 +397,17 @@ window.COURSE_LIBRARY = {
   ],
   "correctionStatements": []
  },
+ "francais": {
+  "subjectMeta": {
+   "name": "francais",
+   "shortName": "francais",
+   "prof": "",
+   "color": "#4f6df5"
+  },
+  "chapters": [],
+  "tdStatements": [],
+  "correctionStatements": []
+ },
  "optim-stochastique": {
   "subjectMeta": {
    "name": "Optimisation Stochastique",
@@ -191,233 +453,65 @@ window.COURSE_LIBRARY = {
   ],
   "correctionStatements": []
  },
- "data-analysis": {
+ "penser-la-complexite": {
   "subjectMeta": {
-   "name": "Data Analysis",
-   "shortName": "Data Analysis",
+   "name": "penser la complexité",
+   "shortName": "penser la complexité",
    "prof": "",
-   "color": "#e0704f"
+   "color": "#4f6df5"
   },
   "chapters": [
    {
-    "id": "doc-cours-data-analysis",
-    "title": "Cours Data Analysis",
-    "file": "S7-2026-2027/Data-Analysis/Cours Data Analysis.pdf",
-    "kind": "pdf",
-    "order": 999900
-   }
-  ],
-  "tdStatements": [
-   {
-    "number": 1,
-    "label": "TP",
-    "file": "S7-2026-2027/Data-Analysis/TPs/TP1 - Part 2 PowerBI.pdf",
-    "kind": "pdf"
-   },
-   {
-    "number": 1,
-    "label": "TP",
-    "file": "S7-2026-2027/Data-Analysis/TPs/TP1.pdf",
-    "kind": "pdf"
-   }
-  ],
-  "correctionStatements": []
- },
- "ro": {
-  "subjectMeta": {
-   "name": "Recherche opérationnelle et optimisation combinatoire",
-   "shortName": "RO",
-   "prof": "",
-   "color": "#e2711d"
-  },
-  "chapters": [
-   {
-    "id": "doc-01-intro-rooc",
-    "title": "01 Intro ROOC",
-    "file": "S7-2026-2027/RO/01_Intro_ROOC.pdf",
+    "id": "doc-1-intro",
+    "title": "Introduction",
+    "file": "S7-2026-2027/penser la complexité/1_intro.pdf",
     "kind": "pdf",
     "order": 100
    },
    {
-    "id": "doc-02-plne",
-    "title": "02 PLNE",
-    "file": "S7-2026-2027/RO/02_PLNE.pdf",
+    "id": "doc-2-dema-historiq",
+    "title": "La demande historique",
+    "file": "S7-2026-2027/penser la complexité/2_dema_historiq.pdf",
     "kind": "pdf",
     "order": 201
    },
    {
-    "id": "doc-03-progdyn",
-    "title": "03 ProgDyn",
-    "file": "S7-2026-2027/RO/03_ProgDyn.pdf",
+    "id": "doc-3-complexite",
+    "title": "La complexité",
+    "file": "S7-2026-2027/penser la complexité/3_complexite.pdf",
     "kind": "pdf",
     "order": 302
    },
    {
-    "id": "doc-04-genrationdecolonnes",
-    "title": "04 GenrationDeColonnes",
-    "file": "S7-2026-2027/RO/04_GenrationDeColonnes.pdf",
+    "id": "doc-4-carte-mentale-1",
+    "title": "Carte mentale",
+    "file": "S7-2026-2027/penser la complexité/4_carte_mentale (1).pdf",
     "kind": "pdf",
     "order": 403
    },
    {
-    "id": "doc-05-heuristiquemeta",
-    "title": "05 HeuristiqueMeta",
-    "file": "S7-2026-2027/RO/05_HeuristiqueMeta.pdf",
+    "id": "doc-5-syst-complex",
+    "title": "Systèmes complexes",
+    "file": "S7-2026-2027/penser la complexité/5_syst_complex.pdf",
     "kind": "pdf",
     "order": 504
    },
    {
-    "id": "doc-optimcomb-intro",
-    "title": "OptimComb Intro",
-    "file": "S7-2026-2027/RO/OptimComb_Intro.pdf",
+    "id": "doc-6-etude-cas-challenger-casa",
+    "title": "Étude de cas : Challenger à Casablanca",
+    "file": "S7-2026-2027/penser la complexité/6_etude_cas_challenger - casa.pdf",
     "kind": "pdf",
-    "order": 999905
+    "order": 605
    },
    {
-    "id": "doc-presentation-scilab",
-    "title": "Presentation Scilab",
-    "file": "S7-2026-2027/RO/Presentation Scilab.pdf",
+    "id": "doc-8-ccl",
+    "title": "Conclusion",
+    "file": "S7-2026-2027/penser la complexité/8_ccl.pdf",
     "kind": "pdf",
-    "order": 999906
-   },
-   {
-    "id": "doc-tutorial-algorithmesimplexe",
-    "title": "Tutorial AlgorithmeSimplexe",
-    "file": "S7-2026-2027/RO/Tutorial_AlgorithmeSimplexe.pdf",
-    "kind": "pdf",
-    "order": 999907
+    "order": 806
    }
   ],
-  "tdStatements": [
-   {
-    "number": 4,
-    "label": "TD",
-    "file": "S7-2026-2027/RO/TD/Ordonnancement d’un atelier robotisé_article2004_TD4.pdf",
-    "kind": "pdf"
-   },
-   {
-    "number": 1,
-    "label": "TD",
-    "file": "S7-2026-2027/RO/TD/TD1_FMS.pdf",
-    "kind": "pdf"
-   },
-   {
-    "number": 2,
-    "label": "TD",
-    "file": "S7-2026-2027/RO/TD/TD2_Problème de Maintenance.pdf",
-    "kind": "pdf"
-   },
-   {
-    "number": 3,
-    "label": "TD",
-    "file": "S7-2026-2027/RO/TD/TD3-HoraireStandardistes.pdf",
-    "kind": "pdf"
-   },
-   {
-    "number": 4,
-    "label": "TD",
-    "file": "S7-2026-2027/RO/TD/TD4.pdf",
-    "kind": "pdf"
-   }
-  ],
-  "correctionStatements": [
-   {
-    "number": 1,
-    "label": "TD",
-    "file": "S7-2026-2027/RO/TD/corr TD/CorrigTD1 (2).pdf",
-    "kind": "pdf"
-   },
-   {
-    "number": 2,
-    "label": "TD",
-    "file": "S7-2026-2027/RO/TD/corr TD/CorrigTD2 (2).pdf",
-    "kind": "pdf"
-   },
-   {
-    "number": 3,
-    "label": "TD",
-    "file": "S7-2026-2027/RO/TD/corr TD/CorrigTD3 (2).pdf",
-    "kind": "pdf"
-   },
-   {
-    "number": 1,
-    "label": "TD",
-    "file": "S7-2026-2027/RO/TD/corr TD/plan_de correction_TD1_FMS.pdf",
-    "kind": "pdf"
-   }
-  ]
- },
- "modelisation-sd": {
-  "subjectMeta": {
-   "name": "Modélisation et simulation des systèmes dynamiques",
-   "shortName": "Modé. & Sim. SD",
-   "prof": "",
-   "color": "#2e9c5c"
-  },
-  "chapters": [
-   {
-    "id": "doc-0-sommaire",
-    "title": "0. Sommaire",
-    "file": "S7-2026-2027/Modelisation et simulation des SD/0. Sommaire.pdf",
-    "kind": "pdf",
-    "order": 0
-   },
-   {
-    "id": "doc-1-introduction-a-la-simulation",
-    "title": "1. Introduction à la simulation",
-    "file": "S7-2026-2027/Modelisation et simulation des SD/1. Introduction à la simulation.pdf",
-    "kind": "pdf",
-    "order": 101
-   },
-   {
-    "id": "doc-2-modeles-statistiques-en-simulation",
-    "title": "2.Modèles statistiques en simulation",
-    "file": "S7-2026-2027/Modelisation et simulation des SD/2.Modèles statistiques en simulation.pdf",
-    "kind": "pdf",
-    "order": 202
-   },
-   {
-    "id": "doc-3-theorie-des-files-d-attente",
-    "title": "3. Théorie des files d'attente",
-    "file": "S7-2026-2027/Modelisation et simulation des SD/3. Théorie des files d'attente.pdf",
-    "kind": "pdf",
-    "order": 303
-   },
-   {
-    "id": "doc-4-generation-de-nombres-aleatoires",
-    "title": "4. Génération de nombres aléatoires",
-    "file": "S7-2026-2027/Modelisation et simulation des SD/4. Génération de nombres aléatoires.pdf",
-    "kind": "pdf",
-    "order": 404
-   }
-  ],
-  "tdStatements": [
-   {
-    "number": 1,
-    "label": "TD",
-    "file": "S7-2026-2027/Modelisation et simulation des SD/TD1_Generation de nombre et de variables aleatoires.pdf",
-    "kind": "pdf"
-   },
-   {
-    "number": 2,
-    "label": "TD",
-    "file": "S7-2026-2027/Modelisation et simulation des SD/TD2_Simulation d'une file d'attente MM1.pdf",
-    "kind": "pdf"
-   }
-  ],
-  "correctionStatements": [
-   {
-    "number": 1,
-    "label": "TD",
-    "file": "S7-2026-2027/Modelisation et simulation des SD/Plan_correction_TD1_generation_aleatoire.pdf",
-    "kind": "pdf"
-   },
-   {
-    "number": 2,
-    "label": "TD",
-    "file": "S7-2026-2027/Modelisation et simulation des SD/Plan_correction_TD2_file_MM1.pdf",
-    "kind": "pdf"
-   }
-  ]
+  "tdStatements": [],
+  "correctionStatements": []
  }
 };

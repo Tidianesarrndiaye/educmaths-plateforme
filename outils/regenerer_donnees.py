@@ -24,7 +24,15 @@ except ImportError:
 DAY_RE = re.compile(r'^(lun|mar|mer|jeu|ven|sam|dim)', re.IGNORECASE)
 TIME_RE = re.compile(r'\d{1,2}h\d{0,2}')
 SKIP_TEXT = {'pause', 'déjeuner', 'dejeuner'}
-DAY_OFFSET = {'Lun': 0, 'Mar': 1, 'Mer': 2, 'Jeu': 3, 'Ven': 4}
+DAY_OFFSET = {'lun': 0, 'mar': 1, 'mer': 2, 'jeu': 3, 'ven': 4, 'sam': 5, 'dim': 6}
+
+
+def day_to_offset(day):
+    """Robuste face au format exact du jour ('Lundi', 'Lun', ...) : on ne
+    se base que sur les 3 premières lettres, comme DAY_RE à la détection."""
+    if not day:
+        return 0
+    return DAY_OFFSET.get(day.strip()[:3].lower(), 0)
 
 # Matières reconnues automatiquement dans le texte des cellules (regex insensibles à la casse).
 # Ajoute une entrée pour chaque matière que tu veux extraire automatiquement.
@@ -82,8 +90,11 @@ def extract_weeks(path):
             found = {}
             for c in range(1, max_c + 1):
                 v = ws.cell(row=r, column=c).value
-                if isinstance(v, str) and DAY_RE.match(v.strip()):
-                    found[c] = v.strip().capitalize()
+                m = DAY_RE.match(v.strip()) if isinstance(v, str) else None
+                if m:
+                    # Ne garde que le préfixe reconnu : le fichier source écrit parfois
+                    # "mar.", "mer." (avec point) ou le mot complet ("Lundi").
+                    found[c] = m.group(1).capitalize()
             if len(found) >= 3:
                 header_row, day_cols = r, found
                 break
@@ -152,13 +163,13 @@ def build_subjects(weeks):
                         room = extract_room(text)
                         time_r = parse_time(slot['time'])
                         if 'rattrapage' in low:
-                            rattrapage = {'week_index': w['week_index'], 'day_offset': DAY_OFFSET.get(day, 0), 'time': time_r, 'room': room, 'text': text}
+                            rattrapage = {'week_index': w['week_index'], 'day_offset': day_to_offset(day), 'time': time_r, 'room': room, 'text': text}
                         elif 'examen' in low:
-                            exam = {'week_index': w['week_index'], 'day_offset': DAY_OFFSET.get(day, 0), 'time': time_r, 'room': room, 'text': text}
+                            exam = {'week_index': w['week_index'], 'day_offset': day_to_offset(day), 'time': time_r, 'room': room, 'text': text}
                         else:
                             m = re.search(r'\bCM\s*(\d+)', text, re.IGNORECASE)
                             if m:
-                                cm_list.append({'num': int(m.group(1)), 'week_index': w['week_index'], 'day_offset': DAY_OFFSET.get(day, 0), 'time': time_r, 'room': room})
+                                cm_list.append({'num': int(m.group(1)), 'week_index': w['week_index'], 'day_offset': day_to_offset(day), 'time': time_r, 'room': room})
         seen = {}
         for c in cm_list:
             seen.setdefault(c['num'], c)

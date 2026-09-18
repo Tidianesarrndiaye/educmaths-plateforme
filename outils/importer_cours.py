@@ -18,14 +18,16 @@ Ce script :
      toucher aux notes, résumés, TDs ou tests déjà enregistrés dans le navigateur.
 
 Usage :
-    # Repasse sur tout S7-2026-2027/ : chaque sous-dossier reconnu (voir KNOWN_SUBJECTS
-    # ci-dessous) est resynchronisé. C'est le cas d'usage par défaut, sans argument :
+    # Repasse sur tout S7-2026-2027/ : chaque sous-dossier de matière est resynchronisé.
+    # Les dossiers connus utilisent les métadonnées de KNOWN_SUBJECTS ; les nouveaux
+    # dossiers sont ajoutés automatiquement avec leur nom comme métadonnée. C'est le
+    # cas d'usage par défaut, sans argument :
     python3 importer_cours.py
 
     # Un seul sous-dossier / matière :
     python3 importer_cours.py ../S7-2026-2027/Bifurcation
 
-    # Nouvelle matière pas encore connue du script (slug obligatoire) :
+    # Nouvelle matière avec métadonnées personnalisées (facultatif) :
     python3 importer_cours.py ../S7-2026-2027/Analyse_numerique --slug analyse-numerique \
         --name "Analyse numérique" --prof "X. Y." --color "#e0704f"
 
@@ -45,11 +47,10 @@ for _stream in (sys.stdout, sys.stderr):
     if hasattr(_stream, "reconfigure"):
         _stream.reconfigure(encoding="utf-8")
 
-# Matières déjà connues par le site (js/data-subjects.js) : reconnues automatiquement
-# par le nom de leur sous-dossier (qu'il soit nommé par son slug, ex "edp", ou par son
-# nom complet, ex "EDP") quand on pointe le script sur S7-2026-2027/.
-# Ajoute une entrée ici pour qu'une nouvelle matière soit détectée automatiquement
-# la prochaine fois (sinon, passe --slug/--name/--prof/--color explicitement).
+# Matières déjà connues par le site (js/data-subjects.js) : elles récupèrent leurs
+# métadonnées par le nom de leur sous-dossier (slug ou nom complet) quand on pointe le
+# script sur S7-2026-2027/. Les nouveaux dossiers sont aussi détectés automatiquement ;
+# ajoute une entrée ici uniquement pour personnaliser leurs métadonnées par défaut.
 KNOWN_SUBJECTS = [
     {"pattern": r"bifurcation", "slug": "bifurcation",
      "name": "Instabilité et bifurcation de structures minces",
@@ -96,6 +97,18 @@ TD_NUMBER_RE = re.compile(r"(^|[^a-z0-9])(td|tp)[^0-9]*(\d+)", re.IGNORECASE)
 CORRECTION_RE = re.compile(r"corrig|correction", re.IGNORECASE)
 CORRECTION_EXCLUDE_SUBSTRINGS = ("readme", "plan_realisation", "feuille_de_route")
 CORRECTION_NUMBER_RE = re.compile(r"(?:corrig|correction)[^0-9]*(?:td|tp)?[^0-9]*(\d+)", re.IGNORECASE)
+
+COURSE_TITLE_OVERRIDES = {
+    "penser-la-complexite": {
+        "1_intro.pdf": "Introduction",
+        "2_dema_historiq.pdf": "La demande historique",
+        "3_complexite.pdf": "La complexité",
+        "4_carte_mentale (1).pdf": "Carte mentale",
+        "5_syst_complex.pdf": "Systèmes complexes",
+        "6_etude_cas_challenger - casa.pdf": "Étude de cas : Challenger à Casablanca",
+        "8_ccl.pdf": "Conclusion",
+    },
+}
 
 
 def normalize_ascii(text):
@@ -169,6 +182,10 @@ def prettify_title(stem):
     title = re.sub(r"^\s*chap\.?\s*(\d+)", r"Chapitre \1", title, flags=re.IGNORECASE)
     title = re.sub(r"^\s*ch\s*(\d+)", r"Chapitre \1", title, flags=re.IGNORECASE)
     return title or stem
+
+
+def course_title(slug, filename, stem):
+    return COURSE_TITLE_OVERRIDES.get(slug, {}).get(filename) or prettify_title(stem)
 
 
 def collect_eligible_files(subject_dir):
@@ -284,7 +301,7 @@ def import_subject(subject_dir, slug, meta, repo_root, library):
         ext = filename.rsplit(".", 1)[-1].lower()
         chapters.append({
             "id": "doc-" + slugify(stem),
-            "title": prettify_title(stem),
+            "title": course_title(slug, filename, stem),
             "file": rel_path,
             "kind": PREVIEWABLE_EXT[ext],
             "order": chapter_order(filename) * 100 + i,
@@ -355,7 +372,7 @@ def main():
         )
 
     js_path = os.path.join(repo_root, "js", "data-library.js")
-    library = load_existing_library(js_path)
+    library = {} if not args.dossier and not args.slug else load_existing_library(js_path)
 
     if args.slug:
         meta = {"slug": args.slug, "name": args.name or args.slug, "shortName": args.short_name or args.name or args.slug,
@@ -365,22 +382,41 @@ def main():
         known = detect_known_subject(os.path.basename(src_root))
         if known:
             import_subject(src_root, known["slug"], known, repo_root, library)
+        elif args.dossier:
+            folder_name = os.path.basename(src_root)
+            folder_slug = slugify(folder_name)
+            meta = {
+                "slug": folder_slug,
+                "name": folder_name,
+                "shortName": folder_name,
+                "prof": "",
+                "color": "#4f6df5",
+            }
+            import_subject(src_root, folder_slug, meta, repo_root, library)
         else:
-            # Dossier racine probable : on scanne les sous-dossiers reconnus.
+            # Dossier racine probable : les dossiers connus gardent leurs métadonnées,
+            # tandis qu'un nouveau dossier devient automatiquement une matière.
             matched_any = False
             for entry in sorted(os.listdir(src_root)):
                 full = os.path.join(src_root, entry)
-                if not os.path.isdir(full):
+                if not os.path.isdir(full) or entry.startswith((".", "_")):
                     continue
                 known = detect_known_subject(entry)
-                if known:
-                    matched_any = True
-                    import_subject(full, known["slug"], known, repo_root, library)
+                if not known:
+                    folder_slug = slugify(entry)
+                    known = {
+                        "slug": folder_slug,
+                        "name": entry,
+                        "shortName": entry,
+                        "prof": "",
+                        "color": "#4f6df5",
+                    }
+                matched_any = True
+                import_subject(full, known["slug"], known, repo_root, library)
             if not matched_any:
                 sys.exit(
-                    "Aucune matière connue reconnue dans ce dossier.\n"
-                    "Précise --slug (et --name) pour connecter cette matière, ou pointe directement\n"
-                    "sur le sous-dossier d'une matière déjà suivie sur la plateforme."
+                    "Aucun sous-dossier de matière trouvé dans ce dossier.\n"
+                    "Pointe vers le dossier d'une matière, ou précise --slug et --name."
                 )
 
     write_library(js_path, library)

@@ -108,7 +108,7 @@ async function callMistral({ system, messages, maxTokens = 2048, cacheKey }) {
   const data = await res.json();
   const content = data.choices?.[0]?.message?.content ?? "";
   const text = Array.isArray(content) ? content.map((p) => p.text || "").join("\n") : content;
-  return { text, raw: data };
+  return { text, raw: data, truncated: data.choices?.[0]?.finish_reason === "length" };
 }
 
 window.EM_MISTRAL = {

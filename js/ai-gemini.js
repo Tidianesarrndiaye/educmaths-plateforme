@@ -139,7 +139,7 @@ async function callGemini({ system, messages, maxTokens = 2048 }) {
   const data = await res.json();
   const parts = data.candidates?.[0]?.content?.parts || [];
   const text = parts.filter((p) => p.text).map((p) => p.text).join("\n");
-  return { text, raw: data };
+  return { text, raw: data, truncated: data.candidates?.[0]?.finishReason === "MAX_TOKENS" };
 }
 
 window.EM_GEMINI = {
