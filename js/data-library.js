@@ -3,190 +3,16 @@
 // js/db.js fusionne ce contenu dans les matières existantes à chaque
 // chargement du site (sans jamais toucher tes notes/TDs/tests déjà faits).
 window.COURSE_LIBRARY = {
- "bifurcation": {
+ "anglais": {
   "subjectMeta": {
-   "name": "Instabilité et bifurcation de structures minces",
-   "shortName": "Bifurcation",
-   "prof": "N. Damil",
+   "name": "Anglais",
+   "shortName": "Anglais",
+   "prof": "",
    "color": "#4f6df5"
   },
-  "chapters": [
-   {
-    "id": "doc-4-flambage-des-coques-version-25-09-2025",
-    "title": "4 Flambage des coques version 25 09 2025",
-    "file": "S7-2026-2027/bifurcation/4_Flambage_des_coques_version_25_09_2025.pdf",
-    "kind": "pdf",
-    "order": 400
-   },
-   {
-    "id": "doc-chap1-intro-modeles-simples-2025",
-    "title": "Chapitre 1 Intro modèles simples 2025",
-    "file": "S7-2026-2027/bifurcation/Chap1_Intro_modèles_simples_2025.pdf",
-    "kind": "pdf",
-    "order": 501
-   },
-   {
-    "id": "doc-chap2-elasticite-non-lineaire-2025",
-    "title": "Chapitre 2 Elasticité non linéaire 2025",
-    "file": "S7-2026-2027/bifurcation/Chap2_Elasticité_non_linéaire_2025.pdf",
-    "kind": "pdf",
-    "order": 502
-   },
-   {
-    "id": "doc-chap3-flambage-poutres-cadre-general-2025",
-    "title": "Chapitre 3 Flambage poutres cadre général 2025",
-    "file": "S7-2026-2027/bifurcation/Chap3_Flambage_poutres_cadre_général_2025.pdf",
-    "kind": "pdf",
-    "order": 503
-   },
-   {
-    "id": "doc-chap4-flambage-plaques-2025",
-    "title": "Chapitre 4 Flambage plaques 2025",
-    "file": "S7-2026-2027/bifurcation/Chap4_Flambage_plaques_2025.pdf",
-    "kind": "pdf",
-    "order": 504
-   },
-   {
-    "id": "doc-chap6-methodes-numeriques-pour-flambage-2025",
-    "title": "Chapitre 6 Méthodes numériques pour flambage 2025",
-    "file": "S7-2026-2027/bifurcation/Chap6_Méthodes_numériques_pour_flambage_2025.pdf",
-    "kind": "pdf",
-    "order": 505
-   },
-   {
-    "id": "doc-flambage-par-abaqus-ecc-s7-2025",
-    "title": "Flambage par Abaqus ECC S7 2025",
-    "file": "S7-2026-2027/bifurcation/Flambage_par_Abaqus_ECC_S7_2025.pdf",
-    "kind": "pdf",
-    "order": 706
-   }
-  ],
-  "tdStatements": []
- },
- "edp": {
-  "subjectMeta": {
-   "name": "Équations aux dérivées partielles",
-   "shortName": "EDP",
-   "prof": "B. Bensiali",
-   "color": "#0ea5a3"
-  },
-  "chapters": [
-   {
-    "id": "doc-edp1-2026-2027",
-    "title": "EDP1 2026 2027",
-    "file": "S7-2026-2027/edp/EDP1__2026_2027_.pdf",
-    "kind": "pdf",
-    "order": 100
-   },
-   {
-    "id": "doc-edp-ch1",
-    "title": "EDP Ch1",
-    "file": "S7-2026-2027/edp/EDP_Ch1.pdf",
-    "kind": "pdf",
-    "order": 107
-   },
-   {
-    "id": "doc-edp2-3-2026-2027-2",
-    "title": "EDP2 3 2026 2027 2",
-    "file": "S7-2026-2027/edp/EDP2_3__2026_2027_2.pdf",
-    "kind": "pdf",
-    "order": 201
-   },
-   {
-    "id": "doc-edp-cm2",
-    "title": "EDP CM2",
-    "file": "S7-2026-2027/edp/EDP_CM2.pdf",
-    "kind": "pdf",
-    "order": 206
-   },
-   {
-    "id": "doc-edp3-2026-2027",
-    "title": "EDP3 2026 2027",
-    "file": "S7-2026-2027/edp/EDP3_2026_2027.pdf",
-    "kind": "pdf",
-    "order": 302
-   },
-   {
-    "id": "doc-edp-3",
-    "title": "EDP 3",
-    "file": "S7-2026-2027/edp/EDP_3.pdf",
-    "kind": "pdf",
-    "order": 304
-   },
-   {
-    "id": "doc-edp-4",
-    "title": "EDP 4",
-    "file": "S7-2026-2027/edp/EDP_4.pdf",
-    "kind": "pdf",
-    "order": 405
-   },
-   {
-    "id": "doc-edp5-2025-2026",
-    "title": "EDP5 2025 2026",
-    "file": "S7-2026-2027/edp/EDP5__2025_2026_.pdf",
-    "kind": "pdf",
-    "order": 503
-   },
-   {
-    "id": "doc-notes14-11-2025",
-    "title": "Notes14.11.2025",
-    "file": "S7-2026-2027/edp/Notes14.11.2025.pdf",
-    "kind": "pdf",
-    "order": 1408
-   },
-   {
-    "id": "doc-tp-ef-2026-2027",
-    "title": "TP EF 2026 2027",
-    "file": "S7-2026-2027/edp/TP_EF_2026_2027_.pdf",
-    "kind": "pdf",
-    "order": 202609
-   }
-  ],
-  "tdStatements": []
- },
- "optim-stochastique": {
-  "subjectMeta": {
-   "name": "Optimisation Stochastique",
-   "shortName": "Optim. Stochastique",
-   "prof": "G. Talbi",
-   "color": "#8b5cf6"
-  },
-  "chapters": [
-   {
-    "id": "doc-cours-opti-stochastique",
-    "title": "Cours Opti stochastique",
-    "file": "S7-2026-2027/optim-stochastique/Cours-Opti-stochastique.pdf",
-    "kind": "pdf",
-    "order": 999900
-   },
-   {
-    "id": "doc-opti-incertitude",
-    "title": "Opti Incertitude",
-    "file": "S7-2026-2027/optim-stochastique/Opti-Incertitude.pdf",
-    "kind": "pdf",
-    "order": 999901
-   }
-  ],
-  "tdStatements": [
-   {
-    "number": 1,
-    "label": "TD",
-    "file": "S7-2026-2027/optim-stochastique/TD1-Gradient.pdf",
-    "kind": "pdf"
-   },
-   {
-    "number": 2,
-    "label": "TD",
-    "file": "S7-2026-2027/optim-stochastique/TD2-Online.pdf",
-    "kind": "pdf"
-   },
-   {
-    "number": 5,
-    "label": "TD",
-    "file": "S7-2026-2027/optim-stochastique/TD5-RL.pdf",
-    "kind": "pdf"
-   }
-  ]
+  "chapters": [],
+  "tdStatements": [],
+  "correctionStatements": []
  },
  "data-analysis": {
   "subjectMeta": {
@@ -217,9 +43,83 @@ window.COURSE_LIBRARY = {
     "file": "S7-2026-2027/Data-Analysis/TPs/TP1.pdf",
     "kind": "pdf"
    }
+  ],
+  "correctionStatements": []
+ },
+ "modelisation-sd": {
+  "subjectMeta": {
+   "name": "Modélisation et simulation des systèmes dynamiques",
+   "shortName": "Modé. & Sim. SD",
+   "prof": "",
+   "color": "#2e9c5c"
+  },
+  "chapters": [
+   {
+    "id": "doc-0-sommaire",
+    "title": "0. Sommaire",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/0. Sommaire.pdf",
+    "kind": "pdf",
+    "order": 0
+   },
+   {
+    "id": "doc-1-introduction-a-la-simulation",
+    "title": "1. Introduction à la simulation",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/1. Introduction à la simulation.pdf",
+    "kind": "pdf",
+    "order": 101
+   },
+   {
+    "id": "doc-2-modeles-statistiques-en-simulation",
+    "title": "2.Modèles statistiques en simulation",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/2.Modèles statistiques en simulation.pdf",
+    "kind": "pdf",
+    "order": 202
+   },
+   {
+    "id": "doc-3-theorie-des-files-d-attente",
+    "title": "3. Théorie des files d'attente",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/3. Théorie des files d'attente.pdf",
+    "kind": "pdf",
+    "order": 303
+   },
+   {
+    "id": "doc-4-generation-de-nombres-aleatoires",
+    "title": "4. Génération de nombres aléatoires",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/4. Génération de nombres aléatoires.pdf",
+    "kind": "pdf",
+    "order": 404
+   }
+  ],
+  "tdStatements": [
+   {
+    "number": 1,
+    "label": "TD",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/TD1_Generation de nombre et de variables aleatoires.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 2,
+    "label": "TD",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/TD2_Simulation d'une file d'attente MM1.pdf",
+    "kind": "pdf"
+   }
+  ],
+  "correctionStatements": [
+   {
+    "number": 1,
+    "label": "TD",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/Plan_correction_TD1_generation_aleatoire.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 2,
+    "label": "TD",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/Plan_correction_TD2_file_MM1.pdf",
+    "kind": "pdf"
+   }
   ]
  },
- "recherche-operationnelle-et-optimisation-combinatoire-lzsa": {
+ "ro": {
   "subjectMeta": {
    "name": "Recherche opérationnelle et optimisation combinatoire",
    "shortName": "RO",
@@ -315,59 +215,303 @@ window.COURSE_LIBRARY = {
     "file": "S7-2026-2027/RO/TD/TD4.pdf",
     "kind": "pdf"
    }
+  ],
+  "correctionStatements": [
+   {
+    "number": 1,
+    "label": "TD",
+    "file": "S7-2026-2027/RO/TD/corr TD/CorrigTD1 (2).pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 2,
+    "label": "TD",
+    "file": "S7-2026-2027/RO/TD/corr TD/CorrigTD2 (2).pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 3,
+    "label": "TD",
+    "file": "S7-2026-2027/RO/TD/corr TD/CorrigTD3 (2).pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 1,
+    "label": "TD",
+    "file": "S7-2026-2027/RO/TD/corr TD/plan_de correction_TD1_FMS.pdf",
+    "kind": "pdf"
+   }
   ]
  },
- "modelisation-et-simulation-des-systemes-dynamiques-sfje": {
+ "reflexion-numerique": {
   "subjectMeta": {
-   "name": "Modélisation et simulation des systèmes dynamiques",
-   "shortName": "Modé. & Sim. SD",
+   "name": "Réflexion numérique",
+   "shortName": "Réflexion numérique",
    "prof": "",
-   "color": "#2e9c5c"
+   "color": "#4f6df5"
+  },
+  "chapters": [],
+  "tdStatements": [],
+  "correctionStatements": []
+ },
+ "bifurcation": {
+  "subjectMeta": {
+   "name": "Instabilité et bifurcation de structures minces",
+   "shortName": "Bifurcation",
+   "prof": "N. Damil",
+   "color": "#4f6df5"
   },
   "chapters": [
    {
-    "id": "doc-0-sommaire",
-    "title": "0. Sommaire",
-    "file": "S7-2026-2027/Modelisation et simulation des SD/0. Sommaire.pdf",
+    "id": "doc-4-flambage-des-coques-version-25-09-2025",
+    "title": "4 Flambage des coques version 25 09 2025",
+    "file": "S7-2026-2027/bifurcation/4_Flambage_des_coques_version_25_09_2025.pdf",
     "kind": "pdf",
-    "order": 0
+    "order": 400
    },
    {
-    "id": "doc-1-introduction-a-la-simulation",
-    "title": "1. Introduction à la simulation",
-    "file": "S7-2026-2027/Modelisation et simulation des SD/1. Introduction à la simulation.pdf",
+    "id": "doc-chap1-intro-modeles-simples-2025",
+    "title": "Chapitre 1 Intro modèles simples 2025",
+    "file": "S7-2026-2027/bifurcation/Chap1_Intro_modèles_simples_2025.pdf",
     "kind": "pdf",
-    "order": 101
+    "order": 501
    },
    {
-    "id": "doc-2-modeles-statistiques-en-simulation",
-    "title": "2.Modèles statistiques en simulation",
-    "file": "S7-2026-2027/Modelisation et simulation des SD/2.Modèles statistiques en simulation.pdf",
+    "id": "doc-chap2-elasticite-non-lineaire-2025",
+    "title": "Chapitre 2 Elasticité non linéaire 2025",
+    "file": "S7-2026-2027/bifurcation/Chap2_Elasticité_non_linéaire_2025.pdf",
     "kind": "pdf",
-    "order": 202
+    "order": 502
    },
    {
-    "id": "doc-3-theorie-des-files-d-attente",
-    "title": "3. Théorie des files d'attente",
-    "file": "S7-2026-2027/Modelisation et simulation des SD/3. Théorie des files d'attente.pdf",
+    "id": "doc-chap3-flambage-poutres-cadre-general-2025",
+    "title": "Chapitre 3 Flambage poutres cadre général 2025",
+    "file": "S7-2026-2027/bifurcation/Chap3_Flambage_poutres_cadre_général_2025.pdf",
     "kind": "pdf",
-    "order": 303
+    "order": 503
    },
    {
-    "id": "doc-4-generation-de-nombres-aleatoires",
-    "title": "4. Génération de nombres aléatoires",
-    "file": "S7-2026-2027/Modelisation et simulation des SD/4. Génération de nombres aléatoires.pdf",
+    "id": "doc-chap4-flambage-plaques-2025",
+    "title": "Chapitre 4 Flambage plaques 2025",
+    "file": "S7-2026-2027/bifurcation/Chap4_Flambage_plaques_2025.pdf",
     "kind": "pdf",
-    "order": 404
+    "order": 504
+   },
+   {
+    "id": "doc-chap6-methodes-numeriques-pour-flambage-2025",
+    "title": "Chapitre 6 Méthodes numériques pour flambage 2025",
+    "file": "S7-2026-2027/bifurcation/Chap6_Méthodes_numériques_pour_flambage_2025.pdf",
+    "kind": "pdf",
+    "order": 505
+   },
+   {
+    "id": "doc-flambage-par-abaqus-ecc-s7-2025",
+    "title": "Flambage par Abaqus ECC S7 2025",
+    "file": "S7-2026-2027/bifurcation/Flambage_par_Abaqus_ECC_S7_2025.pdf",
+    "kind": "pdf",
+    "order": 706
+   }
+  ],
+  "tdStatements": [],
+  "correctionStatements": []
+ },
+ "edp": {
+  "subjectMeta": {
+   "name": "Équations aux dérivées partielles",
+   "shortName": "EDP",
+   "prof": "B. Bensiali",
+   "color": "#0ea5a3"
+  },
+  "chapters": [
+   {
+    "id": "doc-edp1-2026-2027",
+    "title": "EDP1 2026 2027",
+    "file": "S7-2026-2027/edp/EDP1__2026_2027_.pdf",
+    "kind": "pdf",
+    "order": 100
+   },
+   {
+    "id": "doc-edp-ch1",
+    "title": "EDP Ch1",
+    "file": "S7-2026-2027/edp/EDP_Ch1.pdf",
+    "kind": "pdf",
+    "order": 107
+   },
+   {
+    "id": "doc-edp2-3-2026-2027-2",
+    "title": "EDP2 3 2026 2027 2",
+    "file": "S7-2026-2027/edp/EDP2_3__2026_2027_2.pdf",
+    "kind": "pdf",
+    "order": 201
+   },
+   {
+    "id": "doc-edp-cm2",
+    "title": "EDP CM2",
+    "file": "S7-2026-2027/edp/EDP_CM2.pdf",
+    "kind": "pdf",
+    "order": 206
+   },
+   {
+    "id": "doc-edp3-2026-2027",
+    "title": "EDP3 2026 2027",
+    "file": "S7-2026-2027/edp/EDP3_2026_2027.pdf",
+    "kind": "pdf",
+    "order": 302
+   },
+   {
+    "id": "doc-edp-3",
+    "title": "EDP 3",
+    "file": "S7-2026-2027/edp/EDP_3.pdf",
+    "kind": "pdf",
+    "order": 304
+   },
+   {
+    "id": "doc-edp-4",
+    "title": "EDP 4",
+    "file": "S7-2026-2027/edp/EDP_4.pdf",
+    "kind": "pdf",
+    "order": 405
+   },
+   {
+    "id": "doc-edp5-2025-2026",
+    "title": "EDP5 2025 2026",
+    "file": "S7-2026-2027/edp/EDP5__2025_2026_.pdf",
+    "kind": "pdf",
+    "order": 503
+   },
+   {
+    "id": "doc-notes14-11-2025",
+    "title": "Notes14.11.2025",
+    "file": "S7-2026-2027/edp/Notes14.11.2025.pdf",
+    "kind": "pdf",
+    "order": 1408
+   }
+  ],
+  "tdStatements": [
+   {
+    "number": 2026,
+    "label": "TP",
+    "file": "S7-2026-2027/edp/TDs/TP_EF_2026_2027_.pdf",
+    "kind": "pdf"
+   }
+  ],
+  "correctionStatements": []
+ },
+ "francais": {
+  "subjectMeta": {
+   "name": "francais",
+   "shortName": "francais",
+   "prof": "",
+   "color": "#4f6df5"
+  },
+  "chapters": [],
+  "tdStatements": [],
+  "correctionStatements": []
+ },
+ "optim-stochastique": {
+  "subjectMeta": {
+   "name": "Optimisation Stochastique",
+   "shortName": "Optim. Stochastique",
+   "prof": "G. Talbi",
+   "color": "#8b5cf6"
+  },
+  "chapters": [
+   {
+    "id": "doc-cours-opti-stochastique",
+    "title": "Cours Opti stochastique",
+    "file": "S7-2026-2027/optim-stochastique/Cours-Opti-stochastique.pdf",
+    "kind": "pdf",
+    "order": 999900
+   },
+   {
+    "id": "doc-opti-incertitude",
+    "title": "Opti Incertitude",
+    "file": "S7-2026-2027/optim-stochastique/Opti-Incertitude.pdf",
+    "kind": "pdf",
+    "order": 999901
    }
   ],
   "tdStatements": [
    {
     "number": 1,
     "label": "TD",
-    "file": "S7-2026-2027/Modelisation et simulation des SD/TD1_Generation de nombre et de variables aleatoires.pdf",
+    "file": "S7-2026-2027/optim-stochastique/TD1-Gradient.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 2,
+    "label": "TD",
+    "file": "S7-2026-2027/optim-stochastique/TD2-Online.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 5,
+    "label": "TD",
+    "file": "S7-2026-2027/optim-stochastique/TD5-RL.pdf",
     "kind": "pdf"
    }
-  ]
+  ],
+  "correctionStatements": []
+ },
+ "penser-la-complexite": {
+  "subjectMeta": {
+   "name": "penser la complexité",
+   "shortName": "penser la complexité",
+   "prof": "",
+   "color": "#4f6df5"
+  },
+  "chapters": [
+   {
+    "id": "doc-1-intro",
+    "title": "Introduction",
+    "file": "S7-2026-2027/penser la complexité/1_intro.pdf",
+    "kind": "pdf",
+    "order": 100
+   },
+   {
+    "id": "doc-2-dema-historiq",
+    "title": "La demande historique",
+    "file": "S7-2026-2027/penser la complexité/2_dema_historiq.pdf",
+    "kind": "pdf",
+    "order": 201
+   },
+   {
+    "id": "doc-3-complexite",
+    "title": "La complexité",
+    "file": "S7-2026-2027/penser la complexité/3_complexite.pdf",
+    "kind": "pdf",
+    "order": 302
+   },
+   {
+    "id": "doc-4-carte-mentale-1",
+    "title": "Carte mentale",
+    "file": "S7-2026-2027/penser la complexité/4_carte_mentale (1).pdf",
+    "kind": "pdf",
+    "order": 403
+   },
+   {
+    "id": "doc-5-syst-complex",
+    "title": "Systèmes complexes",
+    "file": "S7-2026-2027/penser la complexité/5_syst_complex.pdf",
+    "kind": "pdf",
+    "order": 504
+   },
+   {
+    "id": "doc-6-etude-cas-challenger-casa",
+    "title": "Étude de cas : Challenger à Casablanca",
+    "file": "S7-2026-2027/penser la complexité/6_etude_cas_challenger - casa.pdf",
+    "kind": "pdf",
+    "order": 605
+   },
+   {
+    "id": "doc-8-ccl",
+    "title": "Conclusion",
+    "file": "S7-2026-2027/penser la complexité/8_ccl.pdf",
+    "kind": "pdf",
+    "order": 806
+   }
+  ],
+  "tdStatements": [],
+  "correctionStatements": []
  }
 };

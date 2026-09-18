@@ -2,13 +2,15 @@
    EducMaths — recalcul des vraies dates de l'année en cours
    à partir de la trame (prototype) de l'EDT.
 
-   La rentrée S7 a lieu le 02/09 (réglable dans Assistant IA → Réglages).
-   Le fichier Excel fourni est l'exemple de l'année dernière : on garde
-   sa STRUCTURE (jour de la semaine + créneau horaire pour chaque cours)
-   mais on recalcule les dates réelles à partir de la rentrée choisie.
+   La rentrée S7 a lieu le 02/09 (réglable dans Assistant IA → Réglages),
+   qui peut tomber n'importe quel jour de la semaine. Le fichier Excel fourni
+   est l'exemple de l'année dernière : on garde sa STRUCTURE (jour de la
+   semaine + créneau horaire pour chaque cours) mais on recalcule les dates
+   réelles à partir de la rentrée choisie, en ancrant la grille Lun..Ven sur
+   le lundi de la semaine de rentrée (voir getWeekGridStart).
    ============================================================ */
 
-const DEFAULT_SEMESTER_START = "2026-09-02"; // Lun 2 septembre
+const DEFAULT_SEMESTER_START = "2026-09-02"; // vraie date de rentrée (un mercredi)
 
 async function getSemesterStart() {
   const v = await EM_DB.getSetting("semestre_start", DEFAULT_SEMESTER_START);
@@ -21,16 +23,32 @@ function addDays(iso, n) {
   return d.toISOString().slice(0, 10);
 }
 
+/** Lundi de la semaine calendaire contenant la date ISO donnée. */
+function mondayOfWeek(iso) {
+  const d = new Date(`${iso}T12:00:00Z`);
+  const dow = d.getUTCDay(); // 0=dim, 1=lun, ..., 6=sam
+  d.setUTCDate(d.getUTCDate() - ((dow + 6) % 7));
+  return d.toISOString().slice(0, 10);
+}
+
+/** Ancre de la grille EDT (colonnes Lun..Ven, formule week_index*7 + day_offset).
+ *  La rentrée réelle peut tomber n'importe quel jour de la semaine (ex: mercredi) :
+ *  on ancre donc la grille sur le lundi de sa semaine pour que les colonnes Lun..Ven
+ *  restent alignées sur les vrais jours de la semaine, quelle que soit la date de rentrée. */
+async function getWeekGridStart() {
+  return mondayOfWeek(await getSemesterStart());
+}
+
 /** Renvoie la date ISO réelle pour un week_index (0-based) + day_offset (0=Lun..4=Ven). */
 async function realDateFor(weekIndex, dayOffset) {
-  const start = await getSemesterStart();
+  const start = await getWeekGridStart();
   if (weekIndex == null) return null;
   return addDays(start, weekIndex * 7 + (dayOffset || 0));
 }
 
 /** Renvoie l'index de semaine courant (0-based), clampé à [0, maxIndex]. */
 async function currentWeekIndex(maxIndex) {
-  const start = await getSemesterStart();
+  const start = await getWeekGridStart();
   const startDate = new Date(`${start}T12:00:00Z`);
   const today = new Date();
   const todayUtc = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
@@ -50,4 +68,4 @@ function daysUntil(iso) {
   return Math.round((targetUtc - todayUtc) / 86400000);
 }
 
-window.EM_DATE = { getSemesterStart, realDateFor, currentWeekIndex, addDays, daysUntil, DEFAULT_SEMESTER_START };
+window.EM_DATE = { getSemesterStart, getWeekGridStart, realDateFor, currentWeekIndex, addDays, daysUntil, DEFAULT_SEMESTER_START };

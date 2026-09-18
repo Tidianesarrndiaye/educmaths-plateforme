@@ -73,6 +73,9 @@ function loadScript(filePath, sandboxOverrides = {}) {
 const common = loadScript('js/common.js').window;
 assert.equal(common.EM_COMMON.slugify('École Centrale'), 'ecole-centrale');
 assert.equal(common.EM_COMMON.escapeHtml('<script>hi</script> & "quotes"'), '&lt;script&gt;hi&lt;/script&gt; &amp; &quot;quotes&quot;');
+assert.match(common.EM_COMMON.renderMarkdown('> Une séance réussie est une question mieux outillée.'), /<blockquote>[\s\S]*Une séance réussie[\s\S]*<\/blockquote>/);
+assert.match(common.EM_COMMON.renderMarkdown('[Documentation](https://example.com)'), /<a href="https:\/\/example\.com"[^>]*>Documentation<\/a>/);
+assert.doesNotMatch(common.EM_COMMON.renderMarkdown('[Lien dangereux](javascript:alert(1))'), /href=/i);
 
 // 2) Critical date logic must be computed consistently
 const dateCtx = loadScript('js/date-utils.js').window;

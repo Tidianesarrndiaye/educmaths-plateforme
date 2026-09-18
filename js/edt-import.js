@@ -15,7 +15,14 @@
   const DAY_RE = /^(lun|mar|mer|jeu|ven|sam|dim)/i;
   const TIME_RE = /\d{1,2}h\d{0,2}/;
   const SKIP_TEXT = new Set(["pause", "déjeuner", "dejeuner"]);
-  const DAY_OFFSET = { Lun: 0, Mar: 1, Mer: 2, Jeu: 3, Ven: 4 };
+  const DAY_OFFSET = { lun: 0, mar: 1, mer: 2, jeu: 3, ven: 4, sam: 5, dim: 6 };
+
+  // Robuste face au format exact du jour détecté ("Lundi", "Lun", "Lundi 12/09", ...) :
+  // on ne se base que sur les 3 premières lettres, comme DAY_RE à la détection.
+  function dayNameToOffset(day) {
+    if (!day) return 0;
+    return DAY_OFFSET[day.trim().slice(0, 3).toLowerCase()] ?? 0;
+  }
   const MAX_ROW = 40;
   const MAX_COL = 14;
 
@@ -43,8 +50,11 @@
         const found = {};
         for (let c = 1; c <= MAX_COL; c++) {
           const v = row[c];
-          if (typeof v === "string" && DAY_RE.test(v.trim())) {
-            found[c] = capitalize(v.trim());
+          const m = typeof v === "string" ? DAY_RE.exec(v.trim()) : null;
+          if (m) {
+            // Ne garde que le préfixe reconnu ("lun"/"mar"/...) : le fichier source
+            // écrit parfois "mar.", "mer." (avec point) ou le mot complet ("Lundi").
+            found[c] = capitalize(m[1]);
           }
         }
         if (Object.keys(found).length >= 3) { headerRow = r; dayCols = found; break; }
@@ -111,13 +121,21 @@
 
   /* ---------------- Étape 2 : détecter les séances des matières connues ---------------- */
 
-  // Mêmes matières/motifs que dans outils/regenerer_donnees.py — à garder synchronisés
+  // Mêmes matières/motifs que dans outils/regenerer_donnees.py et data-subjects.js — à garder synchronisés
   // si tu changes l'un des deux fichiers.
   const SUBJECT_PATTERNS = {
     bifurcation: /bifurcation/i,
     edp: /(aux\s+d[ée]riv[ée]es\s+partielles|\bEDP\b)/i,
     "optim-stochastique": /optimisation\s+stochastique/i,
+    ro: /recherche\s+op[eé]rationnelle|\bRO\b/i,
+    "data-analysis": /data\s+analysis|data\s+driven\s+decision\s+making|dddm/i,
+    "modelisation-sd": /modélisation\s+et\s+simulation|^\s*modélisation\s*$/i,
   };
+
+  // Expression pour extraire un nom de professeur (ex: "N. Damil", "A. Ait El CADI").
+  // "\.\s*" (et non "\s+") car le fichier source colle parfois l'initiale au nom : "M.Sbiti".
+  const PROF_PATTERN = /\b([A-Z][A-Z]?\.\s*[A-Z][a-zA-Z\s-]+)/;
+  const ROOM_SUFFIX_RE = /(Amphi\d|Gymnase|[A-Z]\d{3}|[A-Z]\d{2})\s*$/;
 
   function parseTimeRange(t) {
     const cleaned = t.replace(/\s+/g, " ").trim();
@@ -126,15 +144,15 @@
   }
 
   function extractRoom(text) {
-    const m = text.trim().match(/(Amphi\d|Gymnase|[A-Z]\d{3}|[A-Z]\d{2})\s*$/);
+    const m = text.trim().match(ROOM_SUFFIX_RE);
     return m ? m[1] : null;
   }
 
-  /** Renvoie { [slug]: { courses: [{num, week_index, day_offset, time, room}], exam, rattrapage } } */
+  /** Renvoie { [slug]: { prof: string|null, courses: [{num, week_index, day_offset, time, room}], exam, rattrapage } } */
   function detectSubjectSessions(weeks) {
     const result = {};
     for (const slug of Object.keys(SUBJECT_PATTERNS)) {
-      result[slug] = { cmByNum: new Map(), exam: null, rattrapage: null };
+      result[slug] = { prof: null, cmByNum: new Map(), exam: null, rattrapage: null };
     }
     for (const week of weeks) {
       for (const slot of week.slots) {
@@ -145,7 +163,18 @@
               const low = text.toLowerCase();
               const room = extractRoom(text);
               const time = parseTimeRange(slot.time);
-              const dayOffset = DAY_OFFSET[day] ?? 0;
+              const dayOffset = dayNameToOffset(day);
+              
+              // Détecter le professeur si pas encore trouvé. On retire d'abord la salle
+              // ("K. Dahi Amphi1") pour qu'elle ne se retrouve pas collée au nom capturé.
+              if (!result[slug].prof) {
+                const textForProf = text.replace(ROOM_SUFFIX_RE, "").trim();
+                const profMatch = textForProf.match(PROF_PATTERN);
+                if (profMatch) {
+                  result[slug].prof = profMatch[1].trim();
+                }
+              }
+              
               if (low.includes("rattrapage")) {
                 result[slug].rattrapage = { week_index: week.week_index, day_offset: dayOffset, time, room, text };
               } else if (low.includes("examen")) {
@@ -157,6 +186,13 @@
                   if (!result[slug].cmByNum.has(num)) {
                     result[slug].cmByNum.set(num, { num, week_index: week.week_index, day_offset: dayOffset, time, room });
                   }
+                } else if (!/GRPTD/i.test(text) && text.replace(rx, "").trim() === "") {
+                  // Certaines semaines d'examen ne répètent pas le mot "examen" : la cellule
+                  // contient juste le nom de la matière ("RO", "EDP", "Data analysis", ...),
+                  // le contexte (feuille "Session ... EXM") suffisant pour l'école. Une cellule
+                  // qui matche le motif de la matière sans rien d'autre autour (pas de CM ni de
+                  // groupe TD) ne peut être que ça.
+                  result[slug].exam = { week_index: week.week_index, day_offset: dayOffset, time, room, text };
                 }
               }
             }
@@ -170,9 +206,8 @@
   /* ---------------- Étape 3 : fusionner dans les matières existantes ---------------- */
 
   /**
-   * Met à jour (sans rien supprimer) les matières déjà présentes dans la base
-   * (bifurcation/edp/optim-stochastique) avec les nouvelles dates détectées,
-   * et ajoute les nouvelles séances CM si le nouvel EDT en contient davantage.
+   * Met à jour UNIQUEMENT le prof, l'examen et le rattrapage des matières déjà présentes dans la base.
+   * NE CRÉE PAS de nouveaux cours - conserve les cours existants tels quels.
    * Ne touche pas aux notes/résumés/TDs/tests (stockés séparément, par id de cours).
    */
   async function syncDetectedSubjects(weeks) {
@@ -183,33 +218,25 @@
       const subject = await EM_DB.getSubject(slug);
       if (!subject) continue; // matière pas (encore) créée : on ne la crée pas automatiquement ici
 
-      const existingIds = new Set(subject.courses.map((c) => c.id));
       let changed = false;
 
-      for (const [num, sess] of info.cmByNum.entries()) {
-        const id = `cm${num}`;
-        const idx = subject.courses.findIndex((c) => c.id === id);
-        if (idx >= 0) {
-          Object.assign(subject.courses[idx], {
-            week_index: sess.week_index, day_offset: sess.day_offset, time: sess.time, room: sess.room,
-          });
-          changed = true;
-        } else {
-          subject.courses.push({
-            id, title: `Cours ${num}`, type: "cours",
-            week_index: sess.week_index, day_offset: sess.day_offset, time: sess.time, room: sess.room,
-          });
-          changed = true;
-        }
+      // Mettre à jour le professeur si détecté
+      if (info.prof && (!subject.prof || subject.prof === "")) {
+        subject.prof = info.prof;
+        changed = true;
       }
-      subject.courses.sort((a, b) => {
-        const an = parseInt((a.id.match(/\d+/) || [0])[0], 10);
-        const bn = parseInt((b.id.match(/\d+/) || [0])[0], 10);
-        return an - bn;
-      });
 
-      if (info.exam) { subject.exam = info.exam; changed = true; }
-      if (info.rattrapage) { subject.rattrapage = info.rattrapage; changed = true; }
+      // Mettre à jour l'examen si détecté
+      if (info.exam) {
+        subject.exam = info.exam;
+        changed = true;
+      }
+
+      // Mettre à jour le rattrapage si détecté
+      if (info.rattrapage) {
+        subject.rattrapage = info.rattrapage;
+        changed = true;
+      }
 
       if (changed) {
         await EM_DB.saveSubject(subject);
@@ -234,6 +261,16 @@
       throw new Error("Aucune semaine reconnue dans ce fichier (structure inattendue).");
     }
     await EM_DB.setScheduleWeeks(weeks, { importedAt: new Date().toISOString(), fileName: file.name });
+    const { updatedSlugs } = await syncAllSubjectsWithEdt(weeks);
+    return { weeks, updatedSlugs };
+  }
+
+  /**
+   * Synchronisation complète - utilise UNIQUEMENT syncDetectedSubjects
+   * qui ne crée pas de cours, seulement met à jour prof/exam/rattrapage
+   * pour toutes les matières définies dans SUBJECT_PATTERNS.
+   */
+  async function syncAllSubjectsWithEdt(weeks) {
     const updatedSlugs = await syncDetectedSubjects(weeks);
     return { weeks, updatedSlugs };
   }

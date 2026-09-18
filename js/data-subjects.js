@@ -196,6 +196,131 @@ window.SUBJECTS_SEED = {
      "room": "Amphi2"
     }
    ]
+  },
+  {
+   "slug": "ro",
+   "name": "Recherche opérationnelle et optimisation combinatoire",
+   "shortName": "RO",
+   "prof": "A. Ait El CADI",
+   "color": "#dc2626",
+   "exam": {
+    "week_index": 12,
+    "day_offset": 2,
+    "time": "14h00-15h45",
+    "room": "Gymnase",
+    "text": "Recherche opérationnelle et optimisation combinatoire Examen 2h00 Gymnase"
+   },
+   "rattrapage": null,
+   "courses": [
+    {
+     "id": "cm1",
+     "title": "Cours 1",
+     "type": "cours",
+     "week_index": 1,
+     "day_offset": 0,
+     "time": "8h30-10h15",
+     "room": "Amphi2"
+    },
+    {
+     "id": "cm2",
+     "title": "Cours 2",
+     "type": "cours",
+     "week_index": 1,
+     "day_offset": 1,
+     "time": "10h30-12h15",
+     "room": "Amphi2"
+    },
+    {
+     "id": "cm3",
+     "title": "Cours 3",
+     "type": "cours",
+     "week_index": 2,
+     "day_offset": 1,
+     "time": "10h30-12h15",
+     "room": "Amphi2"
+    }
+   ]
+  },
+  {
+   "slug": "data-analysis",
+   "name": "Data Analysis",
+   "shortName": "Data Analysis",
+   "prof": "K. Dahi",
+   "color": "#10b981",
+   "exam": {
+    "week_index": 15,
+    "day_offset": 3,
+    "time": "16h00-17h45",
+    "room": "Gymnase",
+    "text": "Data Analysis Examen 2h00 Gymnase"
+   },
+   "rattrapage": null,
+   "courses": [
+    {
+     "id": "cm1",
+     "title": "Cours 1",
+     "type": "cours",
+     "week_index": 11,
+     "day_offset": 3,
+     "time": "14h00-15h45",
+     "room": "Amphi2"
+    },
+    {
+     "id": "cm2",
+     "title": "Cours 2",
+     "type": "cours",
+     "week_index": 12,
+     "day_offset": 1,
+     "time": "16h00-17h45",
+     "room": "Amphi1"
+    }
+   ]
+  },
+  {
+   "slug": "modelisation-sd",
+   "name": "Modélisation et simulation des systèmes dynamiques",
+   "shortName": "Modé. & Sim. SD",
+   "prof": "L. Abouljinane",
+   "color": "#f59e0b",
+   "exam": null,
+   "rattrapage": null,
+   "courses": [
+    {
+     "id": "cm1",
+     "title": "Cours 1",
+     "type": "cours",
+     "week_index": 2,
+     "day_offset": 0,
+     "time": "14h00-15h45",
+     "room": "Amphi2"
+    },
+    {
+     "id": "cm2",
+     "title": "Cours 2",
+     "type": "cours",
+     "week_index": 2,
+     "day_offset": 1,
+     "time": "16h00-17h45",
+     "room": "Amphi2"
+    }
+   ]
+    },
+    {
+     "slug": "reflexion-numerique-informatique",
+     "name": "Réflexion sur le numérique et l’informatique",
+     "shortName": "Réflexion numérique",
+     "prof": "Mr jean pierre Noël Llored",
+     "color": "#0891b2",
+     "exam": null,
+     "rattrapage": null,
+     "courses": [
+        {
+         "id": "de-l-informatique-au-numerique",
+         "title": "De l'informatique au numérique",
+         "type": "cours",
+         "date": "2026-09-15"
+        }
+     ]
   }
  ]
 };

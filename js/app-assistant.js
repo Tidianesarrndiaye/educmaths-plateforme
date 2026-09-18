@@ -247,7 +247,7 @@ async function executeChatTurn(userText, failedMsgId = null) {
     const subjects = await EM_DB.getAllSubjects();
     const subjectList = subjects.map((s) => s.name).join(", ");
 
-    const { text: reply } = await EM_AI.callAI({
+    const result = await EM_AI.callAI({
       system:
         "Tu es un tuteur de mathématiques pour un étudiant en cycle ingénieur (Semestre 7, École Centrale Casablanca), " +
         `spécialisé dans les matières suivantes : ${subjectList}. ` +
@@ -258,9 +258,12 @@ async function executeChatTurn(userText, failedMsgId = null) {
         "Formatage : \"## \" pour les titres de section, \"- \" pour les listes, \"**mot**\" pour les termes clés. " +
         "Toute formule ou notation mathématique DOIT être écrite en LaTeX entre $...$ (en ligne) ou $$...$$ (bloc isolé), jamais en texte brut.",
       messages,
-      maxTokens: 1800,
+      maxTokens: 8000,
       cacheKey: "chat",
     });
+    const reply = result.truncated
+      ? `${result.text}\n\n> La réponse a atteint la limite de sortie du modèle. Demande « continue à partir de la dernière section » pour poursuivre.`
+      : result.text;
 
     thinkingEl.remove();
     await EM_DB.DB.add("chat", { role: "assistant", text: reply, date: new Date().toISOString() });

@@ -113,7 +113,7 @@ async function callClaude({ system, messages, maxTokens = 2048 }) {
     .filter((b) => b.type === "text")
     .map((b) => b.text)
     .join("\n");
-  return { text, raw: data };
+  return { text, raw: data, truncated: data.stop_reason === "max_tokens" };
 }
 
 /**

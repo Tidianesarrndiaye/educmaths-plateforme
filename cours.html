@@ -67,8 +67,20 @@
                 <button class="btn sm danger" id="delete-note-btn" title="Supprimer cette note">🗑</button>
               </div>
             </div>
+
+            <div class="note-transcribe-panel" id="note-transcribe-panel">
+              <div class="note-transcribe-row">
+                <button type="button" class="btn sm" id="record-toggle-btn">🎙 Démarrer la dictée</button>
+                <span id="record-status" class="note-transcribe-status"></span>
+                <button type="button" class="btn sm ghost" id="insert-raw-transcript-btn" style="display:none;">➕ Insérer tel quel</button>
+                <button type="button" class="btn primary sm" id="format-transcript-btn" style="display:none;">✨ Mettre en forme et ajouter à la note</button>
+              </div>
+              <textarea id="transcript-draft" class="transcript-draft" style="display:none;" placeholder="Le texte dicté apparaîtra ici au fur et à mesure de l'enregistrement…"></textarea>
+            </div>
+
             <div id="note-render" class="markdown-body" style="display:none; margin-top:10px;"></div>
-            <textarea id="note-text" style="margin-top:10px;" placeholder="Contenu de la note (tu peux coller une réponse de l'Assistant IA telle quelle : titres, listes et formules $...$ s'afficheront proprement en mode Aperçu)..."></textarea>
+            <div id="note-editor-surface" style="margin-top:10px;"></div>
+            <textarea id="note-text" hidden aria-hidden="true"></textarea>
             <div style="display:flex; justify-content:space-between; align-items:center; margin-top:10px;">
               <span id="note-autosave-meta" style="font-size:11.5px; color:var(--muted);"></span>
               <button class="btn primary sm" id="save-note-btn">Enregistrer</button>
@@ -167,6 +179,7 @@
 <script src="vendor/katex/katex.min.js"></script>
 <script src="vendor/katex/auto-render.min.js"></script>
 <script src="js/common.js"></script>
+<script src="js/editor-enhanced.js"></script>
 <script src="js/app-cours.js"></script>
 </body>
 </html>

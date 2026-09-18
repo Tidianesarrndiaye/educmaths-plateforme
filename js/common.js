@@ -177,7 +177,7 @@ function slugify(str) {
 }
 
 /* ---------- Rendu Markdown + maths (LaTeX/KaTeX) des réponses de l'IA ----------
-   Sous-ensemble volontairement limité (titres #/##, **gras**, `code`, listes) : les
+  Sous-ensemble volontairement limité (titres #/##, **gras**, `code`, listes, citations) : les
    prompts envoyés à l'IA (voir js/app-cours.js, js/app-assistant.js, js/app-planning.js)
    demandent explicitement de rester dans ce sous-ensemble et d'utiliser $...$/$$...$$
    pour les formules. Les underscores ne sont PAS convertis en italique pour ne pas
@@ -185,35 +185,79 @@ function slugify(str) {
 function inlineMd(text) {
   return text
     .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
-    .replace(/`([^`]+)`/g, "<code>$1</code>");
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (match, label, url) => {
+      if (!/^(?:https?:\/\/|mailto:)/i.test(url)) return match;
+      return `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+    });
 }
 
 function renderMarkdown(raw) {
   if (!raw) return "";
-  const lines = escapeHtml(raw).split(/\r?\n/);
-  let html = "", inList = false, listType = null;
-  const closeList = () => { if (inList) { html += listType === "ol" ? "</ol>" : "</ul>"; inList = false; listType = null; } };
+  const lines = String(raw).split(/\r?\n/);
+  let html = "", inQuote = false;
+  // Pile des listes ouvertes (une entrée par niveau d'indentation), pour supporter les
+  // puces imbriquées ("- a" puis "    - b" doit produire <ul><li>a<ul><li>b</li></ul></li></ul>
+  // et non deux <li> au même niveau). Chaque entrée garde une trace du <li> encore ouvert,
+  // car il ne doit être refermé qu'une fois sûr qu'aucune sous-liste ne va s'y nicher.
+  const listStack = [];
+  const closeList = () => {
+    while (listStack.length) {
+      const top = listStack.pop();
+      if (top.liOpen) html += "</li>";
+      html += top.type === "ol" ? "</ol>" : "</ul>";
+    }
+  };
+  const closeQuote = () => { if (inQuote) { html += "</blockquote>"; inQuote = false; } };
+  const openListItem = (indent, type, content) => {
+    while (listStack.length) {
+      const top = listStack[listStack.length - 1];
+      if (indent < top.indent || (indent === top.indent && top.type !== type)) {
+        listStack.pop();
+        if (top.liOpen) html += "</li>";
+        html += top.type === "ol" ? "</ol>" : "</ul>";
+        continue;
+      }
+      break;
+    }
+    const top = listStack[listStack.length - 1];
+    if (!top || indent > top.indent) {
+      html += type === "ol" ? "<ol>" : "<ul>";
+      listStack.push({ type, indent, liOpen: false });
+    } else if (top.liOpen) {
+      html += "</li>";
+    }
+    html += `<li>${content}`;
+    listStack[listStack.length - 1].liOpen = true;
+  };
   for (const line of lines) {
     const heading = line.match(/^(#{1,4})\s+(.*)$/);
-    const ol = line.match(/^\s*\d+[.)]\s+(.*)$/);
-    const ul = line.match(/^\s*[-*]\s+(.*)$/);
-    if (!line.trim()) { closeList(); continue; }
+    const ol = line.match(/^(\s*)\d+[.)]\s+(.*)$/);
+    const ul = line.match(/^(\s*)[-*]\s+(.*)$/);
+    const quote = line.match(/^\s*>\s?(.*)$/);
+    if (!line.trim()) { closeList(); closeQuote(); continue; }
+    if (quote) {
+      closeList();
+      if (!inQuote) { html += "<blockquote>"; inQuote = true; }
+      html += `<p>${inlineMd(escapeHtml(quote[1]))}</p>`;
+      continue;
+    }
+    closeQuote();
     if (heading) {
       closeList();
       const level = Math.min(heading[1].length + 2, 6);
-      html += `<h${level}>${inlineMd(heading[2])}</h${level}>`;
+      html += `<h${level}>${inlineMd(escapeHtml(heading[2]))}</h${level}>`;
     } else if (ol) {
-      if (!inList || listType !== "ol") { closeList(); html += "<ol>"; inList = true; listType = "ol"; }
-      html += `<li>${inlineMd(ol[1])}</li>`;
+      openListItem(ol[1].length, "ol", inlineMd(escapeHtml(ol[2])));
     } else if (ul) {
-      if (!inList || listType !== "ul") { closeList(); html += "<ul>"; inList = true; listType = "ul"; }
-      html += `<li>${inlineMd(ul[1])}</li>`;
+      openListItem(ul[1].length, "ul", inlineMd(escapeHtml(ul[2])));
     } else {
       closeList();
-      html += `<p>${inlineMd(line)}</p>`;
+      html += `<p>${inlineMd(escapeHtml(line))}</p>`;
     }
   }
   closeList();
+  closeQuote();
   return html;
 }
 

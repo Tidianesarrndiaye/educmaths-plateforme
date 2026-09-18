@@ -223,6 +223,7 @@ function renderAttachments() {
    pas encore été enregistrée une première fois (pas de fichier créé avant "Enregistrer",
    pour ne pas laisser de notes fantômes vides). */
 let currentNoteName = null;
+let noteEditor = null;
 
 function fmtNoteDate(iso) {
   try { return new Date(iso).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }); }
@@ -235,13 +236,19 @@ function showNotePreview() {
   const toggleBtn = document.getElementById("toggle-note-view-btn");
   EM_COMMON.renderAiText(renderEl, textEl.value);
   renderEl.style.display = "";
-  textEl.style.display = "none";
+  document.getElementById("note-editor-surface").style.display = "none";
   toggleBtn.textContent = "✏️ Modifier";
 }
 function showNoteEdit() {
   document.getElementById("note-render").style.display = "none";
-  document.getElementById("note-text").style.display = "";
+  document.getElementById("note-editor-surface").style.display = "";
   document.getElementById("toggle-note-view-btn").textContent = "👁 Aperçu";
+}
+
+function syncNoteEditor(text) {
+  const textEl = document.getElementById("note-text");
+  textEl.value = text || "";
+  if (noteEditor && noteEditor.getContent() !== textEl.value) noteEditor.setContent(textEl.value);
 }
 
 async function refreshNotesList(selectedName) {
@@ -270,6 +277,7 @@ async function refreshNotesList(selectedName) {
 }
 
 async function openNote(name) {
+  stopRecordingIfActive();
   currentNoteName = name || null;
   const editor = document.getElementById("note-editor");
   const titleInput = document.getElementById("note-title-input");
@@ -279,10 +287,10 @@ async function openNote(name) {
   if (name) {
     const note = await EM_DB.readCourseNote(SUBJECT.slug, COURSE.id, name);
     titleInput.value = note.title;
-    textEl.value = note.text;
+    syncNoteEditor(note.text);
   } else {
     titleInput.value = "";
-    textEl.value = "";
+    syncNoteEditor("");
   }
   metaEl.textContent = "";
   if (textEl.value) showNotePreview(); else showNoteEdit();
@@ -293,11 +301,22 @@ async function openNote(name) {
 function initContentTab() {
   renderAttachments();
   refreshNotesList(null);
+  initTranscription();
+
+  noteEditor = new EnhancedMathEditor(document.getElementById("note-editor-surface"), {
+    placeholder: "Commencez à écrire vos notes...",
+    onChange: (content) => {
+      const textEl = document.getElementById("note-text");
+      if (textEl.value === content) return;
+      textEl.value = content;
+      textEl.dispatchEvent(new Event("input", { bubbles: true }));
+    },
+  });
 
   const toggleBtn = document.getElementById("toggle-note-view-btn");
   toggleBtn.addEventListener("click", () => {
     const textEl = document.getElementById("note-text");
-    if (textEl.style.display === "none") showNoteEdit(); else showNotePreview();
+    if (document.getElementById("note-render").style.display !== "none") showNoteEdit(); else showNotePreview();
   });
 
   document.getElementById("new-note-btn").addEventListener("click", () => openNote(null));
@@ -333,6 +352,7 @@ function initContentTab() {
   });
 
   document.getElementById("delete-note-btn").addEventListener("click", async () => {
+    stopRecordingIfActive();
     if (!currentNoteName) {
       document.getElementById("note-editor").style.display = "none";
       return;
@@ -356,6 +376,215 @@ function initContentTab() {
     e.target.value = "";
     renderAttachments();
     EM_COMMON.toast("Pièce(s) jointe(s) ajoutée(s) ✅");
+  });
+}
+
+/* ---------------- Transcription vocale des notes ----------------
+   Deux étapes, comme demandé : 1) transcription locale (Web Speech API du
+   navigateur, gratuite, sans clé API) pendant la dictée ; 2) mise en forme par
+   l'IA (fournisseur configuré dans Réglages) qui reformule le texte brut dicté
+   en note propre, en s'inspirant du STYLE des notes déjà prises par l'étudiant
+   dans cette matière (quelques exemples envoyés comme référence de mise en forme). */
+
+let speechRecognizer = null;
+let isRecording = false;
+let recordingShouldContinue = false;
+let transcriptFinalText = "";
+let restartAttemptsInARow = 0;
+// Erreurs qui signifient qu'il est inutile de relancer (permission refusée, pas de micro...) :
+// tout le reste (réseau, silence, coupure "aborted"...) est transitoire et géré par le
+// redémarrage automatique dans onend, pour que la dictée continue tant que l'utilisateur
+// n'a pas cliqué sur "Arrêter".
+const SPEECH_FATAL_ERRORS = new Set(["not-allowed", "service-not-allowed", "audio-capture", "language-not-supported"]);
+
+// Sélectionne quelques notes existantes de la matière (autres que celle en cours
+// d'édition) comme exemples de style pour l'IA — les plus récentes d'abord.
+async function getStyleExampleNotes(maxCount = 3) {
+  const candidates = [];
+  for (const course of SUBJECT.courses) {
+    let notes;
+    try { notes = await EM_DB.listCourseNotes(SUBJECT.slug, course.id); } catch (_) { continue; }
+    for (const n of notes) {
+      if (course.id === COURSE.id && n.name === currentNoteName) continue;
+      candidates.push({ ...n, courseId: course.id, courseTitle: course.title });
+    }
+  }
+  candidates.sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
+
+  const blocks = [];
+  for (const candidate of candidates.slice(0, maxCount)) {
+    try {
+      const note = await EM_DB.readCourseNote(SUBJECT.slug, candidate.courseId, candidate.name);
+      if (note.text && note.text.trim()) {
+        blocks.push({
+          type: "text",
+          text: `Exemple de note existante de l'étudiant (style à reproduire), cours "${candidate.courseTitle}" — "${note.title}" :\n\n${note.text}`,
+        });
+      }
+    } catch (_) { /* note illisible : on l'ignore simplement */ }
+  }
+  return blocks;
+}
+
+async function formatTranscriptWithAI(rawText) {
+  const exampleBlocks = await getStyleExampleNotes(3);
+  const { text } = await EM_AI.callAI({
+    system:
+      `Tu aides un étudiant ingénieur (S7, École Centrale Casablanca) à transformer la transcription orale brute d'une dictée en note de cours propre. ` +
+      `Matière : ${SUBJECT.name}. Cours : "${COURSE.title}". ` +
+      `La transcription vient d'une reconnaissance vocale : ponctuation quasi absente, hésitations et répétitions orales, formules mathématiques dites à voix haute ` +
+      `(ex. "x au carré", "intégrale de zéro à l'infini de f de x dx") à convertir en notation standard. ` +
+      (exampleBlocks.length
+        ? `Reproduis fidèlement le style, le niveau de détail et la mise en forme des exemples de notes de l'étudiant fournis ci-dessous (titres, listes, mise en gras, usage du LaTeX).`
+        : `Utilise une mise en forme claire et standard pour des notes de cours de maths ("## " pour les titres, "- " pour les listes, "**mot**" pour les termes clés).`) +
+      ` N'invente et n'ajoute AUCUN contenu, résultat ou explication qui n'est pas dans la transcription : reformule et structure uniquement ce qui a été dicté. ` +
+      `Réponds en français, uniquement avec la note reformulée, sans commentaire ni préambule. ` +
+      `Toute formule ou notation mathématique DOIT être écrite en LaTeX entre $...$ (en ligne) ou $$...$$ (bloc isolé), jamais en texte brut.`,
+    messages: [{ role: "user", content: [...exampleBlocks, { type: "text", text: `Transcription brute à mettre en forme :\n\n${rawText}` }] }],
+    maxTokens: 3000,
+  });
+  return text.trim();
+}
+
+function stopRecordingIfActive() {
+  if (isRecording && speechRecognizer) {
+    recordingShouldContinue = false;
+    try { speechRecognizer.stop(); } catch (_) { /* déjà arrêté */ }
+  }
+}
+
+function appendTextToNote(extraText) {
+  const textEl = document.getElementById("note-text");
+  const separator = textEl.value.trim() ? "\n\n" : "";
+  const newContent = textEl.value + separator + extraText.trim();
+  textEl.value = newContent;
+  if (noteEditor) noteEditor.setContent(newContent);
+  textEl.dispatchEvent(new Event("input", { bubbles: true }));
+  showNoteEdit();
+}
+
+function initTranscription() {
+  const toggleBtn = document.getElementById("record-toggle-btn");
+  const statusEl = document.getElementById("record-status");
+  const draftEl = document.getElementById("transcript-draft");
+  const formatBtn = document.getElementById("format-transcript-btn");
+  const insertRawBtn = document.getElementById("insert-raw-transcript-btn");
+
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) {
+    toggleBtn.disabled = true;
+    statusEl.textContent = "⚠️ Dictée vocale non supportée par ce navigateur (utilise Chrome ou Edge).";
+    return;
+  }
+
+  speechRecognizer = new SR();
+  speechRecognizer.lang = "fr-FR";
+  speechRecognizer.continuous = true;
+  speechRecognizer.interimResults = true;
+
+  speechRecognizer.onresult = (e) => {
+    restartAttemptsInARow = 0;
+    let interim = "";
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      const transcript = e.results[i][0].transcript;
+      if (e.results[i].isFinal) transcriptFinalText += transcript + " ";
+      else interim += transcript;
+    }
+    draftEl.value = (transcriptFinalText + interim).trim();
+    draftEl.scrollTop = draftEl.scrollHeight;
+  };
+  speechRecognizer.onerror = (e) => {
+    if (SPEECH_FATAL_ERRORS.has(e.error)) {
+      recordingShouldContinue = false;
+      statusEl.textContent = `⚠️ Erreur de reconnaissance vocale : ${e.error}`;
+      statusEl.classList.remove("recording");
+    }
+    // Les autres erreurs ("no-speech", "network", "aborted"...) sont transitoires :
+    // onend se déclenche juste après et se charge de relancer la dictée.
+  };
+  speechRecognizer.onend = () => {
+    // Le navigateur coupe automatiquement la session après un silence ou une brève
+    // coupure réseau : tant que l'utilisateur n'a pas cliqué sur "Arrêter", on relance
+    // (avec un court délai pour éviter une erreur "already started") — le texte déjà
+    // transcrit reste dans transcriptFinalText, donc rien n'est perdu.
+    if (recordingShouldContinue) {
+      restartAttemptsInARow++;
+      if (restartAttemptsInARow <= 20) {
+        setTimeout(() => {
+          if (!recordingShouldContinue) return;
+          try { speechRecognizer.start(); } catch (_) { /* déjà démarré, on ignore */ }
+        }, 300);
+        return;
+      }
+      // Trop d'échecs de relance consécutifs (ex. connexion coupée en continu) :
+      // on abandonne plutôt que de boucler indéfiniment en silence.
+      recordingShouldContinue = false;
+      statusEl.textContent = "⚠️ La dictée s'est interrompue plusieurs fois de suite (vérifie ta connexion) et a été arrêtée.";
+    }
+    isRecording = false;
+    toggleBtn.textContent = "🎙 Démarrer la dictée";
+    statusEl.classList.remove("recording");
+    const hasText = transcriptFinalText.trim().length > 0;
+    if (!statusEl.textContent) statusEl.textContent = hasText ? "Dictée arrêtée." : "";
+    formatBtn.style.display = hasText ? "" : "none";
+    insertRawBtn.style.display = hasText ? "" : "none";
+  };
+
+  toggleBtn.addEventListener("click", () => {
+    if (!isRecording) {
+      transcriptFinalText = "";
+      restartAttemptsInARow = 0;
+      draftEl.value = "";
+      draftEl.style.display = "";
+      formatBtn.style.display = "none";
+      insertRawBtn.style.display = "none";
+      recordingShouldContinue = true;
+      isRecording = true;
+      toggleBtn.textContent = "⏹ Arrêter la dictée";
+      statusEl.textContent = "Enregistrement en cours…";
+      statusEl.classList.add("recording");
+      try { speechRecognizer.start(); } catch (_) { /* déjà démarré */ }
+    } else {
+      recordingShouldContinue = false;
+      statusEl.textContent = "Arrêt en cours…";
+      speechRecognizer.stop();
+    }
+  });
+
+  formatBtn.addEventListener("click", async () => {
+    const raw = draftEl.value.trim();
+    if (!raw) return;
+    formatBtn.disabled = true;
+    formatBtn.textContent = "Mise en forme...";
+    try {
+      const formatted = await formatTranscriptWithAI(raw);
+      appendTextToNote(formatted);
+      draftEl.value = "";
+      draftEl.style.display = "none";
+      formatBtn.style.display = "none";
+      insertRawBtn.style.display = "none";
+      statusEl.textContent = "";
+      transcriptFinalText = "";
+      EM_COMMON.toast("Transcription mise en forme et ajoutée à la note ✅");
+    } catch (err) {
+      EM_COMMON.toast("Erreur : " + err.message, 5000);
+    } finally {
+      formatBtn.disabled = false;
+      formatBtn.textContent = "✨ Mettre en forme et ajouter à la note";
+    }
+  });
+
+  insertRawBtn.addEventListener("click", () => {
+    const raw = draftEl.value.trim();
+    if (!raw) return;
+    appendTextToNote(raw);
+    draftEl.value = "";
+    draftEl.style.display = "none";
+    formatBtn.style.display = "none";
+    insertRawBtn.style.display = "none";
+    statusEl.textContent = "";
+    transcriptFinalText = "";
+    EM_COMMON.toast("Transcription brute ajoutée à la note ✅");
   });
 }
 
@@ -623,7 +852,7 @@ async function correctTd(i) {
   if (existingErr) existingErr.remove();
 
   try {
-    const { text } = await EM_AI.callAI({
+    const result = await EM_AI.callAI({
       system:
         `Tu es un enseignant qui corrige un TD de mathématiques pour un étudiant ingénieur (S7, École Centrale Casablanca). ` +
         `Matière : ${SUBJECT.name}. Cours : "${COURSE.title}". ` +
@@ -632,9 +861,12 @@ async function correctTd(i) {
         `Réponds en français. Formatage : "## " pour les titres de section, "- " pour les listes, "**mot**" pour les termes clés. ` +
         `Toute formule ou notation mathématique DOIT être écrite en LaTeX entre $...$ (en ligne) ou $$...$$ (bloc isolé), jamais en texte brut.`,
       messages: [{ role: "user", content: blocks }],
-      maxTokens: 2000,
+      maxTokens: 8000,
       cacheKey: `${SLUG}::${COURSE_ID}::td${i}`,
     });
+    const text = result.truncated
+      ? `${result.text}\n\n> La correction a atteint la limite de sortie du modèle. Demande « continue à partir de la dernière section » pour poursuivre.`
+      : result.text;
     slot.correction = { text, date: new Date().toISOString() };
     await EM_DB.saveProgress(PROGRESS);
     renderTdSlots();
@@ -678,16 +910,57 @@ function parseQuizJson(raw) {
 
 function renderQuiz(quiz) {
   const box = document.getElementById("quiz-box");
-  box.innerHTML = `<div class="card">` + quiz.questions.map((q, qi) => `
-    <div class="quiz-q">
-      <div class="stem">${qi + 1}. ${EM_COMMON.escapeHtml(q.question)}</div>
-      ${q.options.map((opt, oi) => `
-        <label class="quiz-opt" data-q="${qi}" data-o="${oi}">
-          <input type="radio" name="q${qi}" value="${oi}" /> ${EM_COMMON.escapeHtml(opt)}
-        </label>
-      `).join("")}
-    </div>
-  `).join("") + `<button class="btn primary" id="submit-quiz-btn">Valider mes réponses</button></div>`;
+  box.innerHTML = `<div class="card quiz-container"></div>`;
+  const container = box.querySelector('.quiz-container');
+
+  quiz.questions.forEach((q, qi) => {
+    // Créer la structure de la question
+    const qEl = document.createElement('div');
+    qEl.className = 'quiz-q';
+
+    // Éléments pour la question (stem)
+    const stemEl = document.createElement('div');
+    stemEl.className = 'stem';
+    stemEl.textContent = (qi + 1) + '. ' + q.question;
+    qEl.appendChild(stemEl);
+
+    // Container pour les options
+    const optionsEl = document.createElement('div');
+    optionsEl.className = 'quiz-options';
+    qEl.appendChild(optionsEl);
+
+    // Ajouter chaque option
+    q.options.forEach((opt, oi) => {
+      const labelEl = document.createElement('label');
+      labelEl.className = 'quiz-opt';
+      labelEl.dataset.q = qi;
+      labelEl.dataset.o = oi;
+
+      const inputEl = document.createElement('input');
+      inputEl.type = 'radio';
+      inputEl.name = `q${qi}`;
+      inputEl.value = oi;
+
+      const textSpan = document.createElement('span');
+      textSpan.className = 'opt-text';
+      textSpan.textContent = opt;
+
+      labelEl.appendChild(inputEl);
+      labelEl.appendChild(textSpan);
+      optionsEl.appendChild(labelEl);
+    });
+
+    container.appendChild(qEl);
+  });
+
+  const submitBtn = document.createElement('button');
+  submitBtn.className = 'btn primary';
+  submitBtn.id = 'submit-quiz-btn';
+  submitBtn.textContent = 'Valider mes réponses';
+  container.appendChild(submitBtn);
+
+  // Rendre toutes les formules LaTeX dans le quiz
+  EM_COMMON.renderMath(container);
 
   document.getElementById("submit-quiz-btn").addEventListener("click", () => submitQuiz(quiz));
 }
@@ -707,9 +980,11 @@ async function submitQuiz(quiz) {
     });
     if (q.explanation) {
       const expl = document.createElement("div");
+      expl.className = "quiz-explanation markdown-body";
       expl.style.cssText = "font-size:12.5px; color:var(--muted); margin-top:6px;";
       expl.textContent = "💡 " + q.explanation;
       document.querySelectorAll(`[data-q="${qi}"]`)[document.querySelectorAll(`[data-q="${qi}"]`).length - 1].after(expl);
+      EM_COMMON.renderMath(expl);
     }
   });
   document.getElementById("submit-quiz-btn").disabled = true;

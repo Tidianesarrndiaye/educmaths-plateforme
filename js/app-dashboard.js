@@ -5,6 +5,26 @@
 const FIRST_NAME = "Cheikh";
 const MATH_KEYWORDS = ["bifurcation", "dérivées partielles", "optimisation stochastique", "edp"];
 
+// Même logique que dans app-planning.js : une ligne d'EDT propre à un groupe TD/TP
+// commence par "GRPTD<n>" ; les cours de langues utilisent leur propre numérotation
+// 1 à 12 ("G1 ANG : ...", "G12 FR : ..."). Sans ce filtre, la carte "Aujourd'hui"
+// affiche les créneaux de TOUS les groupes au lieu de ceux de l'utilisateur.
+const GRPTD_RE = /^GRPTD\s*(\d)/i;
+const GLANG_RE = /^G\s*(\d{1,2})\s*(?:ANG|FR)\b/i;
+let MY_GROUP = "2";
+let MY_LANG_GROUP = "12";
+
+function filterEntriesForMyGroup(entries) {
+  return entries.filter((t) => {
+    const trimmed = t.trim();
+    const mTd = GRPTD_RE.exec(trimmed);
+    if (mTd) return !MY_GROUP || mTd[1] === MY_GROUP;
+    const mLang = GLANG_RE.exec(trimmed);
+    if (mLang) return !MY_LANG_GROUP || mLang[1] === MY_LANG_GROUP;
+    return true;
+  });
+}
+
 function isMathEntry(text) {
   const low = text.toLowerCase();
   return MATH_KEYWORDS.some((k) => low.includes(k));
@@ -89,7 +109,7 @@ async function renderTodayBox() {
   const wi = await EM_DATE.currentWeekIndex(weeks.length - 1);
   const week = weeks[wi];
   const dayNames = ["Lun", "Mar", "Mer", "Jeu", "Ven"];
-  const start = await EM_DATE.getSemesterStart();
+  const start = await EM_DATE.getWeekGridStart();
   const todayIso = new Date().toISOString().slice(0, 10);
 
   let todayDay = null;
@@ -106,7 +126,9 @@ async function renderTodayBox() {
 
   let html = "";
   for (const slot of week.slots) {
-    const entries = (slot.entries[todayDay] || []).filter((t) => t.trim().toLowerCase() !== "pause");
+    const entries = filterEntriesForMyGroup(
+      (slot.entries[todayDay] || []).filter((t) => t.trim().toLowerCase() !== "pause")
+    );
     if (!entries.length) continue;
     html += `<div style="margin-bottom:10px;"><b style="font-size:12px;">${slot.time}</b>`;
     for (const e of entries) {
@@ -152,6 +174,8 @@ async function renderDeadlines(stats) {
 
 (async function init() {
   EM_COMMON.renderSidebar("dashboard");
+  MY_GROUP = await EM_DB.getSetting("mon_groupe_td", "2");
+  MY_LANG_GROUP = await EM_DB.getSetting("mon_groupe_langue", "12");
   await renderGreeting();
   const stats = await renderOverallStats();
   await renderSubjectCards(stats);
