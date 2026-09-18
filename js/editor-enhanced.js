@@ -982,9 +982,16 @@ class EnhancedMathEditor {
     const node = range.startContainer;
     const offset = range.startOffset;
 
-    // Trouver la ligne actuelle
-    const allText = this.editor.textContent;
-    const lines = allText.split('\n');
+    // Si le curseur est déjà dans la ligne actuellement surlignée, ne rien faire : déplacer
+    // le nœud texte dans le DOM (même pour le remettre au même endroit) fait perdre au
+    // navigateur la position exacte du curseur, qui retombe alors au tout début de la ligne
+    // — ce qui rendait la frappe impossible en mode focus (chaque caractère s'insérait au
+    // début au lieu de continuer où on écrivait).
+    const alreadyActive = this.editor.querySelector('.focus-line-active');
+    if (alreadyActive && node.nodeType === Node.TEXT_NODE && alreadyActive.contains(node)) {
+      return;
+    }
+
     const currentLineIndex = this.getCurrentLineIndex();
 
     // Réinitialiser l’ancienne ligne en conservant son nœud texte.
@@ -993,7 +1000,9 @@ class EnhancedMathEditor {
       el.remove();
     });
 
-    // Marquer la ligne actuelle sans modifier le texte sauvegardé.
+    // Marquer la ligne actuelle sans modifier le texte sauvegardé, puis restaurer
+    // explicitement la position du curseur : déplacer le nœud dans le DOM peut faire perdre
+    // la sélection du navigateur (elle retomberait sinon au début de la ligne).
     if (currentLineIndex >= 0 && node.nodeType === Node.TEXT_NODE) {
       let lineElement = node.parentElement;
       if (lineElement === this.editor) {
@@ -1004,6 +1013,11 @@ class EnhancedMathEditor {
       } else {
         lineElement.classList.add('focus-line-active');
       }
+      const newRange = document.createRange();
+      newRange.setStart(node, Math.min(offset, node.textContent.length));
+      newRange.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(newRange);
     }
   }
 
