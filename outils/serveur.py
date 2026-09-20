@@ -33,6 +33,17 @@ import socketserver
 import sys
 import urllib.parse
 
+# Quand la sortie standard n'est pas un vrai terminal (redirigée vers un fichier, lancée
+# depuis certains launchers...), Python retombe sur l'encodage de la console Windows
+# (cp1252 en français), qui ne sait pas écrire les emojis utilisés dans les messages
+# (👉, 📊...) : ça plantait tout le serveur au démarrage avec un UnicodeEncodeError.
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
 PORT = 8743
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 DATA_DIR = os.path.join(REPO_ROOT, "data")
@@ -407,13 +418,17 @@ def analyser_logs(log_path=LOG_PATH):
     ip_counts = collections.Counter()
     top_paths = collections.Counter()
     notes_actions = collections.Counter()
+    notes_distinctes = set()
     errors = []
     first_time = None
     last_time = None
 
     log_line_pattern = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) \[(\w+)\s*\] (.*)$")
     req_pattern = re.compile(r"^([\d\.]+|localhost|[a-f0-9:]+) - \"([A-Z]+)\s+([^\s\"]+)\s+HTTP/[\d\.]+\"\s+(\d{3})")
-    note_pattern = re.compile(r"Note (enregistrée|supprimée|renommée)")
+    # Chaque frappe déclenche une auto-sauvegarde (debounce 900 ms) qui écrit la même
+    # ligne "Note enregistrée" qu'un vrai clic sur "Enregistrer" : le nombre d'écritures
+    # ne reflète donc pas le nombre de notes réelles. On déduplique par nom de fichier.
+    note_pattern = re.compile(r"Note (enregistrée|supprimée|renommée) : (.+)$")
 
     with open(log_path, "r", encoding="utf-8", errors="replace") as f:
         for line in f:
@@ -438,8 +453,14 @@ def analyser_logs(log_path=LOG_PATH):
 
             nm = note_pattern.search(rest)
             if nm:
-                action = nm.group(1)
+                action, detail = nm.group(1), nm.group(2)
                 notes_actions[action] += 1
+                if action == "enregistrée":
+                    # Ne retirer que le suffixe " (N octets)" : certains titres de notes
+                    # contiennent eux-mêmes des parenthèses (ex. "Note sans titre (2).md").
+                    notes_distinctes.add(re.sub(r"\s\(\d+ octets\)$", "", detail).strip())
+                elif action == "renommée" and "->" in detail:
+                    notes_distinctes.add(detail.split("->")[-1].strip())
 
             if level in ("WARNING", "ERROR", "CRITICAL") or (rm and int(rm.group(4)) >= 400):
                 errors.append(f"[{ts}] [{level}] {rest.strip()}")
@@ -485,7 +506,12 @@ def analyser_logs(log_path=LOG_PATH):
     if notes_actions:
         print()
         print("📝 Activité sur les notes de cours :")
+        if "enregistrée" in notes_actions:
+            print(f"  • Notes réelles (fichiers distincts) : {len(notes_distinctes):>4}")
+            print(f"  • Écritures enregistrées (dont auto-sauvegarde) : {notes_actions['enregistrée']:>4}")
         for act, count in notes_actions.items():
+            if act == "enregistrée":
+                continue
             print(f"  • Notes {act:<12} : {count:>4}")
 
     if errors:
