@@ -206,6 +206,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def do_GET(self):
         parsed = urllib.parse.urlsplit(self.path)
+        # Le navigateur réclame /favicon.ico quand un PDF est ouvert directement (un PDF ne
+        # peut pas déclarer <link rel="icon">) : on répond 204 pour éviter un 404/WARNING inutile.
+        if parsed.path == "/favicon.ico":
+            self.send_response(204)
+            self.end_headers()
+            return
         if parsed.path == "/api/state":
             self._handle_get_state()
             return
