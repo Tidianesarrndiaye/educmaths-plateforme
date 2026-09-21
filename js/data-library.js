@@ -42,6 +42,12 @@ window.COURSE_LIBRARY = {
     "label": "TP",
     "file": "S7-2026-2027/Data-Analysis/TPs/TP1.pdf",
     "kind": "pdf"
+   },
+   {
+    "number": 2,
+    "label": "TP",
+    "file": "S7-2026-2027/Data-Analysis/TPs/TP2.pdf",
+    "kind": "pdf"
    }
   ],
   "correctionStatements": []

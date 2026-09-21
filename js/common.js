@@ -30,7 +30,8 @@ function renderSidebar(activeId) {
       <nav id="nav-links"></nav>
       <div id="subjects-nav"></div>
       <div class="sidebar-footer">
-        <button class="btn ghost sm block" id="theme-toggle">🌓 <span class="label">Thème</span></button>
+        <button class="btn ghost sm block" id="import-library-btn" title="Importer les nouveaux fichiers déposés dans S7-2026-2027/">📥 <span class="label">Importer les fichiers</span></button>
+        <button class="btn ghost sm block" id="theme-toggle" style="margin-top:6px;">🌓 <span class="label">Thème</span></button>
       </div>
     </aside>
   `;
@@ -43,6 +44,7 @@ function renderSidebar(activeId) {
   ).join("");
 
   document.getElementById("theme-toggle").addEventListener("click", toggleTheme);
+  document.getElementById("import-library-btn").addEventListener("click", (e) => importLibraryFiles(e.currentTarget));
 
   const sidebarEl = mount.querySelector(".sidebar");
   const toggleBtn = document.getElementById("sidebar-toggle");
@@ -153,6 +155,30 @@ function toast(message, ms = 3000) {
   el.textContent = message;
   document.body.appendChild(el);
   setTimeout(() => el.remove(), ms);
+}
+
+// Demande au serveur de rescanner S7-2026-2027/ (POST /api/importer, même logique que
+// outils/importer_cours.py). Recharge la page s'il y a du nouveau : js/data-library.js est
+// fusionné dans les matières par db.js au chargement.
+async function importLibraryFiles(btn) {
+  btn.disabled = true;
+  try {
+    const res = await fetch("/api/importer", { method: "POST" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    if (!data.added.length) {
+      toast("Aucun nouveau fichier à importer.");
+      return;
+    }
+    const names = data.added.slice(0, 3).map((f) => `${f.label} (${f.subject})`).join(", ");
+    const more = data.added.length > 3 ? `, +${data.added.length - 3} autre(s)` : "";
+    toast(`${data.added.length} nouveau(x) fichier(s) importé(s) : ${names}${more}`, 4000);
+    setTimeout(() => location.reload(), 1500);
+  } catch (err) {
+    toast(`Import impossible : ${err.message} (le serveur outils/serveur.py est-il lancé ?)`, 6000);
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 function fmtDate(iso) {

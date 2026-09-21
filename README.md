@@ -39,6 +39,9 @@ uv run python outils/serveur.py
   survivent à un nettoyage de cache ("Effacer les données de navigation"). `data/` est exclu de Git.
 - Il fournit l'API `/api/notes` qui gère un véritable **système de notes Markdown multi-fichiers**
   stockées directement sur disque sous `S7-2026-2027/<dossier matière>/notes/` (voir détails plus bas).
+- Il **importe automatiquement les nouveaux fichiers** de `S7-2026-2027/` (cours, TD/TP, corrections) à
+  chaque démarrage, et à la demande via l'API `/api/importer` (bouton **📥 Importer les fichiers** de la
+  barre latérale — voir « Lancer la synchronisation » plus bas).
 - Il intègre un système de **double journalisation (console + fichier conservé)** : les requêtes
   et événements s'affichent en temps réel dans ton terminal tout en étant enregistrés et conservés dans
   **`data/serveur.log`** (rotation automatique par tranches de 5 Mo pour préserver l'espace disque).
@@ -184,7 +187,12 @@ S7-2026-2027/
 
 ### Lancer la synchronisation
 
-Pour synchroniser ou actualiser la bibliothèque du site avec les fichiers présents dans ce dossier :
+Quand `outils/serveur.py` tourne, il n'y a **rien à lancer à la main** : la bibliothèque est synchronisée
+à chaque démarrage du serveur, et le bouton **📥 Importer les fichiers** (en bas de la barre latérale,
+sur toutes les pages) rescanne `S7-2026-2027/` à la demande — il affiche les fichiers nouvellement
+connectés (ex : `TP2 (Data Analysis)`) puis recharge la page.
+
+Pour synchroniser à la main (sans serveur) la bibliothèque du site avec les fichiers présents dans ce dossier :
 
 ```bash
 # Analyse l'ensemble du dossier S7-2026-2027/ :

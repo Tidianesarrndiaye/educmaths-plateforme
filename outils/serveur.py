@@ -7,7 +7,10 @@ Sert les fichiers du site comme `python3 -m http.server`, avec en plus :
    résumés, TDs, tests, réglages...) dans data/state.json, à la racine du projet.
 2. Une API de notes (`/api/notes*`) qui stocke et sert les notes de cours sous forme
    de fichiers Markdown (.md) sous S7-2026-2027/<matière>/notes/.
-3. Un système de journalisation complet (console + fichier de log conservé) :
+3. Une synchronisation de la bibliothèque de cours (outils/importer_cours.py) : lancée à
+   chaque démarrage du serveur, et à la demande via `POST /api/importer` (bouton
+   « Importer les nouveaux fichiers » de la barre latérale du site).
+4. Un système de journalisation complet (console + fichier de log conservé) :
    - Tous les logs sont affichés en direct dans le terminal.
    - Tous les logs sont également écrits et conservés dans data/serveur.log
      (avec rotation automatique pour préserver l'espace disque).
@@ -31,7 +34,10 @@ import os
 import re
 import socketserver
 import sys
+import threading
 import urllib.parse
+
+import importer_cours  # outils/importer_cours.py (même dossier que ce script)
 
 # Quand la sortie standard n'est pas un vrai terminal (redirigée vers un fichier, lancée
 # depuis certains launchers...), Python retombe sur l'encodage de la console Windows
@@ -136,6 +142,19 @@ def _unique_note_filename(dir_path, base, exclude=None):
         i += 1
 
 
+_library_sync_lock = threading.Lock()
+
+
+def synchroniser_bibliotheque():
+    """Rescanne S7-2026-2027/ et régénère js/data-library.js. Retourne le résumé de
+    importer_cours.sync_library() ({"files": total, "added": [nouveaux fichiers]})."""
+    with _library_sync_lock:
+        result = importer_cours.sync_library(REPO_ROOT, log=logger.debug)
+    for f in result["added"]:
+        logger.info(f"Bibliothèque : nouveau fichier connecté — {f['label']} ({f['subject']}) : {f['file']}")
+    return result
+
+
 def load_state():
     if not os.path.exists(STATE_PATH):
         raise ValueError("data/state.json introuvable — enregistre au moins une fois depuis la plateforme avant d'utiliser les notes")
@@ -204,6 +223,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         else:
             logger.info(log_line)
 
+    def end_headers(self):
+        # js/data-library.js est régénéré à chaque import (petit fichier) : jamais de cache,
+        # sinon le navigateur peut resservir une ancienne bibliothèque (cache heuristique sur
+        # Last-Modified, dont la précision d'une seconde donne même de faux 304).
+        if urllib.parse.urlsplit(self.path).path.endswith("/data-library.js"):
+            self.send_header("Cache-Control", "no-store")
+        super().end_headers()
+
     def do_GET(self):
         parsed = urllib.parse.urlsplit(self.path)
         # Le navigateur réclame /favicon.ico quand un PDF est ouvert directement (un PDF ne
@@ -234,7 +261,20 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if parsed.path == "/api/notes/delete":
             self._handle_delete_note()
             return
+        if parsed.path == "/api/importer":
+            self._handle_import_library()
+            return
         self.send_error(404, "Not found")
+
+    def _handle_import_library(self):
+        try:
+            result = synchroniser_bibliotheque()
+        except (Exception, SystemExit) as exc:
+            logger.error(f"{self.address_string()} - [_handle_import_library] Échec de l'import : {exc}", exc_info=True)
+            self._send_json(500, {"ok": False, "error": str(exc) or type(exc).__name__})
+            return
+        logger.info(f"{self.address_string()} - Import de la bibliothèque : {len(result['added'])} nouveau(x) fichier(s) sur {result['files']}")
+        self._send_json(200, {"ok": True, **result})
 
     def _handle_get_state(self):
         if os.path.exists(STATE_PATH):
@@ -548,6 +588,14 @@ def main():
 
     os.makedirs(DATA_DIR, exist_ok=True)
     setup_logging(args.log_file, verbose=args.verbose)
+
+    # Import automatique des nouveaux fichiers de S7-2026-2027/ à chaque démarrage ; un
+    # échec ne doit jamais empêcher le serveur de démarrer (le bouton du site reste dispo).
+    try:
+        result = synchroniser_bibliotheque()
+        logger.info(f"Bibliothèque de cours synchronisée : {result['files']} fichier(s), {len(result['added'])} nouveau(x)")
+    except (Exception, SystemExit) as exc:
+        logger.error(f"Import de la bibliothèque impossible au démarrage : {exc}", exc_info=True)
 
     server = ThreadingHTTPServer(("0.0.0.0", args.port), Handler)
     logger.info(f"EducMaths — serveur démarré sur http://localhost:{args.port}/ (écoute 0.0.0.0:{args.port})")
