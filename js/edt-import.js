@@ -130,6 +130,8 @@
     ro: /recherche\s+op[eé]rationnelle|\bRO\b/i,
     "data-analysis": /data\s+analysis|data\s+driven\s+decision\s+making|dddm/i,
     "modelisation-sd": /modélisation\s+et\s+simulation|^\s*modélisation\s*$/i,
+    // L'EDT écrit parfois "statique" ; on exclut le cours optionnel "CR1-Applications de la physique statique aux SHS".
+    "physique-statistique": /^(?!\s*CR\d)[\s\S]*physique\s+stat/i,
   };
 
   // Expression pour extraire un nom de professeur (ex: "N. Damil", "A. Ait El CADI").
@@ -206,8 +208,8 @@
   /* ---------------- Étape 3 : fusionner dans les matières existantes ---------------- */
 
   /**
-   * Met à jour UNIQUEMENT le prof, l'examen et le rattrapage des matières déjà présentes dans la base.
-   * NE CRÉE PAS de nouveaux cours - conserve les cours existants tels quels.
+   * Met à jour le prof, l'examen, le rattrapage et les dates des séances CM déjà datées des matières
+   * déjà présentes dans la base. NE CRÉE PAS de nouveaux cours et n'en supprime aucun.
    * Ne touche pas aux notes/résumés/TDs/tests (stockés séparément, par id de cours).
    */
   async function syncDetectedSubjects(weeks) {
@@ -219,6 +221,19 @@
       if (!subject) continue; // matière pas (encore) créée : on ne la crée pas automatiquement ici
 
       let changed = false;
+
+      // Recale sur ce nouvel EDT les séances CM déjà datées (id "cmN") : elles peuvent venir d'une
+      // ancienne trame (ex: le seed de js/data-subjects.js, calqué sur l'EDT de l'année passée).
+      // Aucun cours n'est créé ni supprimé ; les cours sans date (documents) ne sont pas touchés.
+      for (const [num, sess] of info.cmByNum.entries()) {
+        const course = (subject.courses || []).find((c) => c.id === `cm${num}` && c.week_index != null);
+        if (!course) continue;
+        const next = { week_index: sess.week_index, day_offset: sess.day_offset, time: sess.time, room: sess.room };
+        if (Object.keys(next).some((k) => course[k] !== next[k])) {
+          Object.assign(course, next);
+          changed = true;
+        }
+      }
 
       // Mettre à jour le professeur si détecté
       if (info.prof && (!subject.prof || subject.prof === "")) {

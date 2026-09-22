@@ -141,9 +141,10 @@ function renderTds() {
 function renderTdCorrections() {
   const title = document.getElementById("corrections-title");
   const list = document.getElementById("corrections-list");
+  // number == null : un seul fichier corrige tous les TD (ex: "Phy Stat correction TDs.pdf"), listé après les corrections numérotées.
   const corrections = (window.COURSE_LIBRARY?.[CURRENT_SLUG]?.correctionStatements || [])
     .slice()
-    .sort((a, b) => a.number - b.number || (a.label || "TD").localeCompare(b.label || "TD"));
+    .sort((a, b) => (a.number ?? Infinity) - (b.number ?? Infinity) || (a.label || "TD").localeCompare(b.label || "TD"));
 
   if (!corrections.length) {
     title.hidden = true;
@@ -154,7 +155,7 @@ function renderTdCorrections() {
   list.innerHTML = corrections.map((correction) => `
     <div class="card" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
       <div style="flex:1; min-width:0;">
-        <div style="font-weight:600; font-size:14px;">${correction.label || "TD"} ${correction.number}</div>
+        <div style="font-weight:600; font-size:14px;">${correction.number == null ? "Tous les TDs" : `${correction.label || "TD"} ${correction.number}`}</div>
         <div style="font-size:12px; color:var(--muted); margin-top:2px;">${EM_COMMON.escapeHtml(correction.file.split("/").pop())}</div>
       </div>
       <button class="btn sm ghost" data-read-correction="${EM_COMMON.escapeHtml(correction.file)}">▶ Lire</button>

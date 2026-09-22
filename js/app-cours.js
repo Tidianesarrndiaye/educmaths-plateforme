@@ -390,7 +390,11 @@ let speechRecognizer = null;
 let isRecording = false;
 let recordingShouldContinue = false;
 let transcriptFinalText = "";
+// Fin de phrase encore "provisoire" (non validée par le navigateur) : déjà affichée dans le brouillon,
+// à conserver si la session se coupe avant validation (voir onend).
+let pendingInterimText = "";
 let restartAttemptsInARow = 0;
+let recognitionStartedAt = 0;
 // Erreurs qui signifient qu'il est inutile de relancer (permission refusée, pas de micro...) :
 // tout le reste (réseau, silence, coupure "aborted"...) est transitoire et géré par le
 // redémarrage automatique dans onend, pour que la dictée continue tant que l'utilisateur
@@ -490,9 +494,24 @@ function initTranscription() {
       if (e.results[i].isFinal) transcriptFinalText += transcript + " ";
       else interim += transcript;
     }
+    pendingInterimText = interim;
     draftEl.value = (transcriptFinalText + interim).trim();
     draftEl.scrollTop = draftEl.scrollHeight;
   };
+  // Fin de l'enregistrement côté interface (arrêt demandé, erreur fatale ou abandon après échecs répétés).
+  const finishRecordingUi = () => {
+    isRecording = false;
+    draftEl.readOnly = false; // corrections manuelles possibles une fois la dictée terminée
+    toggleBtn.textContent = "🎙 Démarrer la dictée";
+    statusEl.classList.remove("recording");
+    const hasText = transcriptFinalText.trim().length > 0;
+    if (!statusEl.textContent.startsWith("⚠️")) statusEl.textContent = hasText ? "Dictée arrêtée." : "";
+    formatBtn.style.display = hasText ? "" : "none";
+    insertRawBtn.style.display = hasText ? "" : "none";
+  };
+  speechRecognizer.onstart = () => { recognitionStartedAt = Date.now(); };
+  // Le micro capte réellement : c'est le signal que l'on peut parler (les relances laissent un court trou).
+  speechRecognizer.onaudiostart = () => { if (recordingShouldContinue) statusEl.textContent = "Enregistrement en cours…"; };
   speechRecognizer.onerror = (e) => {
     if (SPEECH_FATAL_ERRORS.has(e.error)) {
       recordingShouldContinue = false;
@@ -507,13 +526,37 @@ function initTranscription() {
     // coupure réseau : tant que l'utilisateur n'a pas cliqué sur "Arrêter", on relance
     // (avec un court délai pour éviter une erreur "already started") — le texte déjà
     // transcrit reste dans transcriptFinalText, donc rien n'est perdu.
+    // Le texte encore provisoire, lui, ne serait jamais validé par le navigateur : il s'effacerait du
+    // brouillon au résultat suivant. On le garde comme du texte validé.
+    if (pendingInterimText.trim()) {
+      transcriptFinalText += pendingInterimText.trim() + " ";
+      pendingInterimText = "";
+      draftEl.value = transcriptFinalText.trim();
+    }
     if (recordingShouldContinue) {
+      const sessionMs = Date.now() - recognitionStartedAt;
+      // Une session qui a tenu quelques secondes (silence, limite de durée du navigateur) est une
+      // coupure normale, pas un échec : seuls les échecs immédiats et répétés arrêtent la dictée.
+      if (sessionMs >= 3000) restartAttemptsInARow = 0;
       restartAttemptsInARow++;
       if (restartAttemptsInARow <= 20) {
-        setTimeout(() => {
+        statusEl.textContent = "🔄 Relance du micro…";
+        // Relance immédiate : chaque instant d'attente est de la parole qui n'est pas captée.
+        // Attente de 300 ms seulement si la session vient de s'arrêter aussitôt (échec en boucle).
+        // Si le navigateur refuse encore de démarrer ("déjà démarré"), on réessaie vite au lieu
+        // de laisser la dictée morte alors que l'écran affiche "Enregistrement en cours…".
+        const restart = (retriesLeft) => {
           if (!recordingShouldContinue) return;
-          try { speechRecognizer.start(); } catch (_) { /* déjà démarré, on ignore */ }
-        }, 300);
+          try {
+            speechRecognizer.start();
+          } catch (_) {
+            if (retriesLeft > 0) { setTimeout(() => restart(retriesLeft - 1), 100); return; }
+            recordingShouldContinue = false;
+            statusEl.textContent = "⚠️ Le micro n'a pas pu être relancé : clique sur « Démarrer la dictée » pour reprendre.";
+            finishRecordingUi();
+          }
+        };
+        if (sessionMs < 1000) setTimeout(() => restart(5), 300); else restart(5);
         return;
       }
       // Trop d'échecs de relance consécutifs (ex. connexion coupée en continu) :
@@ -521,20 +564,19 @@ function initTranscription() {
       recordingShouldContinue = false;
       statusEl.textContent = "⚠️ La dictée s'est interrompue plusieurs fois de suite (vérifie ta connexion) et a été arrêtée.";
     }
-    isRecording = false;
-    toggleBtn.textContent = "🎙 Démarrer la dictée";
-    statusEl.classList.remove("recording");
-    const hasText = transcriptFinalText.trim().length > 0;
-    if (!statusEl.textContent) statusEl.textContent = hasText ? "Dictée arrêtée." : "";
-    formatBtn.style.display = hasText ? "" : "none";
-    insertRawBtn.style.display = hasText ? "" : "none";
+    finishRecordingUi();
   };
 
   toggleBtn.addEventListener("click", () => {
     if (!isRecording) {
-      transcriptFinalText = "";
+      // Reprend à la suite du brouillon non inséré (éventuellement corrigé à la main) au lieu de l'effacer :
+      // il n'est vidé que lorsqu'on l'ajoute à la note.
+      transcriptFinalText = draftEl.value.trim() ? draftEl.value.trim() + " " : "";
+      pendingInterimText = "";
       restartAttemptsInARow = 0;
-      draftEl.value = "";
+      recognitionStartedAt = Date.now();
+      // Pendant l'enregistrement le brouillon est réécrit à chaque résultat : toute frappe y serait écrasée.
+      draftEl.readOnly = true;
       draftEl.style.display = "";
       formatBtn.style.display = "none";
       insertRawBtn.style.display = "none";

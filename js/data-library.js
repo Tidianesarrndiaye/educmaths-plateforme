@@ -48,6 +48,12 @@ window.COURSE_LIBRARY = {
     "label": "TP",
     "file": "S7-2026-2027/Data-Analysis/TPs/TP2.pdf",
     "kind": "pdf"
+   },
+   {
+    "number": 2,
+    "label": "TP",
+    "file": "S7-2026-2027/Data-Analysis/TPs/tp2-powerbi/a_envoyer/TP2_JO_Dashboard_Cheikh_Ahmed_Tidiane_Sarr_Ndiaye.pdf",
+    "kind": "pdf"
    }
   ],
   "correctionStatements": []
@@ -121,6 +127,63 @@ window.COURSE_LIBRARY = {
     "number": 2,
     "label": "TD",
     "file": "S7-2026-2027/Modelisation et simulation des SD/Plan_correction_TD2_file_MM1.pdf",
+    "kind": "pdf"
+   }
+  ]
+ },
+ "physique-statistique": {
+  "subjectMeta": {
+   "name": "Physique statistique",
+   "shortName": "Physique stat.",
+   "prof": "P. Dufourcq",
+   "color": "#0d9488"
+  },
+  "chapters": [
+   {
+    "id": "doc-poly-physique-statistique-2023-dufourcq",
+    "title": "Poly physique statistique 2023 Dufourcq",
+    "file": "S7-2026-2027/Physique statistique/Cours/Poly physique statistique 2023 Dufourcq.pdf",
+    "kind": "pdf",
+    "order": 202300
+   }
+  ],
+  "tdStatements": [
+   {
+    "number": 1,
+    "label": "TD",
+    "file": "S7-2026-2027/Physique statistique/TDs/Enoncé TD n°1.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 2,
+    "label": "TD",
+    "file": "S7-2026-2027/Physique statistique/TDs/Enoncé TD n°2.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 3,
+    "label": "TD",
+    "file": "S7-2026-2027/Physique statistique/TDs/Enoncé TD n°3 .pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 4,
+    "label": "TD",
+    "file": "S7-2026-2027/Physique statistique/TDs/Enoncé TD n°4 .pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 5,
+    "label": "TD",
+    "file": "S7-2026-2027/Physique statistique/TDs/Enoncé TD n°5 .pdf",
+    "kind": "pdf"
+   }
+  ],
+  "correctionStatements": [
+   {
+    "number": null,
+    "label": "TD",
+    "file": "S7-2026-2027/Physique statistique/TDs/Phy Stat correction TDs.pdf",
     "kind": "pdf"
    }
   ]
@@ -395,13 +458,26 @@ window.COURSE_LIBRARY = {
   ],
   "tdStatements": [
    {
+    "number": 4,
+    "label": "TP",
+    "file": "S7-2026-2027/edp/TDs/TP4 .pdf",
+    "kind": "pdf"
+   },
+   {
     "number": 2026,
     "label": "TP",
     "file": "S7-2026-2027/edp/TDs/TP_EF_2026_2027_.pdf",
     "kind": "pdf"
    }
   ],
-  "correctionStatements": []
+  "correctionStatements": [
+   {
+    "number": 4,
+    "label": "TP",
+    "file": "S7-2026-2027/edp/TDs/Plan_correction_TP4_differences_finies.pdf",
+    "kind": "pdf"
+   }
+  ]
  },
  "francais": {
   "subjectMeta": {

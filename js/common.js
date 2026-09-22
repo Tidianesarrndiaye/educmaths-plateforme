@@ -203,19 +203,49 @@ function slugify(str) {
 }
 
 /* ---------- Rendu Markdown + maths (LaTeX/KaTeX) des réponses de l'IA ----------
-  Sous-ensemble volontairement limité (titres #/##, **gras**, `code`, listes, citations) : les
+  Sous-ensemble volontairement limité (titres #/##, **gras**, *italique*, `code`, listes, citations) : les
    prompts envoyés à l'IA (voir js/app-cours.js, js/app-assistant.js, js/app-planning.js)
    demandent explicitement de rester dans ce sous-ensemble et d'utiliser $...$/$$...$$
    pour les formules. Les underscores ne sont PAS convertis en italique pour ne pas
-   casser les indices LaTeX (ex: x_i). */
+   casser les indices LaTeX (ex: x_i).
+
+   L'italique *...* ne doit jamais être confondu avec le produit/la convolution "*" :
+   - les segments de maths ($...$, $$...$$, \(...\), \[...\]) et de code sont mis de côté avant
+     toute conversion, donc "$f*g$" reste intact ;
+   - hors maths, une étoile ouvrante doit être collée au mot suivant et ne pas suivre une
+     lettre/un chiffre, et la fermante collée au mot précédent : "2 * 3 * 4" et "a*b*c" restent du texte. */
+const MD_LITERAL_RE = /\$\$[\s\S]+?\$\$|\$[^$\n]+?\$|\\\([\s\S]+?\\\)|\\\[[\s\S]+?\\\]|`[^`\n]+`/g;
+const MD_ITALIC_RE = /(?<![\p{L}\p{N}*])\*(?=[^\s*])(.+?)(?<=[^\s*])\*(?![\p{L}\p{N}*])/gu;
+
+// Macros LaTeX que l'éditeur de notes insère telles quelles ("->" donne \rightarrow, "alpha" donne \alpha…,
+// voir autoFormatMap dans js/editor-enhanced.js). Écrites hors $...$, KaTeX ne les verrait pas et
+// elles s'afficheraient en brut : au rendu on les met en maths, avec leurs indices/exposants
+// éventuels (\alpha_1, \infty^{2}) et les \mathbb{R} / \mathrm{Var} des raccourcis RR, Var…
+const MD_BARE_LATEX_RE = new RegExp(
+  "\\\\(?:(?:mathbb|mathrm)\\{[A-Za-z]+\\}|(?:" + [
+    "rightarrow", "leftarrow", "leftrightarrow", "Rightarrow", "Leftrightarrow", "Longrightarrow", "longrightarrow", "to", "mapsto",
+    "neq", "geq", "leq", "infty",
+    "alpha", "beta", "gamma", "delta", "Delta", "epsilon", "zeta", "eta", "theta", "Theta", "lambda", "Lambda", "mu",
+    "pi", "Pi", "rho", "sigma", "Sigma", "tau", "phi", "Phi", "chi", "psi", "Psi", "omega", "Omega",
+    "sum", "prod", "int", "iint", "iiint", "oint", "lim", "max", "min", "sin", "cos", "tan", "log", "ln", "exp",
+    "pm", "mp", "times", "div", "cdot", "forall", "exists", "in", "notin", "subset", "subseteq", "cup", "cap", "emptyset",
+  ].join("|") + ")(?![A-Za-z]))(?:[_^](?:\\{[^{}]*\\}|[A-Za-z0-9]))*", "g");
+
 function inlineMd(text) {
+  // Segments protégés (maths, code) remplacés par un repère le temps des conversions.
+  const kept = [];
+  const keep = (html) => `${kept.push(html) - 1}`;
   return text
+    .replace(MD_LITERAL_RE, (seg) => keep(seg.startsWith("`") ? `<code>${seg.slice(1, -1)}</code>` : seg))
+    .replace(MD_BARE_LATEX_RE, (macro) => keep(`$${macro}$`))
+    .replace(/\*\*\*(.+?)\*\*\*/g, "<strong><em>$1</em></strong>")
     .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
-    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(MD_ITALIC_RE, "<em>$1</em>")
     .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (match, label, url) => {
       if (!/^(?:https?:\/\/|mailto:)/i.test(url)) return match;
       return `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`;
-    });
+    })
+    .replace(/(\d+)/g, (_, i) => kept[Number(i)]);
 }
 
 function renderMarkdown(raw) {
@@ -256,7 +286,21 @@ function renderMarkdown(raw) {
     html += `<li>${content}`;
     listStack[listStack.length - 1].liOpen = true;
   };
-  for (const line of lines) {
+  const isMathFence = (l) => /^\s*\$\$\s*$/.test(l);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    // Bloc de maths sur plusieurs lignes ("$$", formule, "$$"), tel que l'insère l'éditeur de notes :
+    // il doit rester d'un seul tenant pour que KaTeX le voie (et sans conversion markdown à l'intérieur).
+    if (isMathFence(line)) {
+      const close = lines.findIndex((l, j) => j > i && isMathFence(l));
+      if (close > i) {
+        closeList();
+        closeQuote();
+        html += `<div class="math-block">$$\n${escapeHtml(lines.slice(i + 1, close).join("\n"))}\n$$</div>`;
+        i = close;
+        continue;
+      }
+    }
     const heading = line.match(/^(#{1,4})\s+(.*)$/);
     const ol = line.match(/^(\s*)\d+[.)]\s+(.*)$/);
     const ul = line.match(/^(\s*)[-*]\s+(.*)$/);

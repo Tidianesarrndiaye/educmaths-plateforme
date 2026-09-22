@@ -72,6 +72,9 @@ KNOWN_SUBJECTS = [
     {"pattern": r"mod[ée]lisation\s+et\s+simulation\s+des\s+sd", "slug": "modelisation-sd",
      "name": "Modélisation et simulation des systèmes dynamiques",
      "shortName": "Modé. & Sim. SD", "prof": "", "color": "#2e9c5c"},
+    {"pattern": r"physique\s+stat", "slug": "physique-statistique",
+     "name": "Physique statistique",
+     "shortName": "Physique stat.", "prof": "P. Dufourcq", "color": "#0d9488"},
 ]
 
 PREVIEWABLE_EXT = {"pdf": "pdf", "png": "image", "jpg": "image", "jpeg": "image", "gif": "image", "webp": "image", "txt": "text", "md": "text"}
@@ -98,6 +101,7 @@ CORRECTION_DIR_RE = re.compile(r"^(?:corr|corrig\w*|correction|solutions?|repons
 TD_NUMBER_RE = re.compile(r"(^|[^a-z0-9])(td|tp)[^0-9]*(\d+)", re.IGNORECASE)
 CORRECTION_RE = re.compile(r"corrig|correction", re.IGNORECASE)
 CORRECTION_EXCLUDE_SUBSTRINGS = ("readme", "plan_realisation", "feuille_de_route")
+ALL_TD_CORRECTION_RE = re.compile(r"(^|[^a-z0-9])(td|tp)s?([^a-z0-9]|$)", re.IGNORECASE)
 CORRECTION_NUMBER_RE = re.compile(r"(?:corrig|correction)[^0-9]*(?:td|tp)?[^0-9]*(\d+)", re.IGNORECASE)
 
 COURSE_TITLE_OVERRIDES = {
@@ -229,7 +233,8 @@ def collect_td_statements(subject_dir):
             continue
         norm = normalize_ascii(entry)
         m = TD_NUMBER_RE.search(norm)
-        if not m or CORRECTION_RE.search(norm) or any(s in norm for s in EXCLUDE_SUBSTRINGS):
+        # "enonce" exclut les chapitres mais désigne justement un énoncé de TD ("Enoncé TD n°1.pdf")
+        if not m or CORRECTION_RE.search(norm) or any(s in norm for s in EXCLUDE_SUBSTRINGS if s != "enonce"):
             continue
         statements.append({"number": int(m.group(3)), "label": m.group(2).upper(), "path": full, "ext": ext})
     return statements
@@ -249,6 +254,11 @@ def collect_td_corrections(subject_dir):
             correction_match = CORRECTION_NUMBER_RE.search(norm)
             if correction_match:
                 corrections.append({"number": int(correction_match.group(1)), "label": "TD", "path": full, "ext": ext})
+            elif ALL_TD_CORRECTION_RE.search(norm) and not any(s in norm for s in CORRECTION_EXCLUDE_SUBSTRINGS):
+                # Un seul fichier corrige tous les TD (ex: "Phy Stat correction TDs.pdf") : il est gardé,
+                # sans numéro (number = None). Il faut que le nom parle de TD/TP : "Correction examen 2019"
+                # n'est pas une correction de TD.
+                corrections.append({"number": None, "label": "TD", "path": full, "ext": ext})
             continue
         if any(s in norm for s in CORRECTION_EXCLUDE_SUBSTRINGS):
             continue
@@ -338,7 +348,8 @@ def import_subject(subject_dir, slug, meta, repo_root, library, log=print):
             "file": rel_path,
             "kind": PREVIEWABLE_EXT[correction["ext"]],
         })
-        log(f"    correction {correction['label']}{correction['number']} connectée : {os.path.basename(correction['path'])}")
+        cible = "de tous les TD" if correction["number"] is None else f"{correction['label']}{correction['number']}"
+        log(f"    correction {cible} connectée : {os.path.basename(correction['path'])}")
     if td_corrections:
         log(f"    {len(td_corrections)} correction(s) de TD/TP connectée(s).")
 
@@ -366,7 +377,8 @@ def library_files(library):
         for td in entry.get("tdStatements", []):
             files[td["file"]] = (subject, f"{td['label']}{td['number']}")
         for correction in entry.get("correctionStatements", []):
-            files[correction["file"]] = (subject, f"Correction {correction['label']}{correction['number']}")
+            cible = "de tous les TD" if correction["number"] is None else f"{correction['label']}{correction['number']}"
+            files[correction["file"]] = (subject, f"Correction {cible}")
     return files
 
 

@@ -63,6 +63,22 @@ class TestSyncLibrary(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 importer_cours.sync_library(empty, log=lambda _msg: None)
 
+    def test_td_statements_named_enonce_and_one_correction_for_all_tds(self):
+        folder = "S7-2026-2027/Physique statistique/TDs/"
+        for name in ("Enoncé TD n°1.pdf", "Enoncé TD n°2 .pdf", "Phy Stat correction TDs.pdf", "Physique exam 2019.pdf"):
+            touch(self.repo, folder + name)
+        touch(self.repo, "S7-2026-2027/Physique statistique/Correction examen.pdf")  # pas une correction de TD
+        self.sync()
+
+        with open(os.path.join(self.repo, "js", "data-library.js"), encoding="utf-8") as f:
+            library = json.loads(f.read().split("window.COURSE_LIBRARY = ", 1)[1].rstrip().rstrip(";"))
+        entry = library["physique-statistique"]
+        self.assertEqual([td["number"] for td in entry["tdStatements"]], [1, 2])
+        self.assertEqual(
+            [(c["number"], c["file"]) for c in entry["correctionStatements"]],
+            [(None, folder + "Phy Stat correction TDs.pdf")],
+        )
+
 
 class TestImportEndpoint(unittest.TestCase):
     def test_post_importer_returns_new_files_and_library_is_never_cached(self):
