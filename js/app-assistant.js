@@ -256,7 +256,7 @@ async function executeChatTurn(userText, failedMsgId = null) {
         "Explique les notions clairement, avec rigueur mathématique mais de façon pédagogique, des exemples si utile, en français. " +
         "Si le contexte fourni contient un emploi du temps ou des statistiques, utilise-les pour personnaliser tes conseils. " +
         "Formatage : \"## \" pour les titres de section, \"- \" pour les listes, \"**mot**\" pour les termes clés. " +
-        "Toute formule ou notation mathématique DOIT être écrite en LaTeX entre $...$ (en ligne) ou $$...$$ (bloc isolé), jamais en texte brut.",
+        EM_COMMON.LATEX_INSTRUCTION,
       messages,
       maxTokens: 8000,
       cacheKey: "chat",

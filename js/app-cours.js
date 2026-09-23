@@ -443,7 +443,7 @@ async function formatTranscriptWithAI(rawText) {
         : `Utilise une mise en forme claire et standard pour des notes de cours de maths ("## " pour les titres, "- " pour les listes, "**mot**" pour les termes clés).`) +
       ` N'invente et n'ajoute AUCUN contenu, résultat ou explication qui n'est pas dans la transcription : reformule et structure uniquement ce qui a été dicté. ` +
       `Réponds en français, uniquement avec la note reformulée, sans commentaire ni préambule. ` +
-      `Toute formule ou notation mathématique DOIT être écrite en LaTeX entre $...$ (en ligne) ou $$...$$ (bloc isolé), jamais en texte brut.`,
+      EM_COMMON.LATEX_INSTRUCTION,
     messages: [{ role: "user", content: [...exampleBlocks, { type: "text", text: `Transcription brute à mettre en forme :\n\n${rawText}` }] }],
     maxTokens: 3000,
   });
@@ -757,7 +757,7 @@ function initResumeTab() {
           `À partir du contenu fourni, rédige un résumé de révision clair et structuré (définitions clés, théorèmes/résultats importants, ` +
           `méthodes de résolution, pièges classiques). Réponds en français. ` +
           `Formatage : utilise "## " pour les titres de section, "- " pour les listes, "**mot**" pour les termes clés. ` +
-          `Toute formule ou notation mathématique DOIT être écrite en LaTeX entre $...$ (en ligne) ou $$...$$ (bloc isolé), jamais en texte brut.`,
+          EM_COMMON.LATEX_INSTRUCTION,
         messages: [{ role: "user", content: [...blocks, { type: "text", text: "Génère le résumé de ce cours." }] }],
         maxTokens: 2000,
         cacheKey: `${SLUG}::${COURSE_ID}`,
@@ -901,7 +901,7 @@ async function correctTd(i) {
         `Corrige la réponse de l'étudiant comme le ferait un professeur : indique ce qui est correct, ce qui est faux ou incomplet et pourquoi, ` +
         `propose la méthode/solution correcte si besoin, et termine par une note indicative sur 20 (format "Note : X/20") ainsi que 2-3 conseils concrets. ` +
         `Réponds en français. Formatage : "## " pour les titres de section, "- " pour les listes, "**mot**" pour les termes clés. ` +
-        `Toute formule ou notation mathématique DOIT être écrite en LaTeX entre $...$ (en ligne) ou $$...$$ (bloc isolé), jamais en texte brut.`,
+        EM_COMMON.LATEX_INSTRUCTION,
       messages: [{ role: "user", content: blocks }],
       maxTokens: 8000,
       cacheKey: `${SLUG}::${COURSE_ID}::td${i}`,

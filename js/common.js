@@ -390,7 +390,17 @@ async function fetchLibraryFileBlock(filePath, kind, label) {
   return null;
 }
 
+// Consigne LaTeX commune à tous les prompts IA (résumé, correction de TD, assistant, planning...).
+// Précise explicitement de ne jamais inventer de commande (ex. \zeros, \toeplitz) : un mot ou un nom
+// de fonction en toutes lettres dans une formule doit être enveloppé dans \text{...}, sinon KaTeX
+// affiche la commande en rouge, non rendue (erreur constatée avec `\zeros` généré par l'IA).
+const LATEX_INSTRUCTION =
+  "Toute formule ou notation mathématique DOIT être écrite en LaTeX entre $...$ (en ligne) ou $$...$$ (bloc isolé), jamais en texte brut. " +
+  "N'utilise que des commandes LaTeX standards et reconnues par KaTeX : un mot, un nom de fonction ou un identifiant en toutes lettres à l'intérieur " +
+  "d'une formule (ex. noms de fonctions Scilab comme zeros, toeplitz, linspace) DOIT être écrit avec \\text{...} (ex. \\text{zeros}) — n'invente jamais " +
+  "de commande LaTeX comme \\zeros ou \\toeplitz.";
+
 window.EM_COMMON = {
-  renderSidebar, toast, fmtDate, escapeHtml, slugify, toggleTheme, renderMarkdown, renderMath, renderAiText,
+  renderSidebar, toast, fmtDate, escapeHtml, slugify, toggleTheme, renderMarkdown, renderMath, renderAiText, LATEX_INSTRUCTION,
   fileKindFromExt, fetchLibraryFileBlock,
 };

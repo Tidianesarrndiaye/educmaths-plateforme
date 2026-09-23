@@ -123,7 +123,7 @@ async function generatePlan() {
         "compte des cours déjà présents à l'emploi du temps (ne propose rien pendant les créneaux occupés). " +
         "Réponds en français, de façon structurée, style clair et direct. " +
         "Formatage : \"## \" pour les titres de section, \"- \" pour les listes, \"**mot**\" pour les termes clés. " +
-        "Toute formule ou notation mathématique DOIT être écrite en LaTeX entre $...$ (en ligne) ou $$...$$ (bloc isolé), jamais en texte brut.",
+        EM_COMMON.LATEX_INSTRUCTION,
       messages: [
         {
           role: "user",
