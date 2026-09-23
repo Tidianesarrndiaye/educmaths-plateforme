@@ -1,6 +1,6 @@
 # EducMaths — plateforme de suivi S7 (ECC Casablanca)
 
-Plateforme 100% locale (HTML/CSS/JS pur, aucun serveur externe requis) pour préparer et suivre
+Plateforme 100% locale (aucun serveur externe requis) pour préparer et suivre
 tes cours du Semestre 7 de l'École Centrale Casablanca :
 - **Instabilité et bifurcation de structures minces** (Bifurcation)
 - **Équations aux dérivées partielles** (EDP)
@@ -340,7 +340,7 @@ node tests/critical.test.js
 
 ## Spécifications techniques & Sécurité
 
-- **Zéro dépendance CDN externe :** Tout le code, les polices et KaTeX sont hébergés localement pour un fonctionnement hors-ligne garanti.
+- **Zéro dépendance CDN externe :** tout le code, les polices et les librairies (KaTeX, etc.) sont hébergés localement (vendorisés dans `vendor/`) pour un fonctionnement hors-ligne garanti. Cette contrainte ne veut pas dire "que du HTML/CSS/JS écrit à la main" : on privilégie des librairies éprouvées (rendu Markdown, éditeur de texte riche, etc.) dès qu'elles apportent plus de robustesse qu'une implémentation maison, tant qu'elles peuvent être vendorisées localement et fonctionner hors-ligne.
 - **Confidentialité des clés API :** Les clés restent strictement sur ta machine (`js/config.local.js` ou IndexedDB). Elles ne transitent jamais vers un serveur tiers et sont envoyées directement et uniquement aux endpoints officiels sécurisés (Anthropic, Google ou Mistral).
 - **Gestion des gros documents :** Le prompt caching (Claude, Gemini, Mistral) évite de recharger ou de refacturer inutilement les gros polycopiés de cours lors des échanges successifs avec l'assistant.
 - **Support multimodal :** Les corrections de TD et analyses de documents acceptent les PDF textuels, les scans et les photos de copies manuscrites.
