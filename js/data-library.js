@@ -142,6 +142,36 @@ window.COURSE_LIBRARY = {
     "label": "TD",
     "file": "S7-2026-2027/Modelisation et simulation des SD/Plan_correction_TD2_file_MM1.pdf",
     "kind": "pdf"
+   },
+   {
+    "number": 1,
+    "label": "TD",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/TD/Correction TD1 - Exercice 1.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 1,
+    "label": "TD",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/TD/Correction TD1 - Exercice 3.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 1,
+    "label": "TD",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/TD/Correction TD1 - Génération de nombres et variables aléatoires.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 2,
+    "label": "TD",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/TD/Correction TD2 - Simulation d'une file d'attente MM1.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 2,
+    "label": "TD",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/TD/Correction TD2.pdf",
+    "kind": "pdf"
    }
   ],
   "complements": []
