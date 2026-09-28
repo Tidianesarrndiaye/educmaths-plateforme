@@ -401,6 +401,34 @@ let recognitionStartedAt = 0;
 // n'a pas cliqué sur "Arrêter".
 const SPEECH_FATAL_ERRORS = new Set(["not-allowed", "service-not-allowed", "audio-capture", "language-not-supported"]);
 
+/* ---------------- Filet de sécurité : brouillon de dictée sauvegardé en local ----------------
+   Le brouillon (texte dicté pas encore inséré dans la note) ne vit qu'en mémoire JS tant qu'on
+   n'a pas cliqué sur "Mettre en forme"/"Insérer le texte brut" : un rechargement de page avant
+   ce clic le perdait entièrement, sans aucune copie nulle part (ni serveur, ni IndexedDB). On le
+   sauvegarde donc en localStorage au fil de la dictée, par matière+cours, et on le restaure au
+   chargement de la page s'il n'a jamais été inséré. */
+function transcriptDraftStorageKey() {
+  return `em_transcript_draft:${SUBJECT.slug}:${COURSE.id}`;
+}
+function persistTranscriptDraft(text) {
+  try {
+    if (text && text.trim()) {
+      localStorage.setItem(transcriptDraftStorageKey(), JSON.stringify({ text: text.trim(), savedAt: Date.now() }));
+    } else {
+      localStorage.removeItem(transcriptDraftStorageKey());
+    }
+  } catch (_) { /* localStorage indisponible (navigation privée...) : tant pis, pas de filet */ }
+}
+function clearPersistedTranscriptDraft() {
+  try { localStorage.removeItem(transcriptDraftStorageKey()); } catch (_) { /* ignore */ }
+}
+function readPersistedTranscriptDraft() {
+  try {
+    const raw = localStorage.getItem(transcriptDraftStorageKey());
+    return raw ? JSON.parse(raw) : null;
+  } catch (_) { return null; }
+}
+
 // Sélectionne quelques notes existantes de la matière (autres que celle en cours
 // d'édition) comme exemples de style pour l'IA — les plus récentes d'abord.
 async function getStyleExampleNotes(maxCount = 3) {
@@ -474,10 +502,76 @@ function initTranscription() {
   const formatBtn = document.getElementById("format-transcript-btn");
   const insertRawBtn = document.getElementById("insert-raw-transcript-btn");
 
+  let restoredDraftAt = null;
+  const savedDraft = readPersistedTranscriptDraft();
+  if (savedDraft && savedDraft.text && savedDraft.text.trim()) {
+    transcriptFinalText = savedDraft.text.trim() + " ";
+    draftEl.value = savedDraft.text.trim();
+    draftEl.style.display = "";
+    draftEl.readOnly = false;
+    formatBtn.style.display = "";
+    insertRawBtn.style.display = "";
+    restoredDraftAt = savedDraft.savedAt;
+    statusEl.textContent = `📝 Brouillon de dictée restauré (non inséré, du ${new Date(savedDraft.savedAt).toLocaleString("fr-FR")}) — vérifie puis ajoute-le à la note.`;
+  }
+
+  // Corrections manuelles du brouillon restauré (ou fait après l'arrêt de la dictée) : on les persiste aussi.
+  draftEl.addEventListener("input", () => {
+    if (!draftEl.readOnly) persistTranscriptDraft(draftEl.value);
+  });
+
+  // Avertit avant de quitter/recharger la page tant qu'une dictée est en cours ou qu'un brouillon
+  // n'a pas encore été inséré dans la note : c'est exactement la situation qui a fait perdre une
+  // transcription complète par le passé (page rechargée avant le clic "Insérer").
+  window.addEventListener("beforeunload", (e) => {
+    if (isRecording || draftEl.value.trim()) {
+      e.preventDefault();
+      e.returnValue = "";
+    }
+  });
+
+  formatBtn.addEventListener("click", async () => {
+    const raw = draftEl.value.trim();
+    if (!raw) return;
+    formatBtn.disabled = true;
+    formatBtn.textContent = "Mise en forme...";
+    try {
+      const formatted = await formatTranscriptWithAI(raw);
+      appendTextToNote(formatted);
+      draftEl.value = "";
+      draftEl.style.display = "none";
+      formatBtn.style.display = "none";
+      insertRawBtn.style.display = "none";
+      statusEl.textContent = "";
+      transcriptFinalText = "";
+      clearPersistedTranscriptDraft();
+      EM_COMMON.toast("Transcription mise en forme et ajoutée à la note ✅");
+    } catch (err) {
+      EM_COMMON.toast("Erreur : " + err.message, 5000);
+    } finally {
+      formatBtn.disabled = false;
+      formatBtn.textContent = "✨ Mettre en forme et ajouter à la note";
+    }
+  });
+
+  insertRawBtn.addEventListener("click", () => {
+    const raw = draftEl.value.trim();
+    if (!raw) return;
+    appendTextToNote(raw);
+    draftEl.value = "";
+    draftEl.style.display = "none";
+    formatBtn.style.display = "none";
+    insertRawBtn.style.display = "none";
+    statusEl.textContent = "";
+    transcriptFinalText = "";
+    clearPersistedTranscriptDraft();
+    EM_COMMON.toast("Transcription brute ajoutée à la note ✅");
+  });
+
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) {
     toggleBtn.disabled = true;
-    statusEl.textContent = "⚠️ Dictée vocale non supportée par ce navigateur (utilise Chrome ou Edge).";
+    if (!restoredDraftAt) statusEl.textContent = "⚠️ Dictée vocale non supportée par ce navigateur (utilise Chrome ou Edge).";
     return;
   }
 
@@ -497,6 +591,7 @@ function initTranscription() {
     pendingInterimText = interim;
     draftEl.value = (transcriptFinalText + interim).trim();
     draftEl.scrollTop = draftEl.scrollHeight;
+    persistTranscriptDraft(draftEl.value);
   };
   // Fin de l'enregistrement côté interface (arrêt demandé, erreur fatale ou abandon après échecs répétés).
   const finishRecordingUi = () => {
@@ -532,6 +627,7 @@ function initTranscription() {
       transcriptFinalText += pendingInterimText.trim() + " ";
       pendingInterimText = "";
       draftEl.value = transcriptFinalText.trim();
+      persistTranscriptDraft(draftEl.value);
     }
     if (recordingShouldContinue) {
       const sessionMs = Date.now() - recognitionStartedAt;
@@ -591,42 +687,6 @@ function initTranscription() {
       statusEl.textContent = "Arrêt en cours…";
       speechRecognizer.stop();
     }
-  });
-
-  formatBtn.addEventListener("click", async () => {
-    const raw = draftEl.value.trim();
-    if (!raw) return;
-    formatBtn.disabled = true;
-    formatBtn.textContent = "Mise en forme...";
-    try {
-      const formatted = await formatTranscriptWithAI(raw);
-      appendTextToNote(formatted);
-      draftEl.value = "";
-      draftEl.style.display = "none";
-      formatBtn.style.display = "none";
-      insertRawBtn.style.display = "none";
-      statusEl.textContent = "";
-      transcriptFinalText = "";
-      EM_COMMON.toast("Transcription mise en forme et ajoutée à la note ✅");
-    } catch (err) {
-      EM_COMMON.toast("Erreur : " + err.message, 5000);
-    } finally {
-      formatBtn.disabled = false;
-      formatBtn.textContent = "✨ Mettre en forme et ajouter à la note";
-    }
-  });
-
-  insertRawBtn.addEventListener("click", () => {
-    const raw = draftEl.value.trim();
-    if (!raw) return;
-    appendTextToNote(raw);
-    draftEl.value = "";
-    draftEl.style.display = "none";
-    formatBtn.style.display = "none";
-    insertRawBtn.style.display = "none";
-    statusEl.textContent = "";
-    transcriptFinalText = "";
-    EM_COMMON.toast("Transcription brute ajoutée à la note ✅");
   });
 }
 
