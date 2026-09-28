@@ -400,7 +400,21 @@ const LATEX_INSTRUCTION =
   "d'une formule (ex. noms de fonctions Scilab comme zeros, toeplitz, linspace) DOIT être écrit avec \\text{...} (ex. \\text{zeros}) — n'invente jamais " +
   "de commande LaTeX comme \\zeros ou \\toeplitz.";
 
+// Bascule d'onglets générique (utilisée par la page Cours et la page Matière) : câble tout
+// bouton `.section-tabs button[data-tab="x"]` pour activer le panneau `#panel-x` et lui seul.
+function initTabs() {
+  document.querySelectorAll(".section-tabs button").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".section-tabs button").forEach((b) => b.classList.remove("active"));
+      document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
+      btn.classList.add("active");
+      document.getElementById("panel-" + btn.dataset.tab).classList.add("active");
+    });
+  });
+}
+
 window.EM_COMMON = {
   renderSidebar, toast, fmtDate, escapeHtml, slugify, toggleTheme, renderMarkdown, renderMath, renderAiText, LATEX_INSTRUCTION,
+  initTabs,
   fileKindFromExt, fetchLibraryFileBlock,
 };

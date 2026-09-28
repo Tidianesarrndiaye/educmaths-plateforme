@@ -12,7 +12,8 @@ window.COURSE_LIBRARY = {
   },
   "chapters": [],
   "tdStatements": [],
-  "correctionStatements": []
+  "correctionStatements": [],
+  "complements": []
  },
  "conference": {
   "subjectMeta": {
@@ -23,7 +24,8 @@ window.COURSE_LIBRARY = {
   },
   "chapters": [],
   "tdStatements": [],
-  "correctionStatements": []
+  "correctionStatements": [],
+  "complements": []
  },
  "data-analysis": {
   "subjectMeta": {
@@ -67,7 +69,8 @@ window.COURSE_LIBRARY = {
     "kind": "pdf"
    }
   ],
-  "correctionStatements": []
+  "correctionStatements": [],
+  "complements": []
  },
  "modelisation-sd": {
   "subjectMeta": {
@@ -140,7 +143,8 @@ window.COURSE_LIBRARY = {
     "file": "S7-2026-2027/Modelisation et simulation des SD/Plan_correction_TD2_file_MM1.pdf",
     "kind": "pdf"
    }
-  ]
+  ],
+  "complements": []
  },
  "physique-statistique": {
   "subjectMeta": {
@@ -197,7 +201,8 @@ window.COURSE_LIBRARY = {
     "file": "S7-2026-2027/Physique statistique/TDs/Phy Stat correction TDs.pdf",
     "kind": "pdf"
    }
-  ]
+  ],
+  "complements": []
  },
  "ro": {
   "subjectMeta": {
@@ -321,6 +326,38 @@ window.COURSE_LIBRARY = {
     "file": "S7-2026-2027/RO/TD/corr TD/plan_de correction_TD1_FMS.pdf",
     "kind": "pdf"
    }
+  ],
+  "complements": [
+   {
+    "id": "doc-heuristiquemeta",
+    "title": "HeuristiqueMeta",
+    "file": "S7-2026-2027/RO/Compléments/HeuristiqueMeta.pdf",
+    "kind": "pdf"
+   },
+   {
+    "id": "doc-heuristiques",
+    "title": "HEURISTIQUES",
+    "file": "S7-2026-2027/RO/Compléments/HEURISTIQUES.pdf",
+    "kind": "pdf"
+   },
+   {
+    "id": "doc-metaheuristiques-quelquesconseilspourenfairebonusage",
+    "title": "MÉTAHEURISTIQUES QuelquesConseilsPourEnFaireBonUsage",
+    "file": "S7-2026-2027/RO/Compléments/MÉTAHEURISTIQUES-QuelquesConseilsPourEnFaireBonUsage.pdf",
+    "kind": "pdf"
+   },
+   {
+    "id": "doc-modelisation",
+    "title": "Modelisation",
+    "file": "S7-2026-2027/RO/Compléments/Modelisation.pdf",
+    "kind": "pdf"
+   },
+   {
+    "id": "doc-proglin",
+    "title": "ProgLin",
+    "file": "S7-2026-2027/RO/Compléments/ProgLin.zip",
+    "kind": "file"
+   }
   ]
  },
  "reflexion-numerique": {
@@ -332,7 +369,8 @@ window.COURSE_LIBRARY = {
   },
   "chapters": [],
   "tdStatements": [],
-  "correctionStatements": []
+  "correctionStatements": [],
+  "complements": []
  },
  "bifurcation": {
   "subjectMeta": {
@@ -393,7 +431,8 @@ window.COURSE_LIBRARY = {
    }
   ],
   "tdStatements": [],
-  "correctionStatements": []
+  "correctionStatements": [],
+  "complements": []
  },
  "edp": {
   "subjectMeta": {
@@ -488,7 +527,8 @@ window.COURSE_LIBRARY = {
     "file": "S7-2026-2027/edp/TDs/Plan_correction_TP4_differences_finies.pdf",
     "kind": "pdf"
    }
-  ]
+  ],
+  "complements": []
  },
  "francais": {
   "subjectMeta": {
@@ -499,7 +539,8 @@ window.COURSE_LIBRARY = {
   },
   "chapters": [],
   "tdStatements": [],
-  "correctionStatements": []
+  "correctionStatements": [],
+  "complements": []
  },
  "optim-stochastique": {
   "subjectMeta": {
@@ -544,7 +585,8 @@ window.COURSE_LIBRARY = {
     "kind": "pdf"
    }
   ],
-  "correctionStatements": []
+  "correctionStatements": [],
+  "complements": []
  },
  "penser-la-complexite": {
   "subjectMeta": {
@@ -605,6 +647,7 @@ window.COURSE_LIBRARY = {
    }
   ],
   "tdStatements": [],
-  "correctionStatements": []
+  "correctionStatements": [],
+  "complements": []
  }
 };

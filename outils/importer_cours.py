@@ -92,6 +92,11 @@ EXCLUDE_SUBSTRINGS = [
 ]
 CONTENT_SUBDIR_NAMES = {"cours", "slides", "polycopié", "polycopies", "chapitres"}
 TD_SUBDIR_NAMES = {"td", "tds", "tp", "tps"}
+# Sous-dossier de documents annexes (fiches, tutoriels, archives...) qui ne sont ni des
+# chapitres de cours ni des TD : invisibles sinon, car collect_eligible_files ne regarde
+# jamais dans un sous-dossier qu'il ne reconnaît pas. Comparé au nom normalisé (sans
+# accents, minuscules), donc "Compléments" comme "complements" sont reconnus.
+COMPLEMENT_SUBDIR_NAMES = {"complements", "annexes", "ressources", "documents"}
 CORRECTION_DIR_RE = re.compile(r"^(?:corr|corrig\w*|correction|solutions?|reponses?)(?:[\s_-]|$)", re.IGNORECASE)
 
 # Énoncés de TD/TP (ex: "TD1-Gradient.pdf", "TP2-Simulation.pdf", "TP_EF_2026_2027_.pdf") : reconnus par leur
@@ -218,6 +223,29 @@ def collect_eligible_files(subject_dir, log=print):
                 continue
             files.append(full)
     return files
+
+
+def collect_complementary_files(subject_dir):
+    """Retourne les fichiers d'un sous-dossier "Compléments"/"Annexes"/"Ressources"/"Documents"
+    (accents et casse ignorés) : du contenu ni cours ni TD (fiches, tutoriels, archives...),
+    invisible autrement puisque collect_eligible_files ne regarde jamais dans un sous-dossier
+    qu'il ne reconnaît pas. Contrairement aux chapitres, aucune restriction de format : une
+    archive .zip par ex. reste un complément valide (téléchargeable, même si non prévisualisable).
+    Les fichiers "exclus" habituels (exam/corrig/qcm/rapport/rendu/...) restent filtrés."""
+    complement_dirs = []
+    for entry in sorted(os.listdir(subject_dir)):
+        full = os.path.join(subject_dir, entry)
+        if os.path.isdir(full) and normalize_ascii(entry).strip() in COMPLEMENT_SUBDIR_NAMES:
+            complement_dirs.append(full)
+
+    files = []
+    for d in complement_dirs:
+        for current, _dirnames, filenames in os.walk(d):
+            for entry in sorted(filenames):
+                if looks_like_excluded(entry):
+                    continue
+                files.append(os.path.join(current, entry))
+    return sorted(files, key=lambda p: normalize_ascii(os.path.basename(p)))
 
 
 def collect_td_statements(subject_dir):
@@ -353,7 +381,23 @@ def import_subject(subject_dir, slug, meta, repo_root, library, log=print):
     if td_corrections:
         log(f"    {len(td_corrections)} correction(s) de TD/TP connectée(s).")
 
-    if not chapters and not td_statements and not td_corrections:
+    complements = []
+    for src in collect_complementary_files(subject_dir):
+        rel_path = to_repo_relative(src, repo_root)
+        filename = os.path.basename(src)
+        stem = filename.rsplit(".", 1)[0]
+        ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+        complements.append({
+            "id": "doc-" + slugify(stem),
+            "title": prettify_title(stem),
+            "file": rel_path,
+            "kind": PREVIEWABLE_EXT.get(ext, "file"),
+        })
+        log(f"    complément connecté : {filename}")
+    if complements:
+        log(f"    {len(complements)} complément(s) connecté(s).")
+
+    if not chapters and not td_statements and not td_corrections and not complements:
         log("    aucun fichier éligible trouvé (matière tout de même enregistrée, sans contenu).")
 
     library[slug] = {
@@ -364,6 +408,7 @@ def import_subject(subject_dir, slug, meta, repo_root, library, log=print):
         "chapters": chapters,
         "tdStatements": td_statements,
         "correctionStatements": td_corrections,
+        "complements": complements,
     }
 
 
@@ -379,6 +424,8 @@ def library_files(library):
         for correction in entry.get("correctionStatements", []):
             cible = "de tous les TD" if correction["number"] is None else f"{correction['label']}{correction['number']}"
             files[correction["file"]] = (subject, f"Correction {cible}")
+        for doc in entry.get("complements", []):
+            files[doc["file"]] = (subject, doc["title"])
     return files
 
 

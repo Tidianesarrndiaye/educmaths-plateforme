@@ -32,14 +32,28 @@
 
     <div class="card" style="margin-bottom:20px;" id="exam-card"></div>
 
-    <h2 style="font-size:16px; margin-bottom:12px;">Cours</h2>
-    <div id="courses-list" style="display:flex; flex-direction:column; gap:10px;"></div>
+    <div class="section-tabs">
+      <button class="active" data-tab="cours">📘 Cours</button>
+      <button data-tab="tds" id="tab-tds" hidden>🧮 TDs</button>
+      <button data-tab="corrections" id="tab-corrections" hidden>✅ Corrections</button>
+      <button data-tab="complements" id="tab-complements" hidden>📎 Compléments</button>
+    </div>
 
-    <h2 style="font-size:16px; margin:24px 0 12px;" id="tds-title" hidden>TDs</h2>
-    <div id="tds-list" style="display:flex; flex-direction:column; gap:10px;"></div>
+    <div class="tab-panel active" id="panel-cours">
+      <div id="courses-list" style="display:flex; flex-direction:column; gap:10px;"></div>
+    </div>
 
-    <h2 style="font-size:16px; margin:24px 0 12px;" id="corrections-title" hidden>Corrections des TDs</h2>
-    <div id="corrections-list" style="display:flex; flex-direction:column; gap:10px;"></div>
+    <div class="tab-panel" id="panel-tds">
+      <div id="tds-list" style="display:flex; flex-direction:column; gap:10px;"></div>
+    </div>
+
+    <div class="tab-panel" id="panel-corrections">
+      <div id="corrections-list" style="display:flex; flex-direction:column; gap:10px;"></div>
+    </div>
+
+    <div class="tab-panel" id="panel-complements">
+      <div id="complements-list" style="display:flex; flex-direction:column; gap:10px;"></div>
+    </div>
   </main>
 </div>
 

@@ -101,19 +101,6 @@ async function fileInputToAttachment(file) {
   return { name: file.name, mime: file.type || "application/octet-stream", data, addedAt: new Date().toISOString() };
 }
 
-/* ---------------- Tabs ---------------- */
-
-function initTabs() {
-  document.querySelectorAll(".section-tabs button").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      document.querySelectorAll(".section-tabs button").forEach((b) => b.classList.remove("active"));
-      document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
-      btn.classList.add("active");
-      document.getElementById("panel-" + btn.dataset.tab).classList.add("active");
-    });
-  });
-}
-
 /* ---------------- Header ---------------- */
 
 async function renderHeader() {
@@ -1175,7 +1162,7 @@ function initTestTab() {
   if (!COURSE) { location.href = `matiere.html?slug=${encodeURIComponent(SLUG)}`; return; }
   PROGRESS = await EM_DB.getProgress(SLUG, COURSE_ID);
 
-  initTabs();
+  EM_COMMON.initTabs();
   await renderHeader();
   initRename();
   document.getElementById("done-btn").addEventListener("click", toggleDone);
