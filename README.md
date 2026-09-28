@@ -111,10 +111,11 @@ Pour ne pas avoir à ressaisir tes clés à chaque changement de navigateur ou d
   - `gemini-3.5-flash-lite`, `gemini-3.1-flash-lite`, `gemini-flash-latest`, `gemini-3.7-flash`
   - *Prompt caching natif et gratuit sur Gemini*.
 - **Mistral :**
-  - `mistral-large-latest` (Excellent pour le texte et le raisonnement)
-  - `pixtral-large-latest` (**Recommandé pour la vision** : obligatoire si tu souhaites que l'IA lise tes photos de copies ou PDFs de TD)
-  - `mistral-small-latest` (Économique)
+  - `mistral-large-latest` (Excellent pour le texte et le raisonnement — et **nativement multimodal**, donc utilisable aussi pour lire tes photos de copies ou PDFs de TD)
+  - `mistral-small-latest` (Économique — également multimodal)
+  - ⚠️ `pixtral-large-latest` est déprécié : Mistral a remplacé Pixtral par des modèles Large/Small/Ministral nativement multimodaux, plus besoin d'un modèle "vision" à part.
   - *Prompt caching activé automatiquement*.
+  - Mistral ne publie plus de liste fixe de modèles inclus dans l'offre gratuite ("Experiment") : ça dépend de ton compte. Vérifie ce qui t'est accessible sur [console.mistral.ai](https://console.mistral.ai) → **Admin Console → Limits**.
 
 ### 3. Date de rentrée et paramètres pédagogiques
 - Ajuste la **date de rentrée S7** (par défaut : `2026-09-02`) pour recalculer l'ensemble de l'emploi du temps.
