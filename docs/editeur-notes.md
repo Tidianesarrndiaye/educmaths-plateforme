@@ -30,6 +30,13 @@ LaTeX), utiliser le bouton **👁 Aperçu**.
 | **➕ Insérer tel quel** | Ajoute le texte brut dicté à la fin de la note, sans passer par l'IA. |
 | **✨ Mettre en forme et ajouter à la note** | Envoie le texte brut à l'IA (fournisseur choisi dans Réglages), avec en exemples 2-3 notes déjà existantes dans la matière pour reproduire ton style de mise en forme, puis ajoute le résultat à la fin de la note. |
 
+Le brouillon (texte dicté pas encore inséré dans la note) est sauvegardé au
+fil de la dictée dans le navigateur (`localStorage`, par matière/cours), et
+restauré automatiquement si la page est rechargée avant d'avoir cliqué
+« Insérer » ou « Mettre en forme ». Un avertissement de confirmation apparaît
+aussi si on quitte/recharge la page pendant une dictée en cours ou avec un
+brouillon non inséré.
+
 ## 3. Barre d'outils de mise en forme
 
 ![Barre d'outils](images/editor_toolbar.png)
@@ -45,7 +52,7 @@ LaTeX), utiliser le bouton **👁 Aperçu**.
 | 📷 Image | — | Demande une URL et un texte alternatif, insère `![alt](url)`. |
 | `$...$` | `Ctrl+M` | Entoure la sélection d'une formule LaTeX en ligne. |
 | `$$...$$` | `Ctrl+Shift+M` | Insère un bloc de formule LaTeX isolé, curseur placé au milieu. |
-| Matrix | — | Demande un nombre de lignes/colonnes puis insère un squelette `\begin{bmatrix}...\end{bmatrix}` à remplir. |
+| Matrix | — | Demande un nombre de lignes/colonnes puis insère un squelette `\begin{bmatrix}...\end{bmatrix}` à remplir, enveloppé dans `$$...$$` (rendu en mode display, pas en ligne). |
 | 🎯 Focus | `Ctrl+Shift+F` | Voir section dédiée ci-dessous. |
 | 📑 TOC | — | Affiche/masque une table des matières générée à partir des lignes `#`/`##`/`###` de la note ; cliquer un titre y déplace le curseur. |
 

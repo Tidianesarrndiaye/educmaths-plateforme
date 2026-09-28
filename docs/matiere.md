@@ -30,9 +30,21 @@ affiche sa date, un badge de dernier score de test s'il existe, et un badge
 |---|---|
 | **🗑** | Supprime le cours. Si le cours est connecté à un fichier du dossier local (`S7-2026-2027/...`), propose plutôt de le **retirer ponctuellement** (peut réapparaître si le dossier est resynchronisé) ou de l'**exclure définitivement**. |
 
-Si des énoncés/corrigés de TD sont détectés automatiquement dans le dossier
-local de la matière, deux sections supplémentaires apparaissent en dessous
-(« TDs » et « Corrections des TDs ») avec un bouton **▶ Lire** par fichier.
+En dessous, une barre d'onglets (**📘 Cours · 🧮 TDs · ✅ Corrections · 📎
+Compléments**) donne accès aux contenus détectés automatiquement dans le
+dossier local de la matière — un onglet n'apparaît que s'il contient au moins
+un document. Chaque ligne de document propose un bouton **▶ Lire** (ou
+**⬇ Télécharger** pour un format non prévisualisable, ex. `.docx`) et un
+bouton **🗑** qui exclut définitivement ce document (il ne sera plus jamais
+reconnecté, même après une nouvelle synchronisation du dossier local).
+
+- **TDs** : énoncés numérotés (`TD1...`, `TP2...`) trouvés dans le dossier.
+- **Corrections** : corrigés numérotés, ou un corrigé unique couvrant tous
+  les TDs (ex. « Phy Stat correction TDs.pdf »).
+- **Compléments** : tout document ni cours ni TD trouvé dans un sous-dossier
+  `Compléments`/`Annexes`/`Ressources`/`Documents` de la matière (fiches,
+  tutoriels...) — tout format accepté sauf les archives `.zip`, non prises
+  en charge.
 
 ## 3. Modale « Nouveau cours »
 

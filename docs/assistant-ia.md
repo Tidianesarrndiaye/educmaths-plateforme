@@ -46,7 +46,8 @@ encore de clé API enregistrée.
 | Champ | Rôle |
 |---|---|
 | Fournisseur IA | Claude (Anthropic), Gemini (Google) ou Mistral — n'affiche que les champs du fournisseur choisi. |
-| Clé API + Modèle | Un jeu par fournisseur. Pour Mistral, un modèle `pixtral-*` est nécessaire pour que la correction de TD (photos/PDF) fonctionne — un modèle texte seul ne lit pas les images. |
+| Clé API + Modèle | Un jeu par fournisseur. Les modèles Mistral proposés (`mistral-large-latest`, `mistral-small-latest`) sont nativement multimodaux : plus besoin d'un modèle « vision » séparé pour que la correction de TD (photos/PDF) fonctionne. |
+| **↻** (à côté de chaque champ de clé API) | Recharge la clé depuis `js/config.local.js` : ce fichier n'est lu automatiquement qu'au tout premier chargement (quand aucune clé n'est encore enregistrée) — le modifier ensuite (ex. après avoir régénéré une clé expirée) n'a aucun effet tant qu'on ne clique pas sur ce bouton. |
 | Date de rentrée S7 | Sert de référence pour calculer toutes les dates de l'emploi du temps. |
 | Nombre de TD par défaut | Nombre de slots de TD créés par défaut sur chaque page Cours. |
 | **Enregistrer les réglages** | Sauvegarde tous les champs ci-dessus. |
