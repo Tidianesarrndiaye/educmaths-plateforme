@@ -358,7 +358,7 @@
       let fieldNum = 1;
       const rowsText = [];
       for (let r = 0; r < rows; r++) rowsText.push(Array.from({ length: cols }, () => `\${${fieldNum++}}`).join(" & "));
-      const template = `\\begin{bmatrix} ${rowsText.join(" \\\\ ")} \\end{bmatrix}\${0}`;
+      const template = `$$\n\\begin{bmatrix} ${rowsText.join(" \\\\ ")} \\end{bmatrix}\n$$\${0}`;
       const { state } = view;
       const range = state.selection.main;
       AC.snippet(template)(view, null, range.from, range.to);

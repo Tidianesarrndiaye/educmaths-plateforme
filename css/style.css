@@ -537,7 +537,7 @@ label.field-label { font-size: 12.5px; font-weight: 600; color: var(--muted); di
 }
 
 /* ---------- rendu markdown + maths (résumés, corrections, chat, planning IA) ---------- */
-.markdown-body { font-size: 13.5px; line-height: 1.6; }
+.markdown-body { font-size: 13.5px; line-height: 1.6; max-width: 100%; overflow-x: auto; }
 .markdown-body p { margin: 0 0 10px; }
 .markdown-body p:last-child { margin-bottom: 0; }
 .markdown-body a {
@@ -583,6 +583,20 @@ label.field-label { font-size: 12.5px; font-weight: 600; color: var(--muted); di
 .markdown-body code {
   background: var(--surface-2); border-radius: 4px; padding: 1px 5px; font-size: 12.5px;
 }
+.markdown-body pre {
+  background: var(--surface-2); border-radius: 6px; padding: 10px 12px; margin: 0 0 10px;
+  overflow-x: auto; font-size: 12.5px; line-height: 1.5;
+}
+.markdown-body pre code {
+  background: none; padding: 0; border-radius: 0; font-size: inherit;
+}
+.markdown-body table {
+  border-collapse: collapse; margin: 0 0 10px; font-size: 12.5px; display: block; overflow-x: auto;
+}
+.markdown-body th, .markdown-body td {
+  border: 1px solid var(--border); padding: 5px 10px; text-align: left;
+}
+.markdown-body th { background: var(--surface-2); font-weight: 600; }
 .markdown-body .katex-display { overflow-x: auto; overflow-y: hidden; padding: 4px 0; margin: 10px 0; }
 .markdown-body .katex { font-size: 1.02em; }
 /* KaTeX positionne son rendu MathML caché en "position:absolute" sans conteneur

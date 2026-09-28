@@ -203,7 +203,7 @@ function slugify(str) {
 }
 
 /* ---------- Rendu Markdown + maths (LaTeX/KaTeX) des réponses de l'IA ----------
-  Sous-ensemble volontairement limité (titres #/##, **gras**, *italique*, `code`, listes, citations) : les
+  Sous-ensemble volontairement limité (titres #/##, **gras**, *italique*, `code`, blocs ```code```, listes, citations) : les
    prompts envoyés à l'IA (voir js/app-cours.js, js/app-assistant.js, js/app-planning.js)
    demandent explicitement de rester dans ce sous-ensemble et d'utiliser $...$/$$...$$
    pour les formules. Les underscores ne sont PAS convertis en italique pour ne pas
@@ -287,6 +287,7 @@ function renderMarkdown(raw) {
     listStack[listStack.length - 1].liOpen = true;
   };
   const isMathFence = (l) => /^\s*\$\$\s*$/.test(l);
+  const isCodeFence = (l) => /^\s*```/.test(l);
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     // Bloc de maths sur plusieurs lignes ("$$", formule, "$$"), tel que l'insère l'éditeur de notes :
@@ -300,6 +301,50 @@ function renderMarkdown(raw) {
         i = close;
         continue;
       }
+    }
+    // Bloc de code sur plusieurs lignes ("```lang", code, "```") : rendu tel quel dans <pre><code>,
+    // sans passer par inlineMd (le code ne doit pas être interprété comme du markdown).
+    if (isCodeFence(line)) {
+      const close = lines.findIndex((l, j) => j > i && /^\s*```\s*$/.test(l));
+      if (close > i) {
+        closeList();
+        closeQuote();
+        const lang = line.replace(/^\s*```/, "").trim();
+        const langClass = lang ? ` class="language-${escapeHtml(lang)}"` : "";
+        html += `<pre><code${langClass}>${escapeHtml(lines.slice(i + 1, close).join("\n"))}</code></pre>`;
+        i = close;
+        continue;
+      }
+    }
+    // Tableau GFM ("| a | b |" suivi d'une ligne de séparation "|---|---|") : la ligne courante
+    // n'est reconnue comme en-tête que si la suivante est bien une ligne de séparation, pour ne
+    // jamais confondre une formule contenant un "|" (valeur absolue) avec un tableau.
+    if (line.includes("|") && i + 1 < lines.length && /^\s*\|?(\s*:?-+:?\s*\|)+\s*:?-+:?\s*\|?\s*$/.test(lines[i + 1])) {
+      closeList();
+      closeQuote();
+      const splitRow = (l) => {
+        let s = l.trim();
+        if (s.startsWith("|")) s = s.slice(1);
+        if (s.endsWith("|")) s = s.slice(0, -1);
+        return s.split("|").map((c) => c.trim());
+      };
+      const aligns = splitRow(lines[i + 1]).map((c) => {
+        if (c.startsWith(":") && c.endsWith(":")) return "center";
+        if (c.endsWith(":")) return "right";
+        if (c.startsWith(":")) return "left";
+        return "";
+      });
+      const alignAttr = (idx) => (aligns[idx] ? ` style="text-align:${aligns[idx]}"` : "");
+      let j = i + 2;
+      const rows = [];
+      while (j < lines.length && lines[j].includes("|") && lines[j].trim()) { rows.push(splitRow(lines[j])); j++; }
+      html += "<table><thead><tr>" +
+        splitRow(line).map((c, idx) => `<th${alignAttr(idx)}>${inlineMd(escapeHtml(c))}</th>`).join("") +
+        "</tr></thead><tbody>" +
+        rows.map((row) => `<tr>${row.map((c, idx) => `<td${alignAttr(idx)}>${inlineMd(escapeHtml(c))}</td>`).join("")}</tr>`).join("") +
+        "</tbody></table>";
+      i = j - 1;
+      continue;
     }
     const heading = line.match(/^(#{1,4})\s+(.*)$/);
     const ol = line.match(/^(\s*)\d+[.)]\s+(.*)$/);
