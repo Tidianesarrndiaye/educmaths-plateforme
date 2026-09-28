@@ -14,6 +14,17 @@ window.COURSE_LIBRARY = {
   "tdStatements": [],
   "correctionStatements": []
  },
+ "conference": {
+  "subjectMeta": {
+   "name": "Conference",
+   "shortName": "Conference",
+   "prof": "",
+   "color": "#4f6df5"
+  },
+  "chapters": [],
+  "tdStatements": [],
+  "correctionStatements": []
+ },
  "data-analysis": {
   "subjectMeta": {
    "name": "Data Analysis",
