@@ -204,8 +204,10 @@ function ensureActiveTabVisible() {
 function renderTdCorrections() {
   const tabBtn = document.getElementById("tab-corrections");
   const list = document.getElementById("corrections-list");
+  const excluded = new Set(CURRENT_SUBJECT.excludedCorrectionFiles || []);
   // number == null : un seul fichier corrige tous les TD (ex: "Phy Stat correction TDs.pdf"), listé après les corrections numérotées.
   const corrections = (window.COURSE_LIBRARY?.[CURRENT_SLUG]?.correctionStatements || [])
+    .filter((correction) => !excluded.has(correction.file))
     .slice()
     .sort((a, b) => (a.number ?? Infinity) - (b.number ?? Infinity) || (a.label || "TD").localeCompare(b.label || "TD"));
 
@@ -221,11 +223,22 @@ function renderTdCorrections() {
         <div style="font-weight:600; font-size:14px;">${correction.number == null ? "Tous les TDs" : `${correction.label || "TD"} ${correction.number}`}</div>
         <div style="font-size:12px; color:var(--muted); margin-top:2px;">${EM_COMMON.escapeHtml(correction.file.split("/").pop())}</div>
       </div>
-      <button class="btn sm ghost" data-read-correction="${EM_COMMON.escapeHtml(correction.file)}">▶ Lire</button>
+      <div style="display:flex; gap:8px; align-items:center; flex-shrink:0;">
+        <button class="btn sm ghost" data-read-correction="${EM_COMMON.escapeHtml(correction.file)}">▶ Lire</button>
+        <button class="btn sm ghost" data-exclude-correction="${EM_COMMON.escapeHtml(correction.file)}" title="Exclure ce document">🗑</button>
+      </div>
     </div>
   `).join("");
   list.querySelectorAll("[data-read-correction]").forEach((btn) => {
     btn.addEventListener("click", () => window.open(encodeURI(btn.dataset.readCorrection), "_blank"));
+  });
+  list.querySelectorAll("[data-exclude-correction]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!confirm("Exclure définitivement cette correction ? Elle ne réapparaîtra plus, même après une nouvelle synchronisation du dossier local.")) return;
+      await EM_DB.excludeLibraryFile(CURRENT_SLUG, "excludedCorrectionFiles", btn.dataset.excludeCorrection);
+      await refreshAll();
+      EM_COMMON.toast("Document exclu ✅");
+    });
   });
 }
 

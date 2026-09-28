@@ -351,12 +351,6 @@ window.COURSE_LIBRARY = {
     "title": "Modelisation",
     "file": "S7-2026-2027/RO/Compléments/Modelisation.pdf",
     "kind": "pdf"
-   },
-   {
-    "id": "doc-proglin",
-    "title": "ProgLin",
-    "file": "S7-2026-2027/RO/Compléments/ProgLin.zip",
-    "kind": "file"
    }
   ]
  },

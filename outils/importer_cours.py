@@ -225,13 +225,17 @@ def collect_eligible_files(subject_dir, log=print):
     return files
 
 
+COMPLEMENT_EXCLUDED_EXT = {"zip"}
+
+
 def collect_complementary_files(subject_dir):
     """Retourne les fichiers d'un sous-dossier "Compléments"/"Annexes"/"Ressources"/"Documents"
-    (accents et casse ignorés) : du contenu ni cours ni TD (fiches, tutoriels, archives...),
-    invisible autrement puisque collect_eligible_files ne regarde jamais dans un sous-dossier
-    qu'il ne reconnaît pas. Contrairement aux chapitres, aucune restriction de format : une
-    archive .zip par ex. reste un complément valide (téléchargeable, même si non prévisualisable).
-    Les fichiers "exclus" habituels (exam/corrig/qcm/rapport/rendu/...) restent filtrés."""
+    (accents et casse ignorés) : du contenu ni cours ni TD (fiches, tutoriels...), invisible
+    autrement puisque collect_eligible_files ne regarde jamais dans un sous-dossier qu'il ne
+    reconnaît pas. Contrairement aux chapitres, pas de restriction aux seuls formats
+    prévisualisables (les .docx/.pptx restent des compléments valides, téléchargeables) — sauf
+    les archives (.zip), pas prises en charge. Les fichiers "exclus" habituels (exam/corrig/
+    qcm/rapport/rendu/...) restent filtrés aussi."""
     complement_dirs = []
     for entry in sorted(os.listdir(subject_dir)):
         full = os.path.join(subject_dir, entry)
@@ -243,6 +247,9 @@ def collect_complementary_files(subject_dir):
         for current, _dirnames, filenames in os.walk(d):
             for entry in sorted(filenames):
                 if looks_like_excluded(entry):
+                    continue
+                ext = entry.rsplit(".", 1)[-1].lower() if "." in entry else ""
+                if ext in COMPLEMENT_EXCLUDED_EXT:
                     continue
                 files.append(os.path.join(current, entry))
     return sorted(files, key=lambda p: normalize_ascii(os.path.basename(p)))
