@@ -39,6 +39,24 @@ async function saveSettings() {
   EM_COMMON.toast("Réglages enregistrés ✅");
 }
 
+// La clé de js/config.local.js n'est utilisée qu'une seule fois, au tout premier chargement
+// (si aucune clé n'est encore enregistrée dans IndexedDB) : la modifier ensuite dans ce fichier
+// n'a aucun effet, IndexedDB garde la priorité indéfiniment (voir mistralApiKey() et équivalents
+// dans js/ai-*.js). Ce bouton "↻" permet de forcer la resynchronisation depuis ce fichier après
+// l'avoir édité, sans avoir à recopier la clé à la main dans les réglages.
+const RELOAD_KEY_SETTING = { claude: "claude_api_key", gemini: "gemini_api_key", mistral: "mistral_api_key" };
+const RELOAD_KEY_INPUT = { claude: "s-apikey", gemini: "s-gemini-apikey", mistral: "s-mistral-apikey" };
+async function reloadKeyFromConfig(provider) {
+  const value = window.EM_DEFAULT_KEYS?.[provider] || "";
+  if (!value) {
+    EM_COMMON.toast(`⚠️ Aucune clé ${provider} dans js/config.local.js`);
+    return;
+  }
+  await EM_DB.setSetting(RELOAD_KEY_SETTING[provider], value);
+  document.getElementById(RELOAD_KEY_INPUT[provider]).value = value;
+  EM_COMMON.toast(`Clé ${provider} rechargée depuis config.local.js ✅`);
+}
+
 async function populateCourseSelect() {
   const sel = document.getElementById("ctx-course");
   const subjects = await EM_DB.getAllSubjects();
@@ -321,6 +339,9 @@ async function sendMessage() {
   });
   document.getElementById("s-provider").addEventListener("change", updateProviderFieldsVisibility);
   document.getElementById("save-settings-btn").addEventListener("click", saveSettings);
+  document.querySelectorAll("[data-reload-key]").forEach((btn) => {
+    btn.addEventListener("click", () => reloadKeyFromConfig(btn.dataset.reloadKey));
+  });
   document.getElementById("send-btn").addEventListener("click", sendMessage);
   document.getElementById("chat-input").addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMessage(); }

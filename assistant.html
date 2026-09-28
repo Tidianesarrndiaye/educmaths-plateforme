@@ -35,7 +35,10 @@
       <div class="grid cols-2" style="margin-top:14px;" data-provider-fields="claude">
         <div class="field">
           <label class="field-label">Clé API Claude (Anthropic)</label>
-          <input type="password" id="s-apikey" placeholder="sk-ant-..." />
+          <div style="display:flex; gap:6px;">
+            <input type="password" id="s-apikey" placeholder="sk-ant-..." style="flex:1;" />
+            <button type="button" class="btn sm" data-reload-key="claude" title="Recharger la clé depuis js/config.local.js">↻</button>
+          </div>
         </div>
         <div class="field">
           <label class="field-label">Modèle</label>
@@ -51,7 +54,10 @@
       <div class="grid cols-2" style="margin-top:14px;" data-provider-fields="gemini">
         <div class="field">
           <label class="field-label">Clé API Gemini (Google AI Studio)</label>
-          <input type="password" id="s-gemini-apikey" placeholder="AIza..." />
+          <div style="display:flex; gap:6px;">
+            <input type="password" id="s-gemini-apikey" placeholder="AIza..." style="flex:1;" />
+            <button type="button" class="btn sm" data-reload-key="gemini" title="Recharger la clé depuis js/config.local.js">↻</button>
+          </div>
         </div>
         <div class="field">
           <label class="field-label">Modèle</label>
@@ -74,7 +80,10 @@
       <div class="grid cols-2" style="margin-top:14px;" data-provider-fields="mistral">
         <div class="field">
           <label class="field-label">Clé API Mistral (La Plateforme)</label>
-          <input type="password" id="s-mistral-apikey" placeholder="..." />
+          <div style="display:flex; gap:6px;">
+            <input type="password" id="s-mistral-apikey" placeholder="..." style="flex:1;" />
+            <button type="button" class="btn sm" data-reload-key="mistral" title="Recharger la clé depuis js/config.local.js">↻</button>
+          </div>
         </div>
         <div class="field">
           <label class="field-label">Modèle</label>
