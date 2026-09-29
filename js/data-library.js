@@ -63,6 +63,12 @@ window.COURSE_LIBRARY = {
     "kind": "pdf"
    },
    {
+    "number": 3,
+    "label": "TP",
+    "file": "S7-2026-2027/Data-Analysis/TPs/TP3.pdf",
+    "kind": "pdf"
+   },
+   {
     "number": 2,
     "label": "TP",
     "file": "S7-2026-2027/Data-Analysis/TPs/tp2-powerbi/a_envoyer/TP2_JO_Dashboard_Cheikh_Ahmed_Tidiane_Sarr_Ndiaye.pdf",
@@ -114,6 +120,27 @@ window.COURSE_LIBRARY = {
     "file": "S7-2026-2027/Modelisation et simulation des SD/4. Génération de nombres aléatoires.pdf",
     "kind": "pdf",
     "order": 404
+   },
+   {
+    "id": "doc-5-modelisation-des-entrees",
+    "title": "5. Modélisation des entrées",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/5. Modélisation des entrées.pdf",
+    "kind": "pdf",
+    "order": 505
+   },
+   {
+    "id": "doc-6-verification-et-validation-des-modeles-de-simulation",
+    "title": "6. Vérification et validation des modèles de simulation",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/6. Vérification et validation des modèles de simulation.pdf",
+    "kind": "pdf",
+    "order": 606
+   },
+   {
+    "id": "doc-7-analyse-des-resultats",
+    "title": "7. Analyse des résultats",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/7. Analyse des résultats.pdf",
+    "kind": "pdf",
+    "order": 707
    }
   ],
   "tdStatements": [
@@ -127,6 +154,12 @@ window.COURSE_LIBRARY = {
     "number": 2,
     "label": "TD",
     "file": "S7-2026-2027/Modelisation et simulation des SD/TD2_Simulation d'une file d'attente MM1.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 3,
+    "label": "TD",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/TD/TD3_TP1_Démarrer avec FlexSim.pdf",
     "kind": "pdf"
    }
   ],
@@ -354,6 +387,18 @@ window.COURSE_LIBRARY = {
     "number": 1,
     "label": "TD",
     "file": "S7-2026-2027/RO/TD/corr TD/plan_de correction_TD1_FMS.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 2,
+    "label": "TD",
+    "file": "S7-2026-2027/RO/TD/corr TD/plan_de correction_TD2_Maintenance.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 3,
+    "label": "TD",
+    "file": "S7-2026-2027/RO/TD/corr TD/plan_de correction_TD3_Standardistes.pdf",
     "kind": "pdf"
    }
   ],
