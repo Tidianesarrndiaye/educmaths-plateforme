@@ -35,7 +35,9 @@ import re
 import socketserver
 import sys
 import threading
+import urllib.error
 import urllib.parse
+import urllib.request
 
 import importer_cours  # outils/importer_cours.py (même dossier que ce script)
 
@@ -112,6 +114,9 @@ def setup_logging(log_path=LOG_PATH, verbose=False):
 # jamais pouvoir sortir de son dossier (pas de "..", pas de "/" ou "\") : ces valeurs
 # viennent de l'URL/du corps de requête, donc potentiellement d'un client mal formé.
 _SAFE_SEGMENT_RE = re.compile(r"^[^\\/\x00]+$")
+
+
+NVIDIA_ENDPOINT = "https://integrate.api.nvidia.com/v1/chat/completions"
 
 
 def _safe_segment(value):
@@ -264,7 +269,37 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if parsed.path == "/api/importer":
             self._handle_import_library()
             return
+        if parsed.path == "/api/nvidia":
+            self._handle_nvidia_proxy()
+            return
         self.send_error(404, "Not found")
+
+    def _handle_nvidia_proxy(self):
+        """Relaie un appel chat/completions vers NVIDIA NIM : l'API NVIDIA n'envoie pas
+        d'en-têtes CORS, le navigateur ne peut donc pas l'appeler directement. La clé
+        (en-tête Authorization) est transmise telle quelle et n'est jamais journalisée."""
+        length = int(self.headers.get("Content-Length", 0))
+        raw = self.rfile.read(length) if length else b""
+        req = urllib.request.Request(
+            NVIDIA_ENDPOINT, data=raw, method="POST",
+            headers={"Content-Type": "application/json", "Accept": "application/json",
+                     "Authorization": self.headers.get("Authorization", "")},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=180) as resp:
+                status, payload = resp.status, resp.read()
+        except urllib.error.HTTPError as exc:
+            status, payload = exc.code, exc.read()
+        except Exception as exc:
+            logger.warning(f"{self.address_string()} - [_handle_nvidia_proxy] NVIDIA injoignable : {exc}")
+            self._send_json(502, {"error": {"message": f"NVIDIA injoignable : {exc}"}})
+            return
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(payload)
 
     def _handle_import_library(self):
         try:

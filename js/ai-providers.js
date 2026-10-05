@@ -1,7 +1,7 @@
 /* ============================================================
-   EducMaths — sélecteur de fournisseur IA (Claude / Gemini / Mistral)
+   EducMaths — sélecteur de fournisseur IA (Claude / Gemini / Mistral / NVIDIA)
 
-   Chaque fournisseur (js/claude-api.js, js/ai-gemini.js, js/ai-mistral.js)
+   Chaque fournisseur (js/claude-api.js, js/ai-gemini.js, js/ai-mistral.js, js/ai-nvidia.js)
    expose une fonction call*() avec la même signature :
    ({ system, messages, maxTokens }) -> { text, raw }, où `messages` utilise
    toujours le même format de blocs de contenu (text/image/document en base64) —
@@ -14,6 +14,7 @@ const AI_PROVIDERS = {
   claude: { label: "Claude (Anthropic)", call: (opts) => EM_CLAUDE.callClaude(opts) },
   gemini: { label: "Gemini (Google)", call: (opts) => EM_GEMINI.callGemini(opts) },
   mistral: { label: "Mistral", call: (opts) => EM_MISTRAL.callMistral(opts) },
+  nvidia: { label: "NVIDIA NIM", call: (opts) => EM_NVIDIA.callNvidia(opts) },
 };
 const DEFAULT_AI_PROVIDER = "gemini";
 

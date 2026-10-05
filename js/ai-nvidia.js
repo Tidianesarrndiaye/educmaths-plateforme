@@ -1,0 +1,111 @@
+/*
+============================================================
+   EducMaths — client NVIDIA NIM (API compatible OpenAI)
+
+   ⚠️ Ta clé API (build.nvidia.com, "nvapi-...") est stockée UNIQUEMENT dans la
+   base locale de ton navigateur (IndexedDB). Elle n'est envoyée qu'à NVIDIA.
+
+   L'API NVIDIA n'autorise pas les appels directs depuis un navigateur (pas
+   d'en-têtes CORS) : les requêtes passent donc par le serveur local
+   (`python outils/serveur.py`, route /api/nvidia) qui les relaie. Sans ce
+   serveur, ce fournisseur ne fonctionne pas.
+
+   Images : seuls les modèles "vision" les lisent. Les PDF ne sont pas
+   acceptés par l'API : un bloc PDF est remplacé par une note textuelle.
+============================================================
+*/
+
+const NVIDIA_DEFAULT_MODEL = "nvidia/nemotron-3-super-120b-a12b";
+const NVIDIA_PROXY_URL = "/api/nvidia";
+
+function nvidiaFriendlyMessage(status, detail) {
+  const msg = String(detail || "");
+  if (status === 401 || status === 403) {
+    return "La clé API NVIDIA est refusée ou invalide. Vérifie-la dans les Réglages, puis réessaie.";
+  }
+  if (status === 404) {
+    return "Le modèle NVIDIA sélectionné est introuvable ou la route /api/nvidia n'existe pas : lance le site avec `python outils/serveur.py` et vérifie le nom du modèle dans les Réglages.";
+  }
+  if (status === 429) {
+    return "Le quota ou la limite de requêtes NVIDIA est dépassé. Réessaie un peu plus tard.";
+  }
+  if (/network|fetch|failed to fetch|hors-ligne|connexion|réseau/i.test(msg)) {
+    return "Le service NVIDIA n’est pas joignable : vérifie ta connexion et que le serveur local (python outils/serveur.py) tourne, puis réessaie.";
+  }
+  return "Une erreur est survenue avec NVIDIA. Vérifie ta clé API et ton modèle dans les Réglages, puis réessaie.";
+}
+
+async function nvidiaApiKey() {
+  const stored = await EM_DB.getSetting("nvidia_api_key", "");
+  if (stored) return stored;
+  const fallback = window.EM_DEFAULT_KEYS?.nvidia || "";
+  if (fallback) await EM_DB.setSetting("nvidia_api_key", fallback);
+  return fallback;
+}
+async function nvidiaModel() {
+  return EM_DB.getSetting("nvidia_model", NVIDIA_DEFAULT_MODEL);
+}
+
+/* Traduit un bloc de contenu (text/image/document en base64, même format que pour
+   Claude) vers une "content part" OpenAI. */
+function blockToNvidiaPart(block) {
+  if (typeof block === "string") return { type: "text", text: block };
+  if (block.type === "text") return { type: "text", text: block.text };
+  if (block.type === "image") return { type: "image_url", image_url: { url: `data:${block.source.media_type};base64,${block.source.data}` } };
+  if (block.type === "document") return { type: "text", text: "[Document joint non lisible par ce fournisseur : les PDF ne sont pas pris en charge par NVIDIA NIM.]" };
+  return { type: "text", text: JSON.stringify(block) };
+}
+
+/**
+ * Appelle NVIDIA NIM (chat/completions) via le serveur local, avec la même signature
+ * que callClaude. `cacheKey` est accepté pour compatibilité et ignoré.
+ */
+async function callNvidia({ system, messages, maxTokens = 2048 }) {
+  const apiKey = await nvidiaApiKey();
+  if (!apiKey) {
+    throw new Error("Aucune clé API NVIDIA configurée. Va dans 'Assistant IA' → Réglages pour l'ajouter.");
+  }
+  const model = await nvidiaModel();
+
+  const outMessages = [];
+  if (system) outMessages.push({ role: "system", content: system });
+  for (const m of messages) {
+    outMessages.push({
+      role: m.role,
+      content: Array.isArray(m.content) ? m.content.map(blockToNvidiaPart) : m.content,
+    });
+  }
+
+  let res;
+  try {
+    res = await fetch(NVIDIA_PROXY_URL, {
+      method: "POST",
+      headers: { "content-type": "application/json", "authorization": `Bearer ${apiKey}` },
+      body: JSON.stringify({ model, messages: outMessages, max_tokens: maxTokens }),
+    });
+  } catch (networkErr) {
+    throw new Error(nvidiaFriendlyMessage(0, networkErr.message) + " Détail : " + networkErr.message);
+  }
+
+  if (!res.ok) {
+    let detail = "";
+    try {
+      const j = await res.json();
+      detail = j.error?.message || j.detail || j.message || JSON.stringify(j);
+    } catch (_) {
+      detail = res.statusText;
+    }
+    throw new Error(nvidiaFriendlyMessage(res.status, detail) + " Détail : " + detail);
+  }
+
+  const data = await res.json();
+  const content = data.choices?.[0]?.message?.content ?? "";
+  const text = Array.isArray(content) ? content.map((p) => p.text || "").join("\n") : content;
+  return { text, raw: data, truncated: data.choices?.[0]?.finish_reason === "length" };
+}
+
+window.EM_NVIDIA = {
+  callNvidia, nvidiaApiKey, nvidiaModel,
+  DEFAULT_MODEL: NVIDIA_DEFAULT_MODEL,
+  friendlyFallbackMessage: (err) => nvidiaFriendlyMessage(0, err && err.message ? err.message : err),
+};

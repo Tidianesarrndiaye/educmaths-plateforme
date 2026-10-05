@@ -25,5 +25,6 @@
 window.EM_DEFAULT_KEYS = {
   claude: "",
   mistral: "",
+  nvidia: "",
   gemini: "",
 };
