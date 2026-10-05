@@ -3,6 +3,18 @@
 // js/db.js fusionne ce contenu dans les matières existantes à chaque
 // chargement du site (sans jamais toucher tes notes/TDs/tests déjà faits).
 window.COURSE_LIBRARY = {
+ "adpl": {
+  "subjectMeta": {
+   "name": "ADPL",
+   "shortName": "ADPL",
+   "prof": "",
+   "color": "#4f6df5"
+  },
+  "chapters": [],
+  "tdStatements": [],
+  "correctionStatements": [],
+  "complements": []
+ },
  "anglais": {
   "subjectMeta": {
    "name": "Anglais",
@@ -75,7 +87,38 @@ window.COURSE_LIBRARY = {
     "kind": "pdf"
    }
   ],
-  "correctionStatements": [],
+  "correctionStatements": [
+   {
+    "number": 1,
+    "label": "TP",
+    "file": "S7-2026-2027/Data-Analysis/TPs/sql-postgres/PLAN_REALISATION_TP1_POSTGRES.md",
+    "kind": "text"
+   },
+   {
+    "number": 1,
+    "label": "TP",
+    "file": "S7-2026-2027/Data-Analysis/TPs/sql-sqlonline/PLAN_REALISATION_TP1_SQLONLINE.md",
+    "kind": "text"
+   },
+   {
+    "number": 2,
+    "label": "TP",
+    "file": "S7-2026-2027/Data-Analysis/TPs/tp2-powerbi/PLAN_REALISATION_TP2_POWERBI.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 3,
+    "label": "TP",
+    "file": "S7-2026-2027/Data-Analysis/TPs/tp3-powerbi/PLAN_REALISATION_TP3_POWERBI.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 3,
+    "label": "TP",
+    "file": "S7-2026-2027/Data-Analysis/TPs/tp3-powerbi/a_envoyer/Correction_TP3_Rapport_Dashboard_Vols.pdf",
+    "kind": "pdf"
+   }
+  ],
   "complements": []
  },
  "modelisation-sd": {
@@ -157,9 +200,27 @@ window.COURSE_LIBRARY = {
     "kind": "pdf"
    },
    {
+    "number": 2,
+    "label": "TP",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/data-tp/resultats_TP2_FlexSim.md",
+    "kind": "text"
+   },
+   {
     "number": 3,
     "label": "TD",
     "file": "S7-2026-2027/Modelisation et simulation des SD/TD/TD3_TP1_Démarrer avec FlexSim.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 4,
+    "label": "TD",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/TD/TD4_TP2_Approfondir les techniques de modélisation 3D.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 5,
+    "label": "TD",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/TD/TD5_Analyse des performances absolues et relatives.pdf",
     "kind": "pdf"
    }
   ],
@@ -174,6 +235,18 @@ window.COURSE_LIBRARY = {
     "number": 2,
     "label": "TD",
     "file": "S7-2026-2027/Modelisation et simulation des SD/Plan_correction_TD2_file_MM1.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 4,
+    "label": "TD",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/Plan_realisation_TD4_TP2.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 5,
+    "label": "TD",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/Plan_realisation_TD5.pdf",
     "kind": "pdf"
    },
    {
@@ -362,6 +435,18 @@ window.COURSE_LIBRARY = {
     "label": "TD",
     "file": "S7-2026-2027/RO/TD/TD4.pdf",
     "kind": "pdf"
+   },
+   {
+    "number": 2,
+    "label": "TD",
+    "file": "S7-2026-2027/RO/TD/rendus/Cheikh Ahmed Tidiane Sarr Ndiaye - Groupe 12 - TD2 Maintenance.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 3,
+    "label": "TD",
+    "file": "S7-2026-2027/RO/TD/rendus/Cheikh Ahmed Tidiane Sarr Ndiaye - Groupe 12 - TD3 Standardistes.pdf",
+    "kind": "pdf"
    }
   ],
   "correctionStatements": [
@@ -436,7 +521,63 @@ window.COURSE_LIBRARY = {
    "prof": "",
    "color": "#4f6df5"
   },
-  "chapters": [],
+  "chapters": [
+   {
+    "id": "doc-fascicule-eleve-01-simondon-milieux-v2-detaille",
+    "title": "Fascicule élève 01 Simondon milieux V2 detaillé",
+    "file": "S7-2026-2027/Réflexion numérique/Fascicule élève_01_Simondon_milieux_V2_detaillé.pdf",
+    "kind": "pdf",
+    "order": 100
+   }
+  ],
+  "tdStatements": [],
+  "correctionStatements": [],
+  "complements": []
+ },
+ "smart-materials-devices": {
+  "subjectMeta": {
+   "name": "Smart Materials & Devices",
+   "shortName": "Smart Materials & Devices",
+   "prof": "",
+   "color": "#4f6df5"
+  },
+  "chapters": [
+   {
+    "id": "doc-1-ondes-electromagnetiques-dans-la-matiere",
+    "title": "1. Ondes électromagnétiques dans la matière",
+    "file": "S7-2026-2027/Smart Materials & Devices/1. Ondes électromagnétiques dans la matière.pdf",
+    "kind": "pdf",
+    "order": 100
+   },
+   {
+    "id": "doc-2-magnetisme-des-materiaux",
+    "title": "2. Magnétisme des matériaux",
+    "file": "S7-2026-2027/Smart Materials & Devices/2. Magnétisme des matériaux.pdf",
+    "kind": "pdf",
+    "order": 201
+   },
+   {
+    "id": "doc-3-supraconductivite",
+    "title": "3. Supraconductivité",
+    "file": "S7-2026-2027/Smart Materials & Devices/3. Supraconductivité.pdf",
+    "kind": "pdf",
+    "order": 302
+   },
+   {
+    "id": "doc-4-physique-mesoscopique",
+    "title": "4. Physique mésoscopique",
+    "file": "S7-2026-2027/Smart Materials & Devices/4. Physique mésoscopique.pdf",
+    "kind": "pdf",
+    "order": 403
+   },
+   {
+    "id": "doc-5-synthese-de-revision",
+    "title": "5. Synthèse de révision",
+    "file": "S7-2026-2027/Smart Materials & Devices/5. Synthèse de révision.pdf",
+    "kind": "pdf",
+    "order": 504
+   }
+  ],
   "tdStatements": [],
   "correctionStatements": [],
   "complements": []
@@ -590,6 +731,12 @@ window.COURSE_LIBRARY = {
    }
   ],
   "correctionStatements": [
+   {
+    "number": null,
+    "label": "TD",
+    "file": "S7-2026-2027/edp/TDs/PLAN_REALISATION_TP_DIFFERENCES_FINIES.md",
+    "kind": "text"
+   },
    {
     "number": 4,
     "label": "TP",

@@ -50,7 +50,7 @@ class TestSyncLibrary(unittest.TestCase):
         self.assertEqual([f["label"] for f in first["added"]], ["Cours Data Analysis"])
 
         touch(self.repo, TP2_PATH)
-        touch(self.repo, "S7-2026-2027/Data-Analysis/TPs/athlete_events.csv")  # non prévisualisable : ignoré
+        touch(self.repo, "S7-2026-2027/Data-Analysis/TPs/donnees/athlete_events.csv")  # non prévisualisable : ignoré
         second = self.sync()
         self.assertEqual(second["added"], [{"subject": "Data Analysis", "label": "TP2", "file": TP2_PATH}])
 

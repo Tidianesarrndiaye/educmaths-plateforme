@@ -105,7 +105,10 @@ CORRECTION_DIR_RE = re.compile(r"^(?:corr|corrig\w*|correction|solutions?|repons
 # classés au même endroit que les TD côté site (même liste "TDs").
 TD_NUMBER_RE = re.compile(r"(^|[^a-z0-9])(td|tp)[^0-9]*(\d+)", re.IGNORECASE)
 CORRECTION_RE = re.compile(r"corrig|correction", re.IGNORECASE)
-CORRECTION_EXCLUDE_SUBSTRINGS = ("readme", "plan_realisation", "feuille_de_route")
+CORRECTION_EXCLUDE_SUBSTRINGS = ("readme", "feuille_de_route")
+# Les plans de réalisation de TD/TP (ex: PLAN_REALISATION_TP3_POWERBI.pdf) sont des corrections guidées :
+# ils sont listés dans l'onglet Corrections même si leur nom ne contient pas "correction".
+PLAN_REALISATION_RE = re.compile(r"plan_realisation", re.IGNORECASE)
 ALL_TD_CORRECTION_RE = re.compile(r"(^|[^a-z0-9])(td|tp)s?([^a-z0-9]|$)", re.IGNORECASE)
 CORRECTION_NUMBER_RE = re.compile(r"(?:corrig|correction)[^0-9]*(?:td|tp)?[^0-9]*(\d+)", re.IGNORECASE)
 
@@ -167,7 +170,7 @@ def iter_correction_files(subject_dir):
         in_correction_branch = any(CORRECTION_DIR_RE.match(part) for part in normalized_parts)
         for entry in sorted(filenames):
             norm = normalize_ascii(entry)
-            if in_correction_branch or CORRECTION_RE.search(norm):
+            if in_correction_branch or CORRECTION_RE.search(norm) or PLAN_REALISATION_RE.search(norm):
                 yield os.path.join(current, entry)
 
 
@@ -284,6 +287,9 @@ def collect_td_corrections(subject_dir):
         if ext not in PREVIEWABLE_EXT:
             continue
         norm = normalize_ascii(entry)
+        # Un plan disponible en PDF et en Markdown n'est listé qu'une fois (le PDF).
+        if ext == "md" and PLAN_REALISATION_RE.search(norm) and os.path.exists(full[:-2] + "pdf"):
+            continue
         m = TD_NUMBER_RE.search(norm)
         if not m:
             correction_match = CORRECTION_NUMBER_RE.search(norm)
