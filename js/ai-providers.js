@@ -15,7 +15,7 @@ const AI_PROVIDERS = {
   gemini: { label: "Gemini (Google)", call: (opts) => EM_GEMINI.callGemini(opts) },
   mistral: { label: "Mistral", call: (opts) => EM_MISTRAL.callMistral(opts) },
 };
-const DEFAULT_AI_PROVIDER = "claude";
+const DEFAULT_AI_PROVIDER = "gemini";
 
 async function getAIProvider() {
   return EM_DB.getSetting("ai_provider", DEFAULT_AI_PROVIDER);
