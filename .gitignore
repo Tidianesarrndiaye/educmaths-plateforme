@@ -49,3 +49,7 @@ js/config.local.js
 # État persistant du serveur local (outils/serveur.py) : données perso (notes, résumés,
 # réglages IA dont la clé API) sauvegardées sur disque à la place d'IndexedDB — jamais sur Git.
 data/
+
+# Skills installés par `npx skills add` (installation globale, pas propre au projet)
+.claude/skills/
+skills-lock.json
