@@ -380,6 +380,8 @@ let transcriptFinalText = "";
 // Fin de phrase encore "provisoire" (non validée par le navigateur) : déjà affichée dans le brouillon,
 // à conserver si la session se coupe avant validation (voir onend).
 let pendingInterimText = "";
+// Texte acquis avant le début de la session de reconnaissance en cours.
+let sessionBaseText = "";
 let restartAttemptsInARow = 0;
 let recognitionStartedAt = 0;
 // Erreurs qui signifient qu'il est inutile de relancer (permission refusée, pas de micro...) :
@@ -569,12 +571,18 @@ function initTranscription() {
 
   speechRecognizer.onresult = (e) => {
     restartAttemptsInARow = 0;
+    // On reconstruit le texte de la session à partir de TOUS les résultats à chaque événement (et non
+    // seulement à partir de e.resultIndex) : le navigateur révise ses hypothèses provisoires et peut
+    // ré-émettre des résultats déjà reçus. L'ancien cumul incrémental supprimait des bouts de phrase
+    // encore provisoires ou dupliquait des phrases validées.
+    let sessionFinal = "";
     let interim = "";
-    for (let i = e.resultIndex; i < e.results.length; i++) {
+    for (let i = 0; i < e.results.length; i++) {
       const transcript = e.results[i][0].transcript;
-      if (e.results[i].isFinal) transcriptFinalText += transcript + " ";
-      else interim += transcript;
+      if (e.results[i].isFinal) sessionFinal += transcript.trim() + " ";
+      else interim += (interim ? " " : "") + transcript.trim();
     }
+    transcriptFinalText = sessionBaseText + sessionFinal;
     pendingInterimText = interim;
     draftEl.value = (transcriptFinalText + interim).trim();
     draftEl.scrollTop = draftEl.scrollHeight;
@@ -591,7 +599,8 @@ function initTranscription() {
     formatBtn.style.display = hasText ? "" : "none";
     insertRawBtn.style.display = hasText ? "" : "none";
   };
-  speechRecognizer.onstart = () => { recognitionStartedAt = Date.now(); };
+  // Chaque session du navigateur repart de zéro (e.results vide) : on mémorise le texte déjà acquis.
+  speechRecognizer.onstart = () => { recognitionStartedAt = Date.now(); sessionBaseText = transcriptFinalText; };
   // Le micro capte réellement : c'est le signal que l'on peut parler (les relances laissent un court trou).
   speechRecognizer.onaudiostart = () => { if (recordingShouldContinue) statusEl.textContent = "Enregistrement en cours…"; };
   speechRecognizer.onerror = (e) => {
