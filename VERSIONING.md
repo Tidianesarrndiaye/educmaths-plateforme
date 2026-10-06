@@ -1,0 +1,18 @@
+# Versionnement
+
+Schéma : **MAJEUR.MINEUR.CORRECTIF** (SemVer). Le versionnement démarre à **3.0.1**.
+
+| Branche | Rôle | Version |
+|---|---|---|
+| `main` | version **officielle** (stable) | `X.Y.Z`, taguée `vX.Y.Z` |
+| `developpement` | **pré-release** en cours | `X.Y.Z.devN` (ex. `3.0.2.dev1`) |
+
+## Cycle
+1. On développe sur `developpement` ; `pyproject.toml` porte la pré-release (`3.0.2.dev1`, `.dev2`…).
+2. Quand c'est stable : on retire le suffixe `.devN` (`3.0.2`), puis une PR `developpement` → `main` sort la version officielle.
+3. Après le merge, on tague `main` (`v3.0.2`) et on repasse `developpement` à la pré-release suivante.
+
+La version est déclarée dans `pyproject.toml` (et `uv.lock`).
+
+## Historique
+- **3.0.1** — première version référencée.
