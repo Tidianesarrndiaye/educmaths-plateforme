@@ -47,6 +47,8 @@ for _stream in (sys.stdout, sys.stderr):
     if hasattr(_stream, "reconfigure"):
         _stream.reconfigure(encoding="utf-8")
 
+REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+
 # Matières déjà connues par le site (js/data-subjects.js) : elles récupèrent leurs
 # métadonnées par le nom de leur sous-dossier (slug ou nom complet) quand on pointe le
 # script sur S7-2026-2027/. Les nouveaux dossiers sont aussi détectés automatiquement ;
@@ -70,6 +72,9 @@ KNOWN_SUBJECTS = [
     {"pattern": r"mod[ée]lisation\s+et\s+simulation\s+des\s+sd", "slug": "modelisation-sd",
      "name": "Modélisation et simulation des systèmes dynamiques",
      "shortName": "Modé. & Sim. SD", "prof": "", "color": "#2e9c5c"},
+    {"pattern": r"physique\s+stat", "slug": "physique-statistique",
+     "name": "Physique statistique",
+     "shortName": "Physique stat.", "prof": "P. Dufourcq", "color": "#0d9488"},
 ]
 
 PREVIEWABLE_EXT = {"pdf": "pdf", "png": "image", "jpg": "image", "jpeg": "image", "gif": "image", "webp": "image", "txt": "text", "md": "text"}
@@ -87,6 +92,11 @@ EXCLUDE_SUBSTRINGS = [
 ]
 CONTENT_SUBDIR_NAMES = {"cours", "slides", "polycopié", "polycopies", "chapitres"}
 TD_SUBDIR_NAMES = {"td", "tds", "tp", "tps"}
+# Sous-dossier de documents annexes (fiches, tutoriels, archives...) qui ne sont ni des
+# chapitres de cours ni des TD : invisibles sinon, car collect_eligible_files ne regarde
+# jamais dans un sous-dossier qu'il ne reconnaît pas. Comparé au nom normalisé (sans
+# accents, minuscules), donc "Compléments" comme "complements" sont reconnus.
+COMPLEMENT_SUBDIR_NAMES = {"complements", "annexes", "ressources", "documents"}
 CORRECTION_DIR_RE = re.compile(r"^(?:corr|corrig\w*|correction|solutions?|reponses?)(?:[\s_-]|$)", re.IGNORECASE)
 
 # Énoncés de TD/TP (ex: "TD1-Gradient.pdf", "TP2-Simulation.pdf", "TP_EF_2026_2027_.pdf") : reconnus par leur
@@ -95,7 +105,11 @@ CORRECTION_DIR_RE = re.compile(r"^(?:corr|corrig\w*|correction|solutions?|repons
 # classés au même endroit que les TD côté site (même liste "TDs").
 TD_NUMBER_RE = re.compile(r"(^|[^a-z0-9])(td|tp)[^0-9]*(\d+)", re.IGNORECASE)
 CORRECTION_RE = re.compile(r"corrig|correction", re.IGNORECASE)
-CORRECTION_EXCLUDE_SUBSTRINGS = ("readme", "plan_realisation", "feuille_de_route")
+CORRECTION_EXCLUDE_SUBSTRINGS = ("readme", "feuille_de_route")
+# Les plans de réalisation de TD/TP (ex: PLAN_REALISATION_TP3_POWERBI.pdf) sont des corrections guidées :
+# ils sont listés dans l'onglet Corrections même si leur nom ne contient pas "correction".
+PLAN_REALISATION_RE = re.compile(r"plan_realisation", re.IGNORECASE)
+ALL_TD_CORRECTION_RE = re.compile(r"(^|[^a-z0-9])(td|tp)s?([^a-z0-9]|$)", re.IGNORECASE)
 CORRECTION_NUMBER_RE = re.compile(r"(?:corrig|correction)[^0-9]*(?:td|tp)?[^0-9]*(\d+)", re.IGNORECASE)
 
 COURSE_TITLE_OVERRIDES = {
@@ -156,7 +170,7 @@ def iter_correction_files(subject_dir):
         in_correction_branch = any(CORRECTION_DIR_RE.match(part) for part in normalized_parts)
         for entry in sorted(filenames):
             norm = normalize_ascii(entry)
-            if in_correction_branch or CORRECTION_RE.search(norm):
+            if in_correction_branch or CORRECTION_RE.search(norm) or PLAN_REALISATION_RE.search(norm):
                 yield os.path.join(current, entry)
 
 
@@ -188,7 +202,7 @@ def course_title(slug, filename, stem):
     return COURSE_TITLE_OVERRIDES.get(slug, {}).get(filename) or prettify_title(stem)
 
 
-def collect_eligible_files(subject_dir):
+def collect_eligible_files(subject_dir, log=print):
     """Retourne la liste des fichiers de cours éligibles pour une matière (chemins absolus)."""
     content_dirs = []
     for entry in sorted(os.listdir(subject_dir)):
@@ -205,13 +219,43 @@ def collect_eligible_files(subject_dir):
                 continue
             ext = entry.rsplit(".", 1)[-1].lower() if "." in entry else ""
             if ext not in PREVIEWABLE_EXT:
-                print(f"    ignoré (format non prévisualisable) : {entry}")
+                log(f"    ignoré (format non prévisualisable) : {entry}")
                 continue
             if looks_like_excluded(entry):
-                print(f"    ignoré (TD/TP/QCM/examen/correction) : {entry}")
+                log(f"    ignoré (TD/TP/QCM/examen/correction) : {entry}")
                 continue
             files.append(full)
     return files
+
+
+COMPLEMENT_EXCLUDED_EXT = {"zip"}
+
+
+def collect_complementary_files(subject_dir):
+    """Retourne les fichiers d'un sous-dossier "Compléments"/"Annexes"/"Ressources"/"Documents"
+    (accents et casse ignorés) : du contenu ni cours ni TD (fiches, tutoriels...), invisible
+    autrement puisque collect_eligible_files ne regarde jamais dans un sous-dossier qu'il ne
+    reconnaît pas. Contrairement aux chapitres, pas de restriction aux seuls formats
+    prévisualisables (les .docx/.pptx restent des compléments valides, téléchargeables) — sauf
+    les archives (.zip), pas prises en charge. Les fichiers "exclus" habituels (exam/corrig/
+    qcm/rapport/rendu/...) restent filtrés aussi."""
+    complement_dirs = []
+    for entry in sorted(os.listdir(subject_dir)):
+        full = os.path.join(subject_dir, entry)
+        if os.path.isdir(full) and normalize_ascii(entry).strip() in COMPLEMENT_SUBDIR_NAMES:
+            complement_dirs.append(full)
+
+    files = []
+    for d in complement_dirs:
+        for current, _dirnames, filenames in os.walk(d):
+            for entry in sorted(filenames):
+                if looks_like_excluded(entry):
+                    continue
+                ext = entry.rsplit(".", 1)[-1].lower() if "." in entry else ""
+                if ext in COMPLEMENT_EXCLUDED_EXT:
+                    continue
+                files.append(os.path.join(current, entry))
+    return sorted(files, key=lambda p: normalize_ascii(os.path.basename(p)))
 
 
 def collect_td_statements(subject_dir):
@@ -227,7 +271,8 @@ def collect_td_statements(subject_dir):
             continue
         norm = normalize_ascii(entry)
         m = TD_NUMBER_RE.search(norm)
-        if not m or CORRECTION_RE.search(norm) or any(s in norm for s in EXCLUDE_SUBSTRINGS):
+        # "enonce" exclut les chapitres mais désigne justement un énoncé de TD ("Enoncé TD n°1.pdf")
+        if not m or CORRECTION_RE.search(norm) or any(s in norm for s in EXCLUDE_SUBSTRINGS if s != "enonce"):
             continue
         statements.append({"number": int(m.group(3)), "label": m.group(2).upper(), "path": full, "ext": ext})
     return statements
@@ -242,11 +287,19 @@ def collect_td_corrections(subject_dir):
         if ext not in PREVIEWABLE_EXT:
             continue
         norm = normalize_ascii(entry)
+        # Un plan disponible en PDF et en Markdown n'est listé qu'une fois (le PDF).
+        if ext == "md" and PLAN_REALISATION_RE.search(norm) and os.path.exists(full[:-2] + "pdf"):
+            continue
         m = TD_NUMBER_RE.search(norm)
         if not m:
             correction_match = CORRECTION_NUMBER_RE.search(norm)
             if correction_match:
                 corrections.append({"number": int(correction_match.group(1)), "label": "TD", "path": full, "ext": ext})
+            elif ALL_TD_CORRECTION_RE.search(norm) and not any(s in norm for s in CORRECTION_EXCLUDE_SUBSTRINGS):
+                # Un seul fichier corrige tous les TD (ex: "Phy Stat correction TDs.pdf") : il est gardé,
+                # sans numéro (number = None). Il faut que le nom parle de TD/TP : "Correction examen 2019"
+                # n'est pas une correction de TD.
+                corrections.append({"number": None, "label": "TD", "path": full, "ext": ext})
             continue
         if any(s in norm for s in CORRECTION_EXCLUDE_SUBSTRINGS):
             continue
@@ -268,7 +321,10 @@ def load_existing_library(js_path):
 
 
 def write_library(js_path, library):
-    with open(js_path, "w", encoding="utf-8") as f:
+    # Écriture atomique : le serveur peut la déclencher pendant qu'une page charge
+    # js/data-library.js, qui ne doit jamais être servi à moitié écrit.
+    tmp_path = js_path + ".tmp"
+    with open(tmp_path, "w", encoding="utf-8") as f:
         f.write("// Régénéré par outils/importer_cours.py — NE PAS éditer à la main.\n")
         f.write("// Bibliothèque des chapitres/documents de cours trouvés dans S7-2026-2027/.\n")
         f.write("// js/db.js fusionne ce contenu dans les matières existantes à chaque\n")
@@ -276,6 +332,7 @@ def write_library(js_path, library):
         f.write("window.COURSE_LIBRARY = ")
         json.dump(library, f, ensure_ascii=False, indent=1)
         f.write(";\n")
+    os.replace(tmp_path, js_path)
 
 
 def to_repo_relative(src, repo_root):
@@ -289,9 +346,9 @@ def to_repo_relative(src, repo_root):
     return rel_path
 
 
-def import_subject(subject_dir, slug, meta, repo_root, library):
-    print(f"-> {meta.get('name', slug)} ({slug})")
-    files = collect_eligible_files(subject_dir)
+def import_subject(subject_dir, slug, meta, repo_root, library, log=print):
+    log(f"-> {meta.get('name', slug)} ({slug})")
+    files = collect_eligible_files(subject_dir, log)
 
     chapters = []
     for i, src in enumerate(files):
@@ -306,9 +363,9 @@ def import_subject(subject_dir, slug, meta, repo_root, library):
             "kind": PREVIEWABLE_EXT[ext],
             "order": chapter_order(filename) * 100 + i,
         })
-        print(f"    connecté : {filename}")
+        log(f"    connecté : {filename}")
     chapters.sort(key=lambda c: c["order"])
-    print(f"    {len(chapters)} chapitre(s) connecté(s).")
+    log(f"    {len(chapters)} chapitre(s) connecté(s).")
 
     td_statements = []
     for td in collect_td_statements(subject_dir):
@@ -319,9 +376,9 @@ def import_subject(subject_dir, slug, meta, repo_root, library):
             "file": rel_path,
             "kind": PREVIEWABLE_EXT[td["ext"]],
         })
-        print(f"    énoncé {td['label']}{td['number']} connecté : {os.path.basename(td['path'])}")
+        log(f"    énoncé {td['label']}{td['number']} connecté : {os.path.basename(td['path'])}")
     if td_statements:
-        print(f"    {len(td_statements)} énoncé(s) de TD/TP connecté(s) (associés au cours du même numéro s'il existe pour les TD).")
+        log(f"    {len(td_statements)} énoncé(s) de TD/TP connecté(s) (associés au cours du même numéro s'il existe pour les TD).")
 
     td_corrections = []
     for correction in collect_td_corrections(subject_dir):
@@ -332,12 +389,29 @@ def import_subject(subject_dir, slug, meta, repo_root, library):
             "file": rel_path,
             "kind": PREVIEWABLE_EXT[correction["ext"]],
         })
-        print(f"    correction {correction['label']}{correction['number']} connectée : {os.path.basename(correction['path'])}")
+        cible = "de tous les TD" if correction["number"] is None else f"{correction['label']}{correction['number']}"
+        log(f"    correction {cible} connectée : {os.path.basename(correction['path'])}")
     if td_corrections:
-        print(f"    {len(td_corrections)} correction(s) de TD/TP connectée(s).")
+        log(f"    {len(td_corrections)} correction(s) de TD/TP connectée(s).")
 
-    if not chapters and not td_statements and not td_corrections:
-        print("    aucun fichier éligible trouvé (matière tout de même enregistrée, sans contenu).")
+    complements = []
+    for src in collect_complementary_files(subject_dir):
+        rel_path = to_repo_relative(src, repo_root)
+        filename = os.path.basename(src)
+        stem = filename.rsplit(".", 1)[0]
+        ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+        complements.append({
+            "id": "doc-" + slugify(stem),
+            "title": prettify_title(stem),
+            "file": rel_path,
+            "kind": PREVIEWABLE_EXT.get(ext, "file"),
+        })
+        log(f"    complément connecté : {filename}")
+    if complements:
+        log(f"    {len(complements)} complément(s) connecté(s).")
+
+    if not chapters and not td_statements and not td_corrections and not complements:
+        log("    aucun fichier éligible trouvé (matière tout de même enregistrée, sans contenu).")
 
     library[slug] = {
         "subjectMeta": {
@@ -347,7 +421,56 @@ def import_subject(subject_dir, slug, meta, repo_root, library):
         "chapters": chapters,
         "tdStatements": td_statements,
         "correctionStatements": td_corrections,
+        "complements": complements,
     }
+
+
+def library_files(library):
+    """Aplatit la bibliothèque en {chemin du fichier: (matière, libellé)}."""
+    files = {}
+    for slug, entry in library.items():
+        subject = entry.get("subjectMeta", {}).get("shortName") or slug
+        for chapter in entry.get("chapters", []):
+            files[chapter["file"]] = (subject, chapter["title"])
+        for td in entry.get("tdStatements", []):
+            files[td["file"]] = (subject, f"{td['label']}{td['number']}")
+        for correction in entry.get("correctionStatements", []):
+            cible = "de tous les TD" if correction["number"] is None else f"{correction['label']}{correction['number']}"
+            files[correction["file"]] = (subject, f"Correction {cible}")
+        for doc in entry.get("complements", []):
+            files[doc["file"]] = (subject, doc["title"])
+    return files
+
+
+def sync_library(repo_root=REPO_ROOT, log=print):
+    """Rescanne tout S7-2026-2027/ et régénère js/data-library.js (cas par défaut du script,
+    sans argument) : les dossiers connus gardent leurs métadonnées, un nouveau dossier
+    devient automatiquement une matière. Appelée aussi par le serveur (au démarrage et via
+    le bouton d'import du site). Retourne {"files": total, "added": [{"subject", "label",
+    "file"}, ...]} où "added" liste les fichiers apparus depuis la synchronisation précédente."""
+    src_root = os.path.join(repo_root, "S7-2026-2027")
+    if not os.path.isdir(src_root):
+        raise FileNotFoundError(f"Dossier introuvable : {src_root}")
+    js_path = os.path.join(repo_root, "js", "data-library.js")
+    previous = library_files(load_existing_library(js_path))
+
+    library = {}
+    for entry in sorted(os.listdir(src_root)):
+        full = os.path.join(src_root, entry)
+        if not os.path.isdir(full) or entry.startswith((".", "_")):
+            continue
+        meta = detect_known_subject(entry) or {
+            "slug": slugify(entry), "name": entry, "shortName": entry, "prof": "", "color": "#4f6df5",
+        }
+        import_subject(full, meta["slug"], meta, repo_root, library, log=log)
+    if not library:
+        raise ValueError("Aucun sous-dossier de matière trouvé dans S7-2026-2027/.")
+
+    write_library(js_path, library)
+    current = library_files(library)
+    added = [{"subject": subject, "label": label, "file": file}
+             for file, (subject, label) in current.items() if file not in previous]
+    return {"files": len(current), "added": added}
 
 
 def main():
@@ -361,7 +484,7 @@ def main():
     parser.add_argument("--color", default="#4f6df5", help="Couleur (hex), ex: #4f6df5")
     args = parser.parse_args()
 
-    repo_root = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+    repo_root = REPO_ROOT
     src_root = os.path.abspath(args.dossier) if args.dossier else os.path.join(repo_root, "S7-2026-2027")
 
     if not os.path.isdir(src_root):
@@ -371,8 +494,16 @@ def main():
             "(ex: S7-2026-2027/Bifurcation/Cours/...), puis relance ce script."
         )
 
+    if not args.dossier and not args.slug:
+        try:
+            result = sync_library(repo_root)
+        except ValueError as exc:
+            sys.exit(f"{exc}\nPointe vers le dossier d'une matière, ou précise --slug et --name.")
+        print(f"\nOK : js/data-library.js mis à jour ({len(result['added'])} nouveau(x) fichier(s)). Recharge le site dans ton navigateur pour voir le contenu.")
+        return
+
     js_path = os.path.join(repo_root, "js", "data-library.js")
-    library = {} if not args.dossier and not args.slug else load_existing_library(js_path)
+    library = load_existing_library(js_path)
 
     if args.slug:
         meta = {"slug": args.slug, "name": args.name or args.slug, "shortName": args.short_name or args.name or args.slug,
@@ -382,7 +513,7 @@ def main():
         known = detect_known_subject(os.path.basename(src_root))
         if known:
             import_subject(src_root, known["slug"], known, repo_root, library)
-        elif args.dossier:
+        else:
             folder_name = os.path.basename(src_root)
             folder_slug = slugify(folder_name)
             meta = {
@@ -393,31 +524,6 @@ def main():
                 "color": "#4f6df5",
             }
             import_subject(src_root, folder_slug, meta, repo_root, library)
-        else:
-            # Dossier racine probable : les dossiers connus gardent leurs métadonnées,
-            # tandis qu'un nouveau dossier devient automatiquement une matière.
-            matched_any = False
-            for entry in sorted(os.listdir(src_root)):
-                full = os.path.join(src_root, entry)
-                if not os.path.isdir(full) or entry.startswith((".", "_")):
-                    continue
-                known = detect_known_subject(entry)
-                if not known:
-                    folder_slug = slugify(entry)
-                    known = {
-                        "slug": folder_slug,
-                        "name": entry,
-                        "shortName": entry,
-                        "prof": "",
-                        "color": "#4f6df5",
-                    }
-                matched_any = True
-                import_subject(full, known["slug"], known, repo_root, library)
-            if not matched_any:
-                sys.exit(
-                    "Aucun sous-dossier de matière trouvé dans ce dossier.\n"
-                    "Pointe vers le dossier d'une matière, ou précise --slug et --name."
-                )
 
     write_library(js_path, library)
     print(f"\nOK : js/data-library.js mis à jour. Recharge le site dans ton navigateur pour voir le contenu.")

@@ -238,6 +238,12 @@ p { line-height: 1.55; }
   margin-top: auto;
   padding-top: 10px;
   border-top: 1px solid var(--border);
+  /* Reste visible en bas de la fenêtre même quand la liste des matières déborde */
+  position: sticky;
+  bottom: -20px;
+  padding-bottom: 20px;
+  margin-bottom: -20px;
+  background: var(--surface);
 }
 
 .main {
@@ -261,30 +267,38 @@ p { line-height: 1.55; }
 .edt-toolbar {
   display: flex;
   align-items: center;
-  gap: 6px;
-  flex-wrap: nowrap;
+  gap: 14px 24px;
+  flex-wrap: wrap;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 12px 18px;
+  margin-bottom: 20px;
 }
 .edt-toolbar label {
-  font-size: 11.5px;
+  font-size: 14px;
+  font-weight: 600;
   color: var(--muted);
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 10px;
   white-space: nowrap;
-  flex-shrink: 0;
 }
 .edt-toolbar select {
   width: auto;
-  min-width: 0;
-  padding: 5px 8px;
-  font-size: 11.5px;
-  flex-shrink: 0;
+  min-width: 140px;
+  padding: 10px 14px;
+  font-size: 14.5px;
 }
-.edt-toolbar .btn {
-  flex-shrink: 0;
-  padding: 5px 10px;
+.edt-weeknav {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
 }
-#week-select { flex-shrink: 0; }
+.edt-weeknav select { min-width: 200px; }
+.edt-weeknav .btn { padding: 9px 18px; font-size: 16px; }
 
 /* ---------- Cards / surfaces ---------- */
 
@@ -523,7 +537,7 @@ label.field-label { font-size: 12.5px; font-weight: 600; color: var(--muted); di
 }
 
 /* ---------- rendu markdown + maths (résumés, corrections, chat, planning IA) ---------- */
-.markdown-body { font-size: 13.5px; line-height: 1.6; }
+.markdown-body { font-size: 13.5px; line-height: 1.6; max-width: 100%; overflow-x: auto; }
 .markdown-body p { margin: 0 0 10px; }
 .markdown-body p:last-child { margin-bottom: 0; }
 .markdown-body a {
@@ -539,8 +553,20 @@ label.field-label { font-size: 12.5px; font-weight: 600; color: var(--muted); di
   border-radius: 2px;
 }
 .markdown-body h3, .markdown-body h4, .markdown-body h5, .markdown-body h6 {
-  margin: 16px 0 8px; font-size: 13.5px; text-transform: uppercase; letter-spacing: .03em;
+  margin: 16px 0 8px; text-transform: uppercase; letter-spacing: .03em;
   color: var(--primary);
+}
+/* Une taille par niveau (# -> h3, ## -> h4, ### -> h5, #### -> h6, voir js/common.js) pour que
+   la hiérarchie des titres reste visible : sinon h3 à h6 sont identiques à l'oeil. */
+.markdown-body h3 { font-size: 15.5px; }
+.markdown-body h4 { font-size: 14px; }
+.markdown-body h5 { font-size: 13px; }
+.markdown-body h6 { font-size: 12px; }
+/* Le text-transform:uppercase des titres ne doit pas s'appliquer aux formules KaTeX qu'ils
+   contiennent : sinon les lettres grecques (\alpha -> "Α", visuellement un "A") et la casse
+   des variables (f -> F) sont altérées dans le rendu mathématique. */
+.markdown-body h3 .katex, .markdown-body h4 .katex, .markdown-body h5 .katex, .markdown-body h6 .katex {
+  text-transform: none;
 }
 .markdown-body h3:first-child, .markdown-body h4:first-child { margin-top: 0; }
 .markdown-body ul, .markdown-body ol { margin: 0 0 10px; padding-left: 22px; }
@@ -557,6 +583,20 @@ label.field-label { font-size: 12.5px; font-weight: 600; color: var(--muted); di
 .markdown-body code {
   background: var(--surface-2); border-radius: 4px; padding: 1px 5px; font-size: 12.5px;
 }
+.markdown-body pre {
+  background: var(--surface-2); border-radius: 6px; padding: 10px 12px; margin: 0 0 10px;
+  overflow-x: auto; font-size: 12.5px; line-height: 1.5;
+}
+.markdown-body pre code {
+  background: none; padding: 0; border-radius: 0; font-size: inherit;
+}
+.markdown-body table {
+  border-collapse: collapse; margin: 0 0 10px; font-size: 12.5px; display: block; overflow-x: auto;
+}
+.markdown-body th, .markdown-body td {
+  border: 1px solid var(--border); padding: 5px 10px; text-align: left;
+}
+.markdown-body th { background: var(--surface-2); font-weight: 600; }
 .markdown-body .katex-display { overflow-x: auto; overflow-y: hidden; padding: 4px 0; margin: 10px 0; }
 .markdown-body .katex { font-size: 1.02em; }
 /* KaTeX positionne son rendu MathML caché en "position:absolute" sans conteneur
@@ -914,29 +954,55 @@ hr.sep { border: none; border-top: 1px solid var(--border); margin: 20px 0; }
   color: #fff;
 }
 
+/* Conteneur qui accueille la vue CodeMirror (.cm-editor, ajoutée par js/editor-enhanced.js). */
 .enhanced-editor {
   min-height: 250px;
-  padding: 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  outline: none;
-  background: var(--bg);
-  color: var(--text);
-  white-space: pre-wrap;
-  line-height: 1.55;
-  overflow-wrap: anywhere;
 }
 
-.enhanced-editor:focus {
+.enhanced-editor:focus-within {
   border-color: var(--primary);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 20%, transparent);
 }
 
-.enhanced-editor.has-placeholder::before {
-  content: attr(data-placeholder);
-  color: var(--muted);
-  pointer-events: none;
+/* Apparence de la vue CodeMirror elle-même : en CSS statique (pas via EditorView.theme, qui
+   injecte une feuille de style au runtime) pour ne dépendre d'aucun mécanisme d'injection
+   dynamique. */
+.enhanced-editor .cm-editor { color: var(--text); background-color: transparent; }
+.enhanced-editor .cm-editor.cm-focused { outline: none; }
+.enhanced-editor .cm-content {
+  padding: 12px; caret-color: var(--text); line-height: 1.55; font-family: inherit; font-size: 13.5px;
 }
+.enhanced-editor .cm-line { padding: 0; }
+.enhanced-editor .cm-scroller { font-family: inherit; overflow: auto; }
+.enhanced-editor .cm-placeholder { color: var(--muted); }
+.enhanced-editor .cm-selectionBackground,
+.enhanced-editor .cm-editor.cm-focused .cm-selectionBackground {
+  background-color: color-mix(in srgb, var(--primary) 25%, transparent) !important;
+}
+.enhanced-editor .cm-focus-dim { opacity: 0.4; transition: opacity .15s; }
+.enhanced-editor .cm-snippetFieldPosition { border: none; border-bottom: 2px solid var(--primary); }
+
+/* Coloration markdown de l'éditeur de notes (classes fixes posées par le tagHighlighter dans
+   js/editor-enhanced.js). En CSS statique plutôt que dans le thème CodeMirror injecté au runtime,
+   pour rester fiable même si l'injection de <style> dynamique ne prenait pas effet. */
+.enhanced-editor .cm-tok-heading { color: var(--primary); font-weight: 700; }
+.enhanced-editor .cm-tok-h1 { font-size: 19px; }
+.enhanced-editor .cm-tok-h2 { font-size: 17px; }
+.enhanced-editor .cm-tok-h3 { font-size: 15.5px; }
+.enhanced-editor .cm-tok-h4 { font-size: 14.5px; }
+.enhanced-editor .cm-tok-h5 { font-size: 13.5px; }
+.enhanced-editor .cm-tok-h6 { font-size: 13px; }
+.enhanced-editor .cm-tok-strong { font-weight: 700; }
+.enhanced-editor .cm-tok-emphasis { font-style: italic; }
+.enhanced-editor .cm-tok-monospace { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--primary); }
+.enhanced-editor .cm-tok-link { color: var(--primary); text-decoration: underline; }
+.enhanced-editor .cm-tok-url,
+.enhanced-editor .cm-tok-quote,
+.enhanced-editor .cm-tok-markup,
+.enhanced-editor .cm-tok-muted { color: var(--muted); }
+.enhanced-editor .cm-tok-quote { font-style: italic; }
 
 .editor-toc {
   display: none;
@@ -952,10 +1018,3 @@ hr.sep { border: none; border-top: 1px solid var(--border); margin: 20px 0; }
 .editor-toc li { margin: 4px 0; }
 .editor-toc a { color: var(--text); font-size: 12.5px; }
 .editor-toc a:hover { color: var(--primary); }
-
-.enhanced-editor.focus-mode { color: var(--muted); }
-.enhanced-editor.focus-mode .focus-line-active {
-  color: var(--text);
-  opacity: 1;
-  background: color-mix(in srgb, var(--primary) 6%, transparent);
-}

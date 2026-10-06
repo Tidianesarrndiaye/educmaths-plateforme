@@ -436,6 +436,18 @@ async function removeLibraryCourse(slug, courseId, { exclude = false } = {}) {
   }
 }
 
+// Exclut définitivement un fichier de la bibliothèque locale d'une liste affichée telle
+// quelle depuis window.COURSE_LIBRARY (énoncés de TD, compléments...) : contrairement aux
+// chapitres/cours, ces fichiers ne sont pas des enregistrements en base, donc "l'exclusion"
+// se fait en gardant leur chemin dans `subject[field]`, un filtre que le rendu applique à
+// chaque affichage. `field` est par ex. "excludedTdFiles" ou "excludedComplementFiles".
+async function excludeLibraryFile(slug, field, file) {
+  const subject = await DB.get("subjects", slug);
+  if (!subject) return;
+  subject[field] = Array.from(new Set([...(subject[field] || []), file]));
+  await DB.put("subjects", subject);
+}
+
 /* ---------- Emploi du temps (bootstrap depuis data-schedule.js puis remplaçable) ---------- */
 
 let _scheduleBootstrapPromise = null;
@@ -639,7 +651,7 @@ window.EM_DB = {
   getSetting, setSetting, fileToBase64, fileToText,
   exportAllData, importAllData, clearAllData,
   getScheduleWeeks, getScheduleMeta, setScheduleWeeks,
-  ensureLibrarySynced, removeLibraryCourse, deleteCourseData, removeTdStatementLink,
+  ensureLibrarySynced, removeLibraryCourse, deleteCourseData, removeTdStatementLink, excludeLibraryFile,
   putViewerTransfer, getViewerTransfer, deleteViewerTransfer,
   listCourseNotes, readCourseNote, saveCourseNote, deleteCourseNote,
 };

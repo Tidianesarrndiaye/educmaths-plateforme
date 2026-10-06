@@ -16,28 +16,30 @@
     <div class="page-header">
       <div>
         <h1>Emploi du temps</h1>
-        <div class="desc">Basé sur la trame de l'EDT S7 (structure), dates recalculées depuis la rentrée réelle.</div>
       </div>
-      <div class="edt-toolbar">
-        <label>
-          TD/TP
-          <select id="my-group-select">
-            <option value="">Tous</option>
-            <option value="1">Groupe 1</option>
-            <option value="2">Groupe 2</option>
-            <option value="3">Groupe 3</option>
-            <option value="4">Groupe 4</option>
-            <option value="5">Groupe 5</option>
-            <option value="6">Groupe 6</option>
-          </select>
-        </label>
-        <label>
-          Langues
-          <select id="my-lang-group-select"></select>
-        </label>
-        <button class="btn sm" id="prev-week" title="Semaine précédente">←</button>
+    </div>
+
+    <div class="edt-toolbar">
+      <label>
+        TD/TP
+        <select id="my-group-select">
+          <option value="">Tous</option>
+          <option value="1">Groupe 1</option>
+          <option value="2">Groupe 2</option>
+          <option value="3">Groupe 3</option>
+          <option value="4">Groupe 4</option>
+          <option value="5">Groupe 5</option>
+          <option value="6">Groupe 6</option>
+        </select>
+      </label>
+      <label>
+        Langues
+        <select id="my-lang-group-select"></select>
+      </label>
+      <div class="edt-weeknav">
+        <button class="btn" id="prev-week" title="Semaine précédente">←</button>
         <select id="week-select"></select>
-        <button class="btn sm" id="next-week" title="Semaine suivante">→</button>
+        <button class="btn" id="next-week" title="Semaine suivante">→</button>
       </div>
     </div>
 
@@ -85,6 +87,7 @@
 <script src="js/claude-api.js"></script>
 <script src="js/ai-gemini.js"></script>
 <script src="js/ai-mistral.js"></script>
+<script src="js/ai-nvidia.js"></script>
 <script src="js/ai-providers.js"></script>
 <script src="js/stats.js"></script>
 <script src="vendor/katex/katex.min.js"></script>

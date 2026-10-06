@@ -112,56 +112,133 @@ async function renderCourses() {
 }
 
 function renderTds() {
-  const title = document.getElementById("tds-title");
+  const tabBtn = document.getElementById("tab-tds");
   const list = document.getElementById("tds-list");
+  const excluded = new Set(CURRENT_SUBJECT.excludedTdFiles || []);
   const statements = (window.COURSE_LIBRARY?.[CURRENT_SLUG]?.tdStatements || [])
+    .filter((td) => !excluded.has(td.file))
     .slice()
     .sort((a, b) => a.number - b.number || (a.label || "TD").localeCompare(b.label || "TD"));
 
   if (!statements.length) {
-    title.hidden = true;
+    tabBtn.hidden = true;
     list.innerHTML = "";
     return;
   }
-  title.hidden = false;
+  tabBtn.hidden = false;
   list.innerHTML = statements.map((td) => `
     <div class="card" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
       <div style="flex:1; min-width:0;">
         <div style="font-weight:600; font-size:14px;">${td.label || "TD"} ${td.number}</div>
         <div style="font-size:12px; color:var(--muted); margin-top:2px;">${EM_COMMON.escapeHtml(td.file.split("/").pop())}</div>
       </div>
-      <button class="btn sm ghost" data-read-td="${EM_COMMON.escapeHtml(td.file)}">▶ Lire</button>
+      <div style="display:flex; gap:8px; align-items:center; flex-shrink:0;">
+        <button class="btn sm ghost" data-read-td="${EM_COMMON.escapeHtml(td.file)}">▶ Lire</button>
+        <button class="btn sm ghost" data-exclude-td="${EM_COMMON.escapeHtml(td.file)}" title="Exclure ce document">🗑</button>
+      </div>
     </div>
   `).join("");
   list.querySelectorAll("[data-read-td]").forEach((btn) => {
-    btn.addEventListener("click", () => window.open(encodeURI(btn.dataset.readTd), "_blank"));
+    btn.addEventListener("click", () => EM_COMMON.openLibraryFile(btn.dataset.readTd));
+  });
+  list.querySelectorAll("[data-exclude-td]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!confirm("Exclure définitivement ce document de la liste des TDs ? Il ne réapparaîtra plus, même après une nouvelle synchronisation du dossier local.")) return;
+      await EM_DB.excludeLibraryFile(CURRENT_SLUG, "excludedTdFiles", btn.dataset.excludeTd);
+      await refreshAll();
+      EM_COMMON.toast("Document exclu ✅");
+    });
   });
 }
 
-function renderTdCorrections() {
-  const title = document.getElementById("corrections-title");
-  const list = document.getElementById("corrections-list");
-  const corrections = (window.COURSE_LIBRARY?.[CURRENT_SLUG]?.correctionStatements || [])
+function renderComplements() {
+  const tabBtn = document.getElementById("tab-complements");
+  const list = document.getElementById("complements-list");
+  const excluded = new Set(CURRENT_SUBJECT.excludedComplementFiles || []);
+  const docs = (window.COURSE_LIBRARY?.[CURRENT_SLUG]?.complements || [])
+    .filter((doc) => !excluded.has(doc.file))
     .slice()
-    .sort((a, b) => a.number - b.number || (a.label || "TD").localeCompare(b.label || "TD"));
+    .sort((a, b) => a.title.localeCompare(b.title));
 
-  if (!corrections.length) {
-    title.hidden = true;
+  if (!docs.length) {
+    tabBtn.hidden = true;
     list.innerHTML = "";
     return;
   }
-  title.hidden = false;
+  tabBtn.hidden = false;
+  const readableKinds = new Set(["pdf", "image", "text"]);
+  list.innerHTML = docs.map((doc) => `
+    <div class="card" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
+      <div style="flex:1; min-width:0;">
+        <div style="font-weight:600; font-size:14px;">${EM_COMMON.escapeHtml(doc.title)}</div>
+        <div style="font-size:12px; color:var(--muted); margin-top:2px;">${EM_COMMON.escapeHtml(doc.file.split("/").pop())}</div>
+      </div>
+      <div style="display:flex; gap:8px; align-items:center; flex-shrink:0;">
+        <button class="btn sm ghost" data-read-complement="${EM_COMMON.escapeHtml(doc.file)}">${readableKinds.has(doc.kind) ? "▶ Lire" : "⬇ Télécharger"}</button>
+        <button class="btn sm ghost" data-exclude-complement="${EM_COMMON.escapeHtml(doc.file)}" title="Exclure ce document">🗑</button>
+      </div>
+    </div>
+  `).join("");
+  list.querySelectorAll("[data-read-complement]").forEach((btn) => {
+    btn.addEventListener("click", () => EM_COMMON.openLibraryFile(btn.dataset.readComplement));
+  });
+  list.querySelectorAll("[data-exclude-complement]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!confirm("Exclure définitivement ce document des compléments ? Il ne réapparaîtra plus, même après une nouvelle synchronisation du dossier local.")) return;
+      await EM_DB.excludeLibraryFile(CURRENT_SLUG, "excludedComplementFiles", btn.dataset.excludeComplement);
+      await refreshAll();
+      EM_COMMON.toast("Document exclu ✅");
+    });
+  });
+}
+
+// Si l'onglet actif vient d'être masqué (dernier document de la section retiré/exclu), on
+// retombe sur l'onglet "Cours", toujours visible.
+function ensureActiveTabVisible() {
+  const active = document.querySelector(".section-tabs button.active");
+  if (active && active.hidden) {
+    document.querySelector('.section-tabs button[data-tab="cours"]').click();
+  }
+}
+
+function renderTdCorrections() {
+  const tabBtn = document.getElementById("tab-corrections");
+  const list = document.getElementById("corrections-list");
+  const excluded = new Set(CURRENT_SUBJECT.excludedCorrectionFiles || []);
+  // number == null : un seul fichier corrige tous les TD (ex: "Phy Stat correction TDs.pdf"), listé après les corrections numérotées.
+  const corrections = (window.COURSE_LIBRARY?.[CURRENT_SLUG]?.correctionStatements || [])
+    .filter((correction) => !excluded.has(correction.file))
+    .slice()
+    .sort((a, b) => (a.number ?? Infinity) - (b.number ?? Infinity) || (a.label || "TD").localeCompare(b.label || "TD"));
+
+  if (!corrections.length) {
+    tabBtn.hidden = true;
+    list.innerHTML = "";
+    return;
+  }
+  tabBtn.hidden = false;
   list.innerHTML = corrections.map((correction) => `
     <div class="card" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
       <div style="flex:1; min-width:0;">
-        <div style="font-weight:600; font-size:14px;">${correction.label || "TD"} ${correction.number}</div>
+        <div style="font-weight:600; font-size:14px;">${correction.number == null ? "Tous les TDs" : `${correction.label || "TD"} ${correction.number}`}</div>
         <div style="font-size:12px; color:var(--muted); margin-top:2px;">${EM_COMMON.escapeHtml(correction.file.split("/").pop())}</div>
       </div>
-      <button class="btn sm ghost" data-read-correction="${EM_COMMON.escapeHtml(correction.file)}">▶ Lire</button>
+      <div style="display:flex; gap:8px; align-items:center; flex-shrink:0;">
+        <button class="btn sm ghost" data-read-correction="${EM_COMMON.escapeHtml(correction.file)}">▶ Lire</button>
+        <button class="btn sm ghost" data-exclude-correction="${EM_COMMON.escapeHtml(correction.file)}" title="Exclure ce document">🗑</button>
+      </div>
     </div>
   `).join("");
   list.querySelectorAll("[data-read-correction]").forEach((btn) => {
-    btn.addEventListener("click", () => window.open(encodeURI(btn.dataset.readCorrection), "_blank"));
+    btn.addEventListener("click", () => EM_COMMON.openLibraryFile(btn.dataset.readCorrection));
+  });
+  list.querySelectorAll("[data-exclude-correction]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!confirm("Exclure définitivement cette correction ? Elle ne réapparaîtra plus, même après une nouvelle synchronisation du dossier local.")) return;
+      await EM_DB.excludeLibraryFile(CURRENT_SLUG, "excludedCorrectionFiles", btn.dataset.excludeCorrection);
+      await refreshAll();
+      EM_COMMON.toast("Document exclu ✅");
+    });
   });
 }
 
@@ -250,11 +327,14 @@ async function refreshAll() {
   await renderCourses();
   renderTds();
   renderTdCorrections();
+  renderComplements();
+  ensureActiveTabVisible();
 }
 
 (async function init() {
   if (!CURRENT_SLUG) { location.href = "index.html"; return; }
   EM_COMMON.renderSidebar("matiere");
+  EM_COMMON.initTabs();
   await refreshAll();
 
   document.getElementById("remove-doc-once-btn").addEventListener("click", () => removeDocConfirmed(false));

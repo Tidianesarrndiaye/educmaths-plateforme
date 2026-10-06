@@ -73,6 +73,19 @@ function loadScript(filePath, sandboxOverrides = {}) {
 const common = loadScript('js/common.js').window;
 assert.equal(common.EM_COMMON.slugify('École Centrale'), 'ecole-centrale');
 assert.equal(common.EM_COMMON.escapeHtml('<script>hi</script> & "quotes"'), '&lt;script&gt;hi&lt;/script&gt; &amp; &quot;quotes&quot;');
+
+// 1b) Aperçu des notes : l'italique *...* ne doit jamais être confondu avec le produit "*",
+// les macros LaTeX que l'éditeur insère hors $...$ (->) doivent être rendues, et le bloc $$ multi-lignes aussi
+const md = common.EM_COMMON.renderMarkdown;
+assert.strictEqual(md('Un *mot important* ici, **gras** et ***les deux***'), '<p>Un <em>mot important</em> ici, <strong>gras</strong> et <strong><em>les deux</em></strong></p>');
+assert.strictEqual(md('2 * 3 * 4, a*b*c et 3*x + 2*y'), '<p>2 * 3 * 4, a*b*c et 3*x + 2*y</p>');
+assert.strictEqual(md('*Rappel* : $f*g$ et \\(a*b*c\\)'), '<p><em>Rappel</em> : $f*g$ et \\(a*b*c\\)</p>');
+assert.strictEqual(md('* item avec *italique*'), '<ul><li>item avec <em>italique</em></li></ul>');
+assert.strictEqual(md('Si x \\rightarrow 0 puis \\alpha_1 \\leq \\infty^{2}, \\mathbb{R}'), '<p>Si x $\\rightarrow$ 0 puis $\\alpha_1$ $\\leq$ $\\infty^{2}$, $\\mathbb{R}$</p>');
+assert.strictEqual(md('$x \\rightarrow 0$ et `\\rightarrow` et \\int f, x \\in A'), '<p>$x \\rightarrow 0$ et <code>\\rightarrow</code> et $\\int$ f, x $\\in$ A</p>');
+assert.strictEqual(md('C:\\Users\\moi et \\newline'), '<p>C:\\Users\\moi et \\newline</p>'); // macros inconnues : laissées telles quelles
+assert.strictEqual(md('avant\n$$\nf * g = \\int f*g *x*\n$$\naprès *ok*'), '<p>avant</p><div class="math-block">$$\nf * g = \\int f*g *x*\n$$</div><p>après <em>ok</em></p>');
+assert.strictEqual(md('$$ orphelin'), '<p>$$ orphelin</p>');
 assert.match(common.EM_COMMON.renderMarkdown('> Une séance réussie est une question mieux outillée.'), /<blockquote>[\s\S]*Une séance réussie[\s\S]*<\/blockquote>/);
 assert.match(common.EM_COMMON.renderMarkdown('[Documentation](https://example.com)'), /<a href="https:\/\/example\.com"[^>]*>Documentation<\/a>/);
 assert.doesNotMatch(common.EM_COMMON.renderMarkdown('[Lien dangereux](javascript:alert(1))'), /href=/i);
@@ -136,6 +149,36 @@ const providerCtx = loadScript('js/ai-providers.js', {
   assert.strictEqual((await providerCtx.EM_AI.callAI({ messages: [] })).text, 'gemini');
   await providerCtx.EM_AI.setAIProvider('mistral');
   assert.strictEqual((await providerCtx.EM_AI.callAI({ messages: [] })).text, 'mistral');
+
+  // Import EDT : les séances CM déjà datées sont recalées sur le nouvel EDT, sans rien créer ni supprimer,
+  // et le cours optionnel "CR1-Applications de la physique statique aux SHS" n'est pas pris pour la matière.
+  const stored = {
+    slug: 'physique-statistique', prof: 'P. Dufourcq',
+    courses: [
+      { id: 'cm1', title: 'Cours 1', week_index: 8, day_offset: 3, time: '8h30-10h15', room: 'B1' },
+      { id: 'doc-poly', title: 'Poly', libraryFile: 'S7/poly.pdf' },
+    ],
+  };
+  const saved = [];
+  const edtCtx = loadScript('js/edt-import.js', {
+    EM_DB: { getSubject: async (slug) => (slug === 'physique-statistique' ? stored : null), saveSubject: async (s) => saved.push(s) },
+  }).window;
+  const slot = (time, entries) => ({ time, entries });
+  const updated = await edtCtx.EM_EDT_IMPORT.syncDetectedSubjects([{
+    week_index: 3,
+    slots: [
+      slot('14h00 à 15h45', { Lun: ['Physique statique -CM1 P. Dufourcq Amphi1'] }),
+      slot('16h00 à 17h45', { Lun: ['CR1-Applications de la physique statique aux SHS- examen (1h45) - Amphi2'], Mar: ['Physique statique -CM2 P. Dufourcq Amphi1'] }),
+    ],
+  }]);
+  assert.deepStrictEqual(Array.from(updated), ['physique-statistique']);
+  assert.deepStrictEqual(
+    { w: stored.courses[0].week_index, d: stored.courses[0].day_offset, t: stored.courses[0].time, r: stored.courses[0].room },
+    { w: 3, d: 0, t: '14h00-15h45', r: 'Amphi1' },
+  );
+  assert.strictEqual(stored.courses.length, 2); // pas de "cm2" créé, "doc-poly" intact
+  assert.strictEqual(stored.courses[1].week_index, undefined);
+  assert.strictEqual(stored.exam || null, null); // l'examen de CR1 n'est pas celui de la matière
 
   console.log('critical tests passed');
 })();

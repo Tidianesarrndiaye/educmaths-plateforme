@@ -7,7 +7,10 @@ Sert les fichiers du site comme `python3 -m http.server`, avec en plus :
    résumés, TDs, tests, réglages...) dans data/state.json, à la racine du projet.
 2. Une API de notes (`/api/notes*`) qui stocke et sert les notes de cours sous forme
    de fichiers Markdown (.md) sous S7-2026-2027/<matière>/notes/.
-3. Un système de journalisation complet (console + fichier de log conservé) :
+3. Une synchronisation de la bibliothèque de cours (outils/importer_cours.py) : lancée à
+   chaque démarrage du serveur, et à la demande via `POST /api/importer` (bouton
+   « Importer les nouveaux fichiers » de la barre latérale du site).
+4. Un système de journalisation complet (console + fichier de log conservé) :
    - Tous les logs sont affichés en direct dans le terminal.
    - Tous les logs sont également écrits et conservés dans data/serveur.log
      (avec rotation automatique pour préserver l'espace disque).
@@ -31,7 +34,23 @@ import os
 import re
 import socketserver
 import sys
+import threading
+import urllib.error
 import urllib.parse
+import urllib.request
+
+import importer_cours  # outils/importer_cours.py (même dossier que ce script)
+
+# Quand la sortie standard n'est pas un vrai terminal (redirigée vers un fichier, lancée
+# depuis certains launchers...), Python retombe sur l'encodage de la console Windows
+# (cp1252 en français), qui ne sait pas écrire les emojis utilisés dans les messages
+# (👉, 📊...) : ça plantait tout le serveur au démarrage avec un UnicodeEncodeError.
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
 
 PORT = 8743
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -97,6 +116,9 @@ def setup_logging(log_path=LOG_PATH, verbose=False):
 _SAFE_SEGMENT_RE = re.compile(r"^[^\\/\x00]+$")
 
 
+NVIDIA_ENDPOINT = "https://integrate.api.nvidia.com/v1/chat/completions"
+
+
 def _safe_segment(value):
     value = (value or "").strip()
     if not value or value in (".", "..") or not _SAFE_SEGMENT_RE.match(value):
@@ -123,6 +145,19 @@ def _unique_note_filename(dir_path, base, exclude=None):
         if candidate == exclude or not os.path.exists(os.path.join(dir_path, candidate)):
             return candidate
         i += 1
+
+
+_library_sync_lock = threading.Lock()
+
+
+def synchroniser_bibliotheque():
+    """Rescanne S7-2026-2027/ et régénère js/data-library.js. Retourne le résumé de
+    importer_cours.sync_library() ({"files": total, "added": [nouveaux fichiers]})."""
+    with _library_sync_lock:
+        result = importer_cours.sync_library(REPO_ROOT, log=logger.debug)
+    for f in result["added"]:
+        logger.info(f"Bibliothèque : nouveau fichier connecté — {f['label']} ({f['subject']}) : {f['file']}")
+    return result
 
 
 def load_state():
@@ -193,8 +228,22 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         else:
             logger.info(log_line)
 
+    def end_headers(self):
+        # js/data-library.js est régénéré à chaque import (petit fichier) : jamais de cache,
+        # sinon le navigateur peut resservir une ancienne bibliothèque (cache heuristique sur
+        # Last-Modified, dont la précision d'une seconde donne même de faux 304).
+        if urllib.parse.urlsplit(self.path).path.endswith("/data-library.js"):
+            self.send_header("Cache-Control", "no-store")
+        super().end_headers()
+
     def do_GET(self):
         parsed = urllib.parse.urlsplit(self.path)
+        # Le navigateur réclame /favicon.ico quand un PDF est ouvert directement (un PDF ne
+        # peut pas déclarer <link rel="icon">) : on répond 204 pour éviter un 404/WARNING inutile.
+        if parsed.path == "/favicon.ico":
+            self.send_response(204)
+            self.end_headers()
+            return
         if parsed.path == "/api/state":
             self._handle_get_state()
             return
@@ -217,7 +266,50 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if parsed.path == "/api/notes/delete":
             self._handle_delete_note()
             return
+        if parsed.path == "/api/importer":
+            self._handle_import_library()
+            return
+        if parsed.path == "/api/nvidia":
+            self._handle_nvidia_proxy()
+            return
         self.send_error(404, "Not found")
+
+    def _handle_nvidia_proxy(self):
+        """Relaie un appel chat/completions vers NVIDIA NIM : l'API NVIDIA n'envoie pas
+        d'en-têtes CORS, le navigateur ne peut donc pas l'appeler directement. La clé
+        (en-tête Authorization) est transmise telle quelle et n'est jamais journalisée."""
+        length = int(self.headers.get("Content-Length", 0))
+        raw = self.rfile.read(length) if length else b""
+        req = urllib.request.Request(
+            NVIDIA_ENDPOINT, data=raw, method="POST",
+            headers={"Content-Type": "application/json", "Accept": "application/json",
+                     "Authorization": self.headers.get("Authorization", "")},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=180) as resp:
+                status, payload = resp.status, resp.read()
+        except urllib.error.HTTPError as exc:
+            status, payload = exc.code, exc.read()
+        except Exception as exc:
+            logger.warning(f"{self.address_string()} - [_handle_nvidia_proxy] NVIDIA injoignable : {exc}")
+            self._send_json(502, {"error": {"message": f"NVIDIA injoignable : {exc}"}})
+            return
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def _handle_import_library(self):
+        try:
+            result = synchroniser_bibliotheque()
+        except (Exception, SystemExit) as exc:
+            logger.error(f"{self.address_string()} - [_handle_import_library] Échec de l'import : {exc}", exc_info=True)
+            self._send_json(500, {"ok": False, "error": str(exc) or type(exc).__name__})
+            return
+        logger.info(f"{self.address_string()} - Import de la bibliothèque : {len(result['added'])} nouveau(x) fichier(s) sur {result['files']}")
+        self._send_json(200, {"ok": True, **result})
 
     def _handle_get_state(self):
         if os.path.exists(STATE_PATH):
@@ -407,13 +499,17 @@ def analyser_logs(log_path=LOG_PATH):
     ip_counts = collections.Counter()
     top_paths = collections.Counter()
     notes_actions = collections.Counter()
+    notes_distinctes = set()
     errors = []
     first_time = None
     last_time = None
 
     log_line_pattern = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) \[(\w+)\s*\] (.*)$")
     req_pattern = re.compile(r"^([\d\.]+|localhost|[a-f0-9:]+) - \"([A-Z]+)\s+([^\s\"]+)\s+HTTP/[\d\.]+\"\s+(\d{3})")
-    note_pattern = re.compile(r"Note (enregistrée|supprimée|renommée)")
+    # Chaque frappe déclenche une auto-sauvegarde (debounce 900 ms) qui écrit la même
+    # ligne "Note enregistrée" qu'un vrai clic sur "Enregistrer" : le nombre d'écritures
+    # ne reflète donc pas le nombre de notes réelles. On déduplique par nom de fichier.
+    note_pattern = re.compile(r"Note (enregistrée|supprimée|renommée) : (.+)$")
 
     with open(log_path, "r", encoding="utf-8", errors="replace") as f:
         for line in f:
@@ -438,8 +534,14 @@ def analyser_logs(log_path=LOG_PATH):
 
             nm = note_pattern.search(rest)
             if nm:
-                action = nm.group(1)
+                action, detail = nm.group(1), nm.group(2)
                 notes_actions[action] += 1
+                if action == "enregistrée":
+                    # Ne retirer que le suffixe " (N octets)" : certains titres de notes
+                    # contiennent eux-mêmes des parenthèses (ex. "Note sans titre (2).md").
+                    notes_distinctes.add(re.sub(r"\s\(\d+ octets\)$", "", detail).strip())
+                elif action == "renommée" and "->" in detail:
+                    notes_distinctes.add(detail.split("->")[-1].strip())
 
             if level in ("WARNING", "ERROR", "CRITICAL") or (rm and int(rm.group(4)) >= 400):
                 errors.append(f"[{ts}] [{level}] {rest.strip()}")
@@ -485,7 +587,12 @@ def analyser_logs(log_path=LOG_PATH):
     if notes_actions:
         print()
         print("📝 Activité sur les notes de cours :")
+        if "enregistrée" in notes_actions:
+            print(f"  • Notes réelles (fichiers distincts) : {len(notes_distinctes):>4}")
+            print(f"  • Écritures enregistrées (dont auto-sauvegarde) : {notes_actions['enregistrée']:>4}")
         for act, count in notes_actions.items():
+            if act == "enregistrée":
+                continue
             print(f"  • Notes {act:<12} : {count:>4}")
 
     if errors:
@@ -516,6 +623,14 @@ def main():
 
     os.makedirs(DATA_DIR, exist_ok=True)
     setup_logging(args.log_file, verbose=args.verbose)
+
+    # Import automatique des nouveaux fichiers de S7-2026-2027/ à chaque démarrage ; un
+    # échec ne doit jamais empêcher le serveur de démarrer (le bouton du site reste dispo).
+    try:
+        result = synchroniser_bibliotheque()
+        logger.info(f"Bibliothèque de cours synchronisée : {result['files']} fichier(s), {len(result['added'])} nouveau(x)")
+    except (Exception, SystemExit) as exc:
+        logger.error(f"Import de la bibliothèque impossible au démarrage : {exc}", exc_info=True)
 
     server = ThreadingHTTPServer(("0.0.0.0", args.port), Handler)
     logger.info(f"EducMaths — serveur démarré sur http://localhost:{args.port}/ (écoute 0.0.0.0:{args.port})")

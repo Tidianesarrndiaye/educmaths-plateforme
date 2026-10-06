@@ -1,6 +1,6 @@
 # EducMaths — plateforme de suivi S7 (ECC Casablanca)
 
-Plateforme 100% locale (HTML/CSS/JS pur, aucun serveur externe requis) pour préparer et suivre
+Plateforme 100% locale (aucun serveur externe requis) pour préparer et suivre
 tes cours du Semestre 7 de l'École Centrale Casablanca :
 - **Instabilité et bifurcation de structures minces** (Bifurcation)
 - **Équations aux dérivées partielles** (EDP)
@@ -39,6 +39,9 @@ uv run python outils/serveur.py
   survivent à un nettoyage de cache ("Effacer les données de navigation"). `data/` est exclu de Git.
 - Il fournit l'API `/api/notes` qui gère un véritable **système de notes Markdown multi-fichiers**
   stockées directement sur disque sous `S7-2026-2027/<dossier matière>/notes/` (voir détails plus bas).
+- Il **importe automatiquement les nouveaux fichiers** de `S7-2026-2027/` (cours, TD/TP, corrections) à
+  chaque démarrage, et à la demande via l'API `/api/importer` (bouton **📥 Importer les fichiers** de la
+  barre latérale — voir « Lancer la synchronisation » plus bas).
 - Il intègre un système de **double journalisation (console + fichier conservé)** : les requêtes
   et événements s'affichent en temps réel dans ton terminal tout en étant enregistrés et conservés dans
   **`data/serveur.log`** (rotation automatique par tranches de 5 Mo pour préserver l'espace disque).
@@ -108,10 +111,11 @@ Pour ne pas avoir à ressaisir tes clés à chaque changement de navigateur ou d
   - `gemini-3.5-flash-lite`, `gemini-3.1-flash-lite`, `gemini-flash-latest`, `gemini-3.7-flash`
   - *Prompt caching natif et gratuit sur Gemini*.
 - **Mistral :**
-  - `mistral-large-latest` (Excellent pour le texte et le raisonnement)
-  - `pixtral-large-latest` (**Recommandé pour la vision** : obligatoire si tu souhaites que l'IA lise tes photos de copies ou PDFs de TD)
-  - `mistral-small-latest` (Économique)
+  - `mistral-large-latest` (Excellent pour le texte et le raisonnement — et **nativement multimodal**, donc utilisable aussi pour lire tes photos de copies ou PDFs de TD)
+  - `mistral-small-latest` (Économique — également multimodal)
+  - ⚠️ `pixtral-large-latest` est déprécié : Mistral a remplacé Pixtral par des modèles Large/Small/Ministral nativement multimodaux, plus besoin d'un modèle "vision" à part.
   - *Prompt caching activé automatiquement*.
+  - Mistral ne publie plus de liste fixe de modèles inclus dans l'offre gratuite ("Experiment") : ça dépend de ton compte. Vérifie ce qui t'est accessible sur [console.mistral.ai](https://console.mistral.ai) → **Admin Console → Limits**.
 
 ### 3. Date de rentrée et paramètres pédagogiques
 - Ajuste la **date de rentrée S7** (par défaut : `2026-09-02`) pour recalculer l'ensemble de l'emploi du temps.
@@ -184,7 +188,12 @@ S7-2026-2027/
 
 ### Lancer la synchronisation
 
-Pour synchroniser ou actualiser la bibliothèque du site avec les fichiers présents dans ce dossier :
+Quand `outils/serveur.py` tourne, il n'y a **rien à lancer à la main** : la bibliothèque est synchronisée
+à chaque démarrage du serveur, et le bouton **📥 Importer les fichiers** (en bas de la barre latérale,
+sur toutes les pages) rescanne `S7-2026-2027/` à la demande — il affiche les fichiers nouvellement
+connectés (ex : `TP2 (Data Analysis)`) puis recharge la page.
+
+Pour synchroniser à la main (sans serveur) la bibliothèque du site avec les fichiers présents dans ce dossier :
 
 ```bash
 # Analyse l'ensemble du dossier S7-2026-2027/ :
@@ -332,7 +341,7 @@ node tests/critical.test.js
 
 ## Spécifications techniques & Sécurité
 
-- **Zéro dépendance CDN externe :** Tout le code, les polices et KaTeX sont hébergés localement pour un fonctionnement hors-ligne garanti.
+- **Zéro dépendance CDN externe :** tout le code, les polices et les librairies (KaTeX, etc.) sont hébergés localement (vendorisés dans `vendor/`) pour un fonctionnement hors-ligne garanti. Cette contrainte ne veut pas dire "que du HTML/CSS/JS écrit à la main" : on privilégie des librairies éprouvées (rendu Markdown, éditeur de texte riche, etc.) dès qu'elles apportent plus de robustesse qu'une implémentation maison, tant qu'elles peuvent être vendorisées localement et fonctionner hors-ligne.
 - **Confidentialité des clés API :** Les clés restent strictement sur ta machine (`js/config.local.js` ou IndexedDB). Elles ne transitent jamais vers un serveur tiers et sont envoyées directement et uniquement aux endpoints officiels sécurisés (Anthropic, Google ou Mistral).
 - **Gestion des gros documents :** Le prompt caching (Claude, Gemini, Mistral) évite de recharger ou de refacturer inutilement les gros polycopiés de cours lors des échanges successifs avec l'assistant.
 - **Support multimodal :** Les corrections de TD et analyses de documents acceptent les PDF textuels, les scans et les photos de copies manuscrites.

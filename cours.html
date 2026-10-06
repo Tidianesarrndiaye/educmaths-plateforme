@@ -70,6 +70,11 @@
 
             <div class="note-transcribe-panel" id="note-transcribe-panel">
               <div class="note-transcribe-row">
+                <select id="record-lang-select" class="btn sm ghost" title="Langue de la dictée" aria-label="Langue de la dictée">
+                  <option value="fr-FR">🇫🇷 Français</option>
+                  <option value="en-US">🇬🇧 English</option>
+                  <option value="ar-SA">🇸🇦 العربية</option>
+                </select>
                 <button type="button" class="btn sm" id="record-toggle-btn">🎙 Démarrer la dictée</button>
                 <span id="record-status" class="note-transcribe-status"></span>
                 <button type="button" class="btn sm ghost" id="insert-raw-transcript-btn" style="display:none;">➕ Insérer tel quel</button>
@@ -174,11 +179,13 @@
 <script src="js/claude-api.js"></script>
 <script src="js/ai-gemini.js"></script>
 <script src="js/ai-mistral.js"></script>
+<script src="js/ai-nvidia.js"></script>
 <script src="js/ai-providers.js"></script>
 <script src="js/stats.js"></script>
 <script src="vendor/katex/katex.min.js"></script>
 <script src="vendor/katex/auto-render.min.js"></script>
 <script src="js/common.js"></script>
+<script src="vendor/codemirror/codemirror.bundle.js"></script>
 <script src="js/editor-enhanced.js"></script>
 <script src="js/app-cours.js"></script>
 </body>

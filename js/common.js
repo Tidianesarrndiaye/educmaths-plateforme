@@ -30,7 +30,8 @@ function renderSidebar(activeId) {
       <nav id="nav-links"></nav>
       <div id="subjects-nav"></div>
       <div class="sidebar-footer">
-        <button class="btn ghost sm block" id="theme-toggle">🌓 <span class="label">Thème</span></button>
+        <button class="btn ghost sm block" id="import-library-btn" title="Importer les nouveaux fichiers déposés dans S7-2026-2027/">📥 <span class="label">Importer les fichiers</span></button>
+        <button class="btn ghost sm block" id="theme-toggle" style="margin-top:6px;">🌓 <span class="label">Thème</span></button>
       </div>
     </aside>
   `;
@@ -43,6 +44,7 @@ function renderSidebar(activeId) {
   ).join("");
 
   document.getElementById("theme-toggle").addEventListener("click", toggleTheme);
+  document.getElementById("import-library-btn").addEventListener("click", (e) => importLibraryFiles(e.currentTarget));
 
   const sidebarEl = mount.querySelector(".sidebar");
   const toggleBtn = document.getElementById("sidebar-toggle");
@@ -155,6 +157,30 @@ function toast(message, ms = 3000) {
   setTimeout(() => el.remove(), ms);
 }
 
+// Demande au serveur de rescanner S7-2026-2027/ (POST /api/importer, même logique que
+// outils/importer_cours.py). Recharge la page s'il y a du nouveau : js/data-library.js est
+// fusionné dans les matières par db.js au chargement.
+async function importLibraryFiles(btn) {
+  btn.disabled = true;
+  try {
+    const res = await fetch("/api/importer", { method: "POST" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    if (!data.added.length) {
+      toast("Aucun nouveau fichier à importer.");
+      return;
+    }
+    const names = data.added.slice(0, 3).map((f) => `${f.label} (${f.subject})`).join(", ");
+    const more = data.added.length > 3 ? `, +${data.added.length - 3} autre(s)` : "";
+    toast(`${data.added.length} nouveau(x) fichier(s) importé(s) : ${names}${more}`, 4000);
+    setTimeout(() => location.reload(), 1500);
+  } catch (err) {
+    toast(`Import impossible : ${err.message} (le serveur outils/serveur.py est-il lancé ?)`, 6000);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 function fmtDate(iso) {
   if (!iso) return "—";
   const d = new Date(iso + "T00:00:00");
@@ -177,19 +203,49 @@ function slugify(str) {
 }
 
 /* ---------- Rendu Markdown + maths (LaTeX/KaTeX) des réponses de l'IA ----------
-  Sous-ensemble volontairement limité (titres #/##, **gras**, `code`, listes, citations) : les
+  Sous-ensemble volontairement limité (titres #/##, **gras**, *italique*, `code`, blocs ```code```, listes, citations) : les
    prompts envoyés à l'IA (voir js/app-cours.js, js/app-assistant.js, js/app-planning.js)
    demandent explicitement de rester dans ce sous-ensemble et d'utiliser $...$/$$...$$
    pour les formules. Les underscores ne sont PAS convertis en italique pour ne pas
-   casser les indices LaTeX (ex: x_i). */
+   casser les indices LaTeX (ex: x_i).
+
+   L'italique *...* ne doit jamais être confondu avec le produit/la convolution "*" :
+   - les segments de maths ($...$, $$...$$, \(...\), \[...\]) et de code sont mis de côté avant
+     toute conversion, donc "$f*g$" reste intact ;
+   - hors maths, une étoile ouvrante doit être collée au mot suivant et ne pas suivre une
+     lettre/un chiffre, et la fermante collée au mot précédent : "2 * 3 * 4" et "a*b*c" restent du texte. */
+const MD_LITERAL_RE = /\$\$[\s\S]+?\$\$|\$[^$\n]+?\$|\\\([\s\S]+?\\\)|\\\[[\s\S]+?\\\]|`[^`\n]+`/g;
+const MD_ITALIC_RE = /(?<![\p{L}\p{N}*])\*(?=[^\s*])(.+?)(?<=[^\s*])\*(?![\p{L}\p{N}*])/gu;
+
+// Macros LaTeX que l'éditeur de notes insère telles quelles ("->" donne \rightarrow, "alpha" donne \alpha…,
+// voir autoFormatMap dans js/editor-enhanced.js). Écrites hors $...$, KaTeX ne les verrait pas et
+// elles s'afficheraient en brut : au rendu on les met en maths, avec leurs indices/exposants
+// éventuels (\alpha_1, \infty^{2}) et les \mathbb{R} / \mathrm{Var} des raccourcis RR, Var…
+const MD_BARE_LATEX_RE = new RegExp(
+  "\\\\(?:(?:mathbb|mathrm)\\{[A-Za-z]+\\}|(?:" + [
+    "rightarrow", "leftarrow", "leftrightarrow", "Rightarrow", "Leftrightarrow", "Longrightarrow", "longrightarrow", "to", "mapsto",
+    "neq", "geq", "leq", "infty",
+    "alpha", "beta", "gamma", "delta", "Delta", "epsilon", "zeta", "eta", "theta", "Theta", "lambda", "Lambda", "mu",
+    "pi", "Pi", "rho", "sigma", "Sigma", "tau", "phi", "Phi", "chi", "psi", "Psi", "omega", "Omega",
+    "sum", "prod", "int", "iint", "iiint", "oint", "lim", "max", "min", "sin", "cos", "tan", "log", "ln", "exp",
+    "pm", "mp", "times", "div", "cdot", "forall", "exists", "in", "notin", "subset", "subseteq", "cup", "cap", "emptyset",
+  ].join("|") + ")(?![A-Za-z]))(?:[_^](?:\\{[^{}]*\\}|[A-Za-z0-9]))*", "g");
+
 function inlineMd(text) {
+  // Segments protégés (maths, code) remplacés par un repère le temps des conversions.
+  const kept = [];
+  const keep = (html) => `${kept.push(html) - 1}`;
   return text
+    .replace(MD_LITERAL_RE, (seg) => keep(seg.startsWith("`") ? `<code>${seg.slice(1, -1)}</code>` : seg))
+    .replace(MD_BARE_LATEX_RE, (macro) => keep(`$${macro}$`))
+    .replace(/\*\*\*(.+?)\*\*\*/g, "<strong><em>$1</em></strong>")
     .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
-    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(MD_ITALIC_RE, "<em>$1</em>")
     .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (match, label, url) => {
       if (!/^(?:https?:\/\/|mailto:)/i.test(url)) return match;
       return `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`;
-    });
+    })
+    .replace(/(\d+)/g, (_, i) => kept[Number(i)]);
 }
 
 function renderMarkdown(raw) {
@@ -230,7 +286,66 @@ function renderMarkdown(raw) {
     html += `<li>${content}`;
     listStack[listStack.length - 1].liOpen = true;
   };
-  for (const line of lines) {
+  const isMathFence = (l) => /^\s*\$\$\s*$/.test(l);
+  const isCodeFence = (l) => /^\s*```/.test(l);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    // Bloc de maths sur plusieurs lignes ("$$", formule, "$$"), tel que l'insère l'éditeur de notes :
+    // il doit rester d'un seul tenant pour que KaTeX le voie (et sans conversion markdown à l'intérieur).
+    if (isMathFence(line)) {
+      const close = lines.findIndex((l, j) => j > i && isMathFence(l));
+      if (close > i) {
+        closeList();
+        closeQuote();
+        html += `<div class="math-block">$$\n${escapeHtml(lines.slice(i + 1, close).join("\n"))}\n$$</div>`;
+        i = close;
+        continue;
+      }
+    }
+    // Bloc de code sur plusieurs lignes ("```lang", code, "```") : rendu tel quel dans <pre><code>,
+    // sans passer par inlineMd (le code ne doit pas être interprété comme du markdown).
+    if (isCodeFence(line)) {
+      const close = lines.findIndex((l, j) => j > i && /^\s*```\s*$/.test(l));
+      if (close > i) {
+        closeList();
+        closeQuote();
+        const lang = line.replace(/^\s*```/, "").trim();
+        const langClass = lang ? ` class="language-${escapeHtml(lang)}"` : "";
+        html += `<pre><code${langClass}>${escapeHtml(lines.slice(i + 1, close).join("\n"))}</code></pre>`;
+        i = close;
+        continue;
+      }
+    }
+    // Tableau GFM ("| a | b |" suivi d'une ligne de séparation "|---|---|") : la ligne courante
+    // n'est reconnue comme en-tête que si la suivante est bien une ligne de séparation, pour ne
+    // jamais confondre une formule contenant un "|" (valeur absolue) avec un tableau.
+    if (line.includes("|") && i + 1 < lines.length && /^\s*\|?(\s*:?-+:?\s*\|)+\s*:?-+:?\s*\|?\s*$/.test(lines[i + 1])) {
+      closeList();
+      closeQuote();
+      const splitRow = (l) => {
+        let s = l.trim();
+        if (s.startsWith("|")) s = s.slice(1);
+        if (s.endsWith("|")) s = s.slice(0, -1);
+        return s.split("|").map((c) => c.trim());
+      };
+      const aligns = splitRow(lines[i + 1]).map((c) => {
+        if (c.startsWith(":") && c.endsWith(":")) return "center";
+        if (c.endsWith(":")) return "right";
+        if (c.startsWith(":")) return "left";
+        return "";
+      });
+      const alignAttr = (idx) => (aligns[idx] ? ` style="text-align:${aligns[idx]}"` : "");
+      let j = i + 2;
+      const rows = [];
+      while (j < lines.length && lines[j].includes("|") && lines[j].trim()) { rows.push(splitRow(lines[j])); j++; }
+      html += "<table><thead><tr>" +
+        splitRow(line).map((c, idx) => `<th${alignAttr(idx)}>${inlineMd(escapeHtml(c))}</th>`).join("") +
+        "</tr></thead><tbody>" +
+        rows.map((row) => `<tr>${row.map((c, idx) => `<td${alignAttr(idx)}>${inlineMd(escapeHtml(c))}</td>`).join("")}</tr>`).join("") +
+        "</tbody></table>";
+      i = j - 1;
+      continue;
+    }
     const heading = line.match(/^(#{1,4})\s+(.*)$/);
     const ol = line.match(/^(\s*)\d+[.)]\s+(.*)$/);
     const ul = line.match(/^(\s*)[-*]\s+(.*)$/);
@@ -296,6 +411,16 @@ function fileKindFromExt(name) {
   return "other";
 }
 
+/* ---------- Ouverture d'un fichier du dossier local dans le lecteur de la plateforme ----------
+   Ouvert directement, un PDF affiche dans l'onglet son titre interne (métadonnée "Title" du
+   fichier : souvent un nom d'outil ou de document source sans rapport). On passe donc par
+   lecteur.html, qui fixe lui-même le titre (nom du fichier sans extension) et embarque le fichier. */
+function openLibraryFile(filePath, title) {
+  const name = title || filePath.split("/").pop().replace(/\.[^.]+$/, "");
+  const params = new URLSearchParams({ src: filePath, kind: fileKindFromExt(filePath), name });
+  window.open(`lecteur.html?${params.toString()}`, "_blank");
+}
+
 async function fetchLibraryFileBlock(filePath, kind, label) {
   try {
     const res = await fetch(encodeURI(filePath));
@@ -320,7 +445,31 @@ async function fetchLibraryFileBlock(filePath, kind, label) {
   return null;
 }
 
+// Consigne LaTeX commune à tous les prompts IA (résumé, correction de TD, assistant, planning...).
+// Précise explicitement de ne jamais inventer de commande (ex. \zeros, \toeplitz) : un mot ou un nom
+// de fonction en toutes lettres dans une formule doit être enveloppé dans \text{...}, sinon KaTeX
+// affiche la commande en rouge, non rendue (erreur constatée avec `\zeros` généré par l'IA).
+const LATEX_INSTRUCTION =
+  "Toute formule ou notation mathématique DOIT être écrite en LaTeX entre $...$ (en ligne) ou $$...$$ (bloc isolé), jamais en texte brut. " +
+  "N'utilise que des commandes LaTeX standards et reconnues par KaTeX : un mot, un nom de fonction ou un identifiant en toutes lettres à l'intérieur " +
+  "d'une formule (ex. noms de fonctions Scilab comme zeros, toeplitz, linspace) DOIT être écrit avec \\text{...} (ex. \\text{zeros}) — n'invente jamais " +
+  "de commande LaTeX comme \\zeros ou \\toeplitz.";
+
+// Bascule d'onglets générique (utilisée par la page Cours et la page Matière) : câble tout
+// bouton `.section-tabs button[data-tab="x"]` pour activer le panneau `#panel-x` et lui seul.
+function initTabs() {
+  document.querySelectorAll(".section-tabs button").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".section-tabs button").forEach((b) => b.classList.remove("active"));
+      document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
+      btn.classList.add("active");
+      document.getElementById("panel-" + btn.dataset.tab).classList.add("active");
+    });
+  });
+}
+
 window.EM_COMMON = {
-  renderSidebar, toast, fmtDate, escapeHtml, slugify, toggleTheme, renderMarkdown, renderMath, renderAiText,
-  fileKindFromExt, fetchLibraryFileBlock,
+  renderSidebar, toast, fmtDate, escapeHtml, slugify, toggleTheme, renderMarkdown, renderMath, renderAiText, LATEX_INSTRUCTION,
+  initTabs,
+  fileKindFromExt, fetchLibraryFileBlock, openLibraryFile,
 };

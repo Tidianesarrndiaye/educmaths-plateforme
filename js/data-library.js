@@ -3,6 +3,18 @@
 // js/db.js fusionne ce contenu dans les matières existantes à chaque
 // chargement du site (sans jamais toucher tes notes/TDs/tests déjà faits).
 window.COURSE_LIBRARY = {
+ "adpl": {
+  "subjectMeta": {
+   "name": "ADPL",
+   "shortName": "ADPL",
+   "prof": "",
+   "color": "#4f6df5"
+  },
+  "chapters": [],
+  "tdStatements": [],
+  "correctionStatements": [],
+  "complements": []
+ },
  "anglais": {
   "subjectMeta": {
    "name": "Anglais",
@@ -12,7 +24,20 @@ window.COURSE_LIBRARY = {
   },
   "chapters": [],
   "tdStatements": [],
-  "correctionStatements": []
+  "correctionStatements": [],
+  "complements": []
+ },
+ "conference": {
+  "subjectMeta": {
+   "name": "Conference",
+   "shortName": "Conference",
+   "prof": "",
+   "color": "#4f6df5"
+  },
+  "chapters": [],
+  "tdStatements": [],
+  "correctionStatements": [],
+  "complements": []
  },
  "data-analysis": {
   "subjectMeta": {
@@ -42,9 +67,142 @@ window.COURSE_LIBRARY = {
     "label": "TP",
     "file": "S7-2026-2027/Data-Analysis/TPs/TP1.pdf",
     "kind": "pdf"
+   },
+   {
+    "number": 2,
+    "label": "TP",
+    "file": "S7-2026-2027/Data-Analysis/TPs/TP2.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 3,
+    "label": "TP",
+    "file": "S7-2026-2027/Data-Analysis/TPs/TP3.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 2,
+    "label": "TP",
+    "file": "S7-2026-2027/Data-Analysis/TPs/tp2-powerbi/a_envoyer/TP2_JO_Dashboard_Cheikh_Ahmed_Tidiane_Sarr_Ndiaye.pdf",
+    "kind": "pdf"
    }
   ],
-  "correctionStatements": []
+  "correctionStatements": [
+   {
+    "number": 1,
+    "label": "TP",
+    "file": "S7-2026-2027/Data-Analysis/TPs/sql-postgres/PLAN_REALISATION_TP1_POSTGRES.md",
+    "kind": "text"
+   },
+   {
+    "number": 1,
+    "label": "TP",
+    "file": "S7-2026-2027/Data-Analysis/TPs/sql-sqlonline/PLAN_REALISATION_TP1_SQLONLINE.md",
+    "kind": "text"
+   },
+   {
+    "number": 2,
+    "label": "TP",
+    "file": "S7-2026-2027/Data-Analysis/TPs/tp2-powerbi/PLAN_REALISATION_TP2_POWERBI.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 3,
+    "label": "TP",
+    "file": "S7-2026-2027/Data-Analysis/TPs/tp3-powerbi/PLAN_REALISATION_TP3_POWERBI.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 3,
+    "label": "TP",
+    "file": "S7-2026-2027/Data-Analysis/TPs/tp3-powerbi/a_envoyer/Correction_TP3_Rapport_Dashboard_Vols.pdf",
+    "kind": "pdf"
+   }
+  ],
+  "complements": []
+ },
+ "english-remediation": {
+  "subjectMeta": {
+   "name": "English Remediation",
+   "shortName": "English Remediation",
+   "prof": "",
+   "color": "#4f6df5"
+  },
+  "chapters": [
+   {
+    "id": "doc-in-on-at-1",
+    "title": "in on at 1",
+    "file": "S7-2026-2027/English Remediation/in-on-at-1.jpeg",
+    "kind": "image",
+    "order": 108
+   },
+   {
+    "id": "doc-toeic-test-part-5",
+    "title": "TOEIC Test Part 5",
+    "file": "S7-2026-2027/English Remediation/TOEIC Test Part 5.pdf",
+    "kind": "pdf",
+    "order": 504
+   },
+   {
+    "id": "doc-toeic-part-6-student-practice-no-answer-sheet",
+    "title": "TOEIC Part 6 Student Practice No Answer Sheet",
+    "file": "S7-2026-2027/English Remediation/TOEIC_Part_6_Student_Practice_No_Answer_Sheet.pdf",
+    "kind": "pdf",
+    "order": 605
+   },
+   {
+    "id": "doc-dependent-prepositions",
+    "title": "Dependent Prepositions",
+    "file": "S7-2026-2027/English Remediation/Dependent Prepositions.pdf",
+    "kind": "pdf",
+    "order": 999900
+   },
+   {
+    "id": "doc-pass-the-toeic-test-toeic-word-list",
+    "title": "Pass the TOEIC Test TOEIC Word List",
+    "file": "S7-2026-2027/English Remediation/Pass the TOEIC Test - TOEIC Word List.pdf",
+    "kind": "pdf",
+    "order": 999901
+   },
+   {
+    "id": "doc-phrasal-verbs",
+    "title": "Phrasal Verbs",
+    "file": "S7-2026-2027/English Remediation/Phrasal Verbs.pdf",
+    "kind": "pdf",
+    "order": 999902
+   },
+   {
+    "id": "doc-relative-clauses",
+    "title": "Relative Clauses",
+    "file": "S7-2026-2027/English Remediation/Relative Clauses.pdf",
+    "kind": "pdf",
+    "order": 999903
+   },
+   {
+    "id": "doc-verb-forms-and-tenses",
+    "title": "Verb Forms and Tenses",
+    "file": "S7-2026-2027/English Remediation/Verb Forms and Tenses.pdf",
+    "kind": "pdf",
+    "order": 999906
+   },
+   {
+    "id": "doc-word-choice",
+    "title": "Word Choice",
+    "file": "S7-2026-2027/English Remediation/Word Choice.pdf",
+    "kind": "pdf",
+    "order": 999907
+   },
+   {
+    "id": "doc-in-on-at",
+    "title": "in on at",
+    "file": "S7-2026-2027/English Remediation/in-on-at.jpeg",
+    "kind": "image",
+    "order": 999909
+   }
+  ],
+  "tdStatements": [],
+  "correctionStatements": [],
+  "complements": []
  },
  "modelisation-sd": {
   "subjectMeta": {
@@ -88,6 +246,27 @@ window.COURSE_LIBRARY = {
     "file": "S7-2026-2027/Modelisation et simulation des SD/4. Génération de nombres aléatoires.pdf",
     "kind": "pdf",
     "order": 404
+   },
+   {
+    "id": "doc-5-modelisation-des-entrees",
+    "title": "5. Modélisation des entrées",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/5. Modélisation des entrées.pdf",
+    "kind": "pdf",
+    "order": 505
+   },
+   {
+    "id": "doc-6-verification-et-validation-des-modeles-de-simulation",
+    "title": "6. Vérification et validation des modèles de simulation",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/6. Vérification et validation des modèles de simulation.pdf",
+    "kind": "pdf",
+    "order": 606
+   },
+   {
+    "id": "doc-7-analyse-des-resultats",
+    "title": "7. Analyse des résultats",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/7. Analyse des résultats.pdf",
+    "kind": "pdf",
+    "order": 707
    }
   ],
   "tdStatements": [
@@ -101,6 +280,30 @@ window.COURSE_LIBRARY = {
     "number": 2,
     "label": "TD",
     "file": "S7-2026-2027/Modelisation et simulation des SD/TD2_Simulation d'une file d'attente MM1.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 2,
+    "label": "TP",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/data-tp/resultats_TP2_FlexSim.md",
+    "kind": "text"
+   },
+   {
+    "number": 3,
+    "label": "TD",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/TD/TD3_TP1_Démarrer avec FlexSim.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 4,
+    "label": "TD",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/TD/TD4_TP2_Approfondir les techniques de modélisation 3D.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 5,
+    "label": "TD",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/TD/TD5_Analyse des performances absolues et relatives.pdf",
     "kind": "pdf"
    }
   ],
@@ -116,8 +319,109 @@ window.COURSE_LIBRARY = {
     "label": "TD",
     "file": "S7-2026-2027/Modelisation et simulation des SD/Plan_correction_TD2_file_MM1.pdf",
     "kind": "pdf"
+   },
+   {
+    "number": 4,
+    "label": "TD",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/Plan_realisation_TD4_TP2.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 5,
+    "label": "TD",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/Plan_realisation_TD5.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 1,
+    "label": "TD",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/TD/Correction TD1 - Exercice 1.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 1,
+    "label": "TD",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/TD/Correction TD1 - Exercice 3.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 1,
+    "label": "TD",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/TD/Correction TD1 - Génération de nombres et variables aléatoires.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 2,
+    "label": "TD",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/TD/Correction TD2 - Simulation d'une file d'attente MM1.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 2,
+    "label": "TD",
+    "file": "S7-2026-2027/Modelisation et simulation des SD/TD/Correction TD2.pdf",
+    "kind": "pdf"
    }
-  ]
+  ],
+  "complements": []
+ },
+ "physique-statistique": {
+  "subjectMeta": {
+   "name": "Physique statistique",
+   "shortName": "Physique stat.",
+   "prof": "P. Dufourcq",
+   "color": "#0d9488"
+  },
+  "chapters": [
+   {
+    "id": "doc-poly-physique-statistique-2023-dufourcq",
+    "title": "Poly physique statistique 2023 Dufourcq",
+    "file": "S7-2026-2027/Physique statistique/Cours/Poly physique statistique 2023 Dufourcq.pdf",
+    "kind": "pdf",
+    "order": 202300
+   }
+  ],
+  "tdStatements": [
+   {
+    "number": 1,
+    "label": "TD",
+    "file": "S7-2026-2027/Physique statistique/TDs/Enoncé TD n°1.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 2,
+    "label": "TD",
+    "file": "S7-2026-2027/Physique statistique/TDs/Enoncé TD n°2.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 3,
+    "label": "TD",
+    "file": "S7-2026-2027/Physique statistique/TDs/Enoncé TD n°3 .pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 4,
+    "label": "TD",
+    "file": "S7-2026-2027/Physique statistique/TDs/Enoncé TD n°4 .pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 5,
+    "label": "TD",
+    "file": "S7-2026-2027/Physique statistique/TDs/Enoncé TD n°5 .pdf",
+    "kind": "pdf"
+   }
+  ],
+  "correctionStatements": [
+   {
+    "number": null,
+    "label": "TD",
+    "file": "S7-2026-2027/Physique statistique/TDs/Phy Stat correction TDs.pdf",
+    "kind": "pdf"
+   }
+  ],
+  "complements": []
  },
  "ro": {
   "subjectMeta": {
@@ -214,6 +518,18 @@ window.COURSE_LIBRARY = {
     "label": "TD",
     "file": "S7-2026-2027/RO/TD/TD4.pdf",
     "kind": "pdf"
+   },
+   {
+    "number": 2,
+    "label": "TD",
+    "file": "S7-2026-2027/RO/TD/rendus/Cheikh Ahmed Tidiane Sarr Ndiaye - Groupe 12 - TD2 Maintenance.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 3,
+    "label": "TD",
+    "file": "S7-2026-2027/RO/TD/rendus/Cheikh Ahmed Tidiane Sarr Ndiaye - Groupe 12 - TD3 Standardistes.pdf",
+    "kind": "pdf"
    }
   ],
   "correctionStatements": [
@@ -240,6 +556,44 @@ window.COURSE_LIBRARY = {
     "label": "TD",
     "file": "S7-2026-2027/RO/TD/corr TD/plan_de correction_TD1_FMS.pdf",
     "kind": "pdf"
+   },
+   {
+    "number": 2,
+    "label": "TD",
+    "file": "S7-2026-2027/RO/TD/corr TD/plan_de correction_TD2_Maintenance.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 3,
+    "label": "TD",
+    "file": "S7-2026-2027/RO/TD/corr TD/plan_de correction_TD3_Standardistes.pdf",
+    "kind": "pdf"
+   }
+  ],
+  "complements": [
+   {
+    "id": "doc-heuristiquemeta",
+    "title": "HeuristiqueMeta",
+    "file": "S7-2026-2027/RO/Compléments/HeuristiqueMeta.pdf",
+    "kind": "pdf"
+   },
+   {
+    "id": "doc-heuristiques",
+    "title": "HEURISTIQUES",
+    "file": "S7-2026-2027/RO/Compléments/HEURISTIQUES.pdf",
+    "kind": "pdf"
+   },
+   {
+    "id": "doc-metaheuristiques-quelquesconseilspourenfairebonusage",
+    "title": "MÉTAHEURISTIQUES QuelquesConseilsPourEnFaireBonUsage",
+    "file": "S7-2026-2027/RO/Compléments/MÉTAHEURISTIQUES-QuelquesConseilsPourEnFaireBonUsage.pdf",
+    "kind": "pdf"
+   },
+   {
+    "id": "doc-modelisation",
+    "title": "Modelisation",
+    "file": "S7-2026-2027/RO/Compléments/Modelisation.pdf",
+    "kind": "pdf"
    }
   ]
  },
@@ -250,9 +604,66 @@ window.COURSE_LIBRARY = {
    "prof": "",
    "color": "#4f6df5"
   },
-  "chapters": [],
+  "chapters": [
+   {
+    "id": "doc-fascicule-eleve-01-simondon-milieux-v2-detaille",
+    "title": "Fascicule élève 01 Simondon milieux V2 detaillé",
+    "file": "S7-2026-2027/Réflexion numérique/Fascicule élève_01_Simondon_milieux_V2_detaillé.pdf",
+    "kind": "pdf",
+    "order": 100
+   }
+  ],
   "tdStatements": [],
-  "correctionStatements": []
+  "correctionStatements": [],
+  "complements": []
+ },
+ "smart-materials-devices": {
+  "subjectMeta": {
+   "name": "Smart Materials & Devices",
+   "shortName": "Smart Materials & Devices",
+   "prof": "",
+   "color": "#4f6df5"
+  },
+  "chapters": [
+   {
+    "id": "doc-1-ondes-electromagnetiques-dans-la-matiere",
+    "title": "1. Ondes électromagnétiques dans la matière",
+    "file": "S7-2026-2027/Smart Materials & Devices/1. Ondes électromagnétiques dans la matière.pdf",
+    "kind": "pdf",
+    "order": 100
+   },
+   {
+    "id": "doc-2-magnetisme-des-materiaux",
+    "title": "2. Magnétisme des matériaux",
+    "file": "S7-2026-2027/Smart Materials & Devices/2. Magnétisme des matériaux.pdf",
+    "kind": "pdf",
+    "order": 201
+   },
+   {
+    "id": "doc-3-supraconductivite",
+    "title": "3. Supraconductivité",
+    "file": "S7-2026-2027/Smart Materials & Devices/3. Supraconductivité.pdf",
+    "kind": "pdf",
+    "order": 302
+   },
+   {
+    "id": "doc-4-physique-mesoscopique",
+    "title": "4. Physique mésoscopique",
+    "file": "S7-2026-2027/Smart Materials & Devices/4. Physique mésoscopique.pdf",
+    "kind": "pdf",
+    "order": 403
+   },
+   {
+    "id": "doc-5-synthese-de-revision",
+    "title": "5. Synthèse de révision",
+    "file": "S7-2026-2027/Smart Materials & Devices/5. Synthèse de révision.pdf",
+    "kind": "pdf",
+    "order": 504
+   }
+  ],
+  "tdStatements": [],
+  "correctionStatements": [],
+  "complements": []
  },
  "bifurcation": {
   "subjectMeta": {
@@ -313,7 +724,8 @@ window.COURSE_LIBRARY = {
    }
   ],
   "tdStatements": [],
-  "correctionStatements": []
+  "correctionStatements": [],
+  "complements": []
  },
  "edp": {
   "subjectMeta": {
@@ -389,13 +801,33 @@ window.COURSE_LIBRARY = {
   ],
   "tdStatements": [
    {
+    "number": 4,
+    "label": "TP",
+    "file": "S7-2026-2027/edp/TDs/TP4 .pdf",
+    "kind": "pdf"
+   },
+   {
     "number": 2026,
     "label": "TP",
     "file": "S7-2026-2027/edp/TDs/TP_EF_2026_2027_.pdf",
     "kind": "pdf"
    }
   ],
-  "correctionStatements": []
+  "correctionStatements": [
+   {
+    "number": null,
+    "label": "TD",
+    "file": "S7-2026-2027/edp/TDs/PLAN_REALISATION_TP_DIFFERENCES_FINIES.md",
+    "kind": "text"
+   },
+   {
+    "number": 4,
+    "label": "TP",
+    "file": "S7-2026-2027/edp/TDs/Plan_correction_TP4_differences_finies.pdf",
+    "kind": "pdf"
+   }
+  ],
+  "complements": []
  },
  "francais": {
   "subjectMeta": {
@@ -406,7 +838,8 @@ window.COURSE_LIBRARY = {
   },
   "chapters": [],
   "tdStatements": [],
-  "correctionStatements": []
+  "correctionStatements": [],
+  "complements": []
  },
  "optim-stochastique": {
   "subjectMeta": {
@@ -451,7 +884,8 @@ window.COURSE_LIBRARY = {
     "kind": "pdf"
    }
   ],
-  "correctionStatements": []
+  "correctionStatements": [],
+  "complements": []
  },
  "penser-la-complexite": {
   "subjectMeta": {
@@ -512,6 +946,7 @@ window.COURSE_LIBRARY = {
    }
   ],
   "tdStatements": [],
-  "correctionStatements": []
+  "correctionStatements": [],
+  "complements": []
  }
 };

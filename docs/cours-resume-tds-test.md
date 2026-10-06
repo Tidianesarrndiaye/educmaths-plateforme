@@ -1,0 +1,48 @@
+# Page Cours — onglets Résumé, TDs, Test de maîtrise
+
+Suite de [`editeur-notes.md`](editeur-notes.md) (onglet **Cours**), voici les
+trois autres onglets de la page d'un cours
+([`cours.html`](../cours.html) / [`js/app-cours.js`](../js/app-cours.js)).
+
+Les trois onglets envoient à l'IA le même « contexte de cours » : le support
+officiel (PDF/image connecté depuis le dossier local, s'il existe), toutes les
+notes de cours écrites, et les pièces jointes uploadées dans l'onglet Cours.
+
+## 1. Résumé
+
+![Onglet Résumé](images/cours_resume.png)
+
+| Élément | Fonction |
+|---|---|
+| **🤖 Générer / régénérer avec l'IA** | Demande à l'IA un résumé de révision structuré (définitions clés, théorèmes, méthodes, pièges classiques) à partir du contexte de cours. Écrase le résumé existant. |
+| Zone de texte | Le résumé est modifiable à la main à tout moment (Markdown + LaTeX). Sauvegarde automatique ~800 ms après la dernière frappe. |
+| **👁 Aperçu** / **✏️ Modifier** | Bascule entre le texte brut et son rendu (titres, gras, LaTeX). |
+| **Enregistrer le résumé** | Sauvegarde immédiate. |
+
+En cas d'échec de génération (clé API manquante, erreur réseau...), une
+bannière d'erreur apparaît avec un bouton **🔄 Réessayer la génération**.
+
+## 2. TDs
+
+![Onglet TDs](images/cours_tds.png)
+
+Chaque cours a un nombre de « slots » de TD (réglable par défaut dans
+Réglages, ou en cliquant **＋ Ajouter un TD** pour en rajouter un ponctuellement).
+
+| Élément | Fonction |
+|---|---|
+| Énoncé (optionnel) | Fichier de l'énoncé du TD — soit uploadé, soit déjà lié automatiquement depuis le dossier de cours local (bouton **▶ Lire** pour l'ouvrir, **🗑** pour le détacher définitivement si ce n'est pas le bon). |
+| Ma réponse | Ta copie (photo, PDF, texte...) à faire corriger. Le bouton de correction ne s'active qu'une fois un fichier choisi ici. |
+| **🤖 Corriger avec l'IA** | Envoie l'énoncé (si fourni) et ta réponse à l'IA, qui corrige comme un professeur : ce qui est juste/faux/incomplet, la méthode correcte si besoin, une note indicative sur 20 et 2-3 conseils concrets. |
+| **Effacer** | Vide ce slot (énoncé, réponse, correction). |
+
+## 3. Test de maîtrise
+
+![Onglet Test de maîtrise](images/cours_test.png)
+
+| Élément | Fonction |
+|---|---|
+| **🤖 Générer un nouveau test** | Génère un QCM de 6 questions (4 options chacune) à partir du contexte de cours — ou, si aucun contenu n'est disponible, à partir des connaissances générales de l'IA sur le sujet. Remplace le test affiché. |
+| Options de réponse | Une sélection possible par question. |
+| **Valider mes réponses** | Corrige immédiatement : bonnes réponses en vert, ta réponse fausse en rouge, avec une courte explication sous chaque question. |
+| Historique des tentatives | Chaque tentative validée est enregistrée avec son score (compte dans les statistiques globales de progression de la matière). |

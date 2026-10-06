@@ -31,7 +31,7 @@ function blockFromStoredAttachment(att) {
 /* ---------------- Lecture de fichiers (contenu officiel + pièces jointes) ----------------
    Contenu connecté depuis le dossier local (importer_cours.py) : le fichier existe
    réellement sur le disque, à un chemin connu — on laisse simplement le navigateur
-   l'ouvrir nativement dans un nouvel onglet (comme un double-clic), rien d'autre.
+   l'afficher dans lecteur.html (qui fixe le titre de l'onglet : un PDF ouvert nativement afficherait sa métadonnée "Title").
    Pièce jointe uploadée (stockée en base64 dans IndexedDB, pas de fichier réel sur le
    disque) : on passe par lecteur.html, le seul moyen de la lui présenter. */
 
@@ -59,7 +59,7 @@ async function renderLibraryContent() {
   const name = COURSE.libraryFile.split("/").pop();
   document.getElementById("library-content-meta").textContent = name;
   document.getElementById("library-content-read-btn").onclick = () => {
-    window.open(encodeURI(COURSE.libraryFile), "_blank");
+    EM_COMMON.openLibraryFile(COURSE.libraryFile, COURSE.title);
   };
 }
 
@@ -99,19 +99,6 @@ function base64ToBlobUrl(base64, mime) {
 async function fileInputToAttachment(file) {
   const data = await EM_DB.fileToBase64(file);
   return { name: file.name, mime: file.type || "application/octet-stream", data, addedAt: new Date().toISOString() };
-}
-
-/* ---------------- Tabs ---------------- */
-
-function initTabs() {
-  document.querySelectorAll(".section-tabs button").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      document.querySelectorAll(".section-tabs button").forEach((b) => b.classList.remove("active"));
-      document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
-      btn.classList.add("active");
-      document.getElementById("panel-" + btn.dataset.tab).classList.add("active");
-    });
-  });
 }
 
 /* ---------------- Header ---------------- */
@@ -390,12 +377,46 @@ let speechRecognizer = null;
 let isRecording = false;
 let recordingShouldContinue = false;
 let transcriptFinalText = "";
+// Fin de phrase encore "provisoire" (non validée par le navigateur) : déjà affichée dans le brouillon,
+// à conserver si la session se coupe avant validation (voir onend).
+let pendingInterimText = "";
+// Texte acquis avant le début de la session de reconnaissance en cours.
+let sessionBaseText = "";
 let restartAttemptsInARow = 0;
+let recognitionStartedAt = 0;
 // Erreurs qui signifient qu'il est inutile de relancer (permission refusée, pas de micro...) :
 // tout le reste (réseau, silence, coupure "aborted"...) est transitoire et géré par le
 // redémarrage automatique dans onend, pour que la dictée continue tant que l'utilisateur
 // n'a pas cliqué sur "Arrêter".
 const SPEECH_FATAL_ERRORS = new Set(["not-allowed", "service-not-allowed", "audio-capture", "language-not-supported"]);
+
+/* ---------------- Filet de sécurité : brouillon de dictée sauvegardé en local ----------------
+   Le brouillon (texte dicté pas encore inséré dans la note) ne vit qu'en mémoire JS tant qu'on
+   n'a pas cliqué sur "Mettre en forme"/"Insérer le texte brut" : un rechargement de page avant
+   ce clic le perdait entièrement, sans aucune copie nulle part (ni serveur, ni IndexedDB). On le
+   sauvegarde donc en localStorage au fil de la dictée, par matière+cours, et on le restaure au
+   chargement de la page s'il n'a jamais été inséré. */
+function transcriptDraftStorageKey() {
+  return `em_transcript_draft:${SUBJECT.slug}:${COURSE.id}`;
+}
+function persistTranscriptDraft(text) {
+  try {
+    if (text && text.trim()) {
+      localStorage.setItem(transcriptDraftStorageKey(), JSON.stringify({ text: text.trim(), savedAt: Date.now() }));
+    } else {
+      localStorage.removeItem(transcriptDraftStorageKey());
+    }
+  } catch (_) { /* localStorage indisponible (navigation privée...) : tant pis, pas de filet */ }
+}
+function clearPersistedTranscriptDraft() {
+  try { localStorage.removeItem(transcriptDraftStorageKey()); } catch (_) { /* ignore */ }
+}
+function readPersistedTranscriptDraft() {
+  try {
+    const raw = localStorage.getItem(transcriptDraftStorageKey());
+    return raw ? JSON.parse(raw) : null;
+  } catch (_) { return null; }
+}
 
 // Sélectionne quelques notes existantes de la matière (autres que celle en cours
 // d'édition) comme exemples de style pour l'IA — les plus récentes d'abord.
@@ -438,8 +459,8 @@ async function formatTranscriptWithAI(rawText) {
         ? `Reproduis fidèlement le style, le niveau de détail et la mise en forme des exemples de notes de l'étudiant fournis ci-dessous (titres, listes, mise en gras, usage du LaTeX).`
         : `Utilise une mise en forme claire et standard pour des notes de cours de maths ("## " pour les titres, "- " pour les listes, "**mot**" pour les termes clés).`) +
       ` N'invente et n'ajoute AUCUN contenu, résultat ou explication qui n'est pas dans la transcription : reformule et structure uniquement ce qui a été dicté. ` +
-      `Réponds en français, uniquement avec la note reformulée, sans commentaire ni préambule. ` +
-      `Toute formule ou notation mathématique DOIT être écrite en LaTeX entre $...$ (en ligne) ou $$...$$ (bloc isolé), jamais en texte brut.`,
+      `Réponds dans la langue de la transcription (français, anglais ou arabe ; si plusieurs, garde la langue dominante et ne traduis rien), uniquement avec la note reformulée, sans commentaire ni préambule. ` +
+      EM_COMMON.LATEX_INSTRUCTION,
     messages: [{ role: "user", content: [...exampleBlocks, { type: "text", text: `Transcription brute à mettre en forme :\n\n${rawText}` }] }],
     maxTokens: 3000,
   });
@@ -470,84 +491,31 @@ function initTranscription() {
   const formatBtn = document.getElementById("format-transcript-btn");
   const insertRawBtn = document.getElementById("insert-raw-transcript-btn");
 
-  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SR) {
-    toggleBtn.disabled = true;
-    statusEl.textContent = "⚠️ Dictée vocale non supportée par ce navigateur (utilise Chrome ou Edge).";
-    return;
+  let restoredDraftAt = null;
+  const savedDraft = readPersistedTranscriptDraft();
+  if (savedDraft && savedDraft.text && savedDraft.text.trim()) {
+    transcriptFinalText = savedDraft.text.trim() + " ";
+    draftEl.value = savedDraft.text.trim();
+    draftEl.style.display = "";
+    draftEl.readOnly = false;
+    formatBtn.style.display = "";
+    insertRawBtn.style.display = "";
+    restoredDraftAt = savedDraft.savedAt;
+    statusEl.textContent = `📝 Brouillon de dictée restauré (non inséré, du ${new Date(savedDraft.savedAt).toLocaleString("fr-FR")}) — vérifie puis ajoute-le à la note.`;
   }
 
-  speechRecognizer = new SR();
-  speechRecognizer.lang = "fr-FR";
-  speechRecognizer.continuous = true;
-  speechRecognizer.interimResults = true;
+  // Corrections manuelles du brouillon restauré (ou fait après l'arrêt de la dictée) : on les persiste aussi.
+  draftEl.addEventListener("input", () => {
+    if (!draftEl.readOnly) persistTranscriptDraft(draftEl.value);
+  });
 
-  speechRecognizer.onresult = (e) => {
-    restartAttemptsInARow = 0;
-    let interim = "";
-    for (let i = e.resultIndex; i < e.results.length; i++) {
-      const transcript = e.results[i][0].transcript;
-      if (e.results[i].isFinal) transcriptFinalText += transcript + " ";
-      else interim += transcript;
-    }
-    draftEl.value = (transcriptFinalText + interim).trim();
-    draftEl.scrollTop = draftEl.scrollHeight;
-  };
-  speechRecognizer.onerror = (e) => {
-    if (SPEECH_FATAL_ERRORS.has(e.error)) {
-      recordingShouldContinue = false;
-      statusEl.textContent = `⚠️ Erreur de reconnaissance vocale : ${e.error}`;
-      statusEl.classList.remove("recording");
-    }
-    // Les autres erreurs ("no-speech", "network", "aborted"...) sont transitoires :
-    // onend se déclenche juste après et se charge de relancer la dictée.
-  };
-  speechRecognizer.onend = () => {
-    // Le navigateur coupe automatiquement la session après un silence ou une brève
-    // coupure réseau : tant que l'utilisateur n'a pas cliqué sur "Arrêter", on relance
-    // (avec un court délai pour éviter une erreur "already started") — le texte déjà
-    // transcrit reste dans transcriptFinalText, donc rien n'est perdu.
-    if (recordingShouldContinue) {
-      restartAttemptsInARow++;
-      if (restartAttemptsInARow <= 20) {
-        setTimeout(() => {
-          if (!recordingShouldContinue) return;
-          try { speechRecognizer.start(); } catch (_) { /* déjà démarré, on ignore */ }
-        }, 300);
-        return;
-      }
-      // Trop d'échecs de relance consécutifs (ex. connexion coupée en continu) :
-      // on abandonne plutôt que de boucler indéfiniment en silence.
-      recordingShouldContinue = false;
-      statusEl.textContent = "⚠️ La dictée s'est interrompue plusieurs fois de suite (vérifie ta connexion) et a été arrêtée.";
-    }
-    isRecording = false;
-    toggleBtn.textContent = "🎙 Démarrer la dictée";
-    statusEl.classList.remove("recording");
-    const hasText = transcriptFinalText.trim().length > 0;
-    if (!statusEl.textContent) statusEl.textContent = hasText ? "Dictée arrêtée." : "";
-    formatBtn.style.display = hasText ? "" : "none";
-    insertRawBtn.style.display = hasText ? "" : "none";
-  };
-
-  toggleBtn.addEventListener("click", () => {
-    if (!isRecording) {
-      transcriptFinalText = "";
-      restartAttemptsInARow = 0;
-      draftEl.value = "";
-      draftEl.style.display = "";
-      formatBtn.style.display = "none";
-      insertRawBtn.style.display = "none";
-      recordingShouldContinue = true;
-      isRecording = true;
-      toggleBtn.textContent = "⏹ Arrêter la dictée";
-      statusEl.textContent = "Enregistrement en cours…";
-      statusEl.classList.add("recording");
-      try { speechRecognizer.start(); } catch (_) { /* déjà démarré */ }
-    } else {
-      recordingShouldContinue = false;
-      statusEl.textContent = "Arrêt en cours…";
-      speechRecognizer.stop();
+  // Avertit avant de quitter/recharger la page tant qu'une dictée est en cours ou qu'un brouillon
+  // n'a pas encore été inséré dans la note : c'est exactement la situation qui a fait perdre une
+  // transcription complète par le passé (page rechargée avant le clic "Insérer").
+  window.addEventListener("beforeunload", (e) => {
+    if (isRecording || draftEl.value.trim()) {
+      e.preventDefault();
+      e.returnValue = "";
     }
   });
 
@@ -565,6 +533,7 @@ function initTranscription() {
       insertRawBtn.style.display = "none";
       statusEl.textContent = "";
       transcriptFinalText = "";
+      clearPersistedTranscriptDraft();
       EM_COMMON.toast("Transcription mise en forme et ajoutée à la note ✅");
     } catch (err) {
       EM_COMMON.toast("Erreur : " + err.message, 5000);
@@ -584,7 +553,151 @@ function initTranscription() {
     insertRawBtn.style.display = "none";
     statusEl.textContent = "";
     transcriptFinalText = "";
+    clearPersistedTranscriptDraft();
     EM_COMMON.toast("Transcription brute ajoutée à la note ✅");
+  });
+
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) {
+    toggleBtn.disabled = true;
+    if (!restoredDraftAt) statusEl.textContent = "⚠️ Dictée vocale non supportée par ce navigateur (utilise Chrome ou Edge).";
+    return;
+  }
+
+  speechRecognizer = new SR();
+  // L'API Web Speech ne reconnaît qu'UNE langue à la fois : l'utilisateur choisit (FR/EN/AR) avant de dicter.
+  const langSelect = document.getElementById("record-lang-select");
+  try {
+    const savedLang = localStorage.getItem("em_dictation_lang");
+    if (langSelect && savedLang && [...langSelect.options].some((o) => o.value === savedLang)) langSelect.value = savedLang;
+  } catch (_) { /* ignore */ }
+  speechRecognizer.lang = langSelect ? langSelect.value : "fr-FR";
+  if (langSelect) {
+    langSelect.addEventListener("change", () => {
+      speechRecognizer.lang = langSelect.value;
+      try { localStorage.setItem("em_dictation_lang", langSelect.value); } catch (_) { /* ignore */ }
+    });
+  }
+  speechRecognizer.continuous = true;
+  speechRecognizer.interimResults = true;
+
+  speechRecognizer.onresult = (e) => {
+    restartAttemptsInARow = 0;
+    // On reconstruit le texte de la session à partir de TOUS les résultats à chaque événement (et non
+    // seulement à partir de e.resultIndex) : le navigateur révise ses hypothèses provisoires et peut
+    // ré-émettre des résultats déjà reçus. L'ancien cumul incrémental supprimait des bouts de phrase
+    // encore provisoires ou dupliquait des phrases validées.
+    let sessionFinal = "";
+    let interim = "";
+    for (let i = 0; i < e.results.length; i++) {
+      const transcript = e.results[i][0].transcript;
+      if (e.results[i].isFinal) sessionFinal += transcript.trim() + " ";
+      else interim += (interim ? " " : "") + transcript.trim();
+    }
+    transcriptFinalText = sessionBaseText + sessionFinal;
+    pendingInterimText = interim;
+    draftEl.value = (transcriptFinalText + interim).trim();
+    draftEl.scrollTop = draftEl.scrollHeight;
+    persistTranscriptDraft(draftEl.value);
+  };
+  // Fin de l'enregistrement côté interface (arrêt demandé, erreur fatale ou abandon après échecs répétés).
+  const finishRecordingUi = () => {
+    isRecording = false;
+    draftEl.readOnly = false; // corrections manuelles possibles une fois la dictée terminée
+    const ls = document.getElementById("record-lang-select");
+    if (ls) ls.disabled = false;
+    toggleBtn.textContent = "🎙 Démarrer la dictée";
+    statusEl.classList.remove("recording");
+    const hasText = transcriptFinalText.trim().length > 0;
+    if (!statusEl.textContent.startsWith("⚠️")) statusEl.textContent = hasText ? "Dictée arrêtée." : "";
+    formatBtn.style.display = hasText ? "" : "none";
+    insertRawBtn.style.display = hasText ? "" : "none";
+  };
+  // Chaque session du navigateur repart de zéro (e.results vide) : on mémorise le texte déjà acquis.
+  speechRecognizer.onstart = () => { recognitionStartedAt = Date.now(); sessionBaseText = transcriptFinalText; };
+  // Le micro capte réellement : c'est le signal que l'on peut parler (les relances laissent un court trou).
+  speechRecognizer.onaudiostart = () => { if (recordingShouldContinue) statusEl.textContent = "Enregistrement en cours…"; };
+  speechRecognizer.onerror = (e) => {
+    if (SPEECH_FATAL_ERRORS.has(e.error)) {
+      recordingShouldContinue = false;
+      statusEl.textContent = `⚠️ Erreur de reconnaissance vocale : ${e.error}`;
+      statusEl.classList.remove("recording");
+    }
+    // Les autres erreurs ("no-speech", "network", "aborted"...) sont transitoires :
+    // onend se déclenche juste après et se charge de relancer la dictée.
+  };
+  speechRecognizer.onend = () => {
+    // Le navigateur coupe automatiquement la session après un silence ou une brève
+    // coupure réseau : tant que l'utilisateur n'a pas cliqué sur "Arrêter", on relance
+    // (avec un court délai pour éviter une erreur "already started") — le texte déjà
+    // transcrit reste dans transcriptFinalText, donc rien n'est perdu.
+    // Le texte encore provisoire, lui, ne serait jamais validé par le navigateur : il s'effacerait du
+    // brouillon au résultat suivant. On le garde comme du texte validé.
+    if (pendingInterimText.trim()) {
+      transcriptFinalText += pendingInterimText.trim() + " ";
+      pendingInterimText = "";
+      draftEl.value = transcriptFinalText.trim();
+      persistTranscriptDraft(draftEl.value);
+    }
+    if (recordingShouldContinue) {
+      const sessionMs = Date.now() - recognitionStartedAt;
+      // Une session qui a tenu quelques secondes (silence, limite de durée du navigateur) est une
+      // coupure normale, pas un échec : seuls les échecs immédiats et répétés arrêtent la dictée.
+      if (sessionMs >= 3000) restartAttemptsInARow = 0;
+      restartAttemptsInARow++;
+      if (restartAttemptsInARow <= 20) {
+        statusEl.textContent = "🔄 Relance du micro…";
+        // Relance immédiate : chaque instant d'attente est de la parole qui n'est pas captée.
+        // Attente de 300 ms seulement si la session vient de s'arrêter aussitôt (échec en boucle).
+        // Si le navigateur refuse encore de démarrer ("déjà démarré"), on réessaie vite au lieu
+        // de laisser la dictée morte alors que l'écran affiche "Enregistrement en cours…".
+        const restart = (retriesLeft) => {
+          if (!recordingShouldContinue) return;
+          try {
+            speechRecognizer.start();
+          } catch (_) {
+            if (retriesLeft > 0) { setTimeout(() => restart(retriesLeft - 1), 100); return; }
+            recordingShouldContinue = false;
+            statusEl.textContent = "⚠️ Le micro n'a pas pu être relancé : clique sur « Démarrer la dictée » pour reprendre.";
+            finishRecordingUi();
+          }
+        };
+        if (sessionMs < 1000) setTimeout(() => restart(5), 300); else restart(5);
+        return;
+      }
+      // Trop d'échecs de relance consécutifs (ex. connexion coupée en continu) :
+      // on abandonne plutôt que de boucler indéfiniment en silence.
+      recordingShouldContinue = false;
+      statusEl.textContent = "⚠️ La dictée s'est interrompue plusieurs fois de suite (vérifie ta connexion) et a été arrêtée.";
+    }
+    finishRecordingUi();
+  };
+
+  toggleBtn.addEventListener("click", () => {
+    if (!isRecording) {
+      // Reprend à la suite du brouillon non inséré (éventuellement corrigé à la main) au lieu de l'effacer :
+      // il n'est vidé que lorsqu'on l'ajoute à la note.
+      transcriptFinalText = draftEl.value.trim() ? draftEl.value.trim() + " " : "";
+      pendingInterimText = "";
+      restartAttemptsInARow = 0;
+      recognitionStartedAt = Date.now();
+      // Pendant l'enregistrement le brouillon est réécrit à chaque résultat : toute frappe y serait écrasée.
+      draftEl.readOnly = true;
+      draftEl.style.display = "";
+      formatBtn.style.display = "none";
+      insertRawBtn.style.display = "none";
+      recordingShouldContinue = true;
+      isRecording = true;
+      if (langSelect) langSelect.disabled = true; // changer de langue en cours d'enregistrement n'a pas d'effet
+      toggleBtn.textContent = "⏹ Arrêter la dictée";
+      statusEl.textContent = "Enregistrement en cours…";
+      statusEl.classList.add("recording");
+      try { speechRecognizer.start(); } catch (_) { /* déjà démarré */ }
+    } else {
+      recordingShouldContinue = false;
+      statusEl.textContent = "Arrêt en cours…";
+      speechRecognizer.stop();
+    }
   });
 }
 
@@ -715,7 +828,7 @@ function initResumeTab() {
           `À partir du contenu fourni, rédige un résumé de révision clair et structuré (définitions clés, théorèmes/résultats importants, ` +
           `méthodes de résolution, pièges classiques). Réponds en français. ` +
           `Formatage : utilise "## " pour les titres de section, "- " pour les listes, "**mot**" pour les termes clés. ` +
-          `Toute formule ou notation mathématique DOIT être écrite en LaTeX entre $...$ (en ligne) ou $$...$$ (bloc isolé), jamais en texte brut.`,
+          EM_COMMON.LATEX_INSTRUCTION,
         messages: [{ role: "user", content: [...blocks, { type: "text", text: "Génère le résumé de ce cours." }] }],
         maxTokens: 2000,
         cacheKey: `${SLUG}::${COURSE_ID}`,
@@ -817,7 +930,7 @@ function renderTdSlots() {
   }));
   box.querySelectorAll("[data-read-statement]").forEach((b) => b.addEventListener("click", () => {
     const i = Number(b.dataset.readStatement);
-    window.open(encodeURI(PROGRESS.tds[i].statementLibraryFile), "_blank");
+    EM_COMMON.openLibraryFile(PROGRESS.tds[i].statementLibraryFile);
   }));
   box.querySelectorAll("[data-unlink-statement]").forEach((b) => b.addEventListener("click", async () => {
     const i = Number(b.dataset.unlinkStatement);
@@ -859,7 +972,7 @@ async function correctTd(i) {
         `Corrige la réponse de l'étudiant comme le ferait un professeur : indique ce qui est correct, ce qui est faux ou incomplet et pourquoi, ` +
         `propose la méthode/solution correcte si besoin, et termine par une note indicative sur 20 (format "Note : X/20") ainsi que 2-3 conseils concrets. ` +
         `Réponds en français. Formatage : "## " pour les titres de section, "- " pour les listes, "**mot**" pour les termes clés. ` +
-        `Toute formule ou notation mathématique DOIT être écrite en LaTeX entre $...$ (en ligne) ou $$...$$ (bloc isolé), jamais en texte brut.`,
+        EM_COMMON.LATEX_INSTRUCTION,
       messages: [{ role: "user", content: blocks }],
       maxTokens: 8000,
       cacheKey: `${SLUG}::${COURSE_ID}::td${i}`,
@@ -1073,7 +1186,7 @@ function initTestTab() {
   if (!COURSE) { location.href = `matiere.html?slug=${encodeURIComponent(SLUG)}`; return; }
   PROGRESS = await EM_DB.getProgress(SLUG, COURSE_ID);
 
-  initTabs();
+  EM_COMMON.initTabs();
   await renderHeader();
   initRename();
   document.getElementById("done-btn").addEventListener("click", toggleDone);

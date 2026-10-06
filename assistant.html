@@ -29,13 +29,17 @@
           <option value="claude">Claude (Anthropic)</option>
           <option value="gemini">Gemini (Google)</option>
           <option value="mistral">Mistral</option>
+          <option value="nvidia">NVIDIA NIM</option>
         </select>
       </div>
 
       <div class="grid cols-2" style="margin-top:14px;" data-provider-fields="claude">
         <div class="field">
           <label class="field-label">Clé API Claude (Anthropic)</label>
-          <input type="password" id="s-apikey" placeholder="sk-ant-..." />
+          <div style="display:flex; gap:6px;">
+            <input type="password" id="s-apikey" placeholder="sk-ant-..." style="flex:1;" />
+            <button type="button" class="btn sm" data-reload-key="claude" title="Recharger la clé depuis js/config.local.js">↻</button>
+          </div>
         </div>
         <div class="field">
           <label class="field-label">Modèle</label>
@@ -51,7 +55,10 @@
       <div class="grid cols-2" style="margin-top:14px;" data-provider-fields="gemini">
         <div class="field">
           <label class="field-label">Clé API Gemini (Google AI Studio)</label>
-          <input type="password" id="s-gemini-apikey" placeholder="AIza..." />
+          <div style="display:flex; gap:6px;">
+            <input type="password" id="s-gemini-apikey" placeholder="AIza..." style="flex:1;" />
+            <button type="button" class="btn sm" data-reload-key="gemini" title="Recharger la clé depuis js/config.local.js">↻</button>
+          </div>
         </div>
         <div class="field">
           <label class="field-label">Modèle</label>
@@ -74,7 +81,10 @@
       <div class="grid cols-2" style="margin-top:14px;" data-provider-fields="mistral">
         <div class="field">
           <label class="field-label">Clé API Mistral (La Plateforme)</label>
-          <input type="password" id="s-mistral-apikey" placeholder="..." />
+          <div style="display:flex; gap:6px;">
+            <input type="password" id="s-mistral-apikey" placeholder="..." style="flex:1;" />
+            <button type="button" class="btn sm" data-reload-key="mistral" title="Recharger la clé depuis js/config.local.js">↻</button>
+          </div>
         </div>
         <div class="field">
           <label class="field-label">Modèle</label>
@@ -90,6 +100,31 @@
         ⚠️ Avec Mistral, choisis un modèle "pixtral" si tu veux que la correction de TD (photos/PDF) et la lecture
         des pièces jointes fonctionnent — un modèle texte seul (mistral-large-latest) ne sait pas lire les images.
       </p>
+
+      <div class="grid cols-2" style="margin-top:14px;" data-provider-fields="nvidia">
+        <div class="field">
+          <label class="field-label">Clé API NVIDIA (build.nvidia.com)</label>
+          <div style="display:flex; gap:6px;">
+            <input type="password" id="s-nvidia-apikey" placeholder="nvapi-..." style="flex:1;" />
+            <button type="button" class="btn sm" data-reload-key="nvidia" title="Recharger la clé depuis js/config.local.js">↻</button>
+          </div>
+        </div>
+        <div class="field">
+          <label class="field-label">Modèle</label>
+          <input type="text" id="s-nvidia-model" list="nvidia-model-options" placeholder="nvidia/nemotron-3-super-120b-a12b" />
+          <datalist id="nvidia-model-options">
+            <option value="nvidia/nemotron-3-super-120b-a12b">nvidia/nemotron-3-super-120b-a12b (texte, recommandé)</option>
+            <option value="meta/llama-3.2-90b-vision-instruct">meta/llama-3.2-90b-vision-instruct (vision — lit les images)</option>
+            <option value="moonshotai/kimi-k3">moonshotai/kimi-k3</option>
+            <option value="mistralai/mistral-large-2-instruct">mistralai/mistral-large-2-instruct</option>
+          </datalist>
+        </div>
+      </div>
+      <p style="font-size:12px; color:var(--muted); line-height:1.5; margin-top:10px;" data-provider-fields="nvidia">
+        ⚠️ NVIDIA NIM passe par le serveur local : lance le site avec <code>python outils/serveur.py</code>.
+        Les photos de TD exigent un modèle « vision » ; les PDF ne sont pas lus.
+      </p>
+
 
       <div class="grid cols-2" style="margin-top:14px;">
         <div class="field">
@@ -165,6 +200,7 @@
 <script src="js/claude-api.js"></script>
 <script src="js/ai-gemini.js"></script>
 <script src="js/ai-mistral.js"></script>
+<script src="js/ai-nvidia.js"></script>
 <script src="js/ai-providers.js"></script>
 <script src="js/stats.js"></script>
 <script src="vendor/katex/katex.min.js"></script>

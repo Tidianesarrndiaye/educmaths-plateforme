@@ -321,6 +321,74 @@ window.SUBJECTS_SEED = {
          "date": "2026-09-15"
         }
      ]
+  },
+  {
+   "slug": "physique-statistique",
+   "name": "Physique statistique",
+   "shortName": "Physique stat.",
+   "prof": "P. Dufourcq",
+   "color": "#0d9488",
+   "exam": {
+    "week_index": 14,
+    "day_offset": 0,
+    "time": "10h30-12h15",
+    "room": null,
+    "text": "Examen Physique statistique"
+   },
+   "rattrapage": {
+    "week_index": 19,
+    "day_offset": 1,
+    "time": "16h00-17h45",
+    "room": null,
+    "text": "Rattrapage physique stat"
+   },
+   "courses": [
+    {
+     "id": "cm1",
+     "title": "Cours 1",
+     "type": "cours",
+     "week_index": 3,
+     "day_offset": 0,
+     "time": "14h00-15h45",
+     "room": "Amphi1"
+    },
+    {
+     "id": "cm2",
+     "title": "Cours 2",
+     "type": "cours",
+     "week_index": 3,
+     "day_offset": 0,
+     "time": "16h00-17h45",
+     "room": "Amphi1"
+    },
+    {
+     "id": "cm3",
+     "title": "Cours 3",
+     "type": "cours",
+     "week_index": 3,
+     "day_offset": 2,
+     "time": "14h00-15h45",
+     "room": "Amphi2"
+    },
+    {
+     "id": "cm4",
+     "title": "Cours 4",
+     "type": "cours",
+     "week_index": 10,
+     "day_offset": 1,
+     "time": "14h00-15h45",
+     "room": null
+    },
+    {
+     "id": "cm5",
+     "title": "Cours 5",
+     "type": "cours",
+     "week_index": 10,
+     "day_offset": 1,
+     "time": "16h00-17h45",
+     "room": null
+    }
+   ]
   }
  ]
 };

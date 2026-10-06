@@ -22,6 +22,8 @@ async function loadSettings() {
   document.getElementById("s-gemini-model").value = await EM_DB.getSetting("gemini_model", EM_GEMINI.DEFAULT_MODEL);
   document.getElementById("s-mistral-apikey").value = await EM_MISTRAL.mistralApiKey();
   document.getElementById("s-mistral-model").value = await EM_DB.getSetting("mistral_model", EM_MISTRAL.DEFAULT_MODEL);
+  document.getElementById("s-nvidia-apikey").value = await EM_NVIDIA.nvidiaApiKey();
+  document.getElementById("s-nvidia-model").value = await EM_DB.getSetting("nvidia_model", EM_NVIDIA.DEFAULT_MODEL);
   updateProviderFieldsVisibility();
   document.getElementById("s-semester-start").value = await EM_DATE.getSemesterStart();
   document.getElementById("s-td-count").value = await EM_DB.getSetting("default_td_slots", 3);
@@ -34,9 +36,29 @@ async function saveSettings() {
   await EM_DB.setSetting("gemini_model", document.getElementById("s-gemini-model").value.trim() || EM_GEMINI.DEFAULT_MODEL);
   await EM_DB.setSetting("mistral_api_key", document.getElementById("s-mistral-apikey").value.trim());
   await EM_DB.setSetting("mistral_model", document.getElementById("s-mistral-model").value.trim() || EM_MISTRAL.DEFAULT_MODEL);
+  await EM_DB.setSetting("nvidia_api_key", document.getElementById("s-nvidia-apikey").value.trim());
+  await EM_DB.setSetting("nvidia_model", document.getElementById("s-nvidia-model").value.trim() || EM_NVIDIA.DEFAULT_MODEL);
   await EM_DB.setSetting("semestre_start", document.getElementById("s-semester-start").value.trim() || EM_DATE.DEFAULT_SEMESTER_START);
   await EM_DB.setSetting("default_td_slots", Number(document.getElementById("s-td-count").value) || 3);
   EM_COMMON.toast("Réglages enregistrés ✅");
+}
+
+// La clé de js/config.local.js n'est utilisée qu'une seule fois, au tout premier chargement
+// (si aucune clé n'est encore enregistrée dans IndexedDB) : la modifier ensuite dans ce fichier
+// n'a aucun effet, IndexedDB garde la priorité indéfiniment (voir mistralApiKey() et équivalents
+// dans js/ai-*.js). Ce bouton "↻" permet de forcer la resynchronisation depuis ce fichier après
+// l'avoir édité, sans avoir à recopier la clé à la main dans les réglages.
+const RELOAD_KEY_SETTING = { claude: "claude_api_key", gemini: "gemini_api_key", mistral: "mistral_api_key", nvidia: "nvidia_api_key" };
+const RELOAD_KEY_INPUT = { claude: "s-apikey", gemini: "s-gemini-apikey", mistral: "s-mistral-apikey", nvidia: "s-nvidia-apikey" };
+async function reloadKeyFromConfig(provider) {
+  const value = window.EM_DEFAULT_KEYS?.[provider] || "";
+  if (!value) {
+    EM_COMMON.toast(`⚠️ Aucune clé ${provider} dans js/config.local.js`);
+    return;
+  }
+  await EM_DB.setSetting(RELOAD_KEY_SETTING[provider], value);
+  document.getElementById(RELOAD_KEY_INPUT[provider]).value = value;
+  EM_COMMON.toast(`Clé ${provider} rechargée depuis config.local.js ✅`);
 }
 
 async function populateCourseSelect() {
@@ -256,7 +278,7 @@ async function executeChatTurn(userText, failedMsgId = null) {
         "Explique les notions clairement, avec rigueur mathématique mais de façon pédagogique, des exemples si utile, en français. " +
         "Si le contexte fourni contient un emploi du temps ou des statistiques, utilise-les pour personnaliser tes conseils. " +
         "Formatage : \"## \" pour les titres de section, \"- \" pour les listes, \"**mot**\" pour les termes clés. " +
-        "Toute formule ou notation mathématique DOIT être écrite en LaTeX entre $...$ (en ligne) ou $$...$$ (bloc isolé), jamais en texte brut.",
+        EM_COMMON.LATEX_INSTRUCTION,
       messages,
       maxTokens: 8000,
       cacheKey: "chat",
@@ -321,6 +343,9 @@ async function sendMessage() {
   });
   document.getElementById("s-provider").addEventListener("change", updateProviderFieldsVisibility);
   document.getElementById("save-settings-btn").addEventListener("click", saveSettings);
+  document.querySelectorAll("[data-reload-key]").forEach((btn) => {
+    btn.addEventListener("click", () => reloadKeyFromConfig(btn.dataset.reloadKey));
+  });
   document.getElementById("send-btn").addEventListener("click", sendMessage);
   document.getElementById("chat-input").addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMessage(); }
@@ -368,7 +393,7 @@ async function sendMessage() {
 
   // ouvrir les réglages automatiquement si le fournisseur choisi n'a pas de clé API définie
   const provider = await EM_AI.getAIProvider();
-  const keyGetter = { claude: EM_CLAUDE.claudeApiKey, gemini: EM_GEMINI.geminiApiKey, mistral: EM_MISTRAL.mistralApiKey }[provider];
+  const keyGetter = { claude: EM_CLAUDE.claudeApiKey, gemini: EM_GEMINI.geminiApiKey, mistral: EM_MISTRAL.mistralApiKey, nvidia: EM_NVIDIA.nvidiaApiKey }[provider];
   const key = await keyGetter();
   if (!key) document.getElementById("settings-card").style.display = "block";
 })();
