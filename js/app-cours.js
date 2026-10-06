@@ -31,7 +31,7 @@ function blockFromStoredAttachment(att) {
 /* ---------------- Lecture de fichiers (contenu officiel + pièces jointes) ----------------
    Contenu connecté depuis le dossier local (importer_cours.py) : le fichier existe
    réellement sur le disque, à un chemin connu — on laisse simplement le navigateur
-   l'ouvrir nativement dans un nouvel onglet (comme un double-clic), rien d'autre.
+   l'afficher dans lecteur.html (qui fixe le titre de l'onglet : un PDF ouvert nativement afficherait sa métadonnée "Title").
    Pièce jointe uploadée (stockée en base64 dans IndexedDB, pas de fichier réel sur le
    disque) : on passe par lecteur.html, le seul moyen de la lui présenter. */
 
@@ -59,7 +59,7 @@ async function renderLibraryContent() {
   const name = COURSE.libraryFile.split("/").pop();
   document.getElementById("library-content-meta").textContent = name;
   document.getElementById("library-content-read-btn").onclick = () => {
-    window.open(encodeURI(COURSE.libraryFile), "_blank");
+    EM_COMMON.openLibraryFile(COURSE.libraryFile, COURSE.title);
   };
 }
 
@@ -459,7 +459,7 @@ async function formatTranscriptWithAI(rawText) {
         ? `Reproduis fidèlement le style, le niveau de détail et la mise en forme des exemples de notes de l'étudiant fournis ci-dessous (titres, listes, mise en gras, usage du LaTeX).`
         : `Utilise une mise en forme claire et standard pour des notes de cours de maths ("## " pour les titres, "- " pour les listes, "**mot**" pour les termes clés).`) +
       ` N'invente et n'ajoute AUCUN contenu, résultat ou explication qui n'est pas dans la transcription : reformule et structure uniquement ce qui a été dicté. ` +
-      `Réponds en français, uniquement avec la note reformulée, sans commentaire ni préambule. ` +
+      `Réponds dans la langue de la transcription (français, anglais ou arabe ; si plusieurs, garde la langue dominante et ne traduis rien), uniquement avec la note reformulée, sans commentaire ni préambule. ` +
       EM_COMMON.LATEX_INSTRUCTION,
     messages: [{ role: "user", content: [...exampleBlocks, { type: "text", text: `Transcription brute à mettre en forme :\n\n${rawText}` }] }],
     maxTokens: 3000,
@@ -565,7 +565,19 @@ function initTranscription() {
   }
 
   speechRecognizer = new SR();
-  speechRecognizer.lang = "fr-FR";
+  // L'API Web Speech ne reconnaît qu'UNE langue à la fois : l'utilisateur choisit (FR/EN/AR) avant de dicter.
+  const langSelect = document.getElementById("record-lang-select");
+  try {
+    const savedLang = localStorage.getItem("em_dictation_lang");
+    if (langSelect && savedLang && [...langSelect.options].some((o) => o.value === savedLang)) langSelect.value = savedLang;
+  } catch (_) { /* ignore */ }
+  speechRecognizer.lang = langSelect ? langSelect.value : "fr-FR";
+  if (langSelect) {
+    langSelect.addEventListener("change", () => {
+      speechRecognizer.lang = langSelect.value;
+      try { localStorage.setItem("em_dictation_lang", langSelect.value); } catch (_) { /* ignore */ }
+    });
+  }
   speechRecognizer.continuous = true;
   speechRecognizer.interimResults = true;
 
@@ -592,6 +604,8 @@ function initTranscription() {
   const finishRecordingUi = () => {
     isRecording = false;
     draftEl.readOnly = false; // corrections manuelles possibles une fois la dictée terminée
+    const ls = document.getElementById("record-lang-select");
+    if (ls) ls.disabled = false;
     toggleBtn.textContent = "🎙 Démarrer la dictée";
     statusEl.classList.remove("recording");
     const hasText = transcriptFinalText.trim().length > 0;
@@ -674,6 +688,7 @@ function initTranscription() {
       insertRawBtn.style.display = "none";
       recordingShouldContinue = true;
       isRecording = true;
+      if (langSelect) langSelect.disabled = true; // changer de langue en cours d'enregistrement n'a pas d'effet
       toggleBtn.textContent = "⏹ Arrêter la dictée";
       statusEl.textContent = "Enregistrement en cours…";
       statusEl.classList.add("recording");
@@ -915,7 +930,7 @@ function renderTdSlots() {
   }));
   box.querySelectorAll("[data-read-statement]").forEach((b) => b.addEventListener("click", () => {
     const i = Number(b.dataset.readStatement);
-    window.open(encodeURI(PROGRESS.tds[i].statementLibraryFile), "_blank");
+    EM_COMMON.openLibraryFile(PROGRESS.tds[i].statementLibraryFile);
   }));
   box.querySelectorAll("[data-unlink-statement]").forEach((b) => b.addEventListener("click", async () => {
     const i = Number(b.dataset.unlinkStatement);

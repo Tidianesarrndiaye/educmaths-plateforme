@@ -121,6 +121,89 @@ window.COURSE_LIBRARY = {
   ],
   "complements": []
  },
+ "english-remediation": {
+  "subjectMeta": {
+   "name": "English Remediation",
+   "shortName": "English Remediation",
+   "prof": "",
+   "color": "#4f6df5"
+  },
+  "chapters": [
+   {
+    "id": "doc-in-on-at-1",
+    "title": "in on at 1",
+    "file": "S7-2026-2027/English Remediation/in-on-at-1.jpeg",
+    "kind": "image",
+    "order": 108
+   },
+   {
+    "id": "doc-toeic-test-part-5",
+    "title": "TOEIC Test Part 5",
+    "file": "S7-2026-2027/English Remediation/TOEIC Test Part 5.pdf",
+    "kind": "pdf",
+    "order": 504
+   },
+   {
+    "id": "doc-toeic-part-6-student-practice-no-answer-sheet",
+    "title": "TOEIC Part 6 Student Practice No Answer Sheet",
+    "file": "S7-2026-2027/English Remediation/TOEIC_Part_6_Student_Practice_No_Answer_Sheet.pdf",
+    "kind": "pdf",
+    "order": 605
+   },
+   {
+    "id": "doc-dependent-prepositions",
+    "title": "Dependent Prepositions",
+    "file": "S7-2026-2027/English Remediation/Dependent Prepositions.pdf",
+    "kind": "pdf",
+    "order": 999900
+   },
+   {
+    "id": "doc-pass-the-toeic-test-toeic-word-list",
+    "title": "Pass the TOEIC Test TOEIC Word List",
+    "file": "S7-2026-2027/English Remediation/Pass the TOEIC Test - TOEIC Word List.pdf",
+    "kind": "pdf",
+    "order": 999901
+   },
+   {
+    "id": "doc-phrasal-verbs",
+    "title": "Phrasal Verbs",
+    "file": "S7-2026-2027/English Remediation/Phrasal Verbs.pdf",
+    "kind": "pdf",
+    "order": 999902
+   },
+   {
+    "id": "doc-relative-clauses",
+    "title": "Relative Clauses",
+    "file": "S7-2026-2027/English Remediation/Relative Clauses.pdf",
+    "kind": "pdf",
+    "order": 999903
+   },
+   {
+    "id": "doc-verb-forms-and-tenses",
+    "title": "Verb Forms and Tenses",
+    "file": "S7-2026-2027/English Remediation/Verb Forms and Tenses.pdf",
+    "kind": "pdf",
+    "order": 999906
+   },
+   {
+    "id": "doc-word-choice",
+    "title": "Word Choice",
+    "file": "S7-2026-2027/English Remediation/Word Choice.pdf",
+    "kind": "pdf",
+    "order": 999907
+   },
+   {
+    "id": "doc-in-on-at",
+    "title": "in on at",
+    "file": "S7-2026-2027/English Remediation/in-on-at.jpeg",
+    "kind": "image",
+    "order": 999909
+   }
+  ],
+  "tdStatements": [],
+  "correctionStatements": [],
+  "complements": []
+ },
  "modelisation-sd": {
   "subjectMeta": {
    "name": "Modélisation et simulation des systèmes dynamiques",

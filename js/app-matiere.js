@@ -139,7 +139,7 @@ function renderTds() {
     </div>
   `).join("");
   list.querySelectorAll("[data-read-td]").forEach((btn) => {
-    btn.addEventListener("click", () => window.open(encodeURI(btn.dataset.readTd), "_blank"));
+    btn.addEventListener("click", () => EM_COMMON.openLibraryFile(btn.dataset.readTd));
   });
   list.querySelectorAll("[data-exclude-td]").forEach((btn) => {
     btn.addEventListener("click", async () => {
@@ -180,7 +180,7 @@ function renderComplements() {
     </div>
   `).join("");
   list.querySelectorAll("[data-read-complement]").forEach((btn) => {
-    btn.addEventListener("click", () => window.open(encodeURI(btn.dataset.readComplement), "_blank"));
+    btn.addEventListener("click", () => EM_COMMON.openLibraryFile(btn.dataset.readComplement));
   });
   list.querySelectorAll("[data-exclude-complement]").forEach((btn) => {
     btn.addEventListener("click", async () => {
@@ -230,7 +230,7 @@ function renderTdCorrections() {
     </div>
   `).join("");
   list.querySelectorAll("[data-read-correction]").forEach((btn) => {
-    btn.addEventListener("click", () => window.open(encodeURI(btn.dataset.readCorrection), "_blank"));
+    btn.addEventListener("click", () => EM_COMMON.openLibraryFile(btn.dataset.readCorrection));
   });
   list.querySelectorAll("[data-exclude-correction]").forEach((btn) => {
     btn.addEventListener("click", async () => {

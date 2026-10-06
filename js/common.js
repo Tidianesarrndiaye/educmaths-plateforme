@@ -411,6 +411,16 @@ function fileKindFromExt(name) {
   return "other";
 }
 
+/* ---------- Ouverture d'un fichier du dossier local dans le lecteur de la plateforme ----------
+   Ouvert directement, un PDF affiche dans l'onglet son titre interne (métadonnée "Title" du
+   fichier : souvent un nom d'outil ou de document source sans rapport). On passe donc par
+   lecteur.html, qui fixe lui-même le titre (nom du fichier sans extension) et embarque le fichier. */
+function openLibraryFile(filePath, title) {
+  const name = title || filePath.split("/").pop().replace(/\.[^.]+$/, "");
+  const params = new URLSearchParams({ src: filePath, kind: fileKindFromExt(filePath), name });
+  window.open(`lecteur.html?${params.toString()}`, "_blank");
+}
+
 async function fetchLibraryFileBlock(filePath, kind, label) {
   try {
     const res = await fetch(encodeURI(filePath));
@@ -461,5 +471,5 @@ function initTabs() {
 window.EM_COMMON = {
   renderSidebar, toast, fmtDate, escapeHtml, slugify, toggleTheme, renderMarkdown, renderMath, renderAiText, LATEX_INSTRUCTION,
   initTabs,
-  fileKindFromExt, fetchLibraryFileBlock,
+  fileKindFromExt, fetchLibraryFileBlock, openLibraryFile,
 };

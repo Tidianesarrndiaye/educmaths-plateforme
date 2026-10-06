@@ -1,7 +1,7 @@
 /* ============================================================
    EducMaths — lecteur.html : mini lecteur de fichiers indépendant
    (PDF/image/texte), ouvert dans son propre onglet.
-   Utilisé uniquement pour les pièces jointes uploadées (stockées en base64 dans
+   Utilisé pour les pièces jointes uploadées (stockées en base64 dans
    IndexedDB, donc sans fichier réel sur le disque) : elles transitent une fois par
    le store "viewer_transfer" (voir js/db.js) puis sont affichées ici depuis un blob.
    Le contenu connecté depuis un dossier local, lui, est un vrai fichier sur le disque :
@@ -52,6 +52,17 @@ function renderViewer(url, kind, name) {
     if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
     else document.exitFullscreen();
   });
+
+  // Fichier du dossier local : servi tel quel par le site, on l'embarque ici pour garder notre titre.
+  const src = qsl("src");
+  if (src) {
+    if (src.startsWith("/") || /^[a-z][a-z0-9+.-]*:/i.test(src) || src.includes("..")) {
+      showError("Chemin de fichier non autorisé.");
+      return;
+    }
+    renderViewer(encodeURI(src), kind, name);
+    return;
+  }
 
   const transferId = qsl("transferId");
   if (!transferId) {
