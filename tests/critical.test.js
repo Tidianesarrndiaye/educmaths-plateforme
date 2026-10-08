@@ -144,7 +144,7 @@ const providerCtx = loadScript('js/ai-providers.js', {
   EM_MISTRAL: { callMistral: async () => ({ text: 'mistral' }) },
 }).window;
 (async () => {
-  assert.strictEqual((await providerCtx.EM_AI.callAI({ messages: [] })).text, 'claude'); // fournisseur par défaut
+  assert.strictEqual((await providerCtx.EM_AI.callAI({ messages: [] })).text, 'gemini'); // fournisseur par défaut
   await providerCtx.EM_AI.setAIProvider('gemini');
   assert.strictEqual((await providerCtx.EM_AI.callAI({ messages: [] })).text, 'gemini');
   await providerCtx.EM_AI.setAIProvider('mistral');

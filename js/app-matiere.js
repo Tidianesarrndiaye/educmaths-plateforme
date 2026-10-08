@@ -139,7 +139,7 @@ function renderTds() {
     </div>
   `).join("");
   list.querySelectorAll("[data-read-td]").forEach((btn) => {
-    btn.addEventListener("click", () => EM_COMMON.openLibraryFile(btn.dataset.readTd));
+    btn.addEventListener("click", () => EM_COMMON.openLibraryFile(btn.dataset.readTd, undefined, { slug: CURRENT_SLUG }));
   });
   list.querySelectorAll("[data-exclude-td]").forEach((btn) => {
     btn.addEventListener("click", async () => {
@@ -180,7 +180,7 @@ function renderComplements() {
     </div>
   `).join("");
   list.querySelectorAll("[data-read-complement]").forEach((btn) => {
-    btn.addEventListener("click", () => EM_COMMON.openLibraryFile(btn.dataset.readComplement));
+    btn.addEventListener("click", () => EM_COMMON.openLibraryFile(btn.dataset.readComplement, undefined, { slug: CURRENT_SLUG }));
   });
   list.querySelectorAll("[data-exclude-complement]").forEach((btn) => {
     btn.addEventListener("click", async () => {
@@ -230,7 +230,7 @@ function renderTdCorrections() {
     </div>
   `).join("");
   list.querySelectorAll("[data-read-correction]").forEach((btn) => {
-    btn.addEventListener("click", () => EM_COMMON.openLibraryFile(btn.dataset.readCorrection));
+    btn.addEventListener("click", () => EM_COMMON.openLibraryFile(btn.dataset.readCorrection, undefined, { slug: CURRENT_SLUG }));
   });
   list.querySelectorAll("[data-exclude-correction]").forEach((btn) => {
     btn.addEventListener("click", async () => {

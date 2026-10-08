@@ -15,12 +15,12 @@ function renderSidebar(activeId) {
   mount.innerHTML = `
     <div class="mobile-topbar">
       <button class="hamburger-btn" id="mobile-menu-toggle" aria-label="Ouvrir le menu">☰</button>
-      <span class="title">EducMaths</span>
+      <img src="img/logo.svg" alt="" style="width:24px;height:24px;border-radius:7px;margin-right:8px;" /><span class="title">EducMaths</span>
     </div>
     <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
     <aside class="sidebar ${collapsed ? "collapsed" : ""}">
       <div class="brand">
-        <div class="logo">Σ</div>
+        <img class="logo" src="img/logo.svg" alt="EducMaths" />
         <div class="label">
           <div class="name">EducMaths</div>
           <div class="sub">S7 · ECC Casablanca</div>
@@ -286,14 +286,17 @@ function renderMarkdown(raw) {
     html += `<li>${content}`;
     listStack[listStack.length - 1].liOpen = true;
   };
-  const isMathFence = (l) => /^\s*\$\$\s*$/.test(l);
+  // Délimiteurs seuls sur leur ligne : "$$" ... "$$" ou "\[" ... "\]" (que l'IA écrit souvent malgré la consigne).
+  const MATH_OPEN_RE = /^\s*(\$\$|\\\[)\s*$/;
+  const MATH_CLOSE = { "$$": /^\s*\$\$\s*$/, "\\[": /^\s*\\\]\s*$/ };
   const isCodeFence = (l) => /^\s*```/.test(l);
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     // Bloc de maths sur plusieurs lignes ("$$", formule, "$$"), tel que l'insère l'éditeur de notes :
     // il doit rester d'un seul tenant pour que KaTeX le voie (et sans conversion markdown à l'intérieur).
-    if (isMathFence(line)) {
-      const close = lines.findIndex((l, j) => j > i && isMathFence(l));
+    const mathOpen = line.match(MATH_OPEN_RE);
+    if (mathOpen) {
+      const close = lines.findIndex((l, j) => j > i && MATH_CLOSE[mathOpen[1]].test(l));
       if (close > i) {
         closeList();
         closeQuote();
@@ -415,10 +418,48 @@ function fileKindFromExt(name) {
    Ouvert directement, un PDF affiche dans l'onglet son titre interne (métadonnée "Title" du
    fichier : souvent un nom d'outil ou de document source sans rapport). On passe donc par
    lecteur.html, qui fixe lui-même le titre (nom du fichier sans extension) et embarque le fichier. */
-function openLibraryFile(filePath, title) {
+function openLibraryFile(filePath, title, ctx) {
   const name = title || filePath.split("/").pop().replace(/\.[^.]+$/, "");
   const params = new URLSearchParams({ src: filePath, kind: fileKindFromExt(filePath), name });
+  // Matière (et cours si précisé) : le lecteur en tire son favicon.
+  if (ctx && ctx.slug) params.set("slug", ctx.slug);
+  if (ctx && ctx.slug && ctx.courseId) params.set("cid", ctx.courseId);
   window.open(`lecteur.html?${params.toString()}`, "_blank");
+}
+
+/* ---------- Favicon par matière / par cours ----------
+   Pastille SVG à la couleur de la matière : initiales de la matière, ou badge du cours
+   (ex. "C3" pour "Cours 3") quand un cours est précisé. */
+function subjectInitials(subject) {
+  const label = (subject.shortName || subject.name || "?").trim();
+  // Sigle déjà court (EDP, RO, ADPL) : gardé tel quel.
+  if (/^[A-ZÀ-Ý]{1,4}$/.test(label)) return label;
+  const words = label.split(/[\s\-_/.&]+/).filter((w) => /^[A-Za-zÀ-ÿ]/.test(w));
+  const letters = words.length > 1 ? words[0][0] + words[1][0] : (words[0] || "?").slice(0, 2);
+  return letters.charAt(0).toUpperCase() + letters.slice(1).toLowerCase();
+}
+
+function courseBadge(course) {
+  // Numéro de chapitre (sans zéros de tête) ; une année comme "2023" n'en est pas un.
+  const raw = ((course.title || "").match(/\d+/) || [])[0];
+  const num = raw && Number(raw) < 100 ? String(Number(raw)) : "";
+  const prefix = course.type === "td" ? "TD" : course.type === "test" ? "T" : "C";
+  if (num) return prefix + num;
+  // Pas de numéro : initiales du titre, sans le mot générique "Cours".
+  const words = (course.title || "").split(/[\s\-_/.:]+/).filter((w) => /^[A-Za-zÀ-ÿ]/.test(w) && !/^cours$/i.test(w));
+  const letters = words.slice(0, 2).map((w) => w[0].toUpperCase()).join("");
+  return letters || prefix;
+}
+
+function setFavicon(color, text) {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">` +
+    `<rect width="64" height="64" rx="16" fill="${color}"/>` +
+    `<text x="32" y="43" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-weight="700" ` +
+    `font-size="${text.length > 2 ? 26 : 32}" fill="#fff">${escapeHtml(text)}</text></svg>`;
+  let link = document.querySelector('link[rel="icon"]');
+  if (!link) { link = document.createElement("link"); link.rel = "icon"; document.head.appendChild(link); }
+  link.type = "image/svg+xml";
+  link.href = "data:image/svg+xml," + encodeURIComponent(svg);
 }
 
 async function fetchLibraryFileBlock(filePath, kind, label) {
@@ -451,6 +492,7 @@ async function fetchLibraryFileBlock(filePath, kind, label) {
 // affiche la commande en rouge, non rendue (erreur constatée avec `\zeros` généré par l'IA).
 const LATEX_INSTRUCTION =
   "Toute formule ou notation mathématique DOIT être écrite en LaTeX entre $...$ (en ligne) ou $$...$$ (bloc isolé), jamais en texte brut. " +
+  "N'utilise JAMAIS les délimiteurs \\( \\) ni \\[ \\] : uniquement $ et $$. Pour un bloc, mets $$ seul sur une ligne, la formule sur la ou les lignes suivantes, puis $$ seul sur une ligne. " +
   "N'utilise que des commandes LaTeX standards et reconnues par KaTeX : un mot, un nom de fonction ou un identifiant en toutes lettres à l'intérieur " +
   "d'une formule (ex. noms de fonctions Scilab comme zeros, toeplitz, linspace) DOIT être écrit avec \\text{...} (ex. \\text{zeros}) — n'invente jamais " +
   "de commande LaTeX comme \\zeros ou \\toeplitz.";
@@ -471,5 +513,5 @@ function initTabs() {
 window.EM_COMMON = {
   renderSidebar, toast, fmtDate, escapeHtml, slugify, toggleTheme, renderMarkdown, renderMath, renderAiText, LATEX_INSTRUCTION,
   initTabs,
-  fileKindFromExt, fetchLibraryFileBlock, openLibraryFile,
+  fileKindFromExt, fetchLibraryFileBlock, openLibraryFile, subjectInitials, courseBadge, setFavicon,
 };
