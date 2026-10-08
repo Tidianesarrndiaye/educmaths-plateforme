@@ -234,6 +234,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # Last-Modified, dont la précision d'une seconde donne même de faux 304).
         if urllib.parse.urlsplit(self.path).path.endswith("/data-library.js"):
             self.send_header("Cache-Control", "no-store")
+        elif urllib.parse.urlsplit(self.path).path.endswith((".js", ".css", ".html", ".svg")):
+            # Le site évolue souvent : l'onglet doit toujours revalider (304 si inchangé)
+            # plutôt que de resservir un ancien JS/CSS/logo issu du cache heuristique.
+            self.send_header("Cache-Control", "no-cache")
         super().end_headers()
 
     def do_GET(self):

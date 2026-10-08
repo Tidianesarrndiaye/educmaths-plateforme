@@ -611,6 +611,13 @@ window.COURSE_LIBRARY = {
     "file": "S7-2026-2027/Réflexion numérique/Fascicule élève_01_Simondon_milieux_V2_detaillé.pdf",
     "kind": "pdf",
     "order": 100
+   },
+   {
+    "id": "doc-llored-premiere-partie-s7-reflexion-info-et-num",
+    "title": "LLORED. Première partie.. S7. Réflexion info et num",
+    "file": "S7-2026-2027/Réflexion numérique/LLORED. Première partie.. S7. Réflexion info et num.pdf",
+    "kind": "pdf",
+    "order": 701
    }
   ],
   "tdStatements": [],
@@ -661,7 +668,14 @@ window.COURSE_LIBRARY = {
     "order": 504
    }
   ],
-  "tdStatements": [],
+  "tdStatements": [
+   {
+    "number": 1,
+    "label": "TD",
+    "file": "S7-2026-2027/Smart Materials & Devices/TDs/TD_1_Smart_Materials[9459].pdf",
+    "kind": "pdf"
+   }
+  ],
   "correctionStatements": [],
   "complements": []
  },

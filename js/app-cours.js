@@ -48,7 +48,7 @@ async function openViewerForAttachment(att) {
     : att.mime === "application/pdf" ? "pdf"
     : fileKindFromExt(att.name);
   const id = await EM_DB.putViewerTransfer({ name: att.name, mime: att.mime, data: att.data });
-  const params = new URLSearchParams({ transferId: id, kind, name: att.name });
+  const params = new URLSearchParams({ transferId: id, kind, name: att.name, slug: SLUG, cid: COURSE_ID });
   window.open(`lecteur.html?${params.toString()}`, "_blank");
 }
 
@@ -59,7 +59,7 @@ async function renderLibraryContent() {
   const name = COURSE.libraryFile.split("/").pop();
   document.getElementById("library-content-meta").textContent = name;
   document.getElementById("library-content-read-btn").onclick = () => {
-    EM_COMMON.openLibraryFile(COURSE.libraryFile, COURSE.title);
+    EM_COMMON.openLibraryFile(COURSE.libraryFile, COURSE.title, { slug: SLUG, courseId: COURSE_ID });
   };
 }
 
@@ -930,7 +930,7 @@ function renderTdSlots() {
   }));
   box.querySelectorAll("[data-read-statement]").forEach((b) => b.addEventListener("click", () => {
     const i = Number(b.dataset.readStatement);
-    EM_COMMON.openLibraryFile(PROGRESS.tds[i].statementLibraryFile);
+    EM_COMMON.openLibraryFile(PROGRESS.tds[i].statementLibraryFile, undefined, { slug: SLUG, courseId: COURSE_ID });
   }));
   box.querySelectorAll("[data-unlink-statement]").forEach((b) => b.addEventListener("click", async () => {
     const i = Number(b.dataset.unlinkStatement);

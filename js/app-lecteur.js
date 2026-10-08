@@ -47,6 +47,18 @@ function renderViewer(url, kind, name) {
   document.title = name;
   document.getElementById("viewer-title").textContent = name;
 
+  // Favicon propre à la matière, et au cours s'il est précisé.
+  const slug = qsl("slug");
+  if (slug) {
+    try {
+      const subject = await EM_DB.getSubject(slug);
+      if (subject) {
+        const course = qsl("cid") && (subject.courses || []).find((c) => c.id === qsl("cid"));
+        EM_COMMON.setFavicon(subject.color || "#4f6df5", course ? EM_COMMON.courseBadge(course) : EM_COMMON.subjectInitials(subject));
+      }
+    } catch (_) { /* on garde le logo par défaut */ }
+  }
+
   document.getElementById("close-btn").addEventListener("click", () => window.close());
   document.getElementById("fullscreen-btn").addEventListener("click", () => {
     if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
