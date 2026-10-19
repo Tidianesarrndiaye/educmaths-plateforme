@@ -1,0 +1,31 @@
+# Repository Guidelines
+
+## Project Structure & Module Organization
+
+This is a local-first educational web app. The page entry points (`index.html`, `cours.html`, `matiere.html`, `planning.html`, `assistant.html`, and `lecteur.html`) live at the repository root. Put browser logic in `js/` (`app-*.js` for page controllers and focused modules for shared features), styles in `css/`, and local course assets such as KaTeX in `vendor/`. Python server and maintenance utilities belong in `outils/`; automated tests are in `tests/`; user-facing documentation is in `docs/`. `data/` and `S7-2026-2027/` contain local state and course materials and are intentionally excluded from Git.
+
+## Build, Test, and Development Commands
+
+- `python outils/serveur.py` starts the local app at `http://localhost:8743/index.html`; it also persists state and synchronizes course files.
+- `uv run python outils/serveur.py` runs the same server in the project’s managed Python environment.
+- `node tests/critical.test.js` runs the JavaScript non-regression checks.
+- `python -m unittest discover -s tests -p "test_*.py"` runs the Python server and importer tests.
+- `python outils/importer_cours.py` regenerates the course library index from local materials.
+
+There is no separate frontend build step; edit the source files and refresh the browser.
+
+## Coding Style & Naming Conventions
+
+Keep browser code framework-free and compatible with the app’s static loading model. Use descriptive filenames: page controllers use `app-<page>.js`, shared utilities use focused lowercase names, and Python utilities use `snake_case.py`. Follow nearby formatting: two-space indentation in JavaScript, four spaces in Python, and keep UI text consistent with the project’s French-language interface. Avoid adding CDN dependencies; vendor assets locally when needed.
+
+## Testing Guidelines
+
+Add JavaScript regression cases to `tests/critical.test.js`; Python tests use `unittest` and should be named `test_*.py`. Run the relevant commands above for changes to that area. Tests that touch persistence or course imports should use temporary directories and avoid modifying personal `data/` or `S7-2026-2027/` content.
+
+## Commit & Pull Request Guidelines
+
+Recent commits follow Conventional Commit-style prefixes, for example `feat:`, `chore:`, and `refactor`. Use a concise imperative summary, such as `fix: preserve imported timetable groups`. A pull request should explain the user-facing change, list validation performed, link related issues when available, and include screenshots for visible UI changes. Call out any changes to generated data or local configuration expectations.
+
+## Security & Local Configuration
+
+Never commit API keys, `js/config.local.js`, personal course files, `data/state.json`, or logs. Use `js/config.local.example.js` as the configuration template and keep secrets in the ignored local file.
