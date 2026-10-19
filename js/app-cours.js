@@ -1127,6 +1127,9 @@ async function renderAttemptsList() {
 
 function initTestTab() {
   renderAttemptsList();
+  EM_DB.getLatestTest(SLUG, COURSE_ID).then((t) => {
+    if (t && t.questions && t.questions.length) renderQuiz({ questions: t.questions });
+  });
 
   const triggerGenerateTest = async () => {
     const contentBlocks = await courseContextBlocks();
@@ -1153,6 +1156,7 @@ function initTestTab() {
       const quiz = parseQuizJson(text);
       if (!quiz.questions || !quiz.questions.length) throw new Error("Le test généré est vide.");
       renderQuiz(quiz);
+      await EM_DB.saveTest(SLUG, COURSE_ID, quiz.questions);
       EM_COMMON.toast("Test généré ✅");
     } catch (err) {
       EM_COMMON.toast("Erreur : " + err.message, 5000);

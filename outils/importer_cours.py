@@ -75,6 +75,9 @@ KNOWN_SUBJECTS = [
     {"pattern": r"physique\s+stat", "slug": "physique-statistique",
      "name": "Physique statistique",
      "shortName": "Physique stat.", "prof": "P. Dufourcq", "color": "#0d9488"},
+    {"pattern": r"projets?\s+innovation", "slug": "projet-innovation",
+     "name": "Projet Innovation",
+     "shortName": "Projet Innovation", "prof": "R. Nassih", "color": "#f59e0b"},
 ]
 
 PREVIEWABLE_EXT = {"pdf": "pdf", "png": "image", "jpg": "image", "jpeg": "image", "gif": "image", "webp": "image", "txt": "text", "md": "text"}

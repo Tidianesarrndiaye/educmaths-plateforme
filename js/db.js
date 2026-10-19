@@ -381,8 +381,72 @@ function ensureLibrarySynced() {
         await DB.delete("subjects", slug);
       }
     }
+    await ensureQuizzesSeeded();
   })();
   return _librarySyncPromise;
+}
+
+// Tests fournis avec la plateforme (js/data-quizzes.js) : crée le cours s'il n'existe pas
+// et y enregistre le test, une seule fois. `seededQuizIds` mémorise ce qui a déjà été
+// semé pour qu'un cours supprimé (ou un test remplacé) ne revienne jamais.
+async function ensureQuizzesSeeded() {
+  // Cours semés par erreur dans une ancienne version de data-quizzes.js : retirés une fois.
+  for (const [slug, ids] of Object.entries(window.COURSE_QUIZZES_REMOVED || {})) {
+    const subject = await DB.get("subjects", slug);
+    if (!subject) continue;
+    for (const id of ids) {
+      if (!(subject.seededQuizIds || []).includes(id)) continue;
+      await deleteCourseData(slug, id);
+      const fresh = await DB.get("subjects", slug);
+      fresh.seededQuizIds = (fresh.seededQuizIds || []).filter((x) => x !== id);
+      await DB.put("subjects", fresh);
+    }
+  }
+  const quizzes = window.COURSE_QUIZZES || {};
+  for (const [slug, list] of Object.entries(quizzes)) {
+    const subject = await DB.get("subjects", slug);
+    if (!subject) continue;
+    if (!subject.courses) subject.courses = [];
+    const seeded = new Set(subject.seededQuizIds || []);
+    let changed = false;
+    for (const q of list) {
+      const version = q.version || 1;
+      const mine = (await DB.getAll("tests"))
+        .filter((t) => t.slug === slug && t.courseId === q.courseId)
+        .sort((a, b) => (b.id || 0) - (a.id || 0));
+      if (!seeded.has(q.courseId)) {
+        if (!subject.courses.some((c) => c.id === q.courseId)) {
+          subject.courses.push({ id: q.courseId, title: q.title, type: "cours" });
+        }
+        if (!mine.length) {
+          await DB.add("tests", {
+            slug, courseId: q.courseId, questions: q.questions,
+            createdAt: new Date().toISOString(), seeded: true, version,
+          });
+        }
+        seeded.add(q.courseId);
+        changed = true;
+      } else if (mine.length && mine[0].seeded && (mine[0].version || 1) < version) {
+        // Nouvelle version du test fourni : remplace l'ancienne (jamais un test généré par l'utilisateur).
+        await DB.put("tests", { ...mine[0], questions: q.questions, version, createdAt: new Date().toISOString() });
+      }
+    }
+    if (changed) {
+      subject.seededQuizIds = Array.from(seeded);
+      await DB.put("subjects", subject);
+    }
+  }
+}
+
+async function getLatestTest(slug, courseId) {
+  await _initialSyncPromise;
+  const all = (await DB.getAll("tests")).filter((t) => t.slug === slug && t.courseId === courseId);
+  all.sort((a, b) => (b.id || 0) - (a.id || 0));
+  return all[0] || null;
+}
+
+async function saveTest(slug, courseId, questions) {
+  return DB.add("tests", { slug, courseId, questions, createdAt: new Date().toISOString() });
 }
 
 // Détache l'énoncé de TD connecté depuis le dossier local d'un slot (l'algo a associé le
@@ -421,6 +485,10 @@ async function deleteCourseData(slug, courseId) {
   const attempts = await DB.getAll("attempts");
   for (const a of attempts) {
     if (a.slug === slug && a.courseId === courseId) await DB.delete("attempts", a.id);
+  }
+  const tests = await DB.getAll("tests");
+  for (const t of tests) {
+    if (t.slug === slug && t.courseId === courseId) await DB.delete("tests", t.id);
   }
   return subject;
 }
@@ -653,5 +721,6 @@ window.EM_DB = {
   getScheduleWeeks, getScheduleMeta, setScheduleWeeks,
   ensureLibrarySynced, removeLibraryCourse, deleteCourseData, removeTdStatementLink, excludeLibraryFile,
   putViewerTransfer, getViewerTransfer, deleteViewerTransfer,
+  getLatestTest, saveTest,
   listCourseNotes, readCourseNote, saveCourseNote, deleteCourseNote,
 };

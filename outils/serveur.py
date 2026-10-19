@@ -234,9 +234,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # Last-Modified, dont la précision d'une seconde donne même de faux 304).
         if urllib.parse.urlsplit(self.path).path.endswith("/data-library.js"):
             self.send_header("Cache-Control", "no-store")
-        elif urllib.parse.urlsplit(self.path).path.endswith((".js", ".css", ".html", ".svg")):
+        elif urllib.parse.urlsplit(self.path).path.endswith((".js", ".css", ".html", ".svg", ".pdf")):
             # Le site évolue souvent : l'onglet doit toujours revalider (304 si inchangé)
             # plutôt que de resservir un ancien JS/CSS/logo issu du cache heuristique.
+            # Idem pour les PDF : un plan régénéré sous le même nom doit remplacer l'ancien.
             self.send_header("Cache-Control", "no-cache")
         super().end_headers()
 

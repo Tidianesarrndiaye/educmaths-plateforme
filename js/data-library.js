@@ -27,6 +27,61 @@ window.COURSE_LIBRARY = {
   "correctionStatements": [],
   "complements": []
  },
+ "bases-de-chimie": {
+  "subjectMeta": {
+   "name": "Bases de chimie",
+   "shortName": "Bases de chimie",
+   "prof": "",
+   "color": "#4f6df5"
+  },
+  "chapters": [
+   {
+    "id": "doc-1-l-atome-et-le-tableau-periodique",
+    "title": "1. L'atome et le tableau périodique",
+    "file": "S7-2026-2027/Bases de chimie/1. L'atome et le tableau périodique.pdf",
+    "kind": "pdf",
+    "order": 100
+   },
+   {
+    "id": "doc-2-les-liaisons-chimiques",
+    "title": "2. Les liaisons chimiques",
+    "file": "S7-2026-2027/Bases de chimie/2. Les liaisons chimiques.pdf",
+    "kind": "pdf",
+    "order": 201
+   },
+   {
+    "id": "doc-3-etats-de-la-matiere-et-solides-cristallins",
+    "title": "3. États de la matière et solides cristallins",
+    "file": "S7-2026-2027/Bases de chimie/3. États de la matière et solides cristallins.pdf",
+    "kind": "pdf",
+    "order": 302
+   },
+   {
+    "id": "doc-4-mole-solutions-et-equilibres",
+    "title": "4. Mole, solutions et équilibres",
+    "file": "S7-2026-2027/Bases de chimie/4. Mole, solutions et équilibres.pdf",
+    "kind": "pdf",
+    "order": 403
+   },
+   {
+    "id": "doc-5-thermochimie-et-cinetique",
+    "title": "5. Thermochimie et cinétique",
+    "file": "S7-2026-2027/Bases de chimie/5. Thermochimie et cinétique.pdf",
+    "kind": "pdf",
+    "order": 504
+   },
+   {
+    "id": "doc-6-oxydoreduction-et-electrochimie",
+    "title": "6. Oxydoréduction et électrochimie",
+    "file": "S7-2026-2027/Bases de chimie/6. Oxydoréduction et électrochimie.pdf",
+    "kind": "pdf",
+    "order": 605
+   }
+  ],
+  "tdStatements": [],
+  "correctionStatements": [],
+  "complements": []
+ },
  "conference": {
   "subjectMeta": {
    "name": "Conference",
@@ -423,6 +478,18 @@ window.COURSE_LIBRARY = {
   ],
   "complements": []
  },
+ "projet-innovation": {
+  "subjectMeta": {
+   "name": "Projet Innovation",
+   "shortName": "Projet Innovation",
+   "prof": "R. Nassih",
+   "color": "#f59e0b"
+  },
+  "chapters": [],
+  "tdStatements": [],
+  "correctionStatements": [],
+  "complements": []
+ },
  "ro": {
   "subjectMeta": {
    "name": "Recherche opérationnelle et optimisation combinatoire",
@@ -530,6 +597,12 @@ window.COURSE_LIBRARY = {
     "label": "TD",
     "file": "S7-2026-2027/RO/TD/rendus/Cheikh Ahmed Tidiane Sarr Ndiaye - Groupe 12 - TD3 Standardistes.pdf",
     "kind": "pdf"
+   },
+   {
+    "number": 4,
+    "label": "TD",
+    "file": "S7-2026-2027/RO/TD/rendus/Cheikh Ahmed Tidiane Sarr Ndiaye - Groupe 12 - TD4 Atelier robotisé.pdf",
+    "kind": "pdf"
    }
   ],
   "correctionStatements": [
@@ -552,6 +625,12 @@ window.COURSE_LIBRARY = {
     "kind": "pdf"
    },
    {
+    "number": 4,
+    "label": "TD",
+    "file": "S7-2026-2027/RO/TD/corr TD/correction-td4.pdf",
+    "kind": "pdf"
+   },
+   {
     "number": 1,
     "label": "TD",
     "file": "S7-2026-2027/RO/TD/corr TD/plan_de correction_TD1_FMS.pdf",
@@ -567,6 +646,12 @@ window.COURSE_LIBRARY = {
     "number": 3,
     "label": "TD",
     "file": "S7-2026-2027/RO/TD/corr TD/plan_de correction_TD3_Standardistes.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 4,
+    "label": "TD",
+    "file": "S7-2026-2027/RO/TD/corr TD/plan_de correction_TD4_Atelier.pdf",
     "kind": "pdf"
    }
   ],
@@ -676,7 +761,14 @@ window.COURSE_LIBRARY = {
     "kind": "pdf"
    }
   ],
-  "correctionStatements": [],
+  "correctionStatements": [
+   {
+    "number": 1,
+    "label": "TD",
+    "file": "S7-2026-2027/Smart Materials & Devices/TDs/Correction_TD1_Smart_Materials.pdf",
+    "kind": "pdf"
+   }
+  ],
   "complements": []
  },
  "bifurcation": {
