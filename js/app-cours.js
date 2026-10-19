@@ -447,24 +447,79 @@ async function getStyleExampleNotes(maxCount = 3) {
   return blocks;
 }
 
+const TRANSCRIPT_FORMAT_CHUNK_SIZE = 10000;
+
+function splitTranscriptForFormatting(text, maxChars = TRANSCRIPT_FORMAT_CHUNK_SIZE) {
+  const chunks = [];
+  let remaining = text.trim();
+  while (remaining) {
+    if (remaining.length <= maxChars) {
+      chunks.push(remaining);
+      break;
+    }
+
+    // Coupe de préférence entre deux phrases ou deux mots pour ne pas perdre
+    // une formule ou une idée au milieu d'un bloc.
+    const window = remaining.slice(0, maxChars + 1);
+    const boundary = Math.max(
+      window.lastIndexOf("\n\n"),
+      window.lastIndexOf(". "),
+      window.lastIndexOf("! "),
+      window.lastIndexOf("? "),
+      window.lastIndexOf(" "),
+    );
+    const cutAt = boundary > Math.floor(maxChars * 0.6) ? boundary : maxChars;
+    chunks.push(remaining.slice(0, cutAt).trim());
+    remaining = remaining.slice(cutAt).trim();
+  }
+  return chunks;
+}
+
 async function formatTranscriptWithAI(rawText) {
+  const chunks = splitTranscriptForFormatting(rawText);
   const exampleBlocks = await getStyleExampleNotes(3);
-  const { text } = await EM_AI.callAI({
-    system:
-      `Tu aides un étudiant ingénieur (S7, École Centrale Casablanca) à transformer la transcription orale brute d'une dictée en note de cours propre. ` +
-      `Matière : ${SUBJECT.name}. Cours : "${COURSE.title}". ` +
-      `La transcription vient d'une reconnaissance vocale : ponctuation quasi absente, hésitations et répétitions orales, formules mathématiques dites à voix haute ` +
-      `(ex. "x au carré", "intégrale de zéro à l'infini de f de x dx") à convertir en notation standard. ` +
-      (exampleBlocks.length
-        ? `Reproduis fidèlement le style, le niveau de détail et la mise en forme des exemples de notes de l'étudiant fournis ci-dessous (titres, listes, mise en gras, usage du LaTeX).`
-        : `Utilise une mise en forme claire et standard pour des notes de cours de maths ("## " pour les titres, "- " pour les listes, "**mot**" pour les termes clés).`) +
-      ` N'invente et n'ajoute AUCUN contenu, résultat ou explication qui n'est pas dans la transcription : reformule et structure uniquement ce qui a été dicté. ` +
-      `Réponds dans la langue de la transcription (français, anglais ou arabe ; si plusieurs, garde la langue dominante et ne traduis rien), uniquement avec la note reformulée, sans commentaire ni préambule. ` +
-      EM_COMMON.LATEX_INSTRUCTION,
-    messages: [{ role: "user", content: [...exampleBlocks, { type: "text", text: `Transcription brute à mettre en forme :\n\n${rawText}` }] }],
-    maxTokens: 3000,
-  });
-  return text.trim();
+  const formattedChunks = [];
+
+  for (let i = 0; i < chunks.length; i++) {
+    const styleInstruction = i === 0 && exampleBlocks.length
+      ? `Reproduis fidèlement le style, le niveau de détail et la mise en forme des exemples de notes de l'étudiant fournis ci-dessous (titres, listes, mise en gras, usage du LaTeX).`
+      : `Utilise une mise en forme claire et standard pour des notes de cours de maths ("## " pour les titres, "- " pour les listes, "**mot**" pour les termes clés).`;
+    const contextBlocks = i === 0 ? exampleBlocks : [];
+    const result = await EM_AI.callAI({
+      system:
+        `Tu aides un étudiant ingénieur (S7, École Centrale Casablanca) à transformer une transcription orale brute d'une dictée en note de cours propre. ` +
+        `Matière : ${SUBJECT.name}. Cours : "${COURSE.title}". ` +
+        `La transcription vient d'une reconnaissance vocale : ponctuation quasi absente, hésitations et répétitions orales, formules mathématiques dites à voix haute ` +
+        `(ex. "x au carré", "intégrale de zéro à l'infini de f de x dx") à convertir en notation standard. ` +
+        styleInstruction +
+        ` N'invente et n'ajoute AUCUN contenu, résultat ou explication qui n'est pas dans la transcription : reformule et structure uniquement ce qui a été dicté. ` +
+        `Réponds dans la langue de la transcription (français, anglais ou arabe ; si plusieurs, garde la langue dominante et ne traduis rien), uniquement avec la note reformulée, sans commentaire ni préambule. ` +
+        EM_COMMON.LATEX_INSTRUCTION,
+      messages: [{
+        role: "user",
+        content: [
+          ...contextBlocks,
+          { type: "text", text: `Transcription brute à mettre en forme${chunks.length > 1 ? ` (partie ${i + 1}/${chunks.length})` : ""} :\n\n${chunks[i]}` },
+        ],
+      }],
+      maxTokens: 4000,
+    });
+    if (result.truncated) {
+      const error = new Error(
+        "La réponse de l'IA a été tronquée. Le brouillon original a été conservé ; " +
+        "réessaie avec une transcription plus courte."
+      );
+      error.code = "TRANSCRIPT_FORMAT_TRUNCATED";
+      throw error;
+    }
+    const formatted = (result.text || "").trim();
+    if (!formatted) {
+      throw new Error("L'IA n'a renvoyé aucun contenu. Le brouillon original a été conservé.");
+    }
+    formattedChunks.push(formatted);
+  }
+
+  return formattedChunks.join("\n\n");
 }
 
 function stopRecordingIfActive() {
