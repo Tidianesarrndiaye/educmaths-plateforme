@@ -154,7 +154,7 @@ const DB = {
     await scheduleServerPush();
     return result;
   },
-  async add(store, value) {
+  async add(store, value, { awaitServerSync = true } = {}) {
     if (!_isApplyingServerState) await _initialSyncPromise;
     const os = await tx(store, "readwrite");
     const result = await new Promise((resolve, reject) => {
@@ -162,7 +162,8 @@ const DB = {
       r.onsuccess = () => resolve(r.result);
       r.onerror = () => reject(r.error);
     });
-    await scheduleServerPush();
+    const sync = scheduleServerPush();
+    if (awaitServerSync) await sync;
     return result;
   },
   async delete(store, key) {

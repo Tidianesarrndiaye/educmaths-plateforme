@@ -238,7 +238,7 @@ async function executeChatTurn(userText, failedMsgId = null) {
       await EM_DB.DB.delete("chat", failedMsgId);
     } catch (_) {}
   } else {
-    await EM_DB.DB.add("chat", { role: "user", text: userText, date: new Date().toISOString() });
+    await EM_DB.DB.add("chat", { role: "user", text: userText, date: new Date().toISOString() }, { awaitServerSync: false });
     input.value = "";
   }
   await renderChatHistory();
@@ -288,7 +288,7 @@ async function executeChatTurn(userText, failedMsgId = null) {
       : result.text;
 
     thinkingEl.remove();
-    await EM_DB.DB.add("chat", { role: "assistant", text: reply, date: new Date().toISOString() });
+    await EM_DB.DB.add("chat", { role: "assistant", text: reply, date: new Date().toISOString() }, { awaitServerSync: false });
     await renderChatHistory();
   } catch (err) {
     thinkingEl.remove();
@@ -299,7 +299,7 @@ async function executeChatTurn(userText, failedMsgId = null) {
       isError: true,
       failedPrompt: userText,
       date: new Date().toISOString(),
-    });
+    }, { awaitServerSync: false });
     await renderChatHistory();
   } finally {
     isSendingChat = false;

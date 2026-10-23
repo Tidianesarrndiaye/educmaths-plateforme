@@ -32,6 +32,7 @@ function geminiFriendlyMessage(status, detail) {
   if (status === 429 || /quota|rate limit|resource exhausted/i.test(msg)) {
     return "Le quota ou la limite de requêtes Gemini est atteint (429 Rate Limit). Attends quelques secondes puis clique sur 'Réessayer'.";
   }
+  if (status >= 500) return "Le service Gemini rencontre une erreur temporaire. Réessaie dans quelques instants.";
   if (status === 400 && /api key not valid|api_key_invalid/i.test(msg)) {
     return "La clé API Gemini est invalide. Vérifie-la dans les Réglages, puis réessaie.";
   }
@@ -122,13 +123,14 @@ async function callGemini({ system, messages, maxTokens = 2048 }) {
   }
 
   if (!res.ok) {
-    let detail = "";
+    let rawDetail = "";
     try {
-      const j = await res.json();
-      detail = j.error?.message || JSON.stringify(j);
+      rawDetail = await res.text();
     } catch (_) {
-      detail = await res.text();
+      rawDetail = res.statusText || "Réponse d'erreur illisible";
     }
+    let detail = rawDetail;
+    try { const j = JSON.parse(rawDetail); detail = j.error?.message || rawDetail; } catch (_) {}
     const friendly = geminiFriendlyMessage(res.status, detail);
     const err = new Error(friendly + " (Détail : " + detail + ")");
     err.status = res.status;

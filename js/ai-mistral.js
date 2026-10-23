@@ -27,6 +27,9 @@ function mistralFriendlyMessage(status, detail) {
   if (status === 429) {
     return "Le quota ou la limite de requêtes Mistral est dépassé. Réessaie un peu plus tard.";
   }
+  if (status >= 500) {
+    return "Le service Mistral rencontre une erreur temporaire. Réessaie dans quelques instants.";
+  }
   if (/network|fetch|failed to fetch|hors-ligne|connexion|réseau/i.test(msg)) {
     return "Le service Mistral n’est pas joignable pour le moment : vérifie ta connexion internet, puis réessaie.";
   }
@@ -91,18 +94,28 @@ async function callMistral({ system, messages, maxTokens = 2048, cacheKey }) {
       body: JSON.stringify(body),
     });
   } catch (networkErr) {
-    throw new Error(mistralFriendlyMessage(0, networkErr.message) + " Détail : " + networkErr.message);
+    const err = new Error(mistralFriendlyMessage(0, networkErr.message) + " Détail : " + networkErr.message);
+    err.status = 0;
+    err.isRetryable = true;
+    throw err;
   }
 
   if (!res.ok) {
-    let detail = "";
+    let rawDetail = "";
     try {
-      const j = await res.json();
-      detail = j.error?.message || j.message || JSON.stringify(j);
+      rawDetail = await res.text();
     } catch (_) {
-      detail = await res.text();
+      rawDetail = res.statusText || "Réponse d'erreur illisible";
     }
-    throw new Error(mistralFriendlyMessage(res.status, detail) + " Détail : " + detail);
+    let detail = rawDetail;
+    try {
+      const j = JSON.parse(rawDetail);
+      detail = j.error?.message || j.message || rawDetail;
+    } catch (_) {}
+    const err = new Error(mistralFriendlyMessage(res.status, detail) + " Détail : " + detail);
+    err.status = res.status;
+    err.isRetryable = res.status === 429 || res.status >= 500;
+    throw err;
   }
 
   const data = await res.json();
@@ -114,5 +127,5 @@ async function callMistral({ system, messages, maxTokens = 2048, cacheKey }) {
 window.EM_MISTRAL = {
   callMistral, mistralApiKey, mistralModel,
   DEFAULT_MODEL: MISTRAL_DEFAULT_MODEL,
-  friendlyFallbackMessage: (err) => mistralFriendlyMessage(0, err && err.message ? err.message : err),
+  friendlyFallbackMessage: (err) => mistralFriendlyMessage(err?.status || 0, err && err.message ? err.message : err),
 };

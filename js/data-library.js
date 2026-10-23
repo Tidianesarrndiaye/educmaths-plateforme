@@ -420,6 +420,52 @@ window.COURSE_LIBRARY = {
   ],
   "complements": []
  },
+ "optim-stochastique": {
+  "subjectMeta": {
+   "name": "Optimisation Stochastique",
+   "shortName": "Optim. Stochastique",
+   "prof": "G. Talbi",
+   "color": "#8b5cf6"
+  },
+  "chapters": [
+   {
+    "id": "doc-cours-opti-stochastique",
+    "title": "Cours Opti stochastique",
+    "file": "S7-2026-2027/optim-stochastique/Cours-Opti-stochastique.pdf",
+    "kind": "pdf",
+    "order": 999900
+   },
+   {
+    "id": "doc-opti-incertitude",
+    "title": "Opti Incertitude",
+    "file": "S7-2026-2027/optim-stochastique/Opti-Incertitude.pdf",
+    "kind": "pdf",
+    "order": 999901
+   }
+  ],
+  "tdStatements": [
+   {
+    "number": 1,
+    "label": "TD",
+    "file": "S7-2026-2027/optim-stochastique/TD1-Gradient.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 2,
+    "label": "TD",
+    "file": "S7-2026-2027/optim-stochastique/TD2-Online.pdf",
+    "kind": "pdf"
+   },
+   {
+    "number": 5,
+    "label": "TD",
+    "file": "S7-2026-2027/optim-stochastique/TD5-RL.pdf",
+    "kind": "pdf"
+   }
+  ],
+  "correctionStatements": [],
+  "complements": []
+ },
  "physique-statistique": {
   "subjectMeta": {
    "name": "Physique statistique",
@@ -944,52 +990,6 @@ window.COURSE_LIBRARY = {
   },
   "chapters": [],
   "tdStatements": [],
-  "correctionStatements": [],
-  "complements": []
- },
- "optim-stochastique": {
-  "subjectMeta": {
-   "name": "Optimisation Stochastique",
-   "shortName": "Optim. Stochastique",
-   "prof": "G. Talbi",
-   "color": "#8b5cf6"
-  },
-  "chapters": [
-   {
-    "id": "doc-cours-opti-stochastique",
-    "title": "Cours Opti stochastique",
-    "file": "S7-2026-2027/optim-stochastique/Cours-Opti-stochastique.pdf",
-    "kind": "pdf",
-    "order": 999900
-   },
-   {
-    "id": "doc-opti-incertitude",
-    "title": "Opti Incertitude",
-    "file": "S7-2026-2027/optim-stochastique/Opti-Incertitude.pdf",
-    "kind": "pdf",
-    "order": 999901
-   }
-  ],
-  "tdStatements": [
-   {
-    "number": 1,
-    "label": "TD",
-    "file": "S7-2026-2027/optim-stochastique/TD1-Gradient.pdf",
-    "kind": "pdf"
-   },
-   {
-    "number": 2,
-    "label": "TD",
-    "file": "S7-2026-2027/optim-stochastique/TD2-Online.pdf",
-    "kind": "pdf"
-   },
-   {
-    "number": 5,
-    "label": "TD",
-    "file": "S7-2026-2027/optim-stochastique/TD5-RL.pdf",
-    "kind": "pdf"
-   }
-  ],
   "correctionStatements": [],
   "complements": []
  },

@@ -29,6 +29,7 @@ function nvidiaFriendlyMessage(status, detail) {
   if (status === 429) {
     return "Le quota ou la limite de requêtes NVIDIA est dépassé. Réessaie un peu plus tard.";
   }
+  if (status >= 500) return "Le service NVIDIA rencontre une erreur temporaire. Réessaie dans quelques instants.";
   if (/network|fetch|failed to fetch|hors-ligne|connexion|réseau/i.test(msg)) {
     return "Le service NVIDIA n’est pas joignable : vérifie ta connexion et que le serveur local (python outils/serveur.py) tourne, puis réessaie.";
   }
@@ -84,18 +85,25 @@ async function callNvidia({ system, messages, maxTokens = 2048 }) {
       body: JSON.stringify({ model, messages: outMessages, max_tokens: maxTokens }),
     });
   } catch (networkErr) {
-    throw new Error(nvidiaFriendlyMessage(0, networkErr.message) + " Détail : " + networkErr.message);
+    const err = new Error(nvidiaFriendlyMessage(0, networkErr.message) + " Détail : " + networkErr.message);
+    err.status = 0;
+    err.isRetryable = true;
+    throw err;
   }
 
   if (!res.ok) {
-    let detail = "";
+    let rawDetail = "";
     try {
-      const j = await res.json();
-      detail = j.error?.message || j.detail || j.message || JSON.stringify(j);
+      rawDetail = await res.text();
     } catch (_) {
-      detail = res.statusText;
+      rawDetail = res.statusText || "Réponse d'erreur illisible";
     }
-    throw new Error(nvidiaFriendlyMessage(res.status, detail) + " Détail : " + detail);
+    let detail = rawDetail;
+    try { const j = JSON.parse(rawDetail); detail = j.error?.message || j.detail || j.message || rawDetail; } catch (_) {}
+    const err = new Error(nvidiaFriendlyMessage(res.status, detail) + " Détail : " + detail);
+    err.status = res.status;
+    err.isRetryable = res.status === 429 || res.status >= 500;
+    throw err;
   }
 
   const data = await res.json();

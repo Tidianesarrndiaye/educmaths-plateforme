@@ -84,28 +84,27 @@ async function callClaude({ system, messages, maxTokens = 2048 }) {
       body: JSON.stringify(body),
     });
   } catch (networkErr) {
-    throw new Error(
+    const err = new Error(
       friendlyFallbackMessage(networkErr) + " Détail : " + networkErr.message
     );
+    err.status = 0;
+    err.isRetryable = true;
+    throw err;
   }
 
   if (!res.ok) {
-    let detail = "";
+    let rawDetail = "";
     try {
-      const j = await res.json();
-      detail = j.error?.message || JSON.stringify(j);
+      rawDetail = await res.text();
     } catch (_) {
-      detail = await res.text();
+      rawDetail = res.statusText || "Réponse d'erreur illisible";
     }
-    if (res.status === 401) {
-      throw new Error(friendlyFallbackMessage(new Error("401: clé API refusée")) + " Détail : " + detail);
-    }
-    if (res.status === 404 && /model/i.test(detail)) {
-      throw new Error(
-        friendlyFallbackMessage(new Error("404: modèle introuvable")) + " Détail : " + detail
-      );
-    }
-    throw new Error(friendlyFallbackMessage(new Error(`Erreur API Claude (${res.status})`)) + " Détail : " + detail);
+    let detail = rawDetail;
+    try { const j = JSON.parse(rawDetail); detail = j.error?.message || rawDetail; } catch (_) {}
+    const err = new Error(friendlyFallbackMessage(new Error(`${res.status}: ${detail}`)) + " Détail : " + detail);
+    err.status = res.status;
+    err.isRetryable = res.status === 429 || res.status >= 500;
+    throw err;
   }
 
   const data = await res.json();
