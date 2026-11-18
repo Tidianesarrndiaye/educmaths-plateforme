@@ -6,6 +6,7 @@
 <title>EducMaths — Nouvelle matière</title>
 <link rel="icon" type="image/svg+xml" href="img/logo.svg">
 <link rel="stylesheet" href="css/style.css" />
+<link rel="stylesheet" href="vendor/katex/katex.min.css" />
 </head>
 <body>
 <div class="app-shell">
@@ -16,7 +17,7 @@
       <span class="crumb-sep">›</span>
       <span class="crumb-current">Nouvelle matière</span>
     </nav>
-    <div class="page-header"><div><h1>Ajouter une matière</h1><div class="desc">Le site n'est pas limité aux 3 matières de départ — ajoute n'importe quel module de l'école.</div></div></div>
+    <div class="page-header"><div><h1>Ajouter une matière</h1><div class="desc">Ajoute un module : son dossier sera créé dans S7-2026-2027 lorsque le serveur local est lancé. Dépose ensuite tes cours et TD/TP dans ce dossier.</div></div></div>
 
     <div class="card">
       <div class="field">
@@ -53,6 +54,8 @@
 <script src="js/ai-nvidia.js"></script>
 <script src="js/ai-providers.js"></script>
 <script src="js/stats.js"></script>
+<script src="vendor/katex/katex.min.js"></script>
+<script src="vendor/katex/auto-render.min.js"></script>
 <script src="js/common.js"></script>
 <script>
 EM_COMMON.renderSidebar("matiere");
@@ -67,5 +70,6 @@ document.getElementById("create-btn").addEventListener("click", async () => {
   location.href = `matiere.html?slug=${encodeURIComponent(slug)}`;
 });
 </script>
+<script src="js/context-chat.js"></script>
 </body>
 </html>

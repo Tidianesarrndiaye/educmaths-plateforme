@@ -32,6 +32,7 @@ import logging
 from logging.handlers import RotatingFileHandler
 import os
 import re
+import shutil
 import socketserver
 import sys
 import threading
@@ -148,6 +149,7 @@ def _unique_note_filename(dir_path, base, exclude=None):
 
 
 _library_sync_lock = threading.Lock()
+_state_write_lock = threading.Lock()
 
 
 def synchroniser_bibliotheque():
@@ -176,12 +178,20 @@ def resolve_subject_folder(state, slug):
     subject = next((s for s in subjects if s.get("slug") == slug), None)
     if subject is None:
         raise ValueError(f"matière introuvable : {slug!r}")
-    for c in subject.get("courses", []):
-        lib = c.get("libraryFile") or ""
-        if lib.startswith(LIBRARY_PREFIX):
-            folder = lib[len(LIBRARY_PREFIX):].split("/", 1)[0]
-            if folder:
+    folders = importer_cours.subject_source_folders(subject)
+    for folder in folders:
+        if os.path.isdir(os.path.join(REPO_ROOT, LIBRARY_DIR_NAME, folder)):
+            return subject, _safe_segment(folder)
+    library_root = os.path.join(REPO_ROOT, LIBRARY_DIR_NAME)
+    if os.path.isdir(library_root):
+        for folder in sorted(os.listdir(library_root)):
+            if not os.path.isdir(os.path.join(library_root, folder)):
+                continue
+            meta = importer_cours.resolve_folder_meta(folder, [subject])
+            if meta["slug"] == slug:
                 return subject, _safe_segment(folder)
+    if folders:
+        return subject, _safe_segment(folders[0])
     fallback = _slugify_note_title(subject.get("shortName") or subject.get("name") or slug)
     return subject, _safe_segment(fallback)
 
@@ -190,9 +200,23 @@ def resolve_course_notes_location(slug, course_id):
     state = load_state()
     subject, folder = resolve_subject_folder(state, slug)
     course = next((c for c in subject.get("courses", []) if c.get("id") == course_id), None)
+    if course and course.get("sourceFolder"):
+        folder = _safe_segment(course["sourceFolder"])
     course_title = _slugify_note_title(course.get("title") if course else course_id)
     notes_dir = os.path.join(REPO_ROOT, LIBRARY_DIR_NAME, folder, "notes")
     return notes_dir, course_title
+
+
+def ensure_subject_folders(state):
+    """Matérialise les matières créées sur le site dans leur dossier local."""
+    for subject in state.get("stores", {}).get("subjects", []):
+        if not isinstance(subject, dict) or not subject.get("slug"):
+            continue
+        _, folder = resolve_subject_folder(state, subject["slug"])
+        path = os.path.join(REPO_ROOT, LIBRARY_DIR_NAME, folder)
+        os.makedirs(path, exist_ok=True)
+        subject["sourceFolder"] = folder
+        subject["sourceFolders"] = list(dict.fromkeys([folder, *importer_cours.subject_source_folders(subject)]))
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -265,6 +289,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if parsed.path == "/api/state":
             self._handle_post_state()
             return
+        if parsed.path == "/api/subject/delete":
+            self._handle_delete_subject()
+            return
         if parsed.path == "/api/notes/save":
             self._handle_save_note()
             return
@@ -330,6 +357,56 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
+    def _handle_delete_subject(self):
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+            raw = self.rfile.read(length) if length else b""
+            payload = json.loads(raw.decode("utf-8")) if raw else {}
+            slug = _safe_segment(payload.get("slug"))
+            folders = payload.get("folders") or []
+            if not isinstance(folders, list):
+                raise ValueError("folders doit être une liste")
+        except (Exception, ValueError) as exc:
+            logger.warning(f"{self.address_string()} - [_handle_delete_subject] Corps invalide : {exc}")
+            self.send_error(400, f"Corps invalide : {exc}")
+            return
+
+        removed = []
+        try:
+            with _state_write_lock:
+                state = load_state() if os.path.exists(STATE_PATH) else {"stores": {"subjects": []}}
+                remaining_subjects = [
+                    subject for subject in state.get("stores", {}).get("subjects", [])
+                    if subject.get("slug") != slug
+                ]
+                shared_folders = set()
+                for subject in remaining_subjects:
+                    shared_folders.update(importer_cours.subject_source_folders(subject))
+
+                library_root = os.path.join(REPO_ROOT, LIBRARY_DIR_NAME)
+                for folder in dict.fromkeys(folders):
+                    folder = _safe_segment(folder)
+                    if folder in shared_folders:
+                        continue
+                    path = os.path.realpath(os.path.join(library_root, folder))
+                    if os.path.commonpath([os.path.realpath(library_root), path]) != os.path.realpath(library_root):
+                        continue
+                    if os.path.isdir(path):
+                        shutil.rmtree(path)
+                        removed.append(folder)
+        except (OSError, ValueError) as exc:
+            logger.error(f"{self.address_string()} - Suppression du dossier de matière impossible : {exc}", exc_info=True)
+            self._send_json(500, {"ok": False, "error": str(exc)})
+            return
+
+        try:
+            synchroniser_bibliotheque()
+        except (Exception, SystemExit) as exc:
+            logger.warning(f"{self.address_string()} - Resynchronisation après suppression impossible : {exc}")
+
+        logger.info(f"{self.address_string()} - Matière supprimée : {slug}; dossiers retirés : {', '.join(removed) or 'aucun'}")
+        self._send_json(200, {"ok": True, "removed": removed})
+
     def _handle_post_state(self):
         try:
             length = int(self.headers.get("Content-Length", 0))
@@ -342,14 +419,19 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.send_error(400, f"Corps invalide : {exc}")
             return
 
-        os.makedirs(DATA_DIR, exist_ok=True)
-        # Écriture atomique (fichier temporaire + remplacement) : une coupure de courant
-        # ou un crash en plein milieu de l'écriture ne doit jamais corrompre l'état déjà
-        # sauvegardé — le pire cas possible reste "on perd la toute dernière sauvegarde".
-        tmp_path = STATE_PATH + ".tmp"
-        with open(tmp_path, "w", encoding="utf-8") as f:
-            json.dump(dump, f, ensure_ascii=False)
-        os.replace(tmp_path, STATE_PATH)
+        try:
+            with _state_write_lock, _library_sync_lock:
+                ensure_subject_folders(dump)
+                os.makedirs(DATA_DIR, exist_ok=True)
+                # Un seul écrivain, puis remplacement atomique de l'état complet.
+                tmp_path = STATE_PATH + ".tmp"
+                with open(tmp_path, "w", encoding="utf-8") as f:
+                    json.dump(dump, f, ensure_ascii=False)
+                os.replace(tmp_path, STATE_PATH)
+        except (OSError, ValueError) as exc:
+            logger.error(f"{self.address_string()} - Sauvegarde impossible : {exc}")
+            self._send_json(500, {"ok": False, "error": str(exc)})
+            return
 
         logger.debug(f"{self.address_string()} - État persisté dans {STATE_PATH} ({length} octets)")
         self.send_response(204)

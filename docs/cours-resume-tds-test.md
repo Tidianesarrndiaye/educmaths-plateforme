@@ -45,4 +45,20 @@ Réglages, ou en cliquant **＋ Ajouter un TD** pour en rajouter un ponctuelleme
 | **🤖 Générer un nouveau test** | Génère un QCM de 6 questions (4 options chacune) à partir du contexte de cours — ou, si aucun contenu n'est disponible, à partir des connaissances générales de l'IA sur le sujet. Remplace le test affiché. |
 | Options de réponse | Une sélection possible par question. |
 | **Valider mes réponses** | Corrige immédiatement : bonnes réponses en vert, ta réponse fausse en rouge, avec une courte explication sous chaque question. |
-| Historique des tentatives | Chaque tentative validée est enregistrée avec son score (compte dans les statistiques globales de progression de la matière). |
+| **Recommencer ce test** | Après validation, permet de refaire le même questionnaire. La nouvelle tentative est enregistrée séparément. |
+| Historique des tentatives | Ouvre une tentative datée pour revoir toutes ses questions et options, tes réponses, les bonnes réponses et les explications. Les questions laissées sans réponse sont signalées. Le score compte dans les statistiques globales de progression de la matière. |
+
+Chaque nouvelle tentative conserve sa propre copie du questionnaire et du corrigé,
+même après un rechargement, la génération d'un autre test ou la mise à jour d'un test
+fourni avec la plateforme. Ces détails suivent la sauvegarde locale habituelle
+(IndexedDB et `data/state.json` lorsque le serveur est lancé), ainsi que l'export des données.
+
+Les anciennes tentatives conservent leur score. Si les questions n'avaient pas été
+archivées avec les réponses, la mention **Questions non archivées** l'indique : on ne
+leur associe pas le test actuel, qui peut être différent de celui réellement passé.
+
+Le générateur vérifie les questions et les bonnes réponses avant d'enregistrer le
+test. Il corrige localement les erreurs de format courantes (LaTeX mal échappé,
+virgules finales, texte autour du JSON). Si nécessaire, une seule demande de
+correction est envoyée à l'IA, avec l'indication **Correction du format…**.
+Si la génération échoue, le test affiché et tes réponses cochées restent disponibles.

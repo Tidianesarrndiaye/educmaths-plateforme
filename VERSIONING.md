@@ -17,3 +17,4 @@ La version est déclarée dans `pyproject.toml` (et `uv.lock`).
 ## Historique
 - **3.0.1** — première version référencée.
 - **3.0.2** — logo de la plateforme, favicon par matière/cours dans le lecteur, correction du rendu des formules `\[ \]` de l'IA.
+- **3.1.0** — nettoyage du projet, nouvelle organisation des fichiers temporaires et préparation des données sensibles locales.

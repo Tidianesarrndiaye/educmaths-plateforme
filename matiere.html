@@ -6,6 +6,7 @@
 <title>EducMaths — Matière</title>
 <link rel="icon" type="image/svg+xml" href="img/logo.svg">
 <link rel="stylesheet" href="css/style.css" />
+<link rel="stylesheet" href="vendor/katex/katex.min.css" />
 </head>
 <body>
 <div class="app-shell">
@@ -34,9 +35,9 @@
 
     <div class="section-tabs">
       <button class="active" data-tab="cours">📘 Cours</button>
-      <button data-tab="tds" id="tab-tds" hidden>🧮 TDs</button>
-      <button data-tab="corrections" id="tab-corrections" hidden>✅ Corrections</button>
-      <button data-tab="complements" id="tab-complements" hidden>📎 Compléments</button>
+      <button data-tab="tds" id="tab-tds">🧮 TD/TP</button>
+      <button data-tab="corrections" id="tab-corrections">✅ Corrections</button>
+      <button data-tab="complements" id="tab-complements">📎 Compléments</button>
     </div>
 
     <div class="tab-panel active" id="panel-cours">
@@ -146,7 +147,10 @@
 <script src="js/ai-nvidia.js"></script>
 <script src="js/ai-providers.js"></script>
 <script src="js/stats.js"></script>
+<script src="vendor/katex/katex.min.js"></script>
+<script src="vendor/katex/auto-render.min.js"></script>
 <script src="js/common.js"></script>
 <script src="js/app-matiere.js"></script>
+<script src="js/context-chat.js"></script>
 </body>
 </html>

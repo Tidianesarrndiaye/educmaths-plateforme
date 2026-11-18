@@ -24,6 +24,8 @@ Desktop.ini
 *.log
 *.tmp
 *.bak
+tmp/
+output/
 
 # Local test or scratch artifacts
 scratch/

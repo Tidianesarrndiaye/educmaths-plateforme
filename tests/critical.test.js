@@ -90,6 +90,98 @@ assert.match(common.EM_COMMON.renderMarkdown('> Une séance réussie est une que
 assert.match(common.EM_COMMON.renderMarkdown('[Documentation](https://example.com)'), /<a href="https:\/\/example\.com"[^>]*>Documentation<\/a>/);
 assert.doesNotMatch(common.EM_COMMON.renderMarkdown('[Lien dangereux](javascript:alert(1))'), /href=/i);
 
+// Les corrigés restent liés à la tentative, même si le questionnaire est remplacé.
+const quizHistory = loadScript('js/quiz-history.js', { EM_COMMON: common.EM_COMMON }).window.EM_QUIZ;
+const originalQuiz = { questions: [
+  { question: 'Combien vaut $2 + 2$ ?', options: ['$4$', '$5$'], correctIndex: 0, explanation: '$2 + 2 = 4$.' },
+  { question: 'Quelle est la dérivée de $x^2$ ?', options: ['$x$', '$2x$'], correctIndex: 1, explanation: 'Appliquer la règle des puissances.' },
+  { question: '<img src=x onerror=alert(1)>', options: ['<script>alert(1)</script>', 'Autre'], correctIndex: 0, explanation: '<b>Texte brut</b>' },
+] };
+const originalAnswers = [0, 0, null];
+const archivedAttempt = quizHistory.createAttempt('analyse', 'derivees', originalQuiz, originalAnswers);
+assert.equal(archivedAttempt.slug, 'analyse');
+assert.equal(archivedAttempt.courseId, 'derivees');
+assert.equal(archivedAttempt.score, 1);
+assert.equal(archivedAttempt.total, 3);
+assert.ok(Number.isFinite(Date.parse(archivedAttempt.date)));
+assert.deepStrictEqual(Array.from(archivedAttempt.answers), [0, 0, null]);
+originalQuiz.questions[0].question = 'Question remplacée';
+originalQuiz.questions[0].options[0] = 'Nouvelle option';
+originalQuiz.questions[0].correctIndex = 1;
+originalQuiz.questions[0].explanation = 'Autre explication';
+originalAnswers[0] = 1;
+// Même format JSON que la sauvegarde serveur et l'export/import des données.
+const restoredAttempt = JSON.parse(JSON.stringify(archivedAttempt));
+assert.equal(restoredAttempt.questions[0].question, 'Combien vaut $2 + 2$ ?');
+assert.equal(restoredAttempt.questions[0].options[0], '$4$');
+assert.equal(restoredAttempt.questions[0].correctIndex, 0);
+assert.equal(restoredAttempt.questions[0].explanation, '$2 + 2 = 4$.');
+assert.equal(restoredAttempt.answers[0], 0);
+assert.ok(quizHistory.hasReview(restoredAttempt));
+const review = quizHistory.reviewHtml(restoredAttempt);
+assert.match(review, /Réponse correcte/);
+assert.match(review, /Réponse incorrecte/);
+assert.match(review, /Sans réponse/);
+assert.match(review, /Ta réponse · Bonne réponse/);
+assert.match(review, /Ta réponse · Incorrecte/);
+assert.match(review, /Appliquer la règle des puissances/);
+assert.match(review, /\$2 \+ 2 = 4\$/);
+assert.match(review, /&lt;img/);
+assert.match(review, /&lt;script&gt;/);
+assert.match(review, /&lt;b&gt;Texte brut/);
+assert.doesNotMatch(review, /<input|<script|<img|Question remplacée|Nouvelle option/);
+const legacyAttempt = { score: 1, total: 3, answers: [0, 0, null] };
+assert.equal(quizHistory.hasReview(legacyAttempt), false);
+assert.match(quizHistory.reviewHtml(legacyAttempt), /corrigé ne peut pas être reconstitué avec certitude/);
+assert.equal(quizHistory.hasReview({ ...restoredAttempt, questions: [] }), false);
+assert.equal(quizHistory.hasReview({ ...restoredAttempt, answers: [] }), false);
+const unansweredAttempt = quizHistory.createAttempt('analyse', 'derivees', originalQuiz, [undefined, -1, 99]);
+assert.deepStrictEqual(Array.from(unansweredAttempt.answers), [null, null, null]);
+assert.equal(unansweredAttempt.score, 0);
+
+// Le JSON des QCM peut contenir du LaTeX mal échappé, des clôtures Markdown
+// ou des virgules finales. On répare la syntaxe sans perdre les mathématiques.
+const quizGenerator = loadScript('js/quiz-generator.js').window.EM_QUIZ_GENERATOR;
+const validGeneratedQuiz = { questions: [{
+  question: 'Calculer $\\frac{1}{2} + \\alpha$ et $\\theta$.',
+  options: ['$\\frac{1}{2}$', '$\\alpha$', '$\\theta$', '$\\nabla f$'],
+  correctIndex: 0, explanation: 'Une ligne\nPuis "une citation", une virgule, } et un antislash \\.',
+}] };
+const validGeneratedJson = JSON.stringify(validGeneratedQuiz);
+const plain = (value) => JSON.parse(JSON.stringify(value));
+assert.deepStrictEqual(plain(quizGenerator.parse(validGeneratedJson)), validGeneratedQuiz);
+assert.deepStrictEqual(plain(quizGenerator.parse('Voici le test :\n```json\n' + validGeneratedJson + '\n```\nBon travail !')), validGeneratedQuiz);
+assert.deepStrictEqual(plain(quizGenerator.parse('<think>Un brouillon {invalide}.</think>\n' + validGeneratedJson)), validGeneratedQuiz);
+assert.deepStrictEqual(plain(quizGenerator.parse('Préambule {invalide}\n' + validGeneratedJson + '\nFin {commentaire}')), validGeneratedQuiz);
+assert.deepStrictEqual(plain(quizGenerator.parse(JSON.stringify(validGeneratedQuiz.questions))), validGeneratedQuiz);
+const rawLatexJson = String.raw`{"questions":[{"question":"Calculer $\frac{1}{2} + \alpha$ et $\theta$.","options":["$\frac{1}{2}$","$\alpha$","$\theta$","$\nabla f$",],"correctIndex":"0","explanation":"Une formule : $\begin{pmatrix}1\end{pmatrix}$.",},]}`;
+const repairedLatex = quizGenerator.parse(rawLatexJson);
+assert.equal(repairedLatex.questions[0].question, validGeneratedQuiz.questions[0].question);
+assert.deepStrictEqual(Array.from(repairedLatex.questions[0].options), validGeneratedQuiz.questions[0].options);
+assert.equal(repairedLatex.questions[0].correctIndex, 0);
+assert.equal(repairedLatex.questions[0].explanation, 'Une formule : $\\begin{pmatrix}1\\end{pmatrix}$.');
+// Un JSON syntaxiquement valide peut déjà abîmer \frac (\f), \theta (\t), etc.
+const silentlyBroken = String.raw`{"questions":[{"question":"$\frac{1}{2} + \theta + \nabla f + \rho$","options":["A","B"],"correctIndex":0}]}`;
+assert.doesNotThrow(() => JSON.parse(silentlyBroken));
+assert.equal(quizGenerator.parse(silentlyBroken).questions[0].question, '$\\frac{1}{2} + \\theta + \\nabla f + \\rho$');
+assert.equal(quizGenerator.parse(silentlyBroken.replace('\\frac', '\\tfrac')).questions[0].question, '$\\tfrac{1}{2} + \\theta + \\nabla f + \\rho$');
+const literalNewline = validGeneratedJson.replace('Une ligne\\nPuis', 'Une ligne\nPuis');
+assert.deepStrictEqual(plain(quizGenerator.parse(literalNewline)), validGeneratedQuiz);
+assert.throws(() => quizGenerator.parse(validGeneratedJson.slice(0, -2)), /format/);
+assert.throws(() => quizGenerator.parse('Ce texte ne contient pas de test.'), /format/);
+assert.throws(() => quizGenerator.parse(''), /aucun test/);
+assert.throws(() => quizGenerator.parse('{"questions":[]}'), /aucune question/);
+for (const invalidQuestion of [
+  { ...validGeneratedQuiz.questions[0], question: ' ' },
+  { ...validGeneratedQuiz.questions[0], options: ['A', ''] },
+  { ...validGeneratedQuiz.questions[0], correctIndex: null },
+  { ...validGeneratedQuiz.questions[0], correctIndex: 4 },
+  { ...validGeneratedQuiz.questions[0], correctIndex: 0.5 },
+  { ...validGeneratedQuiz.questions[0], explanation: {} },
+]) {
+  assert.throws(() => quizGenerator.parse(JSON.stringify({ questions: [invalidQuestion] })), /question 1/);
+}
+
 // 2) Critical date logic must be computed consistently
 const dateCtx = loadScript('js/date-utils.js').window;
 assert.equal(dateCtx.EM_DATE.addDays('2026-09-02', 3), '2026-09-05');
@@ -144,6 +236,46 @@ const providerCtx = loadScript('js/ai-providers.js', {
   EM_MISTRAL: { callMistral: async () => ({ text: 'mistral' }) },
 }).window;
 (async () => {
+  // Une seule correction IA si nécessaire ; pas de relance sur erreur réseau,
+  // réponse vide ou tronquée, et pas de renvoi du PDF dans la correction.
+  const requests = [];
+  let responses = [];
+  let repairNotices = 0;
+  const generationCtx = loadScript('js/quiz-generator.js', {
+    EM_AI: { callAI: async (request) => {
+      requests.push(request);
+      const response = responses.shift();
+      if (response instanceof Error) throw response;
+      return response;
+    } },
+  }).window.EM_QUIZ_GENERATOR;
+  const generateOptions = {
+    system: 'Préparer un test de mathématiques.',
+    messages: [{ role: 'user', content: [{ type: 'document', source: { data: 'PDF_FICTIF' } }] }],
+    onRepair: () => { repairNotices++; },
+  };
+  responses = [{ text: rawLatexJson }];
+  assert.equal((await generationCtx.generate(generateOptions)).questions[0].correctIndex, 0);
+  assert.equal(requests.length, 1);
+  assert.equal(repairNotices, 0);
+  assert.ok(requests[0].system.includes(JSON.stringify({ question: 'Calculer $\\frac{1}{2} + \\alpha$.' })));
+  requests.length = 0;
+  responses = [{ text: 'Format illisible' }, { text: validGeneratedJson }];
+  assert.deepStrictEqual(plain(await generationCtx.generate(generateOptions)), validGeneratedQuiz);
+  assert.equal(requests.length, 2);
+  assert.equal(repairNotices, 1);
+  assert.doesNotMatch(JSON.stringify(requests[1]), /PDF_FICTIF/);
+  requests.length = 0;
+  responses = [{ text: 'Format illisible' }, { text: 'Toujours illisible' }];
+  await assert.rejects(() => generationCtx.generate(generateOptions), /après correction automatique/);
+  assert.equal(requests.length, 2);
+  for (const response of [{ text: '' }, { text: validGeneratedJson, truncated: true }, new Error('Quota atteint')]) {
+    requests.length = 0;
+    responses = [response];
+    await assert.rejects(() => generationCtx.generate(generateOptions));
+    assert.equal(requests.length, 1);
+  }
+
   assert.strictEqual((await providerCtx.EM_AI.callAI({ messages: [] })).text, 'gemini'); // fournisseur par défaut
   await providerCtx.EM_AI.setAIProvider('gemini');
   assert.strictEqual((await providerCtx.EM_AI.callAI({ messages: [] })).text, 'gemini');
@@ -179,6 +311,158 @@ const providerCtx = loadScript('js/ai-providers.js', {
   assert.strictEqual(stored.courses.length, 2); // pas de "cm2" créé, "doc-poly" intact
   assert.strictEqual(stored.courses[1].week_index, undefined);
   assert.strictEqual(stored.exam || null, null); // l'examen de CR1 n'est pas celui de la matière
+
+  // Import réel de bibliothèque avec stockage en mémoire : aucune donnée personnelle.
+  const clone = (value) => value == null ? null : JSON.parse(JSON.stringify(value));
+  const keys = { subjects: 'slug', progress: 'key', settings: 'key', tds: 'id', tests: 'id', attempts: 'id', chat: 'id', viewer_transfer: 'id' };
+  const memory = Object.fromEntries(Object.keys(keys).map((store) => [store, new Map()]));
+  const syncCtx = loadScript('js/db.js', {
+    fetch: async () => ({ ok: false }),
+    SUBJECTS_SEED: { subjects: [{ slug: 'optim', name: 'Optimisation', courses: [] }] },
+  }).window;
+  const storage = syncCtx.EM_DB.DB;
+  storage.get = async (store, key) => clone(memory[store]?.get(key));
+  storage.getAll = async (store) => [...(memory[store]?.values() || [])].map(clone);
+  storage.put = async (store, value) => memory[store].set(value[keys[store]], clone(value));
+  storage.delete = async (store, key) => memory[store].delete(key);
+  storage.batch = async (changes) => {
+    for (const change of changes) {
+      if (change.delete) await storage.delete(change.store, change.key);
+      else await storage.put(change.store, change.value);
+    }
+  };
+  await storage.put('subjects', { slug: 'optim', name: 'Optimisation', sourceFolder: 'ancien',
+    courses: [{ id: 'cm1', title: 'Chapitre 1' }, { id: 'cm2', title: 'Notes seules' }] });
+  await storage.put('subjects', { slug: 'optim-abcd', name: 'Optimisation', sourceFolder: 'nouveau',
+    prof: 'Professeur', excludedTdFiles: ['exclu.pdf'],
+    courses: [{ id: 'cm1', title: 'Chapitre 1' }, { id: 'cm2', title: 'Notes seules' }] });
+  await storage.put('progress', { key: 'optim::cm1', slug: 'optim', courseId: 'cm1',
+    content: { text: 'Notes originales' }, tds: [{ statement: 'dépôt personnel' }] });
+  await storage.put('progress', { key: 'optim-abcd::cm1', slug: 'optim-abcd', courseId: 'cm1',
+    content: { text: 'Autres notes' }, completed: true });
+  for (const store of ['tds', 'tests', 'attempts', 'chat', 'viewer_transfer']) {
+    await storage.put(store, { id: 1, slug: 'optim-abcd', courseId: 'cm1', text: 'À conserver' });
+  }
+  const library = {
+    'optim-dossier': { subjectMeta: { name: 'Optimisation', sourceFolder: 'ancien' }, sourceFolders: ['ancien', 'nouveau'],
+      tdStatements: [{ label: 'TD', number: 1, file: 'td1.pdf', kind: 'pdf' },
+        { label: 'TP', number: 1, file: 'tp1.pdf', kind: 'pdf' },
+        { label: 'TP', number: null, file: 'atelier.pdf', kind: 'pdf' },
+        { label: 'TD', number: 2, file: 'exclu.pdf', kind: 'pdf' }],
+      correctionStatements: [{ file: 'correction.pdf' }], complements: [{ file: 'annexe.pdf' }] },
+    vide: { subjectMeta: { name: 'Matière vide' }, chapters: [] },
+  };
+  await syncCtx.EM_DB.syncLibrary(library);
+  assert.equal(memory.subjects.size, 2);
+  assert.equal(syncCtx.EM_DB.resolveSubjectSlug('optim-abcd'), 'optim');
+  assert.equal(syncCtx.EM_DB.resolveSubjectSlug('optim-dossier'), 'optim');
+  assert.equal(syncCtx.EM_DB.getSubjectLibrary('optim').correctionStatements.length, 1);
+  const migratedId = syncCtx.EM_DB.resolveCourseId('optim-abcd', 'cm1');
+  assert.notEqual(migratedId, 'cm1');
+  assert.notEqual(syncCtx.EM_DB.resolveCourseId('optim-abcd', 'cm2'), 'cm2'); // notes sur disque sans progression
+  assert.equal(memory.progress.get(`optim::${migratedId}`).content.text, 'Autres notes');
+  assert.equal(memory.progress.get('optim::cm1').content.text, 'Notes originales');
+  assert.equal(memory.progress.get('optim::cm1').tds[0].statement, 'dépôt personnel');
+  assert.deepStrictEqual(memory.progress.get('optim::cm1').tds.slice(1).map((td) => td.statementLibraryFile), ['td1.pdf', 'tp1.pdf']);
+  assert.equal(memory.subjects.get('optim').courses.find((course) => course.id === migratedId).sourceFolder, 'nouveau');
+  assert.equal(memory.subjects.get('optim').courses.find((course) => course.id === 'cm1').sourceFolder, 'ancien');
+  for (const store of ['tds', 'tests', 'attempts', 'chat', 'viewer_transfer']) {
+    assert.equal(memory[store].get(1).slug, 'optim');
+    assert.equal(memory[store].get(1).courseId, migratedId);
+  }
+  const beforeRepeat = JSON.stringify([...memory.subjects.values()]);
+  await syncCtx.EM_DB.syncLibrary(library);
+  assert.equal(JSON.stringify([...memory.subjects.values()]), beforeRepeat);
+  assert.equal(memory.progress.get('optim::cm1').tds.length, 3);
+  assert.equal(memory.progress.has('optim-abcd::cm1'), false);
+  await storage.put('subjects', { slug: 'optim-pieces', name: 'Optimisation', sourceFolder: 'ancien',
+    courses: [{ id: 'cm1', title: 'Chapitre 1' }] });
+  await storage.put('progress', { key: 'optim-pieces::cm1', slug: 'optim-pieces', courseId: 'cm1',
+    content: { text: '', attachments: [{ name: 'copie.pdf', base64: 'cGRm' }] } });
+  await syncCtx.EM_DB.syncLibrary(library);
+  const attachmentCourse = syncCtx.EM_DB.resolveCourseId('optim-pieces', 'cm1');
+  assert.notEqual(attachmentCourse, 'cm1');
+  assert.equal(memory.progress.get(`optim::${attachmentCourse}`).content.attachments[0].name, 'copie.pdf');
+  const withIllustration = memory.progress.get('optim::cm1');
+  withIllustration.tds.push({ statementLibraryFile: 'S7-2026-2027/ancien/TP3/sources/img/figure.png',
+    statementLibraryKind: 'image', answer: { text: 'Ma réponse à conserver' } });
+  await storage.put('progress', withIllustration);
+  await syncCtx.EM_DB.syncLibrary(library);
+  const cleanedSlot = memory.progress.get('optim::cm1').tds.at(-1);
+  assert.equal(cleanedSlot.statementLibraryFile, undefined);
+  assert.equal(cleanedSlot.statementLibraryKind, undefined);
+  assert.equal(cleanedSlot.answer.text, 'Ma réponse à conserver');
+
+  // Le bouton doit resynchroniser même sans nouveau fichier, puis recharger.
+  const timers = [];
+  let imported = null;
+  let reloaded = false;
+  const button = { disabled: false, innerHTML: 'Importer', setAttribute() {}, removeAttribute() {} };
+  const importCtx = loadScript('js/common.js', {
+    fetch: async () => ({ ok: true, json: async () => ({ ok: true, files: 4, added: [], library }) }),
+    EM_DB: { syncLibrary: async (value) => { imported = value; } },
+    location: { reload() { reloaded = true; } },
+    setTimeout: (callback, ms) => { timers.push({ callback, ms }); },
+  });
+  await importCtx.importLibraryFiles(button);
+  assert.strictEqual(imported, library);
+  timers.find((timer) => timer.ms === 900).callback();
+  assert.equal(reloaded, true);
+  const failedButton = { ...button, disabled: false };
+  importCtx.fetch = async () => { throw new Error('Serveur indisponible'); };
+  await importCtx.importLibraryFiles(failedButton);
+  assert.equal(failedButton.disabled, false);
+  assert.equal(failedButton.innerHTML, 'Importer');
+
+  // L'assistant contextuel utilise le cours actif et la semaine affichée filtrée.
+  const controls = { 'week-select': { value: '1' }, 'my-group-select': { value: '2' }, 'my-lang-group-select': { value: '12' } };
+  const chatCtx = loadScript('js/context-chat.js', {
+    location: { pathname: '/cours.html', search: '?slug=ro&id=c5' },
+    document: { readyState: 'loading', addEventListener() {}, getElementById(id) { return controls[id]; } },
+    EM_DB: {
+      getSubject: async () => ({ name: 'Recherche opérationnelle', shortName: 'RO', courses: [{ id: 'c5', title: 'Heuristique' }] }),
+      getProgress: async () => ({ resume: { text: 'Résumé heuristique' }, content: { text: 'Contenu local', attachments: [] } }),
+      listCourseNotes: async () => [{ name: 'note.md' }],
+      readCourseNote: async () => ({ title: 'Note', text: 'Détail du chapitre' }),
+      getScheduleWeeks: async () => [{ slots: [] }, { slots: [{ time: '8h', entries: { Lun: ['CM commun', 'GRPTD2 - RO', 'GRPTD3 - RO', 'G12 ANG : Anglais', 'G1 ANG : Anglais', 'Pause'] } }] }],
+    },
+    EM_DATE: { getWeekGridStart: async () => '2026-09-07', addDays: (start, days) => `${start}+${days}` },
+    EM_COMMON: {},
+  });
+  const courseContext = await chatCtx.EM_CONTEXT_CHAT.context();
+  assert.equal(courseContext.key, 'cours::ro::c5');
+  assert.match(courseContext.blocks.map((b) => b.text).join('\n'), /Heuristique[\s\S]*Résumé heuristique[\s\S]*Détail du chapitre/);
+  chatCtx.location = { pathname: '/planning.html', search: '' };
+  const scheduleContext = await chatCtx.EM_CONTEXT_CHAT.context();
+  assert.equal(scheduleContext.key, 'planning::1::2::12');
+  assert.match(scheduleContext.blocks[0].text, /CM commun.*GRPTD2.*G12 ANG/);
+  assert.doesNotMatch(scheduleContext.blocks[0].text, /GRPTD3|G1 ANG|Pause/);
+
+  // La dictée conserve le texte déjà saisi, les résultats provisoires et les reprises.
+  let recognizer;
+  chatCtx.SpeechRecognition = function () {
+    recognizer = this;
+    this.start = () => this.onstart();
+    this.stop = () => this.onend();
+  };
+  chatCtx.Event = function (type) { this.type = type; };
+  const listeners = {};
+  const voiceInput = { value: 'Question existante', dispatchEvent() {} };
+  const mic = { setAttribute() {}, addEventListener(type, fn) { listeners[type] = fn; } };
+  const language = { value: 'fr-FR', options: [{ value: 'fr-FR' }, { value: 'en-US' }], addEventListener() {} };
+  const voiceStatus = { textContent: '' };
+  const voice = chatCtx.EM_CONTEXT_CHAT.createDictation(voiceInput, mic, language, voiceStatus);
+  listeners.click();
+  assert.equal(voice.isActive(), true);
+  recognizer.onresult({ results: [[{ transcript: 'explique cette formule' }]] });
+  assert.equal(voiceInput.value, 'Question existante explique cette formule');
+  voice.stop();
+  assert.equal(voice.isActive(), false);
+  assert.equal(voiceInput.readOnly, false);
+  listeners.click();
+  recognizer.onresult({ results: [[{ transcript: 'avec un exemple' }]] });
+  voice.stop();
+  assert.equal(voiceInput.value, 'Question existante explique cette formule avec un exemple');
 
   console.log('critical tests passed');
 })();
