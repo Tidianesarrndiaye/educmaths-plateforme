@@ -20,8 +20,8 @@ function renderSidebar(activeId) {
   mount.classList.remove("navigation-open", "has-subject-panel");
   mount.innerHTML = `
     <header class="app-topbar">
-      <button type="button" class="sidebar-toggle-btn" id="sidebar-toggle" aria-controls="navigation-panels" aria-label="Afficher le menu" title="Afficher le menu">
-        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+      <button type="button" class="sidebar-toggle-btn" id="topbar-toggle" aria-controls="navigation-panels" aria-label="Afficher le menu" title="Afficher le menu">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h11M4 12h16M4 18h6"/></svg>
       </button>
       <a class="brand" href="index.html" aria-label="EducMaths — Accueil">
         <img class="logo" src="img/logo.svg" alt="" />
@@ -34,6 +34,12 @@ function renderSidebar(activeId) {
     <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
     <div class="navigation-panels" id="navigation-panels">
       <aside class="sidebar" aria-label="Navigation principale">
+        <div class="sidebar-nav-header">
+          <button type="button" class="sidebar-toggle-btn sidebar-inner-toggle" id="sidebar-toggle" aria-controls="navigation-panels" aria-label="Masquer le menu" title="Masquer le menu">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h11M4 12h16M4 18h6"/></svg>
+          </button>
+          <span class="sidebar-nav-title">Menu</span>
+        </div>
         <a class="nav-link ${activeId === "dashboard" ? "active" : ""}" href="index.html" title="Accueil" ${activeId === "dashboard" ? 'aria-current="page"' : ""}>
           <span class="ic" aria-hidden="true">⌂</span><span class="label">Accueil</span>
         </a>
@@ -55,27 +61,58 @@ function renderSidebar(activeId) {
   document.getElementById("import-library-btn").addEventListener("click", (e) => importLibraryFiles(e.currentTarget));
 
   const panels = document.getElementById("navigation-panels");
-  const toggleBtn = document.getElementById("sidebar-toggle");
+  const topbarToggleBtn = document.getElementById("topbar-toggle");
+  const sidebarToggleBtn = document.getElementById("sidebar-toggle");
   const updateMenuState = () => {
-    const isOpen = mobile.matches ? mount.classList.contains("navigation-open") : !mount.classList.contains("navigation-collapsed");
-    toggleBtn.setAttribute("aria-expanded", String(isOpen));
-    toggleBtn.setAttribute("aria-label", isOpen ? "Masquer le menu" : "Afficher le menu");
-    toggleBtn.title = isOpen ? "Masquer le menu" : "Afficher le menu";
-    panels.inert = mobile.matches && !isOpen;
+    const isSidebarOpen = mobile.matches ? mount.classList.contains("navigation-open") : !mount.classList.contains("navigation-collapsed");
+    if (sidebarToggleBtn) {
+      sidebarToggleBtn.setAttribute("aria-expanded", String(isSidebarOpen));
+      sidebarToggleBtn.setAttribute("aria-label", isSidebarOpen ? "Masquer le menu" : "Afficher le menu");
+      sidebarToggleBtn.title = isSidebarOpen ? "Masquer le menu" : "Afficher le menu";
+    }
+    if (topbarToggleBtn) {
+      if (mount.classList.contains("has-subject-panel")) {
+        const isSubjectOpen = !mount.classList.contains("subject-panel-collapsed");
+        topbarToggleBtn.setAttribute("aria-expanded", String(isSubjectOpen));
+        topbarToggleBtn.setAttribute("aria-label", isSubjectOpen ? "Masquer la matière" : "Afficher la matière");
+        topbarToggleBtn.title = isSubjectOpen ? "Masquer la matière" : "Afficher la matière";
+      } else {
+        topbarToggleBtn.setAttribute("aria-expanded", String(isSidebarOpen));
+        topbarToggleBtn.setAttribute("aria-label", isSidebarOpen ? "Masquer le menu" : "Afficher le menu");
+        topbarToggleBtn.title = isSidebarOpen ? "Masquer le menu" : "Afficher le menu";
+      }
+    }
+    panels.inert = mobile.matches && !isSidebarOpen;
   };
   const closeMobileSidebar = () => {
     mount.classList.remove("navigation-open");
     updateMenuState();
   };
-  toggleBtn.addEventListener("click", () => {
-    if (mobile.matches) {
-      mount.classList.toggle("navigation-open");
-    } else {
-      const isCollapsed = mount.classList.toggle("navigation-collapsed");
-      localStorage.setItem("em_sidebar_collapsed", isCollapsed ? "1" : "0");
-    }
-    updateMenuState();
-  });
+  if (topbarToggleBtn) {
+    topbarToggleBtn.addEventListener("click", () => {
+      if (mobile.matches) {
+        mount.classList.toggle("navigation-open");
+      } else if (mount.classList.contains("has-subject-panel")) {
+        const isCollapsed = mount.classList.toggle("subject-panel-collapsed");
+        localStorage.setItem("em_subject_panel_collapsed", isCollapsed ? "1" : "0");
+      } else {
+        const isCollapsed = mount.classList.toggle("navigation-collapsed");
+        localStorage.setItem("em_sidebar_collapsed", isCollapsed ? "1" : "0");
+      }
+      updateMenuState();
+    });
+  }
+  if (sidebarToggleBtn) {
+    sidebarToggleBtn.addEventListener("click", () => {
+      if (mobile.matches) {
+        mount.classList.toggle("navigation-open");
+      } else {
+        const isCollapsed = mount.classList.toggle("navigation-collapsed");
+        localStorage.setItem("em_sidebar_collapsed", isCollapsed ? "1" : "0");
+      }
+      updateMenuState();
+    });
+  }
   document.getElementById("sidebar-backdrop").addEventListener("click", closeMobileSidebar);
   const handleMenuKeys = (event) => {
     if (!mobile.matches || !mount.classList.contains("navigation-open")) return;
@@ -137,26 +174,14 @@ function renderSidebar(activeId) {
       { id: "corrections", label: "Corrections", icon: "✓", count: countFiles("correctionStatements", "excludedCorrectionFiles") },
       { id: "complements", label: "Compléments", icon: "⌁", count: countFiles("complements", "excludedComplementFiles") },
     ];
-    subjectPanel.innerHTML = `<div class="subject-panel-heading"><div class="subject-panel-toolbar"><span class="eyebrow">Ma matière</span><button type="button" class="subject-sections-toggle" id="subject-sections-toggle" aria-controls="subject-sections" aria-expanded="true" aria-label="Replier les sections" title="Replier les sections"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button></div><h2>${escapeHtml(subject.shortName || subject.name)}</h2>${subject.prof ? `<p>${escapeHtml(subject.prof)}</p>` : ""}</div>
+    subjectPanel.innerHTML = `<div class="subject-panel-heading"><span class="eyebrow">Ma matière</span><h2>${escapeHtml(subject.shortName || subject.name)}</h2>${subject.prof ? `<p>${escapeHtml(subject.prof)}</p>` : ""}</div>
       <nav class="subject-sections" id="subject-sections" aria-label="Sections de ${escapeHtml(subject.shortName || subject.name)}">${sections.map((section) => `<a class="section-link" data-subject-section="${section.id}" href="matiere.html?slug=${encodeURIComponent(subject.slug)}&tab=${section.id}"><span class="section-icon" aria-hidden="true">${section.icon}</span><span>${section.label}</span><span class="section-count">${section.count}</span></a>`).join("")}</nav>
       <div class="subject-course-heading">Chapitres</div><nav class="subject-courses" aria-label="Cours de la matière">${courses.map((course) => `<a class="course-link ${course.id === currentCourseId ? "active" : ""}" href="cours.html?slug=${encodeURIComponent(subject.slug)}&id=${encodeURIComponent(course.id)}" title="${escapeHtml(course.title)}" ${course.id === currentCourseId ? 'aria-current="page"' : ""}>${escapeHtml(course.title)}</a>`).join("") || '<p class="navigation-empty">Aucun cours pour le moment.</p>'}</nav>`;
-    const sectionsToggle = document.getElementById("subject-sections-toggle");
-    const sectionsNav = document.getElementById("subject-sections");
-    const setSectionsCollapsed = (isCollapsed) => {
-      sectionsNav.hidden = isCollapsed;
-      sectionsToggle.setAttribute("aria-expanded", String(!isCollapsed));
-      const label = isCollapsed ? "Développer les sections" : "Replier les sections";
-      sectionsToggle.setAttribute("aria-label", label);
-      sectionsToggle.title = label;
-    };
-    setSectionsCollapsed(localStorage.getItem("em_subject_sections_collapsed") === "1");
-    sectionsToggle.addEventListener("click", () => {
-      const isCollapsed = !sectionsNav.hidden;
-      setSectionsCollapsed(isCollapsed);
-      localStorage.setItem("em_subject_sections_collapsed", isCollapsed ? "1" : "0");
-    });
     subjectPanel.hidden = false;
     mount.classList.add("has-subject-panel");
+    const isSubjectCollapsed = localStorage.getItem("em_subject_panel_collapsed") === "1";
+    mount.classList.toggle("subject-panel-collapsed", isSubjectCollapsed);
+    updateMenuState();
     updateSection(params.get("tab") || "cours");
   }).catch((error) => {
     console.error("Chargement de la navigation impossible", error);
