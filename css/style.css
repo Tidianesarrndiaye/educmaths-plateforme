@@ -799,6 +799,12 @@ hr.sep { border: none; border-top: 1px solid var(--border); margin: 20px 0; }
 .ctx-check input { width: auto; }
 .ctx-course-field { margin-top: 6px; margin-bottom: 0; }
 .ctx-card hr.sep { margin: 12px 0; }
+.ai-suggestions { flex-shrink: 0; margin-bottom: 10px; }
+.ai-suggestions-head { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:7px; font-size:12px; color:var(--muted); }
+.ai-suggestion-list { display:flex; gap:7px; flex-wrap:wrap; }
+.ai-suggestion-btn { max-width:100%; padding:7px 10px; border:1px solid var(--border); border-radius:999px; background:var(--surface); color:var(--text); font:inherit; font-size:12px; line-height:1.35; cursor:pointer; text-align:left; }
+.ai-suggestion-btn:hover { border-color:var(--primary); background:var(--surface-2); }
+.ai-suggestion-btn:disabled { opacity:.55; cursor:wait; }
 
 /* ---------- Notes de cours (fichiers .md, plusieurs par cours) ---------- */
 .notes-list { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
@@ -987,6 +993,13 @@ hr.sep { border: none; border-top: 1px solid var(--border); margin: 20px 0; }
 .context-chat-message p:last-child { margin-bottom: 0; }
 .context-chat-status { padding: 0 18px; color: var(--muted); font-size: 12px; }
 .context-chat-status:not(:empty) { padding-bottom: 8px; }
+.context-chat-suggestions { margin: 0 14px 8px; }
+.context-chat-suggestions-head { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:6px; color:var(--muted); font-size:11.5px; }
+.context-chat-suggestions-head button { border:0; background:transparent; color:var(--primary); font:inherit; cursor:pointer; }
+.context-chat-suggestions-head button:disabled { opacity:.5; cursor:wait; }
+.context-chat-suggestion-list { display:flex; gap:6px; flex-wrap:wrap; }
+.context-chat-suggestion { max-width:100%; border:1px solid var(--border); border-radius:999px; background:var(--surface); color:var(--text); font:inherit; font-size:11.5px; line-height:1.35; padding:6px 9px; cursor:pointer; text-align:left; }
+.context-chat-suggestion:hover { border-color:var(--primary); background:var(--surface-2); }
 .context-chat-form { display: flex; align-items: flex-end; gap: 8px; margin: 0 14px; padding: 8px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
 .context-chat-form textarea { flex: 1; min-width: 0; min-height: 64px; max-height: 180px; resize: none; overflow-y: auto; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; font-size: 14px; line-height: 1.5; }
 .context-chat-form button { width: 36px; height: 36px; border: 0; border-radius: 9px; background: var(--primary); color: white; cursor: pointer; }

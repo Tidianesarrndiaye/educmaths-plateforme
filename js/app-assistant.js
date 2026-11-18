@@ -147,20 +147,19 @@ async function renderChatHistory() {
 async function buildContextBlocks() {
   const blocks = [];
 
+  const now = new Date();
+  const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  const todayLabel = now.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+  const semesterStart = await EM_DATE.getSemesterStart();
+  const weeks = await EM_DB.getScheduleWeeks();
+  const currentWeek = await EM_DATE.currentWeekIndex(weeks.length - 1);
+  blocks.push({
+    type: "text",
+    text: `Date du jour : ${todayLabel} (${todayIso}).\nDate de rentrée du semestre : ${semesterStart}.\nSemaine actuelle du semestre : ${currentWeek + 1}.`,
+  });
+
   if (document.getElementById("ctx-schedule").checked) {
-    const weeks = await EM_DB.getScheduleWeeks();
-    const wi = await EM_DATE.currentWeekIndex(weeks.length - 1);
-    const week = weeks[wi];
-    const start = await EM_DATE.getSemesterStart();
-    const dayNames = ["Lun", "Mar", "Mer", "Jeu", "Ven"];
-    let s = `Emploi du temps de la semaine en cours :\n`;
-    for (const slot of week.slots) {
-      for (const d of dayNames) {
-        const entries = (slot.entries[d] || []).filter((t) => t.trim().toLowerCase() !== "pause");
-        if (entries.length) s += `- ${d} ${slot.time} : ${entries.join(" | ")}\n`;
-      }
-    }
-    blocks.push({ type: "text", text: s });
+    blocks.push({ type: "text", text: await EM_DATE.buildFullScheduleContext({ weeks }) });
   }
 
   if (document.getElementById("ctx-stats").checked) {
@@ -290,6 +289,7 @@ async function executeChatTurn(userText, failedMsgId = null) {
     thinkingEl.remove();
     await EM_DB.DB.add("chat", { role: "assistant", text: reply, date: new Date().toISOString() }, { awaitServerSync: false });
     await renderChatHistory();
+    regenerateAssistantSuggestions();
   } catch (err) {
     thinkingEl.remove();
     // Enregistre l'échec pour afficher la bannière d'erreur et le bouton Réessayer ce prompt
@@ -316,11 +316,80 @@ async function sendMessage() {
   await executeChatTurn(text);
 }
 
+const FULL_ASSISTANT_SUGGESTIONS_KEY = "ai_suggestions::assistant-full";
+let suggestionsBusy = false;
+
+async function getSuggestionHistory() {
+  const all = await EM_DB.DB.getAll("chat");
+  all.sort((a, b) => a.id - b.id);
+  return all.filter((item) => item.role === "user" && !item.isError).slice(-10).map((item) => ({ text: item.text }));
+}
+
+function renderSuggestions(items) {
+  const list = document.getElementById("ai-suggestion-list");
+  list.innerHTML = "";
+  for (const text of items) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "ai-suggestion-btn";
+    button.textContent = text;
+    button.addEventListener("click", () => {
+      const input = document.getElementById("chat-input");
+      input.value = text;
+      input.focus();
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    list.appendChild(button);
+  }
+  if (!items.length) list.innerHTML = `<span style="font-size:12px;color:var(--muted)">Aucune suggestion disponible.</span>`;
+}
+
+async function regenerateAssistantSuggestions(statusElement = null) {
+  if (suggestionsBusy) return;
+  suggestionsBusy = true;
+  const regenBtn = document.getElementById("regenerate-suggestions-btn");
+  const settingsBtn = document.getElementById("settings-regenerate-suggestions-btn");
+  regenBtn.disabled = true;
+  settingsBtn.disabled = true;
+  if (statusElement) statusElement.textContent = "Affinage en cours…";
+  try {
+    const existing = await EM_DB.getSetting(FULL_ASSISTANT_SUGGESTIONS_KEY, []);
+    const history = await getSuggestionHistory();
+    const blocks = await buildContextBlocks();
+    const suggestions = await EM_AI.generateSuggestions({
+      blocks,
+      history,
+      existing,
+      count: 5,
+      cacheKey: "suggestions::assistant-full",
+    });
+    if (suggestions.length) {
+      await EM_DB.setSetting(FULL_ASSISTANT_SUGGESTIONS_KEY, suggestions);
+      renderSuggestions(suggestions);
+    }
+    if (statusElement) statusElement.textContent = suggestions.length ? "Suggestions affinées ✅" : "Impossible d’affiner les suggestions.";
+  } catch (err) {
+    if (statusElement) statusElement.textContent = `Échec : ${err.message}`;
+  } finally {
+    suggestionsBusy = false;
+    regenBtn.disabled = false;
+    settingsBtn.disabled = false;
+  }
+}
+
 (async function init() {
   EM_COMMON.renderSidebar("assistant");
   await loadSettings();
   await populateCourseSelect();
   await renderChatHistory();
+  const initialSuggestions = await EM_DB.getSetting(FULL_ASSISTANT_SUGGESTIONS_KEY, []);
+  renderSuggestions(Array.isArray(initialSuggestions) ? initialSuggestions : []);
+  if (!initialSuggestions.length) regenerateAssistantSuggestions();
+
+  document.getElementById("regenerate-suggestions-btn").addEventListener("click", () => regenerateAssistantSuggestions());
+  document.getElementById("settings-regenerate-suggestions-btn").addEventListener("click", () => {
+    regenerateAssistantSuggestions(document.getElementById("settings-suggestions-status"));
+  });
 
   document.getElementById("toggle-settings-btn").addEventListener("click", () => {
     const card = document.getElementById("settings-card");

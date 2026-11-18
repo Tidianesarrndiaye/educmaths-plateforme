@@ -46,6 +46,7 @@ function scheduleServerPush() {
   if (_isApplyingServerState) return _pushChain;
   _pushChain = _pushChain.then(async () => {
     try {
+      if (typeof fetch !== "function") return;
       const dump = await exportAllData();
       await fetch(SYNC_ENDPOINT, {
         method: "POST",
@@ -61,6 +62,7 @@ function scheduleServerPush() {
 
 async function pullFromServer() {
   try {
+    if (typeof fetch !== "function") return false;
     const res = await fetch(SYNC_ENDPOINT, { cache: "no-store" });
     if (!res.ok) return false;
     const dump = await res.json();

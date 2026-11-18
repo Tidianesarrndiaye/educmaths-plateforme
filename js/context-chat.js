@@ -2,9 +2,41 @@
 (function () {
   const DAYS = ["Lun", "Mar", "Mer", "Jeu", "Ven"];
   let busy = false;
+  let suggestionsBusy = false;
   let activeKey = "";
   let history = [];
   let dictation = null;
+
+  async function buildScheduleContextForChat(options = {}) {
+    if (typeof EM_DATE.buildFullScheduleContext === "function") {
+      return EM_DATE.buildFullScheduleContext(options);
+    }
+    const weeks = options.weeks || [];
+    const tdGroup = (options.tdGroup || "").trim();
+    const langGroup = (options.langGroup || "").trim();
+    const start = await EM_DATE.getWeekGridStart();
+    let text = "Emploi du temps complet du semestre :\n";
+    for (let index = 0; index < weeks.length; index++) {
+      text += `\nSemaine ${index + 1} :\n`;
+      for (const slot of weeks[index].slots || []) {
+        for (let dayIndex = 0; dayIndex < DAYS.length; dayIndex++) {
+          const day = DAYS[dayIndex];
+          const entries = (slot.entries?.[day] || []).filter((entry) => {
+            const value = entry.trim();
+            if (!value || value.toLowerCase() === "pause") return false;
+            const td = /^GRPTD\s*(\d)/i.exec(value);
+            const lang = /^G\s*(\d{1,2})\s*(?:ANG|FR)\b/i.exec(value);
+            return (!td || !tdGroup || td[1] === tdGroup) && (!lang || !langGroup || lang[1] === langGroup);
+          });
+          if (entries.length) {
+            const date = EM_DATE.addDays ? await EM_DATE.addDays(start, index * 7 + dayIndex) : "";
+            text += `- ${day}${date ? " " + date : ""} ${slot.time} : ${entries.join(" | ")}\n`;
+          }
+        }
+      }
+    }
+    return text;
+  }
 
   function createDictation(input, button, language, status) {
     const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -100,23 +132,9 @@
       const weeks = await EM_DB.getScheduleWeeks();
       const index = Number(document.getElementById("week-select")?.value || 0);
       const week = weeks[index];
-      const start = await EM_DATE.getWeekGridStart();
-      const dates = DAYS.map((_, day) => EM_DATE.addDays(start, index * 7 + day));
       const tdGroup = document.getElementById("my-group-select")?.value || "";
       const langGroup = document.getElementById("my-lang-group-select")?.value || "";
-      let text = `Emploi du temps affiché, semaine ${index + 1} du ${dates[0]} au ${dates[4]} :\n`;
-      for (const slot of week?.slots || []) {
-        for (const day of DAYS) {
-          const entries = (slot.entries[day] || []).filter((entry) => {
-            const value = entry.trim();
-            if (value.toLowerCase() === "pause") return false;
-            const td = /^GRPTD\s*(\d)/i.exec(value);
-            const lang = /^G\s*(\d{1,2})\s*(?:ANG|FR)\b/i.exec(value);
-            return (!td || !tdGroup || td[1] === tdGroup) && (!lang || !langGroup || lang[1] === langGroup);
-          });
-          if (entries.length) text += `- ${day} ${slot.time} : ${entries.join(" | ")}\n`;
-        }
-      }
+      const text = await buildScheduleContextForChat({ weeks, tdGroup, langGroup });
       return { key: `planning::${index}::${tdGroup}::${langGroup}`, label: `Emploi du temps · semaine ${index + 1}`, blocks: [{ type: "text", text }] };
     }
     const rawSlug = params.get("slug");
@@ -152,9 +170,12 @@
           }
         }
       }
+      const scheduleWeeks = await EM_DB.getScheduleWeeks();
+      blocks.push({ type: "text", text: await buildScheduleContextForChat({ weeks: scheduleWeeks }) });
       return { key: course ? `cours::${slug}::${courseId}` : `matiere::${slug}`, label: course ? `${subject.shortName || subject.name} · ${course.title}` : subject.name, blocks };
     }
-    return { key: "general", label: "Contexte général", blocks: [] };
+    const scheduleWeeks = await EM_DB.getScheduleWeeks();
+    return { key: "general", label: "Contexte général", blocks: [{ type: "text", text: await buildScheduleContextForChat({ weeks: scheduleWeeks }) }] };
   }
 
   function renderHistory() {
@@ -176,6 +197,56 @@
     list.scrollTop = list.scrollHeight;
   }
 
+  function renderSuggestions(items) {
+    const list = document.getElementById("context-chat-suggestion-list");
+    if (!list) return;
+    list.replaceChildren();
+    for (const text of items) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "context-chat-suggestion";
+      button.textContent = text;
+      button.addEventListener("click", () => {
+        const input = document.getElementById("context-chat-input");
+        input.value = text;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        input.focus();
+      });
+      list.appendChild(button);
+    }
+  }
+
+  async function regenerateContextSuggestions(ctx) {
+    if (!ctx || suggestionsBusy) return;
+    suggestionsBusy = true;
+    const button = document.getElementById("context-chat-regenerate");
+    button.disabled = true;
+    try {
+      const settingKey = `context_ai_suggestions::${ctx.key}`;
+      const existing = await EM_DB.getSetting(settingKey, []);
+      const recentHistory = history
+        .filter((item) => item.role === "user")
+        .slice(-10)
+        .map((item) => ({ text: item.text }));
+      const suggestions = await EM_AI.generateSuggestions({
+        blocks: ctx.blocks,
+        history: recentHistory,
+        existing: Array.isArray(existing) ? existing : [],
+        count: 5,
+        cacheKey: `suggestions::${ctx.key}`,
+      });
+      if (suggestions.length) {
+        await EM_DB.setSetting(settingKey, suggestions);
+        renderSuggestions(suggestions);
+      }
+    } catch (_) {
+      /* La génération reste optionnelle : les suggestions ne bloquent pas le chat. */
+    } finally {
+      suggestionsBusy = false;
+      button.disabled = false;
+    }
+  }
+
   async function selectContext(ctx) {
     document.getElementById("context-chat-label").textContent = ctx.label;
     if (ctx.key !== activeKey) {
@@ -184,6 +255,10 @@
       if (!Array.isArray(history)) history = [];
       renderHistory();
     }
+    const settingKey = `context_ai_suggestions::${ctx.key}`;
+    const stored = await EM_DB.getSetting(settingKey, []);
+    renderSuggestions(Array.isArray(stored) ? stored : []);
+    if (!Array.isArray(stored) || !stored.length) regenerateContextSuggestions(ctx);
   }
 
   async function send() {
@@ -222,6 +297,7 @@
       history.push({ role: "assistant", text: result.truncated ? `${result.text}\n\n> La réponse a atteint la limite de sortie. Demande à l'assistant de continuer.` : result.text });
       await EM_DB.setSetting(`context_chat::${ctx.key}`, history);
       renderHistory();
+      regenerateContextSuggestions(ctx);
       status.textContent = "";
     } catch (err) {
       // Ne pas conserver une question sans réponse dans l'historique envoyé au modèle.
@@ -249,6 +325,10 @@
       <section class="context-chat-panel" id="context-chat-panel" aria-label="Assistant IA contextuel" hidden>
         <header class="context-chat-header"><div><strong>✦ Assistant IA</strong><div id="context-chat-label">Chargement du contexte…</div></div><button type="button" class="context-chat-close" aria-label="Fermer l’assistant">×</button></header>
         <div class="context-chat-messages" id="context-chat-messages" aria-live="polite"></div>
+        <div class="context-chat-suggestions" id="context-chat-suggestions">
+          <div class="context-chat-suggestions-head"><span>Suggestions</span><button type="button" id="context-chat-regenerate">↻ Affiner</button></div>
+          <div class="context-chat-suggestion-list" id="context-chat-suggestion-list"></div>
+        </div>
         <div class="context-chat-status" id="context-chat-status" role="status"></div>
         <div class="context-chat-voice"><select id="context-chat-language" aria-label="Langue de la dictée"><option value="fr-FR">🇫🇷 Français</option><option value="en-US">🇬🇧 English</option><option value="ar-SA">🇸🇦 العربية</option></select><button type="button" id="context-chat-mic" aria-pressed="false">🎙 Dicter</button><span id="context-chat-voice-status" role="status"></span></div>
         <form class="context-chat-form"><label class="context-chat-sr" for="context-chat-input">Votre question</label><textarea id="context-chat-input" rows="2" placeholder="Pose ta question…"></textarea><button type="submit" id="context-chat-send" aria-label="Envoyer la question">➤</button></form>
@@ -279,6 +359,9 @@
       document.getElementById("context-chat-input").focus();
     });
     root.querySelector(".context-chat-close").addEventListener("click", close);
+    document.getElementById("context-chat-regenerate").addEventListener("click", async () => {
+      try { await regenerateContextSuggestions(await context()); } catch (_) { /* Les erreurs restent optionnelles. */ }
+    });
     root.querySelector("form").addEventListener("submit", (event) => { event.preventDefault(); send(); });
     root.querySelector("textarea").addEventListener("keydown", (event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); send(); } });
     root.addEventListener("keydown", (event) => { if (event.key === "Escape" && !panel.hidden) close(); });
