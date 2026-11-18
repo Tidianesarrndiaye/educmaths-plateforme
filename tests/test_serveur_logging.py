@@ -70,7 +70,8 @@ class TestServeurLogging(unittest.TestCase):
         self.assertIn("192.168.1.50", report)
         self.assertIn("200 (OK", report)
         self.assertIn("404 (Not Found", report)
-        self.assertIn("Notes enregistrée", report)
+        self.assertIn("Notes réelles (fichiers distincts) :    1", report)
+        self.assertIn("Écritures enregistrées (dont auto-sauvegarde) :    1", report)
 
 
 if __name__ == "__main__":

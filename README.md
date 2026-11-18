@@ -191,7 +191,29 @@ S7-2026-2027/
 Quand `outils/serveur.py` tourne, il n'y a **rien à lancer à la main** : la bibliothèque est synchronisée
 à chaque démarrage du serveur, et le bouton **📥 Importer les fichiers** (en bas de la barre latérale,
 sur toutes les pages) rescanne `S7-2026-2027/` à la demande — il affiche les fichiers nouvellement
-connectés (ex : `TP2 (Data Analysis)`) puis recharge la page.
+connectés (ex : `TP2 (Data Analysis)`) puis recharge la page. La synchronisation est appliquée
+même lorsqu'aucun fichier nouveau n'est détecté : les matières et leurs rattachements sont
+ainsi remis à jour.
+
+Les **TD et TP partagent la section TD/TP**, y compris les documents sans numéro. Plusieurs
+formats de document sont acceptés à l'import automatique (PDF, Markdown et texte). Les images
+et les ressources des sous-dossiers techniques (`sources`, `code`, `img`, `assets`, etc.)
+sont ignorées dans les listes TD/TP et Corrections ; les fichiers restent sur disque.
+Plusieurs
+dossiers reconnus comme la même matière sont réunis dans une seule bibliothèque ; leurs cours,
+TD/TP, corrections et compléments sont conservés. Une matière créée sur la plateforme génère
+son dossier lors de sa sauvegarde par le serveur. Inversement, un nouveau dossier matière est
+reconnu à l'import, même s'il est encore vide.
+
+La navigation reste visible : **Assistant IA** et **Emploi du temps** se trouvent dans la bande
+supérieure. Le menu latéral contient l'accueil et la recherche de matières. Sélectionner une
+matière ouvre un second volet avec **Cours, TD/TP, Corrections et Compléments**. Le bouton
+hamburger réduit ou agrandit la liste des matières, et ouvre le menu sur mobile. Dans une matière,
+la colonne de gauche est automatiquement réduite à un rail de 64 px ; ses sections restent visibles.
+
+Pour lancer un serveur sur un autre port : `python outils/serveur.py --port 8744`.
+Changer le port ne sépare pas les données : pour tester sans modifier tes cours ou ton état,
+utilise une copie du projet avec ses propres dossiers `data/` et `S7-2026-2027/`.
 
 Pour synchroniser à la main (sans serveur) la bibliothèque du site avec les fichiers présents dans ce dossier :
 

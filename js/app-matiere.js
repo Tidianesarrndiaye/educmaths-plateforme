@@ -115,21 +115,21 @@ function renderTds() {
   const tabBtn = document.getElementById("tab-tds");
   const list = document.getElementById("tds-list");
   const excluded = new Set(CURRENT_SUBJECT.excludedTdFiles || []);
-  const statements = (window.COURSE_LIBRARY?.[CURRENT_SLUG]?.tdStatements || [])
+  const statements = (EM_DB.getSubjectLibrary(CURRENT_SLUG).tdStatements || [])
     .filter((td) => !excluded.has(td.file))
     .slice()
-    .sort((a, b) => a.number - b.number || (a.label || "TD").localeCompare(b.label || "TD"));
+    .sort((a, b) => (a.number ?? Infinity) - (b.number ?? Infinity) || (a.label || "TD").localeCompare(b.label || "TD"));
 
+  tabBtn.hidden = false;
   if (!statements.length) {
-    tabBtn.hidden = true;
-    list.innerHTML = "";
+    list.innerHTML = '<div class="empty-state">Aucun TD ou TP pour cette matière. Dépose les documents dans son dossier, puis clique sur « Importer les fichiers ».</div>';
     return;
   }
   tabBtn.hidden = false;
   list.innerHTML = statements.map((td) => `
     <div class="card" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
       <div style="flex:1; min-width:0;">
-        <div style="font-weight:600; font-size:14px;">${td.label || "TD"} ${td.number}</div>
+        <div style="font-weight:600; font-size:14px;">${EM_COMMON.escapeHtml(td.title || `${td.label || "TD"}${td.number == null ? "" : " " + td.number}`)}</div>
         <div style="font-size:12px; color:var(--muted); margin-top:2px;">${EM_COMMON.escapeHtml(td.file.split("/").pop())}</div>
       </div>
       <div style="display:flex; gap:8px; align-items:center; flex-shrink:0;">
@@ -143,7 +143,7 @@ function renderTds() {
   });
   list.querySelectorAll("[data-exclude-td]").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      if (!confirm("Exclure définitivement ce document de la liste des TDs ? Il ne réapparaîtra plus, même après une nouvelle synchronisation du dossier local.")) return;
+      if (!confirm("Exclure définitivement ce document de la liste des TD/TP ? Il ne réapparaîtra plus, même après une nouvelle synchronisation du dossier local.")) return;
       await EM_DB.excludeLibraryFile(CURRENT_SLUG, "excludedTdFiles", btn.dataset.excludeTd);
       await refreshAll();
       EM_COMMON.toast("Document exclu ✅");
@@ -155,14 +155,14 @@ function renderComplements() {
   const tabBtn = document.getElementById("tab-complements");
   const list = document.getElementById("complements-list");
   const excluded = new Set(CURRENT_SUBJECT.excludedComplementFiles || []);
-  const docs = (window.COURSE_LIBRARY?.[CURRENT_SLUG]?.complements || [])
+  const docs = (EM_DB.getSubjectLibrary(CURRENT_SLUG).complements || [])
     .filter((doc) => !excluded.has(doc.file))
     .slice()
     .sort((a, b) => a.title.localeCompare(b.title));
 
+  tabBtn.hidden = false;
   if (!docs.length) {
-    tabBtn.hidden = true;
-    list.innerHTML = "";
+    list.innerHTML = '<div class="empty-state">Aucun complément pour cette matière. Les documents du sous-dossier « Compléments » apparaîtront ici après l’import.</div>';
     return;
   }
   tabBtn.hidden = false;
@@ -206,14 +206,14 @@ function renderTdCorrections() {
   const list = document.getElementById("corrections-list");
   const excluded = new Set(CURRENT_SUBJECT.excludedCorrectionFiles || []);
   // number == null : un seul fichier corrige tous les TD (ex: "Phy Stat correction TDs.pdf"), listé après les corrections numérotées.
-  const corrections = (window.COURSE_LIBRARY?.[CURRENT_SLUG]?.correctionStatements || [])
+  const corrections = (EM_DB.getSubjectLibrary(CURRENT_SLUG).correctionStatements || [])
     .filter((correction) => !excluded.has(correction.file))
     .slice()
     .sort((a, b) => (a.number ?? Infinity) - (b.number ?? Infinity) || (a.label || "TD").localeCompare(b.label || "TD"));
 
+  tabBtn.hidden = false;
   if (!corrections.length) {
-    tabBtn.hidden = true;
-    list.innerHTML = "";
+    list.innerHTML = '<div class="empty-state">Aucune correction pour cette matière. Les corrigés des TD et TP sont regroupés dans cette section.</div>';
     return;
   }
   tabBtn.hidden = false;
@@ -316,12 +316,39 @@ async function saveSubjectEdits() {
 }
 async function deleteSubject() {
   if (!confirm(`Supprimer définitivement la matière "${CURRENT_SUBJECT.name}" et tous ses cours ?`)) return;
-  await EM_DB.DB.delete("subjects", CURRENT_SUBJECT.slug);
+  const deletedSubject = await EM_DB.deleteSubjectData(CURRENT_SUBJECT.slug);
+  if (deletedSubject) {
+    try {
+      await fetch("/api/subject/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          slug: deletedSubject.slug,
+          folders: [
+            deletedSubject.sourceFolder,
+            ...(deletedSubject.sourceFolders || []),
+            ...(deletedSubject.courses || []).map((course) => course.sourceFolder),
+          ].filter(Boolean),
+        }),
+      });
+    } catch (error) {
+      console.warn("Suppression du dossier local impossible :", error);
+    }
+  }
   location.href = "index.html";
 }
 
 async function refreshAll() {
+  await EM_DB.ensureLibrarySynced();
+  const canonicalSlug = EM_DB.resolveSubjectSlug(CURRENT_SLUG);
+  if (canonicalSlug !== CURRENT_SLUG) {
+    CURRENT_SLUG = canonicalSlug;
+    const url = new URL(location.href);
+    url.searchParams.set("slug", canonicalSlug);
+    history.replaceState(null, "", url);
+  }
   const stat = await EM_STATS.computeSubjectStats(CURRENT_SLUG);
+  if (!stat) { location.href = "index.html"; return; }
   CURRENT_SUBJECT = stat.subject;
   await renderSubjectHeader(stat);
   await renderCourses();

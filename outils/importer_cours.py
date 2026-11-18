@@ -39,7 +39,7 @@ Important : le dossier scanné doit se trouver À L'INTÉRIEUR du projet (sous S
 car le site sert les fichiers directement depuis là — un dossier ailleurs sur le disque
 (ex: un dossier OneDrive externe) ne serait pas accessible au navigateur.
 """
-import sys, os, re, json, argparse, unicodedata
+import sys, os, re, json, argparse, unicodedata, hashlib, filecmp
 
 # Certaines consoles Windows (cp1252) plantent sur les emoji/accents utilisés dans
 # les messages ci-dessous : on force stdout/stderr en UTF-8 quand c'est possible.
@@ -81,13 +81,20 @@ KNOWN_SUBJECTS = [
 ]
 
 PREVIEWABLE_EXT = {"pdf": "pdf", "png": "image", "jpg": "image", "jpeg": "image", "gif": "image", "webp": "image", "txt": "text", "md": "text"}
+# Les listes d'exercices référencent des documents, pas les illustrations d'un projet.
+EXERCISE_DOCUMENT_EXT = {"pdf", "txt", "md"}
+EXERCISE_ASSET_DIRS = {
+    "source", "sources", "src", "code", "asset", "assets", "img", "image", "images",
+    "figure", "figures", "capture", "captures", "screenshot", "screenshots",
+    "data", "donnees", "dataset", "datasets", "node_modules", "__pycache__",
+}
 
 # Sous-dossiers/fichiers à ignorer : ce n'est pas du contenu de "cours" (chapitres),
 # mais des TD/TP/QCM/examens/corrections/rendus qui ont leur place ailleurs dans la
 # plateforme. Le filtre s'applique sur le nom normalisé (sans accents, minuscules) et
 # s'applique TOUJOURS, y compris pour les fichiers rangés dans un sous-dossier "Cours"
 # (certains prof·e·s glissent un examen ou une correction dans ce même dossier).
-EXCLUDE_TD_TP_RE = re.compile(r"(^|[^a-z0-9])(td|tp)[0-9]", re.IGNORECASE)
+EXCLUDE_TD_TP_RE = re.compile(r"(^|[^a-z0-9])(td|tp)s?(?=[^a-z]|$)", re.IGNORECASE)
 EXCLUDE_SUBSTRINGS = [
     "qcm", "exam", "corrig", "correction", "corrtd", "rattrapage",
     "rapport", "rendu", "projet", "enonce", "capture", "drive-download",
@@ -100,13 +107,13 @@ TD_SUBDIR_NAMES = {"td", "tds", "tp", "tps"}
 # jamais dans un sous-dossier qu'il ne reconnaît pas. Comparé au nom normalisé (sans
 # accents, minuscules), donc "Compléments" comme "complements" sont reconnus.
 COMPLEMENT_SUBDIR_NAMES = {"complements", "annexes", "ressources", "documents"}
-CORRECTION_DIR_RE = re.compile(r"^(?:corr|corrig\w*|correction|solutions?|reponses?)(?:[\s_-]|$)", re.IGNORECASE)
+CORRECTION_DIR_RE = re.compile(r"^(?:corr|corrig\w*|corrections?|solutions?|reponses?)(?:[\s_-]|$)", re.IGNORECASE)
 
 # Énoncés de TD/TP (ex: "TD1-Gradient.pdf", "TP2-Simulation.pdf", "TP_EF_2026_2027_.pdf") : reconnus par leur
 # préfixe (TD ou TP) et leur numéro, en excluant les corrections (ex:
 # "TD1-Gradient-Correction.pdf" reste ignoré, comme pour les chapitres). Les TP sont
 # classés au même endroit que les TD côté site (même liste "TDs").
-TD_NUMBER_RE = re.compile(r"(^|[^a-z0-9])(td|tp)[^0-9]*(\d+)", re.IGNORECASE)
+TD_NUMBER_RE = re.compile(r"(^|[^a-z0-9])(td|tp)\s*[-_. ]*(?:n[°ºo]?\s*)?(\d{1,3})(?!\d)", re.IGNORECASE)
 CORRECTION_RE = re.compile(r"corrig|correction", re.IGNORECASE)
 CORRECTION_EXCLUDE_SUBSTRINGS = ("readme", "feuille_de_route")
 # Les plans de réalisation de TD/TP (ex: PLAN_REALISATION_TP3_POWERBI.pdf) sont des corrections guidées :
@@ -146,12 +153,14 @@ def looks_like_excluded(filename):
 
 def is_td_directory(dirname):
     norm = normalize_ascii(dirname).strip()
-    return norm in TD_SUBDIR_NAMES or re.fullmatch(r"(?:td|tp)\s*\d+", norm) is not None
+    return norm in TD_SUBDIR_NAMES or EXCLUDE_TD_TP_RE.match(norm) is not None
 
 
 def iter_td_files(subject_dir):
     """Parcourt les fichiers situés dans une branche TD/TP ou nommés TD/TP<num>."""
     for current, dirnames, filenames in os.walk(subject_dir):
+        dirnames[:] = [name for name in dirnames
+                       if not name.startswith(".") and normalize_ascii(name).strip() not in EXERCISE_ASSET_DIRS]
         relative_parts = os.path.relpath(current, subject_dir).split(os.sep)
         normalized_parts = [normalize_ascii(part).strip() for part in relative_parts]
         in_td_branch = any(is_td_directory(part) for part in normalized_parts)
@@ -160,14 +169,15 @@ def iter_td_files(subject_dir):
             dirnames[:] = []
             continue
         for entry in sorted(filenames):
-            normalized_path = normalize_ascii(os.path.join(current, entry))
-            if in_td_branch or TD_NUMBER_RE.search(normalized_path):
+            if in_td_branch or EXCLUDE_TD_TP_RE.search(normalize_ascii(entry)):
                 yield os.path.join(current, entry)
 
 
 def iter_correction_files(subject_dir):
     """Parcourt les corrections dans les branches dédiées ou dans les noms de fichiers."""
     for current, dirnames, filenames in os.walk(subject_dir):
+        dirnames[:] = [name for name in dirnames
+                       if not name.startswith(".") and normalize_ascii(name).strip() not in EXERCISE_ASSET_DIRS]
         relative_parts = os.path.relpath(current, subject_dir).split(os.sep)
         normalized_parts = [normalize_ascii(part).strip() for part in relative_parts]
         in_correction_branch = any(CORRECTION_DIR_RE.match(part) for part in normalized_parts)
@@ -183,6 +193,56 @@ def detect_known_subject(folder_name):
         if re.search(meta["pattern"], folder_name, re.IGNORECASE) or folder_slug == meta["slug"]:
             return meta
     return None
+
+
+def subject_source_folders(subject):
+    """Dossiers explicitement associés à une matière, sans accéder au disque."""
+    folders = []
+    for folder in [subject.get("sourceFolder"), *(subject.get("sourceFolders") or [])]:
+        if isinstance(folder, str) and folder and folder not in (".", "..") and not re.search(r"[\\/\x00]", folder):
+            folders.append(folder)
+    for course in subject.get("courses", []):
+        path = course.get("libraryFile") or ""
+        if path.startswith("S7-2026-2027/"):
+            folder = path.split("/", 2)[1]
+            if folder not in folders:
+                folders.append(folder)
+    return folders
+
+
+def subject_labels(subject):
+    return {slugify(value) for key in ("slug", "name", "shortName")
+            if isinstance(value := subject.get(key), str) and value.strip()}
+
+
+def resolve_folder_meta(folder, subjects, previous_library=None):
+    """Réutilise l'identité enregistrée sur la plateforme avant d'en inventer une."""
+    known = detect_known_subject(folder)
+    labels = {slugify(folder)} | (subject_labels(known) if known else set())
+    candidates = []
+    for subject in subjects:
+        if not subject.get("slug"):
+            continue
+        explicit = folder in subject_source_folders(subject)
+        if explicit or labels.intersection(subject_labels(subject)):
+            score = (100 if explicit else 0) + (20 if known and subject["slug"] == known["slug"] else 0)
+            candidates.append((score, subject))
+    if candidates:
+        return max(candidates, key=lambda pair: pair[0])[1]
+    for slug, entry in (previous_library or {}).items():
+        meta = entry.get("subjectMeta", {})
+        if folder in entry.get("sourceFolders", []) or meta.get("sourceFolder") == folder:
+            return {**meta, "slug": slug}
+    return known or {"slug": slugify(folder), "name": folder, "shortName": folder, "prof": "", "color": "#4f6df5"}
+
+
+def load_saved_subjects(repo_root):
+    path = os.path.join(repo_root, "data", "state.json")
+    if not os.path.exists(path):
+        return []
+    with open(path, encoding="utf-8") as state_file:
+        state = json.load(state_file)
+    return state.get("stores", {}).get("subjects", [])
 
 
 def chapter_order(filename):
@@ -262,22 +322,30 @@ def collect_complementary_files(subject_dir):
 
 
 def collect_td_statements(subject_dir):
-    """Retourne les énoncés de TD/TP numérotés (ex: TD1-Gradient.pdf, TP2-Simulation.pdf)
-    trouvés dans un sous-dossier TD/TDs/TP/TPs s'il y en a un, sinon à la racine du
-    dossier de la matière. Les corrections (ex: TD1-...-Correction.pdf) restent
-    ignorées, comme les chapitres."""
+    """Retourne tous les TD/TP, même sans numéro ou rangés dans une branche TP.
+
+    Les numéros absents restent None : une année dans le titre n'est pas un numéro
+    de séance et un fichier sans numéro ne doit pas remplacer un TD déjà travaillé.
+    """
     statements = []
     for full in iter_td_files(subject_dir):
         entry = os.path.basename(full)
         ext = entry.rsplit(".", 1)[-1].lower() if "." in entry else ""
-        if ext not in PREVIEWABLE_EXT:
+        if ext not in EXERCISE_DOCUMENT_EXT:
             continue
         norm = normalize_ascii(entry)
+        relative = os.path.relpath(full, subject_dir)
         m = TD_NUMBER_RE.search(norm)
+        if not m:
+            m = next((match for part in reversed(relative.split(os.sep)[:-1])
+                      if (match := TD_NUMBER_RE.search(normalize_ascii(part)))), None)
         # "enonce" exclut les chapitres mais désigne justement un énoncé de TD ("Enoncé TD n°1.pdf")
-        if not m or CORRECTION_RE.search(norm) or any(s in norm for s in EXCLUDE_SUBSTRINGS if s != "enonce"):
+        if CORRECTION_RE.search(norm) or any(s in norm for s in EXCLUDE_SUBSTRINGS if s != "enonce"):
             continue
-        statements.append({"number": int(m.group(3)), "label": m.group(2).upper(), "path": full, "ext": ext})
+        marker = EXCLUDE_TD_TP_RE.search(norm) or EXCLUDE_TD_TP_RE.search(normalize_ascii(relative))
+        statements.append({"number": int(m.group(3)) if m else None,
+                           "label": marker.group(2).upper() if marker else "TD",
+                           "path": full, "ext": ext})
     return statements
 
 
@@ -287,7 +355,7 @@ def collect_td_corrections(subject_dir):
     for full in iter_correction_files(subject_dir):
         entry = os.path.basename(full)
         ext = entry.rsplit(".", 1)[-1].lower() if "." in entry else ""
-        if ext not in PREVIEWABLE_EXT:
+        if ext not in EXERCISE_DOCUMENT_EXT:
             continue
         norm = normalize_ascii(entry)
         # Un plan disponible en PDF et en Markdown n'est listé qu'une fois (le PDF).
@@ -303,6 +371,13 @@ def collect_td_corrections(subject_dir):
                 # sans numéro (number = None). Il faut que le nom parle de TD/TP : "Correction examen 2019"
                 # n'est pas une correction de TD.
                 corrections.append({"number": None, "label": "TD", "path": full, "ext": ext})
+            elif any(CORRECTION_DIR_RE.match(normalize_ascii(part))
+                     for part in os.path.relpath(full, subject_dir).split(os.sep)[:-1]) and not any(
+                         text in norm for text in (*CORRECTION_EXCLUDE_SUBSTRINGS, "exam", "qcm", "rattrapage")):
+                parent_match = TD_NUMBER_RE.search(normalize_ascii(os.path.relpath(full, subject_dir)))
+                corrections.append({"number": int(parent_match.group(3)) if parent_match else None,
+                                    "label": parent_match.group(2).upper() if parent_match else "TD",
+                                    "path": full, "ext": ext})
             continue
         if any(s in norm for s in CORRECTION_EXCLUDE_SUBSTRINGS):
             continue
@@ -313,7 +388,8 @@ def collect_td_corrections(subject_dir):
 def load_existing_library(js_path):
     if not os.path.exists(js_path):
         return {}
-    text = open(js_path, encoding="utf-8").read()
+    with open(js_path, encoding="utf-8") as library_file:
+        text = library_file.read()
     m = re.search(r"window\.COURSE_LIBRARY\s*=\s*(\{.*\});", text, re.DOTALL)
     if not m:
         return {}
@@ -376,10 +452,11 @@ def import_subject(subject_dir, slug, meta, repo_root, library, log=print):
         td_statements.append({
             "number": td["number"],
             "label": td["label"],
+            "title": prettify_title(os.path.splitext(os.path.basename(td["path"]))[0]),
             "file": rel_path,
             "kind": PREVIEWABLE_EXT[td["ext"]],
         })
-        log(f"    énoncé {td['label']}{td['number']} connecté : {os.path.basename(td['path'])}")
+        log(f"    énoncé {td['label']}{td['number'] if td['number'] is not None else ''} connecté : {os.path.basename(td['path'])}")
     if td_statements:
         log(f"    {len(td_statements)} énoncé(s) de TD/TP connecté(s) (associés au cours du même numéro s'il existe pour les TD).")
 
@@ -389,6 +466,7 @@ def import_subject(subject_dir, slug, meta, repo_root, library, log=print):
         td_corrections.append({
             "number": correction["number"],
             "label": correction["label"],
+            "title": prettify_title(os.path.splitext(os.path.basename(correction["path"]))[0]),
             "file": rel_path,
             "kind": PREVIEWABLE_EXT[correction["ext"]],
         })
@@ -416,16 +494,45 @@ def import_subject(subject_dir, slug, meta, repo_root, library, log=print):
     if not chapters and not td_statements and not td_corrections and not complements:
         log("    aucun fichier éligible trouvé (matière tout de même enregistrée, sans contenu).")
 
-    library[slug] = {
+    folder = os.path.basename(subject_dir)
+    incoming = {
         "subjectMeta": {
             "name": meta.get("name", slug), "shortName": meta.get("shortName", meta.get("name", slug)),
             "prof": meta.get("prof", ""), "color": meta.get("color", "#4f6df5"),
+            "sourceFolder": folder,
         },
+        "sourceFolders": [folder],
         "chapters": chapters,
         "tdStatements": td_statements,
         "correctionStatements": td_corrections,
         "complements": complements,
     }
+    existing = library.get(slug)
+    if not existing:
+        library[slug] = incoming
+        return
+    # Plusieurs noms de dossier peuvent désigner la même matière. Les fusionner,
+    # sinon le dernier dossier parcouru efface silencieusement les TP/corrections.
+    existing.setdefault("sourceFolders", [])
+    if folder not in existing["sourceFolders"]:
+        existing["sourceFolders"].append(folder)
+    for section in ("chapters", "tdStatements", "correctionStatements", "complements"):
+        records = existing.setdefault(section, [])
+        prefix = "S7-2026-2027/" + folder + "/"
+        records[:] = [record for record in records if not record["file"].startswith(prefix)]
+        for record in incoming[section]:
+            # Les copies identiques dans les deux dossiers n'apparaissent qu'une
+            # fois. Un même nom avec un contenu différent est conservé.
+            duplicate = any(
+                os.path.basename(old["file"]).casefold() == os.path.basename(record["file"]).casefold()
+                and filecmp.cmp(os.path.join(repo_root, old["file"]), os.path.join(repo_root, record["file"]), shallow=False)
+                for old in records
+            )
+            if duplicate:
+                continue
+            if record.get("id") and any(old.get("id") == record["id"] for old in records):
+                record["id"] += "-" + hashlib.sha1(record["file"].encode("utf-8")).hexdigest()[:8]
+            records.append(record)
 
 
 def library_files(library):
@@ -436,7 +543,8 @@ def library_files(library):
         for chapter in entry.get("chapters", []):
             files[chapter["file"]] = (subject, chapter["title"])
         for td in entry.get("tdStatements", []):
-            files[td["file"]] = (subject, f"{td['label']}{td['number']}")
+            label = f"{td['label']}{td['number']}" if td["number"] is not None else td.get("title", td["label"])
+            files[td["file"]] = (subject, label)
         for correction in entry.get("correctionStatements", []):
             cible = "de tous les TD" if correction["number"] is None else f"{correction['label']}{correction['number']}"
             files[correction["file"]] = (subject, f"Correction {cible}")
@@ -455,16 +563,32 @@ def sync_library(repo_root=REPO_ROOT, log=print):
     if not os.path.isdir(src_root):
         raise FileNotFoundError(f"Dossier introuvable : {src_root}")
     js_path = os.path.join(repo_root, "js", "data-library.js")
-    previous = library_files(load_existing_library(js_path))
+    previous_library = load_existing_library(js_path)
+    previous = library_files(previous_library)
+    subjects = load_saved_subjects(repo_root)
+
+    # Conserve en priorité les chemins déjà utilisés afin de garder les liens des
+    # cours et leurs notes, même si un deuxième dossier synonyme a été ajouté.
+    preferred_folders = []
+    for subject in subjects:
+        preferred_folders.extend(subject_source_folders(subject))
+    for entry in previous_library.values():
+        if entry.get("subjectMeta", {}).get("sourceFolder"):
+            preferred_folders.append(entry["subjectMeta"]["sourceFolder"])
+        for section in ("chapters", "tdStatements", "correctionStatements", "complements"):
+            preferred_folders.extend(record["file"].split("/", 2)[1] for record in entry.get(section, [])
+                                     if record.get("file", "").startswith("S7-2026-2027/"))
+    preferred_folders = list(dict.fromkeys(preferred_folders))
+
+    def folder_order(folder):
+        return (preferred_folders.index(folder) if folder in preferred_folders else len(preferred_folders), folder)
 
     library = {}
-    for entry in sorted(os.listdir(src_root)):
+    for entry in sorted(os.listdir(src_root), key=folder_order):
         full = os.path.join(src_root, entry)
         if not os.path.isdir(full) or entry.startswith((".", "_")):
             continue
-        meta = detect_known_subject(entry) or {
-            "slug": slugify(entry), "name": entry, "shortName": entry, "prof": "", "color": "#4f6df5",
-        }
+        meta = resolve_folder_meta(entry, subjects, previous_library)
         import_subject(full, meta["slug"], meta, repo_root, library, log=log)
     if not library:
         raise ValueError("Aucun sous-dossier de matière trouvé dans S7-2026-2027/.")
@@ -473,7 +597,12 @@ def sync_library(repo_root=REPO_ROOT, log=print):
     current = library_files(library)
     added = [{"subject": subject, "label": label, "file": file}
              for file, (subject, label) in current.items() if file not in previous]
-    return {"files": len(current), "added": added}
+    removed = [{"subject": subject, "label": label, "file": file}
+               for file, (subject, label) in previous.items() if file not in current]
+    return {"files": len(current), "added": added, "removed": removed,
+            "changed": library != previous_library,
+            "subjectsAdded": [slug for slug in library if slug not in previous_library],
+            "library": library}
 
 
 def main():

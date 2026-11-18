@@ -34,6 +34,12 @@ def make_repo(tmp):
     return tmp
 
 
+def save_subjects(repo, subjects):
+    os.makedirs(os.path.join(repo, "data"), exist_ok=True)
+    with open(os.path.join(repo, "data", "state.json"), "w", encoding="utf-8") as state_file:
+        json.dump({"_app": "educmaths", "stores": {"subjects": subjects}}, state_file)
+
+
 class TestSyncLibrary(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -63,6 +69,101 @@ class TestSyncLibrary(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 importer_cours.sync_library(empty, log=lambda _msg: None)
 
+    def test_alias_folders_merge_without_losing_optimisation_tps(self):
+        old_course = "S7-2026-2027/optim-stochastique/Cours.pdf"
+        touch(self.repo, old_course)
+        self.sync()
+        touch(self.repo, "S7-2026-2027/Optimisation Stochastique/Cours.pdf")
+        touch(self.repo, "S7-2026-2027/Optimisation Stochastique/TP1-SGD.pdf")
+        touch(self.repo, "S7-2026-2027/Optimisation Stochastique/TD1-Correction.pdf")
+        result = self.sync()
+        entry = result["library"]["optim-stochastique"]
+        self.assertEqual([course["file"] for course in entry["chapters"]], [old_course])
+        self.assertEqual([td["label"] for td in entry["tdStatements"]], ["TP"])
+        self.assertEqual(len(entry["correctionStatements"]), 1)
+        self.assertEqual(entry["subjectMeta"]["sourceFolder"], "optim-stochastique")
+        self.assertEqual(set(entry["sourceFolders"]), {"optim-stochastique", "Optimisation Stochastique"})
+        self.assertFalse(self.sync()["changed"])
+
+    def test_same_course_name_with_different_contents_keeps_both(self):
+        for folder, content in (("optim-stochastique", "original"), ("Optimisation Stochastique", "nouveau")):
+            path = "S7-2026-2027/" + folder + "/Cours.pdf"
+            touch(self.repo, path)
+            with open(os.path.join(self.repo, path), "w") as course_file:
+                course_file.write(content)
+        chapters = self.sync()["library"]["optim-stochastique"]["chapters"]
+        self.assertEqual(len(chapters), 2)
+        self.assertEqual(len({course["id"] for course in chapters}), 2)
+
+    def test_tps_without_numbers_and_nested_statements_are_not_courses(self):
+        prefix = "S7-2026-2027/Data-Analysis/"
+        for filename in ("TP_gradient.pdf", "TP_EF_2026_2027_.pdf", "TPs/atelier.pdf",
+                         "TP 3/Enonce.pdf", "TPs/Corrections/solution.pdf", "TD n°2.pdf"):
+            touch(self.repo, prefix + filename)
+        entry = self.sync()["library"]["data-analysis"]
+        self.assertEqual(len(entry["chapters"]), 1)
+        self.assertEqual(len(entry["tdStatements"]), 5)
+        by_title = {td["title"]: td for td in entry["tdStatements"]}
+        self.assertIsNone(by_title["TP gradient"]["number"])
+        self.assertIsNone(by_title["TP EF 2026 2027"]["number"])
+        self.assertEqual(by_title["Enonce"]["number"], 3)
+        self.assertEqual(by_title["TD n°2"]["number"], 2)
+        self.assertEqual(len(entry["correctionStatements"]), 1)
+
+    def test_user_subject_slug_and_metadata_are_reused_for_manual_folder(self):
+        save_subjects(self.repo, [{"slug": "analyse-numerique-abcd", "name": "Analyse numérique",
+                                  "shortName": "AN", "prof": "Mon professeur", "color": "#123456"}])
+        touch(self.repo, "S7-2026-2027/Analyse numérique/TP.pdf")
+        result = self.sync()
+        self.assertNotIn("analyse-numerique", result["library"])
+        meta = result["library"]["analyse-numerique-abcd"]["subjectMeta"]
+        self.assertEqual(meta["shortName"], "AN")
+        self.assertEqual(meta["prof"], "Mon professeur")
+        self.assertEqual(meta["color"], "#123456")
+
+    def test_exercise_lists_exclude_images_and_project_assets(self):
+        prefix = "S7-2026-2027/Data-Analysis/"
+        documents = ["TPs/TP3.pdf", "TPs/atelier.md", "TPs/tp3-powerbi/Enonce.txt"]
+        corrections = ["TPs/tp3-powerbi/PLAN_REALISATION_TP3_POWERBI.pdf",
+                       "TPs/Corrections/solution.pdf"]
+        assets = ["TPs/tp3-powerbi/sources/img/p1_vue_generale.png",
+                  "TPs/tp3-powerbi/code/dax/00_TOUTES_LES_MESURES_lecture.txt",
+                  "TPs/tp3-powerbi/sources/TP3-document-interne.pdf",
+                  "TPs/TP3-illustration.png", "TPs/photo.jpg",
+                  "TPs/Corrections/images/TD3-correction.pdf",
+                  "TPs/Corrections/sources/solution.txt",
+                  "TPs/Corrections/correction-TP3.webp"]
+        for filename in documents + corrections + assets:
+            touch(self.repo, prefix + filename)
+        entry = self.sync()["library"]["data-analysis"]
+        self.assertEqual({td["file"] for td in entry["tdStatements"]}, {prefix + f for f in documents})
+        self.assertEqual({td["file"] for td in entry["correctionStatements"]}, {prefix + f for f in corrections})
+        for filename in assets:
+            self.assertTrue(os.path.isfile(os.path.join(self.repo, prefix + filename)))
+
+    def test_empty_new_subject_folder_counts_as_a_change(self):
+        self.sync()
+        os.makedirs(os.path.join(self.repo, "S7-2026-2027", "Nouvelle matière"))
+        result = self.sync()
+        self.assertEqual(result["added"], [])
+        self.assertTrue(result["changed"])
+        self.assertEqual(result["subjectsAdded"], ["nouvelle-matiere"])
+
+    def test_subject_saving_reuses_existing_folder_and_notes_location(self):
+        folder = "Analyse numérique"
+        os.makedirs(os.path.join(self.repo, "S7-2026-2027", folder))
+        dump = {"stores": {"subjects": [{"slug": "analyse-numerique-abcd", "name": folder,
+                                          "shortName": "AN", "courses": [{"id": "cm1", "title": "Chapitre",
+                                                                           "sourceFolder": "Anciennes notes"}]}]}}
+        with mock.patch.object(serveur, "REPO_ROOT", self.repo):
+            serveur.ensure_subject_folders(dump)
+            subject = dump["stores"]["subjects"][0]
+            self.assertEqual(subject["sourceFolder"], folder)
+            self.assertFalse(os.path.exists(os.path.join(self.repo, "S7-2026-2027", "AN")))
+            with mock.patch.object(serveur, "load_state", return_value=dump):
+                notes_dir, _ = serveur.resolve_course_notes_location(subject["slug"], "cm1")
+            self.assertEqual(notes_dir, os.path.join(self.repo, "S7-2026-2027", "Anciennes notes", "notes"))
+
     def test_td_statements_named_enonce_and_one_correction_for_all_tds(self):
         folder = "S7-2026-2027/Physique statistique/TDs/"
         for name in ("Enoncé TD n°1.pdf", "Enoncé TD n°2 .pdf", "Phy Stat correction TDs.pdf", "Physique exam 2019.pdf"):
@@ -81,6 +182,32 @@ class TestSyncLibrary(unittest.TestCase):
 
 
 class TestImportEndpoint(unittest.TestCase):
+    def test_saved_subject_creates_a_folder_and_import_retains_its_identity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_repo(tmp)
+            state_path = os.path.join(tmp, "data", "state.json")
+            with mock.patch.object(serveur, "REPO_ROOT", tmp), mock.patch.object(serveur, "STATE_PATH", state_path), \
+                    mock.patch.object(serveur, "DATA_DIR", os.path.dirname(state_path)):
+                httpd = serveur.ThreadingHTTPServer(("127.0.0.1", 0), serveur.Handler)
+                threading.Thread(target=httpd.serve_forever, daemon=True).start()
+                try:
+                    conn = http.client.HTTPConnection("127.0.0.1", httpd.server_address[1])
+                    dump = {"_app": "educmaths", "stores": {"subjects": [
+                        {"slug": "nouvelle-matiere-abcd", "name": "Nouvelle matière", "shortName": "Nouvelle matière"}]}}
+                    conn.request("POST", "/api/state", body=json.dumps(dump), headers={"Content-Type": "application/json"})
+                    resp = conn.getresponse()
+                    resp.read()
+                    self.assertEqual(resp.status, 204)
+                    self.assertTrue(os.path.isdir(os.path.join(tmp, "S7-2026-2027", "Nouvelle matière")))
+                    conn.request("POST", "/api/importer")
+                    body = json.loads(conn.getresponse().read())
+                    self.assertIn("nouvelle-matiere-abcd", body["library"])
+                    self.assertNotIn("nouvelle-matiere", body["library"])
+                    conn.close()
+                finally:
+                    httpd.shutdown()
+                    httpd.server_close()
+
     def test_post_importer_returns_new_files_and_library_is_never_cached(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(serveur, "REPO_ROOT", make_repo(tmp)):
             httpd = serveur.ThreadingHTTPServer(("127.0.0.1", 0), serveur.Handler)

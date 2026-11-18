@@ -4,8 +4,8 @@
 
 function qsc(name) { return new URLSearchParams(location.search).get(name); }
 
-const SLUG = qsc("slug");
-const COURSE_ID = qsc("id");
+let SLUG = qsc("slug");
+let COURSE_ID = qsc("id");
 
 let SUBJECT = null;
 let COURSE = null;
@@ -1066,16 +1066,6 @@ function initTdsTab() {
 
 /* ---------------- Onglet Test de maîtrise ---------------- */
 
-function parseQuizJson(raw) {
-  let cleaned = raw.trim().replace(/^```json\s*/i, "").replace(/^```\s*/, "").replace(/```\s*$/, "");
-  try { return JSON.parse(cleaned); } catch (_) {}
-  const match = cleaned.match(/\{[\s\S]*\}/);
-  if (match) {
-    try { return JSON.parse(match[0]); } catch (_) {}
-  }
-  throw new Error("Réponse de l'IA illisible (format JSON invalide). Réessaie.");
-}
-
 function renderQuiz(quiz) {
   const box = document.getElementById("quiz-box");
   box.innerHTML = `<div class="card quiz-container"></div>`;
@@ -1134,37 +1124,45 @@ function renderQuiz(quiz) {
 }
 
 async function submitQuiz(quiz) {
-  let correctCount = 0;
-  const answers = [];
-  quiz.questions.forEach((q, qi) => {
-    const checked = document.querySelector(`input[name="q${qi}"]:checked`);
-    const chosen = checked ? Number(checked.value) : null;
-    answers.push(chosen);
-    if (chosen === q.correctIndex) correctCount++;
-    document.querySelectorAll(`[data-q="${qi}"]`).forEach((label) => {
-      const oi = Number(label.dataset.o);
-      if (oi === q.correctIndex) label.classList.add("correct");
-      else if (oi === chosen) label.classList.add("incorrect");
-    });
-    if (q.explanation) {
-      const expl = document.createElement("div");
-      expl.className = "quiz-explanation markdown-body";
-      expl.style.cssText = "font-size:12.5px; color:var(--muted); margin-top:6px;";
-      expl.textContent = "💡 " + q.explanation;
-      document.querySelectorAll(`[data-q="${qi}"]`)[document.querySelectorAll(`[data-q="${qi}"]`).length - 1].after(expl);
-      EM_COMMON.renderMath(expl);
-    }
+  const box = document.getElementById("quiz-box");
+  const submitBtn = box.querySelector("#submit-quiz-btn");
+  if (!submitBtn || submitBtn.disabled) return;
+  const answers = quiz.questions.map((q, qi) => {
+    const checked = box.querySelector(`input[name="q${qi}"]:checked`);
+    return checked ? Number(checked.value) : null;
   });
-  document.getElementById("submit-quiz-btn").disabled = true;
+  const attempt = EM_QUIZ.createAttempt(SLUG, COURSE_ID, quiz, answers);
+  const generateBtn = document.getElementById("gen-test-btn");
+  const wasGenerating = generateBtn.disabled;
+  submitBtn.disabled = true;
+  submitBtn.textContent = "Enregistrement…";
+  generateBtn.disabled = true;
+  box.querySelectorAll('input[type="radio"]').forEach((input) => { input.disabled = true; });
+  try {
+    await EM_DB.DB.add("attempts", attempt);
+  } catch (err) {
+    submitBtn.disabled = false;
+    submitBtn.textContent = "Valider mes réponses";
+    box.querySelectorAll('input[type="radio"]').forEach((input) => { input.disabled = false; });
+    EM_COMMON.toast("La tentative n'a pas pu être enregistrée. Réessaie : " + err.message, 5000);
+    return;
+  } finally {
+    generateBtn.disabled = wasGenerating;
+  }
 
-  const attempt = {
-    slug: SLUG, courseId: COURSE_ID,
-    score: correctCount, total: quiz.questions.length,
-    date: new Date().toISOString(), answers,
-  };
-  await EM_DB.DB.add("attempts", attempt);
-  EM_COMMON.toast(`Score : ${correctCount}/${quiz.questions.length} 🎯`);
-  await renderAttemptsList();
+  box.innerHTML = `<div class="card quiz-container">
+    <p class="quiz-result" role="status"><strong>Score : ${attempt.score}/${attempt.total}</strong> · Tentative enregistrée dans l'historique</p>
+    ${EM_QUIZ.reviewHtml(attempt)}
+    <button class="btn" id="retry-saved-quiz-btn">Recommencer ce test</button>
+  </div>`;
+  EM_COMMON.renderMath(box);
+  document.getElementById("retry-saved-quiz-btn").addEventListener("click", () => renderQuiz({ questions: attempt.questions }));
+  EM_COMMON.toast(`Score : ${attempt.score}/${attempt.total} 🎯`);
+  try {
+    await renderAttemptsList();
+  } catch (_) {
+    EM_COMMON.toast("Tentative enregistrée. Recharge la page pour actualiser l'historique.", 5000);
+  }
 }
 
 async function renderAttemptsList() {
@@ -1172,12 +1170,28 @@ async function renderAttemptsList() {
   all.sort((a, b) => new Date(b.date) - new Date(a.date));
   const box = document.getElementById("attempts-list");
   if (!all.length) { box.innerHTML = `<span style="color:var(--muted); font-size:12.5px;">Aucune tentative pour l'instant.</span>`; return; }
-  box.innerHTML = all.map((a) => `
-    <div class="settings-row">
-      <span>${new Date(a.date).toLocaleString("fr-FR")}</span>
-      <span><b>${Math.round((a.score / a.total) * 100)}%</b> (${a.score}/${a.total})</span>
-    </div>
-  `).join("");
+  box.innerHTML = "";
+  all.forEach((attempt) => {
+    const details = document.createElement("details");
+    details.className = "quiz-attempt";
+    const escape = EM_COMMON.escapeHtml;
+    const percent = attempt.total > 0 ? Math.round((attempt.score / attempt.total) * 100) : 0;
+    details.innerHTML = `<summary>
+      <span class="quiz-attempt-date">${escape(new Date(attempt.date).toLocaleString("fr-FR"))}</span>
+      <span class="quiz-attempt-score"><b>${escape(percent)}%</b> (${escape(attempt.score)}/${escape(attempt.total)})</span>
+      <span class="quiz-attempt-action">${EM_QUIZ.hasReview(attempt) ? "Voir le corrigé" : "Questions non archivées"}</span>
+    </summary><div class="quiz-attempt-review quiz-container"></div>`;
+    // Les longs QCM ne sont rendus qu'à l'ouverture de leur tentative.
+    let rendered = false;
+    details.addEventListener("toggle", () => {
+      if (!details.open || rendered) return;
+      const review = details.querySelector(".quiz-attempt-review");
+      review.innerHTML = EM_QUIZ.reviewHtml(attempt);
+      EM_COMMON.renderMath(review);
+      rendered = true;
+    });
+    box.appendChild(details);
+  });
 }
 
 function initTestTab() {
@@ -1187,46 +1201,51 @@ function initTestTab() {
   });
 
   const triggerGenerateTest = async () => {
-    const contentBlocks = await courseContextBlocks();
     const btn = document.getElementById("gen-test-btn");
+    if (btn.disabled) return;
     btn.disabled = true; btn.textContent = "Génération...";
+    const activeSubmit = document.getElementById("submit-quiz-btn");
+    const retryBtn = document.getElementById("retry-saved-quiz-btn");
+    if (activeSubmit) activeSubmit.disabled = true;
+    if (retryBtn) retryBtn.disabled = true;
     const oldErr = document.getElementById("quiz-error-banner");
     if (oldErr) oldErr.remove();
 
     try {
+      const contentBlocks = await courseContextBlocks();
       const promptText = contentBlocks.length
         ? "Génère le test à partir du contenu ci-dessus."
         : `Aucun contenu de cours n'a été fourni : base-toi sur tes connaissances générales du sujet "${COURSE.title}" en ${SUBJECT.name} pour un étudiant ingénieur de S7.`;
 
-      const { text } = await EM_AI.callAI({
+      const quiz = await EM_QUIZ_GENERATOR.generate({
         system:
           `Tu génères un QCM de 6 questions pour tester la maîtrise d'un cours de mathématiques (matière : ${SUBJECT.name}, cours : "${COURSE.title}"), ` +
-          `niveau ingénieur (École Centrale). Réponds STRICTEMENT avec un JSON valide, sans texte autour, sans balises markdown, de la forme exacte : ` +
-          `{"questions":[{"question":"...","options":["...","...","...","..."],"correctIndex":0,"explanation":"..."}]}. ` +
+          `niveau ingénieur (École Centrale). ` +
           `4 options par question, une seule correcte, explication brève en français.`,
         messages: [{ role: "user", content: [...contentBlocks, { type: "text", text: promptText }] }],
-        maxTokens: 2500,
+        maxTokens: 8000,
         cacheKey: `${SLUG}::${COURSE_ID}`,
+        onRepair: () => { btn.textContent = "Correction du format…"; },
       });
-      const quiz = parseQuizJson(text);
-      if (!quiz.questions || !quiz.questions.length) throw new Error("Le test généré est vide.");
-      renderQuiz(quiz);
       await EM_DB.saveTest(SLUG, COURSE_ID, quiz.questions);
+      renderQuiz(quiz);
       EM_COMMON.toast("Test généré ✅");
     } catch (err) {
       EM_COMMON.toast("Erreur : " + err.message, 5000);
       const quizBox = document.getElementById("quiz-box");
       if (quizBox) {
-        quizBox.innerHTML = `
+        quizBox.insertAdjacentHTML("afterbegin", `
           <div class="error-banner" id="quiz-error-banner">
             <div class="error-banner-text">⚠️ Échec de la génération : ${EM_COMMON.escapeHtml(err.message)}</div>
             <button class="retry-action-btn" id="retry-quiz-btn">🔄 Réessayer la génération</button>
           </div>
-        `;
+        `);
         document.getElementById("retry-quiz-btn")?.addEventListener("click", triggerGenerateTest);
       }
     } finally {
       btn.disabled = false; btn.textContent = "🤖 Générer un nouveau test";
+      if (activeSubmit?.isConnected) activeSubmit.disabled = false;
+      if (retryBtn?.isConnected) retryBtn.disabled = false;
     }
   };
 
@@ -1237,6 +1256,17 @@ function initTestTab() {
 
 (async function init() {
   if (!SLUG || !COURSE_ID) { location.href = "index.html"; return; }
+  await EM_DB.ensureLibrarySynced();
+  const canonicalCourseId = EM_DB.resolveCourseId(SLUG, COURSE_ID);
+  const canonicalSlug = EM_DB.resolveSubjectSlug(SLUG);
+  if (canonicalSlug !== SLUG || canonicalCourseId !== COURSE_ID) {
+    SLUG = canonicalSlug;
+    COURSE_ID = canonicalCourseId;
+    const url = new URL(location.href);
+    url.searchParams.set("slug", SLUG);
+    url.searchParams.set("id", COURSE_ID);
+    history.replaceState(null, "", url);
+  }
   EM_COMMON.renderSidebar("matiere");
 
   SUBJECT = await EM_DB.getSubject(SLUG);

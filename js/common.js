@@ -3,137 +3,165 @@
    ============================================================ */
 
 const NAV_ITEMS = [
-  { id: "dashboard", href: "index.html", icon: "🏠", label: "Accueil" },
-  { id: "planning", href: "planning.html", icon: "🗓️", label: "Emploi du temps" },
   { id: "assistant", href: "assistant.html", icon: "💬", label: "Assistant IA" },
+  { id: "planning", href: "planning.html", icon: "🗓️", label: "Emploi du temps" },
 ];
 
 function renderSidebar(activeId) {
   const mount = document.getElementById("sidebar-mount");
   if (!mount) return;
-  const collapsed = localStorage.getItem("em_sidebar_collapsed") === "1";
+  if (mount.cleanupNavigation) mount.cleanupNavigation();
+  const collapsed = activeId === "matiere" || localStorage.getItem("em_sidebar_collapsed") === "1";
+  const mobile = window.matchMedia("(max-width: 980px)");
+  const params = new URLSearchParams(location.search);
+  let currentSlug = activeId === "matiere" ? params.get("slug") : null;
+  const currentCourseId = params.get("id");
+  mount.classList.toggle("navigation-collapsed", collapsed);
+  mount.classList.remove("navigation-open", "has-subject-panel");
   mount.innerHTML = `
-    <div class="mobile-topbar">
-      <button class="hamburger-btn" id="mobile-menu-toggle" aria-label="Ouvrir le menu">☰</button>
-      <img src="img/logo.svg" alt="" style="width:24px;height:24px;border-radius:7px;margin-right:8px;" /><span class="title">EducMaths</span>
-    </div>
+    <header class="app-topbar">
+      <button type="button" class="sidebar-toggle-btn" id="sidebar-toggle" aria-controls="navigation-panels" aria-label="Afficher le menu" title="Afficher le menu">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+      </button>
+      <a class="brand" href="index.html" aria-label="EducMaths — Accueil">
+        <img class="logo" src="img/logo.svg" alt="" />
+        <div><div class="name">EducMaths</div><div class="sub">S7 · ECC Casablanca</div></div>
+      </a>
+      <nav class="topbar-links" aria-label="Outils">
+        ${NAV_ITEMS.map((item) => `<a class="topbar-link ${item.id === activeId ? "active" : ""}" href="${item.href}" ${item.id === activeId ? 'aria-current="page"' : ""}><span aria-hidden="true">${item.icon}</span><span>${item.label}</span></a>`).join("")}
+      </nav>
+    </header>
     <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
-    <aside class="sidebar ${collapsed ? "collapsed" : ""}">
-      <div class="brand">
-        <img class="logo" src="img/logo.svg" alt="EducMaths" />
-        <div class="label">
-          <div class="name">EducMaths</div>
-          <div class="sub">S7 · ECC Casablanca</div>
+    <div class="navigation-panels" id="navigation-panels">
+      <aside class="sidebar" aria-label="Navigation principale">
+        <a class="nav-link ${activeId === "dashboard" ? "active" : ""}" href="index.html" title="Accueil" ${activeId === "dashboard" ? 'aria-current="page"' : ""}>
+          <span class="ic" aria-hidden="true">⌂</span><span class="label">Accueil</span>
+        </a>
+        <div class="subjects-heading"><span class="label">Matières</span><a href="matiere-nouvelle.html" class="add-subject-link" aria-label="Ajouter une matière" title="Ajouter une matière">＋</a></div>
+        <label class="subject-search" for="subject-search">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+          <input type="search" id="subject-search" placeholder="Rechercher une matière" aria-label="Rechercher une matière" autocomplete="off" />
+        </label>
+        <nav id="subjects-nav" aria-label="Matières"></nav>
+        <div class="sidebar-footer">
+          <button class="btn ghost sm block" id="import-library-btn" title="Synchroniser les fichiers déposés dans S7-2026-2027/" aria-label="Importer les fichiers">📥 <span class="label">Importer les fichiers</span></button>
+          <button class="btn ghost sm block" id="theme-toggle" title="Changer le thème" aria-label="Changer le thème">🌓 <span class="label">Thème</span></button>
         </div>
-      </div>
-      <button class="sidebar-toggle-btn" id="sidebar-toggle" title="Réduire/Étendre le menu">${collapsed ? "»" : "«"}</button>
-      <nav id="nav-links"></nav>
-      <div id="subjects-nav"></div>
-      <div class="sidebar-footer">
-        <button class="btn ghost sm block" id="import-library-btn" title="Importer les nouveaux fichiers déposés dans S7-2026-2027/">📥 <span class="label">Importer les fichiers</span></button>
-        <button class="btn ghost sm block" id="theme-toggle" style="margin-top:6px;">🌓 <span class="label">Thème</span></button>
-      </div>
-    </aside>
+      </aside>
+      <aside class="subject-sidebar" id="subject-sidebar" aria-label="Sections de la matière" hidden></aside>
+    </div>
   `;
-  const navLinks = document.getElementById("nav-links");
-  navLinks.innerHTML = NAV_ITEMS.map(
-    (item) => `
-    <a class="nav-link ${item.id === activeId ? "active" : ""}" href="${item.href}" title="${item.label}">
-      <span class="ic">${item.icon}</span><span class="label"> ${item.label}</span>
-    </a>`
-  ).join("");
-
   document.getElementById("theme-toggle").addEventListener("click", toggleTheme);
   document.getElementById("import-library-btn").addEventListener("click", (e) => importLibraryFiles(e.currentTarget));
 
-  const sidebarEl = mount.querySelector(".sidebar");
+  const panels = document.getElementById("navigation-panels");
   const toggleBtn = document.getElementById("sidebar-toggle");
-  toggleBtn.addEventListener("click", () => {
-    const isCollapsed = sidebarEl.classList.toggle("collapsed");
-    localStorage.setItem("em_sidebar_collapsed", isCollapsed ? "1" : "0");
-    toggleBtn.textContent = isCollapsed ? "»" : "«";
-  });
-
-  const backdrop = document.getElementById("sidebar-backdrop");
-  const mobileMenuToggle = document.getElementById("mobile-menu-toggle");
-  const closeMobileSidebar = () => {
-    sidebarEl.classList.remove("mobile-open");
-    backdrop.classList.remove("open");
+  const updateMenuState = () => {
+    const isOpen = mobile.matches ? mount.classList.contains("navigation-open") : !mount.classList.contains("navigation-collapsed");
+    toggleBtn.setAttribute("aria-expanded", String(isOpen));
+    toggleBtn.setAttribute("aria-label", isOpen ? "Masquer le menu" : "Afficher le menu");
+    toggleBtn.title = isOpen ? "Masquer le menu" : "Afficher le menu";
+    panels.inert = mobile.matches && !isOpen;
   };
-  mobileMenuToggle.addEventListener("click", () => {
-    sidebarEl.classList.add("mobile-open");
-    backdrop.classList.add("open");
+  const closeMobileSidebar = () => {
+    mount.classList.remove("navigation-open");
+    updateMenuState();
+  };
+  toggleBtn.addEventListener("click", () => {
+    if (mobile.matches) {
+      mount.classList.toggle("navigation-open");
+    } else {
+      const isCollapsed = mount.classList.toggle("navigation-collapsed");
+      localStorage.setItem("em_sidebar_collapsed", isCollapsed ? "1" : "0");
+    }
+    updateMenuState();
   });
-  backdrop.addEventListener("click", closeMobileSidebar);
+  document.getElementById("sidebar-backdrop").addEventListener("click", closeMobileSidebar);
+  const handleMenuKeys = (event) => {
+    if (!mobile.matches || !mount.classList.contains("navigation-open")) return;
+    if (event.key === "Escape") {
+      closeMobileSidebar();
+      toggleBtn.focus();
+    }
+    if (event.key === "Tab") {
+      const focusable = [toggleBtn, ...panels.querySelectorAll('a[href], button:not([disabled]), input')].filter((el) => el.getClientRects().length);
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+      if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    }
+  };
+  document.addEventListener("keydown", handleMenuKeys);
+  mobile.addEventListener("change", closeMobileSidebar);
+  updateMenuState();
 
-  // liste des matières sous la nav principale, avec cours pliables par matière
+  const updateSection = (tab) => {
+    mount.querySelectorAll("[data-subject-section]").forEach((link) => {
+      const active = link.dataset.subjectSection === (currentCourseId ? "cours" : tab);
+      link.classList.toggle("active", active);
+      if (active) link.setAttribute("aria-current", "page");
+      else link.removeAttribute("aria-current");
+    });
+  };
+  const handleSectionChange = (event) => updateSection(event.detail.tab);
+  document.addEventListener("em:sectionchange", handleSectionChange);
+  mount.cleanupNavigation = () => {
+    document.removeEventListener("keydown", handleMenuKeys);
+    document.removeEventListener("em:sectionchange", handleSectionChange);
+    mobile.removeEventListener("change", closeMobileSidebar);
+  };
+
   EM_DB.getAllSubjects().then((subjects) => {
     const box = document.getElementById("subjects-nav");
     if (!box) return;
-    const params = new URLSearchParams(location.search);
-    const currentSlug = params.get("slug");
-    const currentCourseId = params.get("id");
-    const onSubjectPage = activeId === "matiere" && !!currentSlug;
+    currentSlug = EM_DB.resolveSubjectSlug?.(currentSlug) || currentSlug;
+    const normalizeSearch = (value) => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    const renderSubjects = (query = "") => {
+      const matches = subjects.filter((s) => normalizeSearch(`${s.name} ${s.shortName || ""}`).includes(normalizeSearch(query.trim())));
+      box.innerHTML = matches.map((s) => `<a class="subject-link-main ${s.slug === currentSlug ? "active" : ""}" href="matiere.html?slug=${encodeURIComponent(s.slug)}" title="${escapeHtml(s.name)}" ${s.slug === currentSlug ? 'aria-current="page"' : ""}><span class="badge-dot" style="background:${escapeHtml(s.color || "var(--primary)")}" aria-hidden="true"></span><span class="label">${escapeHtml(s.shortName || s.name)}</span>${s.slug === currentSlug ? '<span class="subject-selected-mark" aria-hidden="true">›</span>' : ""}</a>`).join("") || '<p class="navigation-empty" role="status">Aucune matière trouvée.</p>';
+    };
+    renderSubjects();
+    document.getElementById("subject-search").addEventListener("input", (event) => renderSubjects(event.target.value));
+    const activeLink = box.querySelector(".active");
+    if (activeLink) box.scrollTop = Math.max(0, activeLink.offsetTop - box.offsetTop - box.clientHeight / 2);
 
-    let expandedMap = {};
-    try { expandedMap = JSON.parse(localStorage.getItem("em_sidebar_expanded") || "{}"); } catch { expandedMap = {}; }
-
-    box.innerHTML =
-      `<div class="label" style="font-size:11px; text-transform:uppercase; letter-spacing:.03em; color:var(--muted); font-weight:700; padding:14px 12px 4px;">Matières</div>` +
-      subjects
-        .map((s) => {
-          const isSubjectPage = onSubjectPage && currentSlug === s.slug;
-          const courses = (s.courses || []).slice().sort((a, b) => (a.order || 0) - (b.order || 0));
-          const hasCourses = courses.length > 0;
-          // La matière ouverte (page matière ou un de ses cours) se déplie toujours,
-          // même si elle avait été repliée manuellement lors d'une visite précédente —
-          // sinon on peut se retrouver coincé sans voir ses propres cours dans la nav.
-          const expanded = isSubjectPage || (expandedMap[s.slug] ?? false);
-          const label = escapeHtml(s.shortName || s.name);
-
-          const courseLinks = hasCourses
-            ? `<div class="subject-courses" ${expanded ? "" : "hidden"}>` +
-              courses
-                .map((c) => {
-                  const active = isSubjectPage && currentCourseId === c.id;
-                  return `<a class="course-link ${active ? "active" : ""}" href="cours.html?slug=${encodeURIComponent(s.slug)}&id=${encodeURIComponent(c.id)}" title="${escapeHtml(c.title)}">${escapeHtml(c.title)}</a>`;
-                })
-                .join("") +
-              `</div>`
-            : "";
-
-          return `<div class="subject-nav-group ${expanded ? "open" : ""}">
-            <div class="subject-link ${isSubjectPage && !currentCourseId ? "active" : ""}">
-              <a class="subject-link-main" href="matiere.html?slug=${encodeURIComponent(s.slug)}" title="${label}">
-                <span class="badge-dot" style="background:${s.color}"></span><span class="label"> ${label}</span>
-              </a>
-              ${hasCourses ? `<button type="button" class="subject-toggle-btn" data-slug="${s.slug}" aria-expanded="${expanded}" aria-label="Déplier les cours de ${label}">›</button>` : ""}
-            </div>
-            ${courseLinks}
-          </div>`;
-        })
-        .join("") +
-      `<a class="nav-link" href="matiere-nouvelle.html" title="Ajouter une matière"><span class="ic">＋</span><span class="label"> Ajouter une matière</span></a>`;
-
-    // Fait apparaître la matière/le cours actif directement à l'écran dans le menu,
-    // même après un rechargement de page complet (navigation classique multi-pages) :
-    // sans ça, le menu redémarre toujours en haut et il faut re-scroller à chaque clic.
-    const activeNavEl = box.querySelector(".course-link.active, .subject-link.active");
-    if (activeNavEl) activeNavEl.scrollIntoView({ block: "center" });
-
-    box.querySelectorAll(".subject-toggle-btn").forEach((btn) => {
-      btn.addEventListener("click", (e) => {
-        e.preventDefault();
-        const group = btn.closest(".subject-nav-group");
-        const list = group.querySelector(".subject-courses");
-        const nowOpen = !group.classList.contains("open");
-        group.classList.toggle("open", nowOpen);
-        btn.setAttribute("aria-expanded", String(nowOpen));
-        if (list) list.hidden = !nowOpen;
-        expandedMap[btn.dataset.slug] = nowOpen;
-        localStorage.setItem("em_sidebar_expanded", JSON.stringify(expandedMap));
-      });
+    const subject = subjects.find((s) => s.slug === currentSlug);
+    const subjectPanel = document.getElementById("subject-sidebar");
+    if (!subject || !subjectPanel) return;
+    const library = EM_DB.getSubjectLibrary?.(subject.slug) || window.COURSE_LIBRARY?.[subject.slug] || {};
+    const courses = (subject.courses || []).slice().sort((a, b) => (a.order || 0) - (b.order || 0));
+    const countFiles = (key, excludedKey) => (library[key] || []).filter((file) => !(subject[excludedKey] || []).includes(file.file)).length;
+    const sections = [
+      { id: "cours", label: "Cours", icon: "▤", count: courses.length },
+      { id: "tds", label: "TD / TP", icon: "✎", count: countFiles("tdStatements", "excludedTdFiles") },
+      { id: "corrections", label: "Corrections", icon: "✓", count: countFiles("correctionStatements", "excludedCorrectionFiles") },
+      { id: "complements", label: "Compléments", icon: "⌁", count: countFiles("complements", "excludedComplementFiles") },
+    ];
+    subjectPanel.innerHTML = `<div class="subject-panel-heading"><div class="subject-panel-toolbar"><span class="eyebrow">Ma matière</span><button type="button" class="subject-sections-toggle" id="subject-sections-toggle" aria-controls="subject-sections" aria-expanded="true" aria-label="Replier les sections" title="Replier les sections"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button></div><h2>${escapeHtml(subject.shortName || subject.name)}</h2>${subject.prof ? `<p>${escapeHtml(subject.prof)}</p>` : ""}</div>
+      <nav class="subject-sections" id="subject-sections" aria-label="Sections de ${escapeHtml(subject.shortName || subject.name)}">${sections.map((section) => `<a class="section-link" data-subject-section="${section.id}" href="matiere.html?slug=${encodeURIComponent(subject.slug)}&tab=${section.id}"><span class="section-icon" aria-hidden="true">${section.icon}</span><span>${section.label}</span><span class="section-count">${section.count}</span></a>`).join("")}</nav>
+      <div class="subject-course-heading">Chapitres</div><nav class="subject-courses" aria-label="Cours de la matière">${courses.map((course) => `<a class="course-link ${course.id === currentCourseId ? "active" : ""}" href="cours.html?slug=${encodeURIComponent(subject.slug)}&id=${encodeURIComponent(course.id)}" title="${escapeHtml(course.title)}" ${course.id === currentCourseId ? 'aria-current="page"' : ""}>${escapeHtml(course.title)}</a>`).join("") || '<p class="navigation-empty">Aucun cours pour le moment.</p>'}</nav>`;
+    const sectionsToggle = document.getElementById("subject-sections-toggle");
+    const sectionsNav = document.getElementById("subject-sections");
+    const setSectionsCollapsed = (isCollapsed) => {
+      sectionsNav.hidden = isCollapsed;
+      sectionsToggle.setAttribute("aria-expanded", String(!isCollapsed));
+      const label = isCollapsed ? "Développer les sections" : "Replier les sections";
+      sectionsToggle.setAttribute("aria-label", label);
+      sectionsToggle.title = label;
+    };
+    setSectionsCollapsed(localStorage.getItem("em_subject_sections_collapsed") === "1");
+    sectionsToggle.addEventListener("click", () => {
+      const isCollapsed = !sectionsNav.hidden;
+      setSectionsCollapsed(isCollapsed);
+      localStorage.setItem("em_subject_sections_collapsed", isCollapsed ? "1" : "0");
     });
+    subjectPanel.hidden = false;
+    mount.classList.add("has-subject-panel");
+    updateSection(params.get("tab") || "cours");
+  }).catch((error) => {
+    console.error("Chargement de la navigation impossible", error);
+    const box = document.getElementById("subjects-nav");
+    if (box) box.innerHTML = '<p class="navigation-empty" role="status">Impossible de charger les matières. Rechargez la page.</p>';
   });
 }
 
@@ -158,26 +186,39 @@ function toast(message, ms = 3000) {
 }
 
 // Demande au serveur de rescanner S7-2026-2027/ (POST /api/importer, même logique que
-// outils/importer_cours.py). Recharge la page s'il y a du nouveau : js/data-library.js est
-// fusionné dans les matières par db.js au chargement.
+// outils/importer_cours.py), puis applique toujours la bibliothèque fraîche : même
+// sans nouveau chemin, un rattachement de matière ou un classement peut avoir changé.
 async function importLibraryFiles(btn) {
+  if (btn.disabled) return;
+  const originalLabel = btn.innerHTML;
   btn.disabled = true;
+  btn.setAttribute("aria-busy", "true");
+  btn.textContent = "Synchronisation…";
+  let completed = false;
   try {
     const res = await fetch("/api/importer", { method: "POST" });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
-    if (!data.added.length) {
-      toast("Aucun nouveau fichier à importer.");
-      return;
+    if (data.library) {
+      await EM_DB.syncLibrary(data.library);
     }
-    const names = data.added.slice(0, 3).map((f) => `${f.label} (${f.subject})`).join(", ");
-    const more = data.added.length > 3 ? `, +${data.added.length - 3} autre(s)` : "";
-    toast(`${data.added.length} nouveau(x) fichier(s) importé(s) : ${names}${more}`, 4000);
-    setTimeout(() => location.reload(), 1500);
+    const added = data.added || [];
+    const names = added.slice(0, 3).map((f) => `${f.label} (${f.subject})`).join(", ");
+    const more = added.length > 3 ? `, +${added.length - 3} autre(s)` : "";
+    toast(added.length
+      ? `${added.length} nouveau(x) fichier(s) importé(s) : ${names}${more}`
+      : `Synchronisation terminée : ${data.files ?? 0} fichier(s) vérifié(s), matières mises à jour.`, 4000);
+    completed = true;
+    // Recharge aussi avec un ancien serveur sans payload library, qui régénère le JS.
+    setTimeout(() => location.reload(), 900);
   } catch (err) {
     toast(`Import impossible : ${err.message} (le serveur outils/serveur.py est-il lancé ?)`, 6000);
   } finally {
-    btn.disabled = false;
+    if (!completed) {
+      btn.disabled = false;
+      btn.removeAttribute("aria-busy");
+      btn.innerHTML = originalLabel;
+    }
   }
 }
 
@@ -500,14 +541,31 @@ const LATEX_INSTRUCTION =
 // Bascule d'onglets générique (utilisée par la page Cours et la page Matière) : câble tout
 // bouton `.section-tabs button[data-tab="x"]` pour activer le panneau `#panel-x` et lui seul.
 function initTabs() {
-  document.querySelectorAll(".section-tabs button").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      document.querySelectorAll(".section-tabs button").forEach((b) => b.classList.remove("active"));
-      document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
-      btn.classList.add("active");
-      document.getElementById("panel-" + btn.dataset.tab).classList.add("active");
+  const buttons = [...document.querySelectorAll(".section-tabs button[data-tab]")];
+  const activate = (btn, updateUrl) => {
+    const panel = document.getElementById("panel-" + btn.dataset.tab);
+    if (!panel) return;
+    buttons.forEach((button) => {
+      button.classList.toggle("active", button === btn);
+      button.setAttribute("aria-selected", String(button === btn));
     });
+    document.querySelectorAll(".tab-panel").forEach((item) => item.classList.toggle("active", item === panel));
+    if (updateUrl) {
+      const url = new URL(location.href);
+      url.searchParams.set("tab", btn.dataset.tab);
+      history.replaceState(null, "", url);
+    }
+    document.dispatchEvent(new CustomEvent("em:sectionchange", { detail: { tab: btn.dataset.tab } }));
+  };
+  buttons.forEach((btn) => {
+    btn.setAttribute("role", "tab");
+    btn.setAttribute("aria-controls", "panel-" + btn.dataset.tab);
+    btn.addEventListener("click", () => activate(btn, true));
   });
+  document.querySelectorAll(".section-tabs").forEach((tabs) => tabs.setAttribute("role", "tablist"));
+  const requested = new URLSearchParams(location.search).get("tab");
+  const initial = buttons.find((btn) => btn.dataset.tab === requested) || buttons.find((btn) => btn.classList.contains("active")) || buttons[0];
+  if (initial) activate(initial, false);
 }
 
 window.EM_COMMON = {
