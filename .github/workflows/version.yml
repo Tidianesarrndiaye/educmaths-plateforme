@@ -1,0 +1,32 @@
+name: Version stable
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verifier:
+    uses: ./.github/workflows/tests.yml
+
+  taguer:
+    needs: verifier
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Taguer le commit testé
+        env:
+          TAG: v${{ needs.verifier.outputs.version }}
+        run: |
+          if git show-ref --verify --quiet "refs/tags/$TAG"; then
+            git merge-base --is-ancestor "refs/tags/$TAG" "$GITHUB_SHA"
+            echo "Version déjà publiée sous $TAG."
+          else
+            git push origin "$GITHUB_SHA:refs/tags/$TAG"
+          fi
