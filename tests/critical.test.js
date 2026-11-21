@@ -464,5 +464,19 @@ const providerCtx = loadScript('js/ai-providers.js', {
   voice.stop();
   assert.equal(voiceInput.value, 'Question existante explique cette formule avec un exemple');
 
+  // Modèle de sessions et clustering des discussions
+  const chatSessionsStore = {};
+  chatCtx.EM_DB.getSetting = async (key, fallback) => (key in chatSessionsStore ? chatSessionsStore[key] : fallback);
+  chatCtx.EM_DB.setSetting = async (key, val) => { chatSessionsStore[key] = val; };
+  const s1 = await chatCtx.EM_CONTEXT_CHAT.createNewSession({ key: 'cours::ro::c5', label: 'RO · Heuristique' }, false);
+  assert.equal(s1.status, 'active');
+  s1.messages.push({ role: 'user', text: 'Première question', timestamp: Date.now() });
+  const s2 = await chatCtx.EM_CONTEXT_CHAT.createNewSession({ key: 'cours::ro::c5', label: 'RO · Heuristique' }, true);
+  assert.equal(s1.status, 'closed'); // s1 a été clôturée
+  assert.equal(s2.status, 'active'); // s2 est active
+  const loadedSessions = await chatCtx.EM_CONTEXT_CHAT.loadAllSessions();
+  assert.equal(loadedSessions.length, 2);
+  assert.equal(loadedSessions[1].messages[0].text, 'Première question'); // les messages restent conservés
+
   console.log('critical tests passed');
 })();

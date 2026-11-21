@@ -31,4 +31,32 @@ async function callAI(opts) {
   return provider.call(opts);
 }
 
-window.EM_AI = { callAI, getAIProvider, setAIProvider, PROVIDERS: AI_PROVIDERS, DEFAULT_PROVIDER: DEFAULT_AI_PROVIDER };
+async function generateSuggestions({ blocks = [], history = [], existing = [], count = 5, cacheKey = "ai-suggestions" } = {}) {
+  const cleanedHistory = history
+    .filter((item) => item && typeof item.text === "string" && item.text.trim())
+    .slice(-10)
+    .map((item) => item.text.trim());
+  const prompt = `Retourne uniquement un tableau JSON de ${count} chaînes courtes, utiles et variées.
+Chaque suggestion doit être une question en français directement applicable au contexte fourni.
+Privilégie les questions sur les prochains cours, examens, TD, langues, vacances et révisions.
+Ne reprends pas exactement les suggestions actuelles, évite les questions déjà posées et ne répète pas les mêmes formulations.
+Suggestions actuelles : ${JSON.stringify(existing)}
+Dernières questions demandées : ${JSON.stringify(cleanedHistory)}
+Le tableau ne doit contenir aucune explication ni aucun bloc Markdown.`;
+  const result = await callAI({
+    system: "Tu génères des suggestions de questions pour un assistant pédagogique étudiant. Tu réponds uniquement en JSON.",
+    messages: [{ role: "user", content: [...blocks, { type: "text", text: prompt }] }],
+    maxTokens: 600,
+    cacheKey,
+  });
+  const match = result.text.match(/\[[\s\S]*\]/);
+  if (!match) return [];
+  try {
+    const parsed = JSON.parse(match[0]);
+    return parsed.filter((item) => typeof item === "string" && item.trim()).map((item) => item.trim()).slice(0, count);
+  } catch (_) {
+    return [];
+  }
+}
+
+window.EM_AI = { callAI, generateSuggestions, getAIProvider, setAIProvider, PROVIDERS: AI_PROVIDERS, DEFAULT_PROVIDER: DEFAULT_AI_PROVIDER };

@@ -68,4 +68,42 @@ function daysUntil(iso) {
   return Math.round((targetUtc - todayUtc) / 86400000);
 }
 
-window.EM_DATE = { getSemesterStart, getWeekGridStart, realDateFor, currentWeekIndex, addDays, daysUntil, DEFAULT_SEMESTER_START };
+async function buildFullScheduleContext(options = {}) {
+  const weeks = options.weeks || window.EDT_WEEKS || [];
+  const tdGroup = (options.tdGroup || "").trim();
+  const langGroup = (options.langGroup || "").trim();
+  const dayNames = ["Lun", "Mar", "Mer", "Jeu", "Ven"];
+  const now = new Date();
+  const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  const todayLabel = now.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+  const gridStart = await getWeekGridStart();
+  const currentIndex = await currentWeekIndex(weeks.length - 1);
+  let text = `Date du jour : ${todayLabel} (${todayIso}).\n`;
+  text += `Nous sommes dans la semaine ${currentIndex + 1} du semestre.\n`;
+  text += "Emploi du temps complet du semestre, avec les vraies dates calculées :\n";
+  for (let index = 0; index < weeks.length; index++) {
+    const week = weeks[index];
+    const monday = addDays(gridStart, index * 7);
+    const friday = addDays(gridStart, index * 7 + 4);
+    text += `\nSemaine ${index + 1} (${monday} au ${friday})${index === currentIndex ? " — semaine actuelle" : ""} :\n`;
+    for (const slot of week.slots || []) {
+      for (let dayIndex = 0; dayIndex < dayNames.length; dayIndex++) {
+        const day = dayNames[dayIndex];
+        const date = addDays(gridStart, index * 7 + dayIndex);
+        const entries = (slot.entries?.[day] || []).filter((entry) => {
+          const value = entry.trim();
+          if (!value || value.toLowerCase() === "pause") return false;
+          const td = /^GRPTD\s*(\d)/i.exec(value);
+          const lang = /^G\s*(\d{1,2})\s*(?:ANG|FR)\b/i.exec(value);
+          if (td && tdGroup && td[1] !== tdGroup) return false;
+          if (lang && langGroup && lang[1] !== langGroup) return false;
+          return true;
+        });
+        if (entries.length) text += `- ${day} ${date}, ${slot.time} : ${entries.join(" | ")}\n`;
+      }
+    }
+  }
+  return text;
+}
+
+window.EM_DATE = { getSemesterStart, getWeekGridStart, realDateFor, currentWeekIndex, addDays, daysUntil, buildFullScheduleContext, DEFAULT_SEMESTER_START };

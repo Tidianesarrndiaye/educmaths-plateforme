@@ -1,10 +1,48 @@
-﻿/* Assistant contextuel disponible sans quitter la page courante. */
+/* Assistant contextuel disponible sans quitter la page courante. */
 (function () {
   const DAYS = ["Lun", "Mar", "Mer", "Jeu", "Ven"];
   let busy = false;
+  let suggestionsBusy = false;
   let activeKey = "";
+  let currentContext = null;
+  let allSessions = [];
+  let currentSession = null;
+  let clearedDisplaySessions = new Set();
+  let sessionsFilter = "all";
+  let sessionsDrawerOpen = false;
   let history = [];
   let dictation = null;
+
+  async function buildScheduleContextForChat(options = {}) {
+    if (typeof EM_DATE.buildFullScheduleContext === "function") {
+      return EM_DATE.buildFullScheduleContext(options);
+    }
+    const weeks = options.weeks || [];
+    const tdGroup = (options.tdGroup || "").trim();
+    const langGroup = (options.langGroup || "").trim();
+    const start = await EM_DATE.getWeekGridStart();
+    let text = "Emploi du temps complet du semestre :\n";
+    for (let index = 0; index < weeks.length; index++) {
+      text += `\nSemaine ${index + 1} :\n`;
+      for (const slot of weeks[index].slots || []) {
+        for (let dayIndex = 0; dayIndex < DAYS.length; dayIndex++) {
+          const day = DAYS[dayIndex];
+          const entries = (slot.entries?.[day] || []).filter((entry) => {
+            const value = entry.trim();
+            if (!value || value.toLowerCase() === "pause") return false;
+            const td = /^GRPTD\s*(\d)/i.exec(value);
+            const lang = /^G\s*(\d{1,2})\s*(?:ANG|FR)\b/i.exec(value);
+            return (!td || !tdGroup || td[1] === tdGroup) && (!lang || !langGroup || lang[1] === langGroup);
+          });
+          if (entries.length) {
+            const date = EM_DATE.addDays ? await EM_DATE.addDays(start, index * 7 + dayIndex) : "";
+            text += `- ${day}${date ? " " + date : ""} ${slot.time} : ${entries.join(" | ")}\n`;
+          }
+        }
+      }
+    }
+    return text;
+  }
 
   function createDictation(input, button, language, status) {
     const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -37,7 +75,7 @@
       stopping = false;
       input.readOnly = false;
       language.disabled = false;
-      button.textContent = "🎙 Dicter";
+      button.textContent = "🎙";
       button.setAttribute("aria-pressed", "false");
       if (!status.textContent.startsWith("⚠️")) status.textContent = "Dictée arrêtée. Tu peux modifier le texte avant de l’envoyer.";
     };
@@ -85,7 +123,7 @@
       recognizer.lang = language.value;
       input.readOnly = true;
       language.disabled = true;
-      button.textContent = "⏹ Arrêter";
+      button.textContent = "⏹";
       button.setAttribute("aria-pressed", "true");
       status.textContent = "Dictée en cours…";
       try { recognizer.start(); } catch (_) { status.textContent = "⚠️ Impossible de démarrer le micro."; finish(); }
@@ -100,23 +138,9 @@
       const weeks = await EM_DB.getScheduleWeeks();
       const index = Number(document.getElementById("week-select")?.value || 0);
       const week = weeks[index];
-      const start = await EM_DATE.getWeekGridStart();
-      const dates = DAYS.map((_, day) => EM_DATE.addDays(start, index * 7 + day));
       const tdGroup = document.getElementById("my-group-select")?.value || "";
       const langGroup = document.getElementById("my-lang-group-select")?.value || "";
-      let text = `Emploi du temps affiché, semaine ${index + 1} du ${dates[0]} au ${dates[4]} :\n`;
-      for (const slot of week?.slots || []) {
-        for (const day of DAYS) {
-          const entries = (slot.entries[day] || []).filter((entry) => {
-            const value = entry.trim();
-            if (value.toLowerCase() === "pause") return false;
-            const td = /^GRPTD\s*(\d)/i.exec(value);
-            const lang = /^G\s*(\d{1,2})\s*(?:ANG|FR)\b/i.exec(value);
-            return (!td || !tdGroup || td[1] === tdGroup) && (!lang || !langGroup || lang[1] === langGroup);
-          });
-          if (entries.length) text += `- ${day} ${slot.time} : ${entries.join(" | ")}\n`;
-        }
-      }
+      const text = await buildScheduleContextForChat({ weeks, tdGroup, langGroup });
       return { key: `planning::${index}::${tdGroup}::${langGroup}`, label: `Emploi du temps · semaine ${index + 1}`, blocks: [{ type: "text", text }] };
     }
     const rawSlug = params.get("slug");
@@ -152,41 +176,501 @@
           }
         }
       }
+      const scheduleWeeks = await EM_DB.getScheduleWeeks();
+      blocks.push({ type: "text", text: await buildScheduleContextForChat({ weeks: scheduleWeeks }) });
       return { key: course ? `cours::${slug}::${courseId}` : `matiere::${slug}`, label: course ? `${subject.shortName || subject.name} · ${course.title}` : subject.name, blocks };
     }
-    return { key: "general", label: "Contexte général", blocks: [] };
+    const scheduleWeeks = await EM_DB.getScheduleWeeks();
+    return { key: "general", label: "Contexte général", blocks: [{ type: "text", text: await buildScheduleContextForChat({ weeks: scheduleWeeks }) }] };
+  }
+
+  /* Gestion des sessions de discussion */
+  async function loadAllSessions() {
+    try {
+      const stored = await EM_DB.getSetting("context_chat_sessions", []);
+      allSessions = Array.isArray(stored) ? stored : [];
+    } catch (_) {
+      allSessions = [];
+    }
+    // Purge des sessions actives vides créées par erreur (0 message),
+    // en conservant au plus une session active vide par contexte (la plus récente)
+    const latestEmptyByCtx = new Map();
+    allSessions.forEach((s) => {
+      if (s.status === "active" && (!s.messages || s.messages.length === 0)) {
+        const existing = latestEmptyByCtx.get(s.contextKey);
+        if (!existing || s.createdAt > existing.createdAt) latestEmptyByCtx.set(s.contextKey, s);
+      }
+    });
+    const before = allSessions.length;
+    allSessions = allSessions.filter((s) => {
+      if (s.status !== "active" || (s.messages && s.messages.length > 0)) return true;
+      return latestEmptyByCtx.get(s.contextKey) === s; // garde seulement la plus récente vide
+    });
+    if (allSessions.length !== before) await saveAllSessions();
+    // Migration transparente des anciens historiques mono-clés
+    if (activeKey && !allSessions.some((s) => s.contextKey === activeKey)) {
+      try {
+        const legacy = await EM_DB.getSetting(`context_chat::${activeKey}`, []);
+        if (Array.isArray(legacy) && legacy.length) {
+          const migrated = {
+            id: `cs_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            title: currentContext?.label || "Discussion précédente",
+            contextKey: activeKey,
+            contextLabel: currentContext?.label || "Discussion",
+            status: "active",
+            createdAt: Date.now() - 3600000,
+            updatedAt: Date.now(),
+            messages: legacy.map((m) => ({
+              role: m.role,
+              text: m.text,
+              timestamp: m.timestamp || Date.now()
+            }))
+          };
+          allSessions.unshift(migrated);
+          await saveAllSessions();
+        }
+      } catch (_) { /* ignore */ }
+    }
+    return allSessions;
+  }
+
+  async function saveAllSessions() {
+    try {
+      await EM_DB.setSetting("context_chat_sessions", allSessions);
+    } catch (_) { /* ignore */ }
+  }
+
+  function getActiveSessionForContext(ctx, createIfMissing = false) {
+    if (!ctx) return null;
+    let session = allSessions.find((s) => s.contextKey === ctx.key && s.status === "active");
+    if (!session && createIfMissing) {
+      session = {
+        id: `cs_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        title: ctx.label || "Nouvelle discussion",
+        contextKey: ctx.key,
+        contextLabel: ctx.label || "Discussion",
+        status: "active",
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        messages: []
+      };
+      allSessions.unshift(session);
+      saveAllSessions();
+    }
+    return session || null;
+  }
+
+  async function createNewSession(ctx, closeCurrent = true) {
+    if (closeCurrent && currentSession && currentSession.status === "active" && currentSession.messages?.length) {
+      currentSession.status = "closed";
+      currentSession.updatedAt = Date.now();
+    }
+    const targetCtx = ctx || currentContext;
+    const session = {
+      id: `cs_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      title: targetCtx?.label || "Nouvelle discussion",
+      contextKey: targetCtx?.key || "general",
+      contextLabel: targetCtx?.label || "Discussion",
+      status: "active",
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      messages: []
+    };
+    allSessions.unshift(session);
+    currentSession = session;
+    history = currentSession.messages;
+    clearedDisplaySessions.delete(session.id);
+    await saveAllSessions();
+    closeSessionsDrawer();
+    updateSessionUI();
+    renderHistory();
+    const input = document.getElementById("context-chat-input");
+    if (input) input.focus();
+    return session;
+  }
+
+  async function closeCurrentSession() {
+    if (!currentSession || currentSession.status === "closed") return;
+    currentSession.status = "closed";
+    currentSession.updatedAt = Date.now();
+    await saveAllSessions();
+    updateSessionUI();
+    renderSessionsList();
+  }
+
+  async function deleteSession(id) {
+    const idx = allSessions.findIndex((s) => s.id === id);
+    if (idx === -1) return;
+    allSessions.splice(idx, 1);
+    await saveAllSessions();
+    if (currentSession && currentSession.id === id) {
+      currentSession = getActiveSessionForContext(currentContext, false);
+      history = currentSession ? currentSession.messages : [];
+      updateSessionUI();
+      renderHistory();
+    }
+    renderSessionsList();
+  }
+
+  function selectSession(id) {
+    const session = allSessions.find((s) => s.id === id);
+    if (!session) return;
+    currentSession = session;
+    history = currentSession.messages;
+    closeSessionsDrawer();
+    updateSessionUI();
+    renderHistory();
+  }
+
+  function formatSessionDate(ts) {
+    if (!ts) return "";
+    const d = new Date(ts);
+    const now = new Date();
+    const isToday = d.toDateString() === now.toDateString();
+    const yesterday = new Date(now);
+    yesterday.setDate(yesterday.getDate() - 1);
+    const isYesterday = d.toDateString() === yesterday.toDateString();
+    const timeStr = d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+    if (isToday) return `Aujourd’hui à ${timeStr}`;
+    if (isYesterday) return `Hier à ${timeStr}`;
+    return `${d.toLocaleDateString("fr-FR", { day: "numeric", month: "short" })} à ${timeStr}`;
+  }
+
+  function getFilteredSessions() {
+    return allSessions.filter((s) => {
+      if (sessionsFilter === "current") {
+        return s.contextKey === (currentContext ? currentContext.key : activeKey);
+      }
+      if (sessionsFilter === "active") {
+        return s.status === "active";
+      }
+      if (sessionsFilter === "closed") {
+        return s.status === "closed";
+      }
+      return true;
+    });
+  }
+
+  function renderSessionsList() {
+    const container = document.getElementById("context-chat-sessions-list");
+    if (!container) return;
+    container.replaceChildren();
+
+    const filtered = getFilteredSessions();
+    if (!filtered.length) {
+      const empty = document.createElement("div");
+      empty.className = "context-chat-sessions-empty";
+      empty.textContent = sessionsFilter === "current"
+        ? "Aucune session pour cette page."
+        : (sessionsFilter === "closed" ? "Aucune session fermée." : (sessionsFilter === "active" ? "Aucune session en cours." : "Aucune session enregistrée."));
+      container.appendChild(empty);
+      return;
+    }
+
+    for (const s of filtered) {
+      const isCurrent = currentSession && currentSession.id === s.id;
+      const card = document.createElement("div");
+      card.className = `context-chat-session-item ${isCurrent ? "is-current" : ""}`;
+      card.dataset.id = s.id;
+
+      const count = s.messages ? s.messages.length : 0;
+      const countText = `${count} message${count > 1 ? "s" : ""}`;
+      const dateText = formatSessionDate(s.updatedAt || s.createdAt);
+
+      const body = document.createElement("div");
+      body.className = "context-chat-session-item-body";
+
+      const header = document.createElement("div");
+      header.className = "context-chat-session-item-header";
+
+      const title = document.createElement("span");
+      title.className = "context-chat-session-item-title";
+      title.textContent = s.title || "Discussion";
+
+      const badge = document.createElement("span");
+      badge.className = `context-chat-item-badge ${s.status === "closed" ? "is-closed" : "is-active"}`;
+      badge.textContent = s.status === "closed" ? "Fermée" : "En cours";
+
+      header.appendChild(title);
+      header.appendChild(badge);
+
+      const meta = document.createElement("div");
+      meta.className = "context-chat-session-item-meta";
+      meta.innerHTML = `<span class="context-chat-session-item-context">${EM_COMMON.escapeHtml ? EM_COMMON.escapeHtml(s.contextLabel || "Général") : (s.contextLabel || "Général")}</span><span class="context-chat-session-item-dot">·</span><span>${dateText}</span><span class="context-chat-session-item-dot">·</span><span>${countText}</span>`;
+
+      body.appendChild(header);
+      body.appendChild(meta);
+
+      body.addEventListener("click", () => {
+        selectSession(s.id);
+      });
+
+      const actions = document.createElement("div");
+      actions.className = "context-chat-session-item-actions";
+
+      if (s.status === "active") {
+        const closeBtn = document.createElement("button");
+        closeBtn.type = "button";
+        closeBtn.className = "context-chat-session-item-btn btn-close-session";
+        closeBtn.title = "Clôturer cette session";
+        closeBtn.setAttribute("aria-label", "Clôturer la session");
+        closeBtn.textContent = "🔒";
+        closeBtn.addEventListener("click", async (e) => {
+          e.stopPropagation();
+          s.status = "closed";
+          s.updatedAt = Date.now();
+          await saveAllSessions();
+          if (currentSession && currentSession.id === s.id) {
+            updateSessionUI();
+          }
+          renderSessionsList();
+        });
+        actions.appendChild(closeBtn);
+      }
+
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "context-chat-session-item-btn btn-delete-session";
+      delBtn.title = "Supprimer définitivement";
+      delBtn.setAttribute("aria-label", "Supprimer la session");
+      delBtn.textContent = "🗑";
+      delBtn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        if (confirm("Supprimer cette session et ses messages ?")) {
+          await deleteSession(s.id);
+        }
+      });
+      actions.appendChild(delBtn);
+
+      card.appendChild(body);
+      card.appendChild(actions);
+      container.appendChild(card);
+    }
+  }
+
+  function toggleSessionsDrawer() {
+    const drawer = document.getElementById("context-chat-sessions-drawer");
+    const btn = document.getElementById("context-chat-toggle-sessions");
+    if (!drawer) return;
+    sessionsDrawerOpen = !sessionsDrawerOpen;
+    drawer.hidden = !sessionsDrawerOpen;
+    if (btn) btn.classList.toggle("is-active", sessionsDrawerOpen);
+    if (sessionsDrawerOpen) {
+      renderSessionsList();
+    }
+  }
+
+  function closeSessionsDrawer() {
+    const drawer = document.getElementById("context-chat-sessions-drawer");
+    const btn = document.getElementById("context-chat-toggle-sessions");
+    if (!drawer) return;
+    sessionsDrawerOpen = false;
+    drawer.hidden = true;
+    if (btn) btn.classList.remove("is-active");
+  }
+
+  function updateSessionUI() {
+    const badge = document.getElementById("context-chat-session-badge");
+    const closedNotice = document.getElementById("context-chat-closed-notice");
+    const form = document.getElementById("context-chat-form");
+    const actionsSlot = document.getElementById("context-chat-session-actions-slot");
+    const clearBtn = document.getElementById("context-chat-clear-view");
+
+    if (!currentSession) return;
+    const isClosed = currentSession.status === "closed";
+
+    if (badge) {
+      badge.textContent = isClosed ? "Fermée · Consultation" : "Session en cours";
+      badge.className = `context-chat-session-badge ${isClosed ? "is-closed" : "is-active"}`;
+    }
+
+    if (closedNotice) {
+      closedNotice.hidden = !isClosed;
+    }
+
+    if (form) {
+      form.style.display = isClosed ? "none" : "flex";
+    }
+
+    if (clearBtn) {
+      const isCleared = clearedDisplaySessions.has(currentSession.id);
+      clearBtn.title = isCleared
+        ? "Réafficher les messages masqués"
+        : "Effacer l’affichage (conserve l’historique)";
+      clearBtn.style.opacity = isCleared ? "1" : ".7";
+    }
+
+    if (actionsSlot) {
+      actionsSlot.replaceChildren();
+      if (!isClosed) {
+        if (currentSession.messages && currentSession.messages.length > 0) {
+          const closeBtn = document.createElement("button");
+          closeBtn.type = "button";
+          closeBtn.className = "context-chat-btn-link";
+          closeBtn.textContent = "🔒 Clôturer la session";
+          closeBtn.title = "Figer cette discussion en consultation seule";
+          closeBtn.addEventListener("click", () => {
+            closeCurrentSession();
+          });
+          actionsSlot.appendChild(closeBtn);
+        } else {
+          const span = document.createElement("span");
+          span.textContent = "Contexte de la page inclus";
+          actionsSlot.appendChild(span);
+        }
+      } else {
+        const span = document.createElement("span");
+        span.textContent = "Discussion en lecture seule";
+        actionsSlot.appendChild(span);
+      }
+    }
   }
 
   function renderHistory() {
     const list = document.getElementById("context-chat-messages");
+    if (!list) return;
     list.replaceChildren();
-    if (!history.length) {
+
+    if (!currentSession) return;
+
+    // Suppression uniquement côté affichage si demandée
+    if (clearedDisplaySessions.has(currentSession.id)) {
+      const banner = document.createElement("div");
+      banner.className = "context-chat-cleared-banner";
+      const msgCount = currentSession.messages ? currentSession.messages.length : 0;
+      banner.innerHTML = `
+        <div class="context-chat-cleared-icon">🧹</div>
+        <div class="context-chat-cleared-title">Affichage effacé</div>
+        <div class="context-chat-cleared-text">
+          La discussion a été effacée de l’écran.<br>
+          L’historique complet (${msgCount} message${msgCount > 1 ? "s" : ""}) reste conservé dans la session.
+        </div>
+        <button type="button" class="context-chat-btn-restore" id="context-chat-btn-restore">↺ Réafficher la discussion</button>
+      `;
+      banner.querySelector("#context-chat-btn-restore").addEventListener("click", () => {
+        clearedDisplaySessions.delete(currentSession.id);
+        updateSessionUI();
+        renderHistory();
+      });
+      list.appendChild(banner);
+      return;
+    }
+
+    const msgs = currentSession.messages || [];
+    if (!msgs.length) {
       const empty = document.createElement("p");
       empty.className = "context-chat-empty";
-      empty.textContent = "Pose ta question : je tiens compte de la page que tu consultes.";
+      empty.textContent = currentSession.status === "closed"
+        ? "Cette session est terminée et ne contient aucun message."
+        : "Pose ta question : je tiens compte de la page que tu consultes.";
       list.appendChild(empty);
+      return;
     }
-    for (const item of history) {
+
+    for (const item of msgs) {
       const message = document.createElement("div");
       message.className = `context-chat-message ${item.role === "user" ? "is-user" : "is-assistant"}`;
-      if (item.role === "user") message.textContent = item.text;
-      else { message.classList.add("markdown-body"); EM_COMMON.renderAiText(message, item.text); }
+      if (item.role === "user") {
+        message.textContent = item.text;
+      } else {
+        message.classList.add("markdown-body");
+        if (typeof EM_COMMON !== "undefined" && typeof EM_COMMON.renderAiText === "function") {
+          EM_COMMON.renderAiText(message, item.text);
+        } else {
+          message.textContent = item.text;
+        }
+      }
       list.appendChild(message);
     }
     list.scrollTop = list.scrollHeight;
   }
 
-  async function selectContext(ctx) {
-    document.getElementById("context-chat-label").textContent = ctx.label;
-    if (ctx.key !== activeKey) {
-      activeKey = ctx.key;
-      history = await EM_DB.getSetting(`context_chat::${activeKey}`, []);
-      if (!Array.isArray(history)) history = [];
-      renderHistory();
+  function renderSuggestions(items) {
+    const list = document.getElementById("context-chat-suggestion-list");
+    if (!list) return;
+    list.replaceChildren();
+    for (const text of items) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "context-chat-suggestion";
+      button.textContent = text;
+      button.addEventListener("click", async () => {
+        if (currentSession && currentSession.status === "closed") {
+          await createNewSession(currentContext);
+        }
+        const input = document.getElementById("context-chat-input");
+        if (!input) return;
+        input.value = text;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        input.focus();
+      });
+      list.appendChild(button);
     }
   }
 
+  async function regenerateContextSuggestions(ctx) {
+    if (!ctx || suggestionsBusy) return;
+    suggestionsBusy = true;
+    const button = document.getElementById("context-chat-regenerate");
+    if (button) button.disabled = true;
+    try {
+      const settingKey = `context_ai_suggestions::${ctx.key}`;
+      const existing = await EM_DB.getSetting(settingKey, []);
+      const recentHistory = (currentSession ? currentSession.messages : [])
+        .filter((item) => item.role === "user")
+        .slice(-10)
+        .map((item) => ({ text: item.text }));
+      const suggestions = await EM_AI.generateSuggestions({
+        blocks: ctx.blocks,
+        history: recentHistory,
+        existing: Array.isArray(existing) ? existing : [],
+        count: 5,
+        cacheKey: `suggestions::${ctx.key}`,
+      });
+      if (suggestions.length) {
+        await EM_DB.setSetting(settingKey, suggestions);
+        renderSuggestions(suggestions);
+      }
+    } catch (_) {
+      /* La génération reste optionnelle : les suggestions ne bloquent pas le chat. */
+    } finally {
+      suggestionsBusy = false;
+      if (button) button.disabled = false;
+    }
+  }
+
+  async function selectContext(ctx, createSession = false) {
+    currentContext = ctx;
+    const labelEl = document.getElementById("context-chat-label");
+    if (labelEl) labelEl.textContent = ctx.label;
+    if (ctx.key !== activeKey) {
+      activeKey = ctx.key;
+      await loadAllSessions();
+      currentSession = getActiveSessionForContext(ctx, createSession);
+      history = currentSession ? currentSession.messages : [];
+      updateSessionUI();
+      renderHistory();
+    } else if (!currentSession) {
+      await loadAllSessions();
+      currentSession = getActiveSessionForContext(ctx, createSession);
+      history = currentSession ? currentSession.messages : [];
+      updateSessionUI();
+      renderHistory();
+    } else {
+      updateSessionUI();
+    }
+    const settingKey = `context_ai_suggestions::${ctx.key}`;
+    const stored = await EM_DB.getSetting(settingKey, []);
+    renderSuggestions(Array.isArray(stored) ? stored : []);
+    if (!Array.isArray(stored) || !stored.length) regenerateContextSuggestions(ctx);
+  }
+
   async function send() {
+    if (currentSession && currentSession.status === "closed") {
+      const statusEl = document.getElementById("context-chat-status");
+      if (statusEl) statusEl.textContent = "Cette session est clôturée (consultation seule). Démarre une nouvelle discussion pour poser une question.";
+      return;
+    }
     const input = document.getElementById("context-chat-input");
     const text = input.value.trim();
     if (dictation?.isActive()) {
@@ -206,11 +690,21 @@
     let ctx;
     try {
       ctx = await context();
-      await selectContext(ctx);
-      const prior = history.slice(-16).map((item) => ({ role: item.role, content: item.text }));
+      await selectContext(ctx, true); // crée la session si nécessaire car l'utilisateur envoie un message
+
+      // Titrage automatique dès la première question
+      if (currentSession && (!currentSession.messages.length || currentSession.title === ctx.label || currentSession.title === "Nouvelle discussion")) {
+        currentSession.title = text.length > 40 ? text.slice(0, 38) + "…" : text;
+      }
+      if (!currentSession) { busy = false; button.disabled = false; mic.disabled = micWasDisabled; input.disabled = false; return; }
+
+      clearedDisplaySessions.delete(currentSession.id);
+      const prior = currentSession.messages.slice(-16).map((item) => ({ role: item.role, content: item.text }));
       input.value = "";
       input.dispatchEvent(new Event("input", { bubbles: true }));
-      history.push({ role: "user", text });
+      currentSession.messages.push({ role: "user", text, timestamp: Date.now() });
+      currentSession.updatedAt = Date.now();
+      history = currentSession.messages;
       renderHistory();
       status.textContent = "Réponse en cours…";
       const result = await EM_AI.callAI({
@@ -219,13 +713,23 @@
         maxTokens: 8000,
         cacheKey: `context-chat::${ctx.key}`,
       });
-      history.push({ role: "assistant", text: result.truncated ? `${result.text}\n\n> La réponse a atteint la limite de sortie. Demande à l'assistant de continuer.` : result.text });
-      await EM_DB.setSetting(`context_chat::${ctx.key}`, history);
+      currentSession.messages.push({
+        role: "assistant",
+        text: result.truncated ? `${result.text}\n\n> La réponse a atteint la limite de sortie. Demande à l'assistant de continuer.` : result.text,
+        timestamp: Date.now()
+      });
+      currentSession.updatedAt = Date.now();
+      history = currentSession.messages;
+      await saveAllSessions();
       renderHistory();
+      updateSessionUI();
+      regenerateContextSuggestions(ctx);
       status.textContent = "";
     } catch (err) {
-      // Ne pas conserver une question sans réponse dans l'historique envoyé au modèle.
-      if (ctx && history[history.length - 1]?.role === "user" && history[history.length - 1].text === text) history.pop();
+      if (currentSession && currentSession.messages[currentSession.messages.length - 1]?.role === "user" && currentSession.messages[currentSession.messages.length - 1].text === text) {
+        currentSession.messages.pop();
+        history = currentSession.messages;
+      }
       input.value = text;
       input.dispatchEvent(new Event("input", { bubbles: true }));
       renderHistory();
@@ -236,7 +740,7 @@
       mic.disabled = micWasDisabled;
       input.disabled = false;
       if (!document.getElementById("context-chat-panel").hidden) {
-        try { await selectContext(await context()); } catch (_) { /* L'erreur sera affichée au prochain envoi. */ }
+        try { await selectContext(await context(), true); } catch (_) { /* L'erreur sera affichée au prochain envoi. */ }
         input.focus();
       }
     }
@@ -247,12 +751,84 @@
     root.className = "context-chat";
     root.innerHTML = `<button type="button" class="context-chat-launcher" aria-expanded="false" aria-controls="context-chat-panel">✦ <span>Assistant IA</span></button>
       <section class="context-chat-panel" id="context-chat-panel" aria-label="Assistant IA contextuel" hidden>
-        <header class="context-chat-header"><div><strong>✦ Assistant IA</strong><div id="context-chat-label">Chargement du contexte…</div></div><button type="button" class="context-chat-close" aria-label="Fermer l’assistant">×</button></header>
-        <div class="context-chat-messages" id="context-chat-messages" aria-live="polite"></div>
-        <div class="context-chat-status" id="context-chat-status" role="status"></div>
-        <div class="context-chat-voice"><select id="context-chat-language" aria-label="Langue de la dictée"><option value="fr-FR">🇫🇷 Français</option><option value="en-US">🇬🇧 English</option><option value="ar-SA">🇸🇦 العربية</option></select><button type="button" id="context-chat-mic" aria-pressed="false">🎙 Dicter</button><span id="context-chat-voice-status" role="status"></span></div>
-        <form class="context-chat-form"><label class="context-chat-sr" for="context-chat-input">Votre question</label><textarea id="context-chat-input" rows="2" placeholder="Pose ta question…"></textarea><button type="submit" id="context-chat-send" aria-label="Envoyer la question">➤</button></form>
-        <div class="context-chat-footer"><span>Contexte de la page inclus</span><a href="assistant.html">Réglages et assistant complet ↗</a></div>
+        <header class="context-chat-header">
+          <div class="context-chat-header-main">
+            <button type="button" class="context-chat-nav-btn" id="context-chat-toggle-sessions" aria-label="Historique des conversations" title="Historique des conversations">
+              <svg class="context-chat-history-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="3" width="18" height="18" rx="3"></rect>
+                <line x1="15" y1="3" x2="15" y2="21"></line>
+              </svg>
+            </button>
+            <div class="context-chat-header-text">
+              <div class="context-chat-title-row">
+                <strong>✦ Assistant IA</strong>
+                <span class="context-chat-session-badge" id="context-chat-session-badge">Session en cours</span>
+              </div>
+              <div id="context-chat-label">Chargement du contexte…</div>
+            </div>
+          </div>
+          <div class="context-chat-header-actions">
+            <button type="button" class="context-chat-header-btn" id="context-chat-clear-view" aria-label="Effacer l’affichage de la discussion" title="Effacer l’affichage (conserve l’historique)">🧹</button>
+            <button type="button" class="context-chat-close" aria-label="Fermer l’assistant">×</button>
+          </div>
+        </header>
+
+        <div class="context-chat-sessions-drawer" id="context-chat-sessions-drawer" hidden>
+          <div class="context-chat-sessions-drawer-header">
+            <div class="context-chat-sessions-drawer-title">Sessions de discussion</div>
+            <button type="button" class="context-chat-btn-new-session" id="context-chat-btn-new-session">+ Nouvelle session</button>
+          </div>
+          <div class="context-chat-sessions-filter">
+            <button type="button" class="context-chat-filter-btn is-active" data-filter="all">Toutes</button>
+            <button type="button" class="context-chat-filter-btn" data-filter="current">Cette page</button>
+            <button type="button" class="context-chat-filter-btn" data-filter="active">En cours</button>
+            <button type="button" class="context-chat-filter-btn" data-filter="closed">Closes</button>
+          </div>
+          <div class="context-chat-sessions-list" id="context-chat-sessions-list"></div>
+        </div>
+
+        <div class="context-chat-body" id="context-chat-body">
+          <div class="context-chat-messages" id="context-chat-messages" aria-live="polite"></div>
+          <div class="context-chat-dock">
+            <div class="context-chat-suggestions" id="context-chat-suggestions">
+              <div class="context-chat-suggestions-head">
+                <div class="context-chat-suggestions-title">
+                  <button type="button" id="context-chat-suggestions-toggle" aria-expanded="true" aria-controls="context-chat-suggestion-list" title="Replier les suggestions">▾</button>
+                  <span>Suggestions</span>
+                </div>
+                <button type="button" id="context-chat-regenerate">↻ Affiner</button>
+              </div>
+              <div class="context-chat-suggestion-list" id="context-chat-suggestion-list"></div>
+            </div>
+            <div class="context-chat-status" id="context-chat-status" role="status"></div>
+            <div class="context-chat-closed-notice" id="context-chat-closed-notice" hidden>
+              <div class="context-chat-closed-notice-text">
+                🔒 <strong>Session terminée</strong> : Cette discussion est en consultation seule.
+              </div>
+              <button type="button" class="context-chat-btn-resume" id="context-chat-new-from-closed">+ Nouvelle discussion</button>
+            </div>
+            <form class="context-chat-form" id="context-chat-form">
+              <label class="context-chat-sr" for="context-chat-input">Votre question</label>
+              <div class="context-chat-input-tools">
+                <select id="context-chat-language" aria-label="Langue de la dictée" title="Langue de la dictée">
+                  <option value="fr-FR">FR</option>
+                  <option value="en-US">EN</option>
+                  <option value="ar-SA">AR</option>
+                </select>
+                <button type="button" id="context-chat-mic" aria-label="Activer la dictée" title="Dicter" aria-pressed="false">🎙</button>
+              </div>
+              <textarea id="context-chat-input" rows="2" placeholder="Pose ta question…"></textarea>
+              <button type="submit" id="context-chat-send" aria-label="Envoyer la question">➤</button>
+            </form>
+            <div class="context-chat-voice-status" id="context-chat-voice-status" role="status"></div>
+            <div class="context-chat-footer">
+              <div class="context-chat-footer-left">
+                <span id="context-chat-session-actions-slot"></span>
+              </div>
+              <a href="assistant.html">Réglages et assistant complet ↗</a>
+            </div>
+          </div>
+        </div>
       </section>`;
     document.body.appendChild(root);
     const launcher = root.querySelector(".context-chat-launcher");
@@ -269,19 +845,81 @@
       try { if (input.value) sessionStorage.setItem(draftKey, input.value); else sessionStorage.removeItem(draftKey); } catch (_) { /* ignore */ }
     });
     dictation = createDictation(input, document.getElementById("context-chat-mic"), document.getElementById("context-chat-language"), document.getElementById("context-chat-voice-status"));
-    const close = () => { dictation.stop(); panel.hidden = true; launcher.setAttribute("aria-expanded", "false"); launcher.focus(); };
+
+    // Gestion du repli des suggestions
+    const suggestionsBlock = document.getElementById("context-chat-suggestions");
+    const suggestionsToggle = document.getElementById("context-chat-suggestions-toggle");
+    const setSuggestionsCollapsed = (collapsed) => {
+      suggestionsBlock.classList.toggle("is-collapsed", collapsed);
+      suggestionsToggle.textContent = collapsed ? "▸" : "▾";
+      suggestionsToggle.setAttribute("aria-expanded", String(!collapsed));
+      suggestionsToggle.title = collapsed ? "Afficher les suggestions" : "Replier les suggestions";
+      try { localStorage.setItem("em_context_suggestions_collapsed", collapsed ? "1" : "0"); } catch (_) { /* ignore */ }
+    };
+    let suggestionsCollapsed = true;
+    try { suggestionsCollapsed = (localStorage.getItem("em_context_suggestions_collapsed") || "1") === "1"; } catch (_) { /* default: compact */ }
+    setSuggestionsCollapsed(suggestionsCollapsed);
+    suggestionsToggle.addEventListener("click", () => {
+      setSuggestionsCollapsed(!suggestionsBlock.classList.contains("is-collapsed"));
+    });
+
+    // Bascule du tiroir des sessions
+    document.getElementById("context-chat-toggle-sessions")?.addEventListener("click", () => {
+      toggleSessionsDrawer();
+    });
+
+    // Boutons de nouvelle session
+    document.getElementById("context-chat-btn-new-session")?.addEventListener("click", () => {
+      createNewSession(currentContext);
+    });
+    document.getElementById("context-chat-new-from-closed")?.addEventListener("click", () => {
+      createNewSession(currentContext);
+    });
+
+    // Bouton effacer l'affichage (uniquement côté affichage)
+    document.getElementById("context-chat-clear-view")?.addEventListener("click", () => {
+      if (!currentSession) return;
+      if (clearedDisplaySessions.has(currentSession.id)) {
+        clearedDisplaySessions.delete(currentSession.id);
+      } else {
+        clearedDisplaySessions.add(currentSession.id);
+      }
+      updateSessionUI();
+      renderHistory();
+    });
+
+    // Filtres du tiroir des sessions
+    root.querySelectorAll(".context-chat-filter-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        root.querySelectorAll(".context-chat-filter-btn").forEach((b) => b.classList.remove("is-active"));
+        btn.classList.add("is-active");
+        sessionsFilter = btn.dataset.filter || "all";
+        renderSessionsList();
+      });
+    });
+
+    const close = () => { dictation.stop(); panel.hidden = true; root.classList.remove("is-open"); launcher.setAttribute("aria-expanded", "false"); launcher.focus(); };
     launcher.addEventListener("click", async () => {
       if (!panel.hidden) { close(); return; }
       panel.hidden = false;
+      root.classList.add("is-open");
       launcher.setAttribute("aria-expanded", "true");
       resizeInput();
-      try { await selectContext(await context()); } catch (err) { document.getElementById("context-chat-status").textContent = err.message; }
+      try { await selectContext(await context(), true); } catch (err) { document.getElementById("context-chat-status").textContent = err.message; }
       document.getElementById("context-chat-input").focus();
     });
     root.querySelector(".context-chat-close").addEventListener("click", close);
+    document.getElementById("context-chat-regenerate").addEventListener("click", async () => {
+      try { await regenerateContextSuggestions(await context()); } catch (_) { /* Les erreurs restent optionnelles. */ }
+    });
     root.querySelector("form").addEventListener("submit", (event) => { event.preventDefault(); send(); });
     root.querySelector("textarea").addEventListener("keydown", (event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); send(); } });
-    root.addEventListener("keydown", (event) => { if (event.key === "Escape" && !panel.hidden) close(); });
+    root.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && !panel.hidden) {
+        if (sessionsDrawerOpen) closeSessionsDrawer();
+        else close();
+      }
+    });
     const weekRange = document.getElementById("week-range");
     if (weekRange) {
       new MutationObserver(async () => {
@@ -290,7 +928,7 @@
       }).observe(weekRange, { childList: true, characterData: true, subtree: true });
     }
   }
-  window.EM_CONTEXT_CHAT = { context, createDictation };
+  window.EM_CONTEXT_CHAT = { context, createDictation, loadAllSessions, saveAllSessions, createNewSession };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
   else init();
 })();

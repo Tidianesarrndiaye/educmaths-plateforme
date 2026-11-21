@@ -2,7 +2,8 @@
    EducMaths — logique de la page d'accueil
    ============================================================ */
 
-const FIRST_NAME = "Cheikh";
+const FIRST_NAME = "Ahmed Tidiane Sarr";
+const LAST_NAME = "NDIAYE";
 const MATH_KEYWORDS = ["bifurcation", "dérivées partielles", "optimisation stochastique", "edp"];
 
 // Même logique que dans app-planning.js : une ligne d'EDT propre à un groupe TD/TP
@@ -33,7 +34,7 @@ function isMathEntry(text) {
 async function renderGreeting() {
   const start = await EM_DATE.getSemesterStart();
   const diff = EM_DATE.daysUntil(start);
-  document.getElementById("greeting").textContent = `Bonjour ${FIRST_NAME} 👋`;
+  document.getElementById("greeting").textContent = `Bonjour ${FIRST_NAME} ${LAST_NAME} 👋`;
   const today = new Date().toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
   document.getElementById("subheading").textContent = `${today[0].toUpperCase() + today.slice(1)} — Semestre 7, École Centrale Casablanca`;
 
