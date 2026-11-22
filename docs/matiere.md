@@ -1,65 +1,50 @@
-# Page Matière
+﻿# Matières et bibliothèque
 
-Documentation de la page **Matière** ([`matiere.html`](../matiere.html) /
-[`js/app-matiere.js`](../js/app-matiere.js)) : la liste des cours d'une matière,
-avec ses statistiques et sa gestion (ajout/édition/suppression).
+## Créer une matière et un cours
 
-## 1. En-tête
+Dans le menu latéral, clique sur le **＋** à côté de **Matières**. Le **Nom complet** suffit. Le nom court reprend ce nom si tu laisses le champ vide. Tu peux préciser l’enseignant et la couleur. **Créer la matière** ouvre sa page et le serveur crée le dossier associé dans `S7-2026-2027/`.
 
-![En-tête de la matière](images/matiere_header.png)
+![En-tête d’une matière](images/matiere_header.png)
 
-| Bouton | Fonction |
+Clique sur **＋ Ajouter un cours**, renseigne le titre et éventuellement la date au format `AAAA-MM-JJ`, puis clique sur **Ajouter**. Ouvre le cours dans la liste pour prendre des notes. Un support PDF et une date sont facultatifs.
+
+![Formulaire d’ajout de cours](images/matiere_modal_ajout.png)
+
+La page présente le niveau global, les cours terminés, la moyenne aux tests et les échéances connues. Dans le menu de la matière, les quatre sections affichent leurs compteurs. Les sections vides indiquent où déposer les documents.
+
+## Ranger les supports sur disque
+
+Exemple pour la matière **Forum** :
+
+```text
+S7-2026-2027/Forum/
+  Cours/Intervention.pdf
+  TPs/Atelier.md
+  TPs/Corrections/Solution.pdf
+  Annexes/Programme.docx
+  notes/Conférences — Ouverture.md
+```
+
+| Section | Fichiers reconnus |
 |---|---|
-| **✏️ Modifier** | Ouvre la modale d'édition de la matière (voir plus bas). |
-| **＋ Ajouter un cours** | Ouvre la modale d'ajout de cours (voir plus bas). |
+| Cours | PDF, images PNG/JPEG/GIF/WebP, texte et Markdown. L’importeur cherche directement dans les sous-dossiers de cours reconnus (par exemple `Cours/`, `Slides/`, `Chapitres/`). À défaut, il lit les fichiers à la racine de la matière. |
+| TD/TP | Énoncés PDF, texte ou Markdown reconnus par leur nom ou leur emplacement, y compris les ateliers sans numéro dans un dossier de TD ou de TP. Les images et les ressources des sous-dossiers techniques sont écartées. |
+| Corrections | Corrigés d’exercices reconnus par leur nom ou par leur dossier. Un corrigé peut couvrir plusieurs TD. |
+| Compléments | Documents annexes dans les dossiers reconnus comme `Annexes/`, `Compléments/` ou `Ressources/`. Les fichiers bureautiques peuvent être téléchargés. Les archives ZIP sont ignorées. |
 
-En dessous : trois tuiles de statistiques (niveau global, nombre de cours
-terminés, moyenne aux tests de maîtrise), puis une carte d'échéances si un
-examen ou un rattrapage est renseigné pour la matière (compte à rebours en
-jours).
+Après avoir déposé les fichiers, clique sur **Importer les fichiers** dans le menu latéral. Le serveur analyse aussi la bibliothèque au démarrage. Un dossier de matière encore vide peut être reconnu. Plusieurs dossiers identifiés comme la même matière peuvent alimenter une seule page. Les notes existantes gardent leur emplacement associé.
 
-## 2. Liste des cours
+![Liste des cours d’une matière](images/matiere_courses.png)
 
-![Liste des cours](images/matiere_courses.png)
+## Modifier, retirer ou supprimer
 
-Chaque ligne mène à la page du cours ([`cours.html`](../cours.html)) et
-affiche sa date, un badge de dernier score de test s'il existe, et un badge
-« ✓ Terminé » / « En cours ».
+**Modifier** permet de changer le nom complet, le nom court, l’enseignant et la couleur. Depuis un cours, **Renommer** modifie son titre. Les fichiers de notes sont recherchés par titre de cours. Après un renommage, adapte leur préfixe sur disque si nécessaire. [Noms des fichiers de notes](editeur-notes.md)
 
-| Bouton | Fonction |
+![Formulaire de modification de la matière](images/matiere_modal_edition.png)
+
+| Action | Effet |
 |---|---|
-| **🗑** | Supprime le cours. Si le cours est connecté à un fichier du dossier local (`S7-2026-2027/...`), propose plutôt de le **retirer ponctuellement** (peut réapparaître si le dossier est resynchronisé) ou de l'**exclure définitivement**. |
-
-En dessous, une barre d'onglets (**📘 Cours · 🧮 TDs · ✅ Corrections · 📎
-Compléments**) donne accès aux contenus détectés automatiquement dans le
-dossier local de la matière — un onglet n'apparaît que s'il contient au moins
-un document. Chaque ligne de document propose un bouton **▶ Lire** (ou
-**⬇ Télécharger** pour un format non prévisualisable, ex. `.docx`) et un
-bouton **🗑** qui exclut définitivement ce document (il ne sera plus jamais
-reconnecté, même après une nouvelle synchronisation du dossier local).
-
-- **TDs** : énoncés numérotés (`TD1...`, `TP2...`) trouvés dans le dossier.
-- **Corrections** : corrigés numérotés, ou un corrigé unique couvrant tous
-  les TDs (ex. « Phy Stat correction TDs.pdf »).
-- **Compléments** : tout document ni cours ni TD trouvé dans un sous-dossier
-  `Compléments`/`Annexes`/`Ressources`/`Documents` de la matière (fiches,
-  tutoriels...) — tout format accepté sauf les archives `.zip`, non prises
-  en charge.
-
-## 3. Modale « Nouveau cours »
-
-![Modale d'ajout de cours](images/matiere_modal_ajout.png)
-
-Titre du cours (obligatoire) et date optionnelle (`AAAA-MM-JJ`) ; **Ajouter**
-crée le cours et l'affiche immédiatement dans la liste.
-
-## 4. Modale « Modifier la matière »
-
-![Modale d'édition de la matière](images/matiere_modal_edition.png)
-
-| Champ | Rôle |
-|---|---|
-| Nom complet / Nom court | Nom affiché en entier, et sa version courte (sidebar, badges...). |
-| Enseignant | Affiché sous le titre de la matière. |
-| Couleur | Code hexadécimal (`#4f6df5`) utilisé pour le point de couleur de la matière dans la navigation. |
-| **Supprimer la matière** | Supprime définitivement la matière **et tous ses cours** (confirmation demandée) — action irréversible. |
+| Retirer un cours relié à un support | Le cours et sa progression sont retirés de l’application. Il peut réapparaître lors d’une synchronisation. |
+| Exclure un cours ou un document de bibliothèque | L’application mémorise l’exclusion de ce fichier pour les imports suivants. Le support reste sur disque. |
+| Supprimer un cours ajouté à la main | Une confirmation précède la suppression du cours et de ses données de progression. |
+| Supprimer la matière | Après confirmation, la matière et ses données sont supprimées. Le serveur supprime aussi les dossiers locaux associés qui ne sont utilisés par aucune matière restante, **y compris leurs notes et supports**, puis resynchronise la bibliothèque. Copie les fichiers à conserver avant de confirmer. |

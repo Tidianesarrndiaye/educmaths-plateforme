@@ -1,12 +1,10 @@
-# Page Cours — onglets Résumé, TDs, Test de maîtrise
+# Réviser un cours avec le résumé, les TD/TP et le test de maîtrise
 
 Suite de [`editeur-notes.md`](editeur-notes.md) (onglet **Cours**), voici les
 trois autres onglets de la page d'un cours
 ([`cours.html`](../cours.html) / [`js/app-cours.js`](../js/app-cours.js)).
 
-Les trois onglets envoient à l'IA le même « contexte de cours » : le support
-officiel (PDF/image connecté depuis le dossier local, s'il existe), toutes les
-notes de cours écrites, et les pièces jointes uploadées dans l'onglet Cours.
+Le résumé et le QCM utilisent le support officiel disponible, les notes Markdown accessibles au serveur et les pièces jointes du cours. La correction d’un TD utilise la copie déposée et son énoncé éventuel. Les appels passent par le fournisseur choisi dans les [réglages de l’assistant](assistant-ia.md).
 
 ## 1. Résumé
 
@@ -19,22 +17,23 @@ notes de cours écrites, et les pièces jointes uploadées dans l'onglet Cours.
 | **👁 Aperçu** / **✏️ Modifier** | Bascule entre le texte brut et son rendu (titres, gras, LaTeX). |
 | **Enregistrer le résumé** | Sauvegarde immédiate. |
 
+Pour générer une fiche, ajoute d’abord une note, un support ou une pièce jointe. Tu peux aussi rédiger le résumé toi-même et l’enregistrer. Le résumé appartient à l’état du cours et figure dans l’export JSON. Les notes Markdown se sauvegardent sur disque.
+
 En cas d'échec de génération (clé API manquante, erreur réseau...), une
 bannière d'erreur apparaît avec un bouton **🔄 Réessayer la génération**.
 
-## 2. TDs
+## 2. TD/TP
 
 ![Onglet TDs](images/cours_tds.png)
 
-Chaque cours a un nombre de « slots » de TD (réglable par défaut dans
-Réglages, ou en cliquant **＋ Ajouter un TD** pour en rajouter un ponctuellement).
+Chaque cours propose des emplacements de TD. **Assistant IA → Réglages** définit leur nombre initial. Clique sur **＋ Ajouter un TD** pour en créer un de plus dans ce cours.
 
 | Élément | Fonction |
 |---|---|
 | Énoncé (optionnel) | Fichier de l'énoncé du TD — soit uploadé, soit déjà lié automatiquement depuis le dossier de cours local (bouton **▶ Lire** pour l'ouvrir, **🗑** pour le détacher définitivement si ce n'est pas le bon). |
 | Ma réponse | Ta copie (photo, PDF, texte...) à faire corriger. Le bouton de correction ne s'active qu'une fois un fichier choisi ici. |
 | **🤖 Corriger avec l'IA** | Envoie l'énoncé (si fourni) et ta réponse à l'IA, qui corrige comme un professeur : ce qui est juste/faux/incomplet, la méthode correcte si besoin, une note indicative sur 20 et 2-3 conseils concrets. |
-| **Effacer** | Vide ce slot (énoncé, réponse, correction). |
+| **Effacer** | Vide l’emplacement (énoncé, réponse, correction). Si l’énoncé est lié à la bibliothèque, l’application l’exclut aussi du rattachement automatique. Le fichier source reste sur disque. |
 
 ## 3. Test de maîtrise
 
@@ -47,6 +46,8 @@ Réglages, ou en cliquant **＋ Ajouter un TD** pour en rajouter un ponctuelleme
 | **Valider mes réponses** | Corrige immédiatement : bonnes réponses en vert, ta réponse fausse en rouge, avec une courte explication sous chaque question. |
 | **Recommencer ce test** | Après validation, permet de refaire le même questionnaire. La nouvelle tentative est enregistrée séparément. |
 | Historique des tentatives | Ouvre une tentative datée pour revoir toutes ses questions et options, tes réponses, les bonnes réponses et les explications. Les questions laissées sans réponse sont signalées. Le score compte dans les statistiques globales de progression de la matière. |
+
+Un questionnaire déjà fourni ou enregistré peut être passé et corrigé localement. La génération d’un nouveau QCM utilise l’IA. Dans les indicateurs de maîtrise, seule la dernière tentative de chaque cours testé compte pour la moyenne.
 
 Chaque nouvelle tentative conserve sa propre copie du questionnaire et du corrigé,
 même après un rechargement, la génération d'un autre test ou la mise à jour d'un test

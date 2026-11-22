@@ -1,107 +1,47 @@
-# Éditeur de notes de cours
+﻿# Éditeur de notes de cours
 
-Documentation de l'éditeur utilisé dans l'onglet **Cours** de chaque cours (carte
-« Notes »), implémenté par [`js/editor-enhanced.js`](../js/editor-enhanced.js)
-(mise en forme) et [`js/app-cours.js`](../js/app-cours.js) (liste des notes,
-sauvegarde, dictée vocale).
+Dans **Matière → Cours → Nouvelle note**, donne un titre à ta note et écris dans la zone d’édition. Tu peux créer plusieurs notes pour un même cours. L’éditeur CodeMirror colore le Markdown pendant la frappe. **Aperçu** affiche le rendu des titres, des listes et des formules LaTeX. **Modifier** ramène au texte source.
 
-L'éditeur affiche et enregistre du **Markdown brut** (pas de rendu visuel en
-direct) : les `**gras**`, `# Titre`, `$formule$`, etc. restent visibles tels
-quels pendant la frappe. Pour voir le rendu final (gras, titres, formules
-LaTeX), utiliser le bouton **👁 Aperçu**.
+![Vue d’ensemble de l’éditeur](images/editor_full.png)
 
-![Vue d'ensemble de l'éditeur de note](images/editor_full.png)
+## Enregistrer et retrouver une note
 
-## 1. Barre du haut de la note
+Laisse le serveur Python ouvert. Quand tu écris, l’indicateur passe de **Frappe en cours…** à **Sauvegardé à…**. Attends cette confirmation après ta dernière modification. **Enregistrer** permet aussi de valider un changement de titre. Le bouton corbeille supprime le fichier de la note ouverte.
 
-| Élément | Fonction |
-|---|---|
-| Champ titre | Titre de la note (sert aussi de nom de fichier `.md` sur le disque). |
-| **👁 Aperçu** / **✏️ Modifier** | Bascule entre le texte brut (édition) et son rendu Markdown + LaTeX (lecture). |
-| **🗑** | Supprime définitivement la note ouverte (avec son fichier `.md`). |
+Les notes sont des fichiers Markdown dans `S7-2026-2027/<dossier matière>/notes/`. La liste d’un cours reconnaît le préfixe exact **`Titre du cours — `** (espaces autour du tiret) et l’extension `.md`. Par exemple, pour ajouter une note au cours « Conférences » de « Forum », dépose `Conférences — Questions.md` dans `S7-2026-2027/Forum/notes/`, puis recharge le cours. Si tu renommes le cours, les fichiers déjà écrits gardent leur ancien préfixe sur disque.
 
-## 2. Panneau de dictée vocale
+## Joindre un support
+
+Dans **Pièces jointes**, ajoute une copie de ton document, puis utilise **Lire**, **Télécharger** ou **Suppr.** sur la ligne correspondante. Le fichier ajouté par ce formulaire est inclus dans les données du cours et dans l’export du profil. Un support officiel affiché au-dessus des notes provient du dossier de bibliothèque. [Ouvrir le lecteur](README.md#ouvrir-un-document-dans-le-lecteur)
+
+## Dicter et mettre en forme
 
 ![Panneau de dictée](images/editor_transcribe.png)
 
-| Bouton | Fonction |
-|---|---|
-| **🎙 Démarrer la dictée** / **⏹ Arrêter la dictée** | Lance/arrête la reconnaissance vocale du navigateur (Web Speech API, en français). Le texte reconnu s'affiche en direct dans la zone de brouillon en dessous, et la dictée se relance automatiquement si le navigateur la coupe (silence, réseau) tant qu'on n'a pas cliqué sur « Arrêter ». Nécessite Chrome ou Edge. |
-| **➕ Insérer tel quel** | Ajoute le texte brut dicté à la fin de la note, sans passer par l'IA. |
-| **✨ Mettre en forme et ajouter à la note** | Envoie le texte brut à l'IA (fournisseur choisi dans Réglages), avec en exemples 2-3 notes déjà existantes dans la matière pour reproduire ton style de mise en forme, puis ajoute le résultat à la fin de la note. |
+1. Dans une note ouverte, sélectionne **français**, **anglais** ou **arabe**. Utilise un navigateur proposant la reconnaissance vocale, comme Chrome ou Edge, puis clique sur **Démarrer la dictée** et autorise le microphone.
+2. Clique sur **Arrêter la dictée** et relis la transcription. Tu peux corriger un nom, un chiffre ou une formule avant l’insertion.
+3. **Insérer tel quel** ajoute le texte brut à la fin de la note. **Mettre en forme et ajouter à la note** demande au fournisseur choisi de structurer le texte et ajoute le résultat au même endroit. La requête peut inclure jusqu’à trois autres notes récentes de la matière comme exemples de style.
+4. Si la mise en forme échoue ou que la réponse est tronquée, le brouillon reste disponible. Tu peux réessayer avec un passage plus court ou insérer le brut et reprendre au clavier.
 
-Le brouillon (texte dicté pas encore inséré dans la note) est sauvegardé au
-fil de la dictée dans le navigateur (`localStorage`, par matière/cours), et
-restauré automatiquement si la page est rechargée avant d'avoir cliqué
-« Insérer » ou « Mettre en forme ». Un avertissement de confirmation apparaît
-aussi si on quitte/recharge la page pendant une dictée en cours ou avec un
-brouillon non inséré.
+Le brouillon de dictée est mémorisé par matière et par cours dans le navigateur. Si la page est rechargée, reviens au même cours dans le même navigateur pour le retrouver. Pour mettre en forme un passage **déjà tapé**, enregistre-le, colle-le dans l’assistant et copie sa réponse dans une nouvelle note. [Configuration de l’IA](assistant-ia.md)
 
-## 3. Barre d'outils de mise en forme
+## Barre d’outils et raccourcis
 
-![Barre d'outils](images/editor_toolbar.png)
+![Barre d’outils de l’éditeur](images/editor_toolbar.png)
 
-| Bouton | Raccourci | Action |
+Dans le tableau, utilise **Ctrl** sous Windows/Linux et **Cmd** sur macOS pour les raccourcis de mise en forme.
+
+| Outil | Raccourci | Action |
 |---|---|---|
-| Gras | `Ctrl+B` | Entoure la sélection de `**...**`. |
-| Italique | `Ctrl+I` | Entoure la sélection de `*...*`. |
-| H1 / H2 / H3 | `Ctrl+1` / `Ctrl+2` / `Ctrl+3` | Insère `# ` / `## ` / `### ` en début de ligne suivante. |
-| **• List** | — | Insère `- ` (élément de liste à puces). |
-| **1. List** | — | Insère `1. ` (élément de liste numérotée). |
-| 🔗 Lien | — | Demande une URL (et un texte si rien n'est sélectionné), insère `[texte](url)`. |
-| 📷 Image | — | Demande une URL et un texte alternatif, insère `![alt](url)`. |
-| `$...$` | `Ctrl+M` | Entoure la sélection d'une formule LaTeX en ligne. |
-| `$$...$$` | `Ctrl+Shift+M` | Insère un bloc de formule LaTeX isolé, curseur placé au milieu. |
-| Matrix | — | Demande un nombre de lignes/colonnes puis insère un squelette `\begin{bmatrix}...\end{bmatrix}` à remplir, enveloppé dans `$$...$$` (rendu en mode display, pas en ligne). |
-| 🎯 Focus | `Ctrl+Shift+F` | Voir section dédiée ci-dessous. |
-| 📑 TOC | — | Affiche/masque une table des matières générée à partir des lignes `#`/`##`/`###` de la note ; cliquer un titre y déplace le curseur. |
+| Gras / Italique | Ctrl+B / Ctrl+I | Entoure la sélection de marqueurs Markdown. |
+| H1 / H2 / H3 | Ctrl+1 / 2 / 3 | Applique le niveau aux lignes sélectionnées. Appuyer de nouveau sur le même niveau retire le titre. |
+| Listes | Boutons **• List** et **1. List** | Ajoute une puce ou numérote les lignes sélectionnées. Entrée continue la liste. Entrée sur un élément vide en sort. |
+| Lien / Image | Boutons de la barre | Insère un lien avec son libellé ou une image avec son texte alternatif. Coller une URL sur une sélection transforme celle-ci en lien. Une image collée est incorporée dans le Markdown. |
+| Formule en ligne / bloc | Ctrl+M / Ctrl+Maj+M | Insère les délimiteurs LaTeX. Taper trois signes dollar successifs ouvre aussi un bloc. |
+| Matrix | Bouton **Matrix** | Demande les dimensions et crée une matrice. Tab passe à la cellule suivante, Maj+Tab revient à la précédente. |
+| Focus | Ctrl+Maj+F | Met la ligne active en évidence et atténue les autres. |
+| TOC | Bouton **TOC** | Affiche les titres de la note et permet de rejoindre une section. |
 
-### Mode focus (🎯)
+![Mode focus](images/editor_focus_mode.png)
 
-![Mode focus activé](images/editor_focus_mode.png)
-
-Aide à se concentrer sur la ligne en cours de rédaction :
-- Tout le texte passe en gris atténué.
-- Seule la ligne où se trouve le curseur reste en couleur normale, avec un
-  léger fond surligné, et se met à jour à chaque déplacement du curseur (clic
-  ou flèches).
-- On peut écrire normalement en mode focus (c'est prévu) : un bug faisait
-  auparavant revenir le curseur au tout début de la ligne à chaque caractère
-  tapé (le texte ressortait à l'envers) — corrigé en réécrivant
-  `updateFocusLine()` pour ne plus déplacer le nœud texte du curseur quand la
-  ligne active n'a pas changé, et pour restaurer explicitement la position du
-  curseur sinon.
-
-## 4. Raccourcis sans bouton dédié
-
-- **Tab** après un mot-clé (`frac`, `sqrt`, `sum`, `int`, `matrix`, `pmatrix`,
-  `cases`, `align`, `vec`, `hat`, `bar`, `dot`, `ddot`, `tilde`, `textbf`,
-  `textit`, `mathbf`…) : développe un squelette LaTeX, avec `Tab` pour sauter
-  d'un `{}` à remplir au suivant.
-- **Auto-formatage** : taper un mot-clé suivi d'un espace (`pi`, `alpha`,
-  `sum`, `RR`, `->`, `<=`, `!=`…) le convertit automatiquement en commande
-  LaTeX (`\pi `, `\alpha `, `\sum `, `\mathbb{R}`, `\rightarrow `…).
-- **Entrée** : continue automatiquement les listes à puces/numérotées (et en
-  sort si la ligne est vide), ferme automatiquement un bloc `$$` ouvert.
-- **Ctrl+Shift+D** : duplique la ligne courante.
-- **Ctrl+Shift+K** : supprime la ligne courante.
-- **Alt+↑ / Alt+↓** : déplace la ligne courante vers le haut/bas.
-- **Coller une URL** : propose de l'insérer comme lien Markdown.
-- **Coller une image** (presse-papiers) : l'insère en base64 (`![nom](data:...)`).
-
-## 5. Bas de la note
-
-- Indicateur d'auto-sauvegarde (« Frappe en cours… » puis « Sauvegardé à HH:MM:SS »,
-  ~900 ms après la dernière frappe).
-- Bouton **Enregistrer** : sauvegarde immédiate.
-
-## Limites connues
-
-- Pas de rendu WYSIWYG en direct : le Markdown reste visible tel quel pendant
-  l'édition (utiliser « Aperçu » pour le rendu final).
-- Les icônes Gras/Italique de la barre d'outils peuvent s'afficher comme des
-  glyphes génériques selon les polices installées sur la machine — purement
-  cosmétique, sans impact sur la fonction du bouton (le tooltip au survol
-  reste correct).
-- La dictée vocale nécessite un navigateur basé sur Chromium (Chrome, Edge) ;
-  Firefox ne supporte pas la Web Speech API.
+Tape `frac`, puis **Tab** pour obtenir une fraction à compléter. D’autres modèles couvrent notamment les racines, les intégrales, les sommes et les matrices. Certains mots suivis d’une espace, comme `alpha` ou `pi`, deviennent des commandes LaTeX. **Ctrl+Maj+D** duplique la ligne. **Alt+↑/↓** la déplace sous Windows/Linux.

@@ -5,7 +5,7 @@
 EducMaths is a fully local study platform for S7 at ECC Casablanca. The app is a static front-end plus a small Python server that serves the site, persists state, imports course files from `S7-2026-2027/`, and exposes a few local APIs for notes, logs, and data sync.
 
 The main architecture is:
-- HTML entry points at the repository root (`index.html`, `planning.html`, `matiere.html`, `cours.html`, `assistant.html`, `lecteur.html`).
+- HTML entry points at the repository root (`index.html`, `planning.html`, `matiere.html`, `matiere-nouvelle.html`, `cours.html`, `assistant.html`, `lecteur.html`).
 - Shared client-side logic in `js/`.
 - Local server and maintenance scripts in `outils/`.
 - Course assets and generated notes under `S7-2026-2027/`.
@@ -19,7 +19,7 @@ The main architecture is:
 - Import/sync the course library: `python3 outils/importer_cours.py`
 - Regenerate timetable data from an Excel file: `python3 outils/regenerer_donnees.py chemin/vers/EDT.xlsx`
 - Run JavaScript critical tests: `node tests/critical.test.js`
-- Run Python tests: `python -m unittest tests.test_serveur_logging tests.test_import_bibliotheque`
+- Run Python tests: `python -m unittest discover -s tests -p "test_*.py"`
 
 Single-test examples:
 - Python: `python -m unittest tests.test_import_bibliotheque.TestSyncLibrary.test_reports_only_files_added_since_previous_sync`
@@ -27,7 +27,7 @@ Single-test examples:
 
 ## Key conventions
 
-- Keep the app fully local: no CDN dependencies, no external runtime services, and vendorized browser libraries stay under `vendor/`.
+- Serve frontend assets from `vendor/`. Note taking works with the local Python server. Optional AI requests use the selected external provider. NVIDIA NIM requests go through the local server.
 - Preserve the shared AI provider contract in `js/ai-providers.js`: each provider module exposes the same `call*()` shape, and the selector dispatches by provider id.
 - Treat `S7-2026-2027/` as the source of truth for course discovery. The importer regenerates `js/data-library.js` and must not overwrite user notes or existing course data.
 - Notes are real Markdown files on disk under each subject’s `notes/` folder when the server is running; changes should respect that file-backed persistence.
