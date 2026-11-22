@@ -1,66 +1,51 @@
-# Assistant IA
+﻿# Assistant IA
 
-Documentation de la page **Assistant IA** ([`assistant.html`](../assistant.html) /
-[`js/app-assistant.js`](../js/app-assistant.js)) : un chat avec l'IA (fournisseur
-choisi dans Réglages) qui peut voir ton emploi du temps, tes statistiques et le
-contenu d'un cours précis si tu le souhaites.
+Ouvre **Assistant IA** dans la barre du haut pour configurer ton fournisseur, discuter ou gérer une sauvegarde. Le bouton flottant **✦ Assistant IA** permet aussi de poser une question en gardant le cours à l’écran.
 
-## 1. Conversation
+## Régler le fournisseur
 
-![Zone de chat](images/assistant_chat.png)
+![Panneau des réglages](images/assistant_reglages.png)
 
-| Élément | Fonction |
+Ouvre **Réglages**, choisis un **Fournisseur IA**, renseigne ta clé personnelle et clique sur **Enregistrer les réglages**. Le panneau s’ouvre automatiquement si le fournisseur sélectionné attend une clé. Envoie une courte question pour vérifier l’accès de ton compte au modèle.
+
+| Fournisseur | Utilisation dans EducMaths |
 |---|---|
-| Zone de texte | Saisie de la question. `Entrée` envoie, `Maj+Entrée` fait un retour à la ligne. |
-| **Envoyer** | Envoie le message à l'IA. |
-| **📋** (sur une réponse) | Copie le texte brut de la réponse (pas le rendu HTML) dans le presse-papiers. |
-| **🔄 Réessayer ce prompt** | Apparaît uniquement sur un message en échec (bannière rouge) ; relance exactement le même prompt sans le retaper. |
+| Gemini (Google) | Premier choix pour mettre en forme du texte. Crée ta clé dans Google AI Studio. Choisis un modèle accessible au palier gratuit de ton projet. |
+| NVIDIA NIM | Solution de repli avec l’accès développeur pour le prototypage. Renseigne la clé du catalogue et l’identifiant du modèle. Le serveur Python relaie les appels. Choisis un modèle de vision pour une photo. Le connecteur ne lit pas le contenu des PDF. |
+| Claude (Anthropic) | Colle ta clé Anthropic et sélectionne un modèle auquel ton compte a accès. |
+| Mistral | Colle ta clé Mistral et renseigne un modèle de ton compte compatible avec le texte ou les pièces jointes utilisées. |
 
-Chaque échange est conservé (stocké dans le navigateur) et rechargé à l'ouverture
-de la page. Les 15 derniers messages de l'historique sont renvoyés à l'IA comme
-contexte de conversation (au-delà, les plus anciens sont ignorés pour ne pas
-surcharger la requête).
+Les quotas dépendent du compte et du modèle. Les liens de création des clés figurent dans le [README](../README.md#configurer-lia-pour-les-notes).
 
-## 2. Contexte à inclure
+Les réglages incluent aussi la date de rentrée et le nombre de TD par défaut pour les cours. Pour préremplir une installation, copie `js/config.local.example.js` vers `js/config.local.js` et renseigne les fournisseurs voulus. Une clé déjà enregistrée est prioritaire. Clique sur **↻** à côté du champ pour relire la valeur du fichier.
 
-![Panneau de contexte](images/assistant_contexte.png)
+## Poser une question dans l’assistant complet
 
-Panneau repliable (flèche **▾** en haut à droite, état mémorisé d'une visite à
-l'autre) qui permet d'enrichir la question envoyée à l'IA :
+![Conversation et réponses](images/assistant_chat.png)
 
-| Élément | Fonction |
+**Entrée** envoie et **Maj+Entrée** ajoute une ligne. Une suggestion remplit le champ de saisie, ce qui permet de la modifier avant l’envoi. **Affiner** demande de nouvelles suggestions en tenant compte des questions récentes. L’application peut aussi en générer après une réponse. Ces générations utilisent le fournisseur configuré.
+
+Le bouton **Copier la réponse** copie le Markdown. Pour mettre en forme des notes tapées, colle ton brouillon, demande par exemple « Regroupe ces idées par intervention, garde les noms et les chiffres », puis copie la réponse dans une nouvelle note. En cas d’erreur, **Réessayer ce prompt** relance la question. Jusqu’à 15 messages précédents de la conversation, hors erreurs, accompagnent la nouvelle demande.
+
+![Options de contexte](images/assistant_contexte.png)
+
+| Option de contexte | Ce que reçoit le fournisseur |
 |---|---|
-| ☐ Mon emploi du temps de la semaine | Ajoute la liste des créneaux de la semaine en cours (filtrée par tes groupes TD/TP et langue, comme sur la page Planning). |
-| ☐ Mes statistiques de progression | Ajoute le niveau, le % de cours terminés et la moyenne aux tests de maîtrise de chaque matière. |
-| Cours de référence | Sélectionne un cours précis : envoie son résumé (s'il existe), toutes ses notes de cours, son support officiel (PDF/image) et ses pièces jointes — pour poser une question ciblée dessus. |
-| **Effacer l'historique** | Supprime définitivement toute la conversation (après confirmation). |
+| Mon emploi du temps de la semaine | Malgré le libellé, cette case ajoute l’emploi du temps **daté du semestre entier**. Dans l’assistant complet, la requête inclut tous les groupes. |
+| Mes statistiques de progression | Matières, niveaux, pourcentages de cours terminés et moyennes aux tests disponibles. |
+| Cours de référence | Matière, cours, résumé existant, notes Markdown accessibles, support officiel lisible et pièces jointes image ou PDF. Le traitement dépend du fournisseur. |
 
-## 3. Réglages (⚙️)
+La date du jour, la rentrée et la semaine actuelle sont fournies même quand la case de l’emploi du temps est décochée. **Effacer l’historique** demande confirmation et efface les messages de l’assistant complet.
 
-![Panneau de réglages](images/assistant_reglages.png)
+## Utiliser l’assistant flottant
 
-Le bouton **⚙️ Réglages** (en haut de la page) ouvre/ferme ce panneau. Il
-s'ouvre aussi **automatiquement** si le fournisseur IA sélectionné n'a pas
-encore de clé API enregistrée.
+Ouvre **✦ Assistant IA** depuis une matière, un cours ou le planning. Sur la page d’une matière, il reçoit les titres des chapitres. Dans un cours, il peut aussi recevoir le contenu disponible, notamment les notes, le résumé, le support et les pièces jointes image ou PDF. Le contexte inclut l’EDT du semestre. Depuis le planning, il applique les filtres de groupe affichés.
 
-| Champ | Rôle |
-|---|---|
-| Fournisseur IA | Claude (Anthropic), Gemini (Google) ou Mistral — n'affiche que les champs du fournisseur choisi. |
-| Clé API + Modèle | Un jeu par fournisseur. Les modèles Mistral proposés (`mistral-large-latest`, `mistral-small-latest`) sont nativement multimodaux : plus besoin d'un modèle « vision » séparé pour que la correction de TD (photos/PDF) fonctionne. |
-| **↻** (à côté de chaque champ de clé API) | Recharge la clé depuis `js/config.local.js` : ce fichier n'est lu automatiquement qu'au tout premier chargement (quand aucune clé n'est encore enregistrée) — le modifier ensuite (ex. après avoir régénéré une clé expirée) n'a aucun effet tant qu'on ne clique pas sur ce bouton. |
-| Date de rentrée S7 | Sert de référence pour calculer toutes les dates de l'emploi du temps. |
-| Nombre de TD par défaut | Nombre de slots de TD créés par défaut sur chaque page Cours. |
-| **Enregistrer les réglages** | Sauvegarde tous les champs ci-dessus. |
+- Ouvre **Historique des conversations** pour retrouver une session. Les filtres **Toutes**, **Cette page**, **En cours** et **Closes** permettent de parcourir les discussions.
+- **Nouvelle session** ouvre un fil pour le contexte courant. Une session terminée reste consultable. Pour poursuivre le travail, utilise **Nouvelle discussion**.
+- La croix ferme le panneau. Le balai efface l’affichage en conservant l’historique. La suppression d’une session depuis l’historique demande confirmation et efface ses messages.
+- Le micro dicte la question en français, anglais ou arabe quand le navigateur prend en charge la reconnaissance vocale. Relis le texte puis envoie-le.
 
-La clé API n'est stockée que dans la base locale de ce navigateur (IndexedDB)
-et n'est envoyée qu'à l'API officielle du fournisseur choisi.
+## Sauvegarder la conversation et les réglages
 
-### Sauvegarde de mes données
-
-Toutes les données (progression, résumés, TDs, corrections, tests, chat) ne
-vivent que dans ce navigateur/cette machine.
-
-| Bouton | Fonction |
-|---|---|
-| **⬇️ Exporter une sauvegarde** | Télécharge un fichier `.json` avec toutes les données. |
-| **⬆️ Importer une sauvegarde** | Remplace les données locales actuelles par celles du fichier importé (confirmation demandée, puis rechargement automatique de la page). |
+Les réglages, clés et historiques enregistrés dans IndexedDB peuvent être synchronisés dans `data/state.json` et inclus dans un export. Garde ces fichiers privés. Pour restaurer le profil avec ses notes et ses documents, suis le [guide des sauvegardes](maintenance.md).
