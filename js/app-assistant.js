@@ -386,6 +386,21 @@ async function regenerateAssistantSuggestions(statusElement = null) {
   renderSuggestions(Array.isArray(initialSuggestions) ? initialSuggestions : []);
   if (!initialSuggestions.length) regenerateAssistantSuggestions();
 
+  const suggestionsToggle = document.getElementById("ai-suggestions-toggle");
+  const suggestionsList = document.getElementById("ai-suggestion-list");
+  const setSuggestionsExpanded = (expanded) => {
+    suggestionsList.hidden = !expanded;
+    suggestionsToggle.setAttribute("aria-expanded", String(expanded));
+    suggestionsToggle.textContent = `${expanded ? "▾" : "▸"} Suggestions`;
+    suggestionsToggle.title = expanded ? "Replier les suggestions" : "Déplier les suggestions";
+  };
+  setSuggestionsExpanded(localStorage.getItem("em_assistant_suggestions_expanded") === "1");
+  suggestionsToggle.addEventListener("click", () => {
+    const expanded = suggestionsList.hidden;
+    setSuggestionsExpanded(expanded);
+    localStorage.setItem("em_assistant_suggestions_expanded", expanded ? "1" : "0");
+  });
+
   document.getElementById("regenerate-suggestions-btn").addEventListener("click", () => regenerateAssistantSuggestions());
   document.getElementById("settings-regenerate-suggestions-btn").addEventListener("click", () => {
     regenerateAssistantSuggestions(document.getElementById("settings-suggestions-status"));

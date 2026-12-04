@@ -651,7 +651,7 @@ label.field-label { font-size: 12.5px; font-weight: 600; color: var(--muted); di
   padding: 16px; background: var(--surface-2); border-radius: var(--radius);
   margin-bottom: 14px;
 }
-.msg { max-width: 78%; padding: 10px 14px; border-radius: 14px; font-size: 13.5px; line-height: 1.5; white-space: pre-wrap; }
+.msg { flex: none; max-width: 78%; padding: 10px 14px; border-radius: 14px; font-size: 13.5px; line-height: 1.5; white-space: pre-wrap; }
 .msg.user { align-self: flex-end; background: var(--primary); color: #fff; border-bottom-right-radius: 4px; }
 .msg.bot { align-self: flex-start; background: var(--surface); border: 1px solid var(--border); border-bottom-left-radius: 4px; position: relative; padding-right: 34px; }
 .msg-copy-btn {
@@ -811,11 +811,11 @@ hr.sep { border: none; border-top: 1px solid var(--border); margin: 20px 0; }
 
 /* ---------- Page Assistant IA : le chat prend toute la hauteur disponible,
    le panneau "Contexte à inclure" reste compact et repliable. ---------- */
-.chat-col { display: flex; flex-direction: column; height: calc(100vh - 190px); min-height: 360px; }
-.chat-col .chat-window { flex: 1; height: auto; min-height: 0; margin-bottom: 12px; }
+.chat-col { display: flex; flex-direction: column; min-height: max(560px, calc(100vh - 190px)); }
+.chat-col .chat-window { flex: 1 0 360px; height: auto; min-height: 360px; margin-bottom: 12px; }
 .chat-col .chat-input-row { flex-shrink: 0; display: flex; gap: 10px; align-items: flex-end; }
 .chat-col .chat-input-row textarea { min-height: 52px; max-height: 160px; }
-@media (max-width: 980px) { .chat-col { height: 60vh; } }
+@media (max-width: 980px) { .chat-col { min-height: max(520px, 75vh); } }
 
 .ctx-card { padding: 14px 16px; }
 .ctx-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -838,7 +838,10 @@ hr.sep { border: none; border-top: 1px solid var(--border); margin: 20px 0; }
 .ctx-card hr.sep { margin: 12px 0; }
 .ai-suggestions { flex-shrink: 0; margin-bottom: 10px; }
 .ai-suggestions-head { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:7px; font-size:12px; color:var(--muted); }
+.ai-suggestions-toggle { padding: 4px 0; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.ai-suggestions-toggle:hover { color: var(--text); }
 .ai-suggestion-list { display:flex; gap:7px; flex-wrap:wrap; }
+.ai-suggestion-list[hidden] { display: none; }
 .ai-suggestion-btn { max-width:100%; padding:7px 10px; border:1px solid var(--border); border-radius:999px; background:var(--surface); color:var(--text); font:inherit; font-size:12px; line-height:1.35; cursor:pointer; text-align:left; }
 .ai-suggestion-btn:hover { border-color:var(--primary); background:var(--surface-2); }
 .ai-suggestion-btn:disabled { opacity:.55; cursor:wait; }

@@ -172,10 +172,10 @@
         <div class="chat-window" id="chat-window"></div>
         <div class="ai-suggestions" id="ai-suggestions">
           <div class="ai-suggestions-head">
-            <span>Suggestions</span>
+            <button type="button" class="ai-suggestions-toggle" id="ai-suggestions-toggle" aria-expanded="false" aria-controls="ai-suggestion-list" title="Déplier les suggestions">▸ Suggestions</button>
             <button type="button" class="btn sm ghost" id="regenerate-suggestions-btn">↻ Affiner</button>
           </div>
-          <div class="ai-suggestion-list" id="ai-suggestion-list"></div>
+          <div class="ai-suggestion-list" id="ai-suggestion-list" hidden></div>
         </div>
         <div class="chat-input-row">
           <textarea id="chat-input" placeholder="Ex. Peux-tu m'expliquer la méthode des éléments finis appliquée à la bifurcation de structures minces ?"></textarea>
