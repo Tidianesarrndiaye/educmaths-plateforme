@@ -27,12 +27,14 @@ import argparse
 import collections
 import datetime
 import http.server
+import ipaddress
 import json
 import logging
 from logging.handlers import RotatingFileHandler
 import os
 import re
 import shutil
+import socket
 import socketserver
 import sys
 import threading
@@ -217,6 +219,44 @@ def ensure_subject_folders(state):
         os.makedirs(path, exist_ok=True)
         subject["sourceFolder"] = folder
         subject["sourceFolders"] = list(dict.fromkeys([folder, *importer_cours.subject_source_folders(subject)]))
+
+
+def get_lan_ipv4_addresses():
+    """Retourne d'abord l'IPv4 choisie par la route réseau active."""
+    addresses = []
+
+    def add_address(value):
+        try:
+            address = ipaddress.ip_address(value)
+        except ValueError:
+            return
+        if address.version == 4 and not address.is_loopback and not address.is_link_local:
+            text = str(address)
+            if text not in addresses:
+                addresses.append(text)
+
+    # Une connexion UDP ne transmet pas de paquet ; elle demande simplement à Windows
+    # quelle interface et quelle adresse source seraient utilisées pour cette route.
+    for target in ("192.0.2.1", "8.8.8.8"):
+        probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            probe.connect((target, 80))
+            add_address(probe.getsockname()[0])
+        except OSError:
+            pass
+        finally:
+            probe.close()
+
+    # Repli si aucune route sortante n'est disponible : le nom d'hôte peut fournir
+    # une adresse locale annoncée par une interface, selon la configuration du PC.
+    if not addresses:
+        try:
+            for result in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET, socket.SOCK_STREAM):
+                add_address(result[4][0])
+        except OSError:
+            pass
+
+    return addresses
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -721,9 +761,19 @@ def main():
 
     server = ThreadingHTTPServer(("0.0.0.0", args.port), Handler)
     logger.info(f"EducMaths — serveur démarré sur http://localhost:{args.port}/ (écoute 0.0.0.0:{args.port})")
+    lan_addresses = get_lan_ipv4_addresses()
     logger.info(f"Données d'état persistées dans : {STATE_PATH}")
     logger.info(f"Journal des logs conservé dans : {args.log_file}")
-    print(f"\n👉 Ouvre http://localhost:{args.port}/index.html dans ton navigateur (Ctrl+C pour arrêter)\n")
+    print(f"\n👉 Sur cet ordinateur : http://localhost:{args.port}/index.html")
+    if lan_addresses:
+        print("📱 Sur un autre appareil connecté au même réseau Wi-Fi :")
+        for address in lan_addresses:
+            print(f"   http://{address}:{args.port}/index.html")
+        print("   Si plusieurs adresses apparaissent, essaie celle du réseau Wi-Fi (souvent 192.168.x.x).")
+    else:
+        print("📱 Adresse réseau introuvable automatiquement. Sur cet ordinateur, lance ipconfig et repère l’IPv4 de Wi-Fi.")
+        print(f"   Puis ouvre http://<IPv4-du-PC>:{args.port}/index.html sur le téléphone.")
+    print("   Garde ce terminal ouvert pendant l’utilisation. Ctrl+C pour arrêter.\n")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
