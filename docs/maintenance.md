@@ -29,6 +29,8 @@ Le fichier par défaut est `data/serveur.log`. Sa rotation intervient à 5 Mio, 
 
 Le serveur écoute sur toutes les interfaces réseau. Au démarrage, il affiche l’adresse `localhost` pour l’ordinateur et les adresses IPv4 détectées pour les autres appareils. Sur le téléphone connecté au même Wi-Fi, ouvre l’une des adresses affichées, par exemple `http://192.168.1.25:8743/index.html`. Garde le terminal du serveur ouvert. Il s’agit de l’adresse locale du PC, pas de son adresse IP publique. Les appareils qui peuvent joindre le serveur ont accès aux fichiers servis et aux opérations sur l’état partagé ; utilise cette fonction sur un réseau privé de confiance. Pour tester dans un environnement indépendant, utilise une **copie du projet** et un port distinct.
 
+Pour utiliser simultanément `main` et `developpement`, crée deux worktrees et garde leurs données locales séparées. La procédure de migration et les commandes de démarrage sont dans le [guide des worktrees](utiliser-main-et-developpement.md).
+
 ## Index de bibliothèque et données initiales
 
 Le serveur synchronise la bibliothèque au démarrage. Le bouton **Importer les fichiers** relance l’analyse après ajout de documents. Pour régénérer l’index depuis le terminal, utilise `python outils/importer_cours.py`. Un import ciblé accepte un dossier matière et des métadonnées. Exemple pour un dossier déjà créé sur disque :
