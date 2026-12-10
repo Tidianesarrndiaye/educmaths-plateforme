@@ -22,3 +22,4 @@ Schéma : **MAJEUR.MINEUR.CORRECTIF** (SemVer). Le versionnement démarre à **3
 - **3.1.0** — nettoyage du projet, nouvelle organisation des fichiers temporaires et préparation des données sensibles locales.
 - **3.1.2** — suggestions IA contextuelles, génération affinée selon l’historique récent et emploi du temps complet daté pour les assistants.
 - **3.1.3** — tests JavaScript et Python sur les pull requests et sur `developpement`, vérification des versions et création automatique du tag sur `main`.
+- **3.1.4** — amélioration de l’assistant contextuel (emploi du temps, suggestions, interface et copie), accès depuis le réseau local, bibliothèque de cours enrichie et formulaires d’ajout de cours et de matières améliorés.
