@@ -300,6 +300,25 @@ const providerCtx = loadScript('js/ai-providers.js', {
   const edtCtx = loadScript('js/edt-import.js', {
     EM_DB: { getSubject: async (slug) => (slug === 'physique-statistique' ? stored : null), saveSubject: async (s) => saved.push(s) },
   }).window;
+  const extractedWeeks = edtCtx.EM_EDT_IMPORT.buildWeeksFromSheets([{
+    name: 'Semaine 1',
+    grid: {
+      1: [null, null, 'Lun', 'Mar', 'Mer'],
+      2: [null, null, '01/09', '02/09', '03/09'],
+      3: [null, '8h00 à 9h45',
+        'DI-3-Nouvelles technologies pour la mobilité terrestre - Salle G117',
+        'DI-3-Ville et Village de demain - J. Surcin',
+        'CR1-Applications de la physique statique aux SHS'],
+      4: [null, '10h00 à 11h45', 'Cours de mathématiques', 'DR2-Cours optionnel', 'DI-2-Réseaux télécoms'],
+    },
+  }]);
+  assert.deepStrictEqual(
+    JSON.parse(JSON.stringify(extractedWeeks[0].slots.map((item) => item.entries))),
+    [
+      { Lun: ['DI-3-Nouvelles technologies pour la mobilité terrestre - Salle G117'] },
+      { Lun: ['Cours de mathématiques'] },
+    ],
+  );
   const slot = (time, entries) => ({ time, entries });
   const updated = await edtCtx.EM_EDT_IMPORT.syncDetectedSubjects([{
     week_index: 3,

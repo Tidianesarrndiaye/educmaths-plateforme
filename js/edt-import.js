@@ -30,6 +30,15 @@
     return String(s).replace(/\r\n|\r|\n/g, " ").trim();
   }
 
+  function isRelevantElective(text) {
+    const match = /^\s*(CR|DR|DI)\s*[-–]?\s*(\d+)/i.exec(text);
+    if (!match) return true;
+    if (match[1].toUpperCase() !== "DI") return false;
+    if (match[2] !== "3") return false;
+    const normalized = text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    return normalized.includes("nouvelles technologies pour la mobilite terrestre");
+  }
+
   function capitalize(s) {
     return s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
   }
@@ -98,6 +107,7 @@
             if (!raw) continue;
             const val = normText(raw);
             if (!val || SKIP_TEXT.has(val.toLowerCase())) continue;
+            if (!isRelevantElective(val)) continue;
             const day = colToDay(c);
             if (!day) continue;
             if (!entries[day]) entries[day] = [];

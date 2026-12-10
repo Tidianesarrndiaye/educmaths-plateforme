@@ -15,6 +15,7 @@ Pour ajouter/modifier les matières détectées automatiquement, édite le
 dictionnaire SUBJECT_META et les motifs de correspondance ci-dessous.
 """
 import sys, os, json, re, datetime
+import unicodedata
 
 try:
     import openpyxl
@@ -62,6 +63,19 @@ def clean(v):
         return v.strftime('%d-%m-%Y')
     s = str(v).strip()
     return s if s else None
+
+
+def is_relevant_elective(text):
+    match = re.match(r'^\s*(CR|DR|DI)\s*[-–]?\s*(\d+)', text, re.IGNORECASE)
+    if not match:
+        return True
+    if match.group(1).upper() != 'DI' or match.group(2) != '3':
+        return False
+    normalized = ''.join(
+        char for char in unicodedata.normalize('NFD', text.lower())
+        if unicodedata.category(char) != 'Mn'
+    )
+    return 'nouvelles technologies pour la mobilite terrestre' in normalized
 
 
 def parse_time(t):
@@ -128,6 +142,8 @@ def extract_weeks(path):
                 for c in range(2, max_c + 1):
                     val = clean(ws.cell(row=r, column=c).value)
                     if not val or val.strip().lower() in SKIP_TEXT:
+                        continue
+                    if not is_relevant_elective(val):
                         continue
                     day = col_to_day(c)
                     if not day:

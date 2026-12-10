@@ -49,6 +49,8 @@ Pour sauvegarder l’installation, conserve **`data/state.json` et `S7-2026-2027
 
 Pour donner le code à quelqu’un, partage une archive du dépôt. Garde privés les dossiers de données, les exports JSON, les journaux et `js/config.local.js`. Pour accéder au projet depuis un téléphone, utilise un réseau privé de confiance. [Sauvegarde, accès réseau et dépannage](docs/maintenance.md)
 
+Pour utiliser la version stable `main` pendant que tu développes sur `developpement`, suis le [guide des worktrees et des données séparées](docs/utiliser-main-et-developpement.md).
+
 ## Développer et tester
 
 Le frontend est servi directement depuis les pages HTML à la racine. Modifie le JavaScript dans `js/` ou les styles dans `css/`, puis recharge la page. Les contrôleurs `js/app-*.js` gèrent les pages. `js/db.js` gère IndexedDB et la synchronisation serveur, `js/ai-providers.js` sélectionne le connecteur IA et `js/context-chat.js` gère le panneau flottant. KaTeX et CodeMirror sont fournis dans `vendor/`. Le serveur, l’importeur et les outils de maintenance sont dans `outils/`.
