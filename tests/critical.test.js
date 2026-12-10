@@ -73,6 +73,8 @@ function loadScript(filePath, sandboxOverrides = {}) {
 const common = loadScript('js/common.js').window;
 assert.equal(common.EM_COMMON.slugify('École Centrale'), 'ecole-centrale');
 assert.equal(common.EM_COMMON.escapeHtml('<script>hi</script> & "quotes"'), '&lt;script&gt;hi&lt;/script&gt; &amp; &quot;quotes&quot;');
+assert.equal(common.EM_COMMON.firstUnusedColor(['#4f6df5', '#0ea5a3'], ['#4F6DF5']), '#0ea5a3');
+assert.equal(common.EM_COMMON.firstUnusedColor(['#4f6df5', '#0ea5a3'], ['#4F6DF5', '#0EA5A3']), '#4f6df5');
 
 // 1b) Aperçu des notes : l'italique *...* ne doit jamais être confondu avec le produit "*",
 // les macros LaTeX que l'éditeur insère hors $...$ (->) doivent être rendues, et le bloc $$ multi-lignes aussi
@@ -185,6 +187,9 @@ for (const invalidQuestion of [
 // 2) Critical date logic must be computed consistently
 const dateCtx = loadScript('js/date-utils.js').window;
 assert.equal(dateCtx.EM_DATE.addDays('2026-09-02', 3), '2026-09-05');
+const nowLocal = new Date();
+const expectedLocalToday = `${nowLocal.getFullYear()}-${String(nowLocal.getMonth() + 1).padStart(2, '0')}-${String(nowLocal.getDate()).padStart(2, '0')}`;
+assert.equal(dateCtx.EM_DATE.todayLocalIso(), expectedLocalToday);
 const target = new Date('2026-09-02T12:00:00Z');
 const today = new Date();
 const todayUtc = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());

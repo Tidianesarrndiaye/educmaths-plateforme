@@ -274,7 +274,7 @@ async function removeDocConfirmed(exclude) {
 
 function openCourseModal() {
   document.getElementById("new-course-title").value = "";
-  document.getElementById("new-course-date").value = "";
+  document.getElementById("new-course-date").value = EM_DATE.todayLocalIso();
   document.getElementById("course-modal").style.display = "flex";
 }
 function closeCourseModal() {
