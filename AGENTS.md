@@ -24,6 +24,8 @@ Add JavaScript regression cases to `tests/critical.test.js`; Python tests use `u
 
 ## Commit & Pull Request Guidelines
 
+Work directly on `developpement` for all changes, including code, documentation, and workflows. Run the relevant checks and push stable changes to `developpement`. Once the project owner confirms the release version, prepare that version and open a pull request from `developpement` to `main` as described in [VERSIONING.md](VERSIONING.md).
+
 Recent commits follow Conventional Commit-style prefixes, for example `feat:`, `chore:`, and `refactor`. Use a concise imperative summary, such as `fix: preserve imported timetable groups`. A pull request should explain the user-facing change, list validation performed, link related issues when available, and include screenshots for visible UI changes. Call out any changes to generated data or local configuration expectations.
 
 ## Security & Local Configuration

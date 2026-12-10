@@ -579,6 +579,22 @@
         } else {
           message.textContent = item.text;
         }
+        const copyBtn = document.createElement("button");
+        copyBtn.type = "button";
+        copyBtn.className = "msg-copy-btn";
+        copyBtn.title = "Copier la réponse";
+        copyBtn.setAttribute("aria-label", "Copier la réponse");
+        copyBtn.textContent = "📋";
+        copyBtn.addEventListener("click", async () => {
+          try {
+            await navigator.clipboard.writeText(item.text);
+            copyBtn.textContent = "✅";
+            setTimeout(() => { copyBtn.textContent = "📋"; }, 1200);
+          } catch (_) {
+            EM_COMMON.toast("Impossible de copier ⚠️");
+          }
+        });
+        message.appendChild(copyBtn);
       }
       list.appendChild(message);
     }

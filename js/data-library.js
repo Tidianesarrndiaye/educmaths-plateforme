@@ -81,6 +81,13 @@ window.COURSE_LIBRARY = {
     "title": "TD2 Loi de Little et dimensionnement de flux",
     "file": "S7-2026-2027/ACSP/TD2_Loi de Little et dimensionnement de flux.pdf",
     "kind": "pdf"
+   },
+   {
+    "number": 3,
+    "label": "TD",
+    "title": "TD3 Debits capacites et TRS",
+    "file": "S7-2026-2027/ACSP/TD3_Debits_capacites_et_TRS.pdf",
+    "kind": "pdf"
    }
   ],
   "correctionStatements": [],
@@ -173,6 +180,20 @@ window.COURSE_LIBRARY = {
    "bifurcation"
   ],
   "chapters": [
+   {
+    "id": "doc-instab-bifur-chap1",
+    "title": "Instab Bifur Chap1",
+    "file": "S7-2026-2027/bifurcation/Instab_Bifur_Chap1.pdf",
+    "kind": "pdf",
+    "order": 107
+   },
+   {
+    "id": "doc-instab-bifur-chap2",
+    "title": "Instab Bifur Chap2",
+    "file": "S7-2026-2027/bifurcation/Instab_Bifur_Chap2.pdf",
+    "kind": "pdf",
+    "order": 208
+   },
    {
     "id": "doc-4-flambage-des-coques-version-25-09-2025",
     "title": "4 Flambage des coques version 25 09 2025",
@@ -487,21 +508,21 @@ window.COURSE_LIBRARY = {
     "title": "in on at 1",
     "file": "S7-2026-2027/English Remediation/in-on-at-1.jpeg",
     "kind": "image",
-    "order": 108
+    "order": 111
    },
    {
     "id": "doc-toeic-test-part-5",
     "title": "TOEIC Test Part 5",
     "file": "S7-2026-2027/English Remediation/TOEIC Test Part 5.pdf",
     "kind": "pdf",
-    "order": 504
+    "order": 507
    },
    {
     "id": "doc-toeic-part-6-student-practice-no-answer-sheet",
     "title": "TOEIC Part 6 Student Practice No Answer Sheet",
     "file": "S7-2026-2027/English Remediation/TOEIC_Part_6_Student_Practice_No_Answer_Sheet.pdf",
     "kind": "pdf",
-    "order": 605
+    "order": 608
    },
    {
     "id": "doc-dependent-prepositions",
@@ -511,46 +532,74 @@ window.COURSE_LIBRARY = {
     "order": 999900
    },
    {
+    "id": "doc-listening-links",
+    "title": "Listening Links",
+    "file": "S7-2026-2027/English Remediation/Listening Links.pdf",
+    "kind": "pdf",
+    "order": 999901
+   },
+   {
+    "id": "doc-paraphrasing",
+    "title": "Paraphrasing",
+    "file": "S7-2026-2027/English Remediation/Paraphrasing.pdf",
+    "kind": "pdf",
+    "order": 999902
+   },
+   {
     "id": "doc-pass-the-toeic-test-toeic-word-list",
     "title": "Pass the TOEIC Test TOEIC Word List",
     "file": "S7-2026-2027/English Remediation/Pass the TOEIC Test - TOEIC Word List.pdf",
     "kind": "pdf",
-    "order": 999901
+    "order": 999903
    },
    {
     "id": "doc-phrasal-verbs",
     "title": "Phrasal Verbs",
     "file": "S7-2026-2027/English Remediation/Phrasal Verbs.pdf",
     "kind": "pdf",
-    "order": 999902
+    "order": 999904
    },
    {
     "id": "doc-relative-clauses",
     "title": "Relative Clauses",
     "file": "S7-2026-2027/English Remediation/Relative Clauses.pdf",
     "kind": "pdf",
-    "order": 999903
+    "order": 999905
+   },
+   {
+    "id": "doc-roles-and-responsibilities",
+    "title": "Roles and Responsibilities",
+    "file": "S7-2026-2027/English Remediation/Roles and Responsibilities.pdf",
+    "kind": "pdf",
+    "order": 999906
    },
    {
     "id": "doc-verb-forms-and-tenses",
     "title": "Verb Forms and Tenses",
     "file": "S7-2026-2027/English Remediation/Verb Forms and Tenses.pdf",
     "kind": "pdf",
-    "order": 999906
+    "order": 999909
    },
    {
     "id": "doc-word-choice",
     "title": "Word Choice",
     "file": "S7-2026-2027/English Remediation/Word Choice.pdf",
     "kind": "pdf",
-    "order": 999907
+    "order": 999910
    },
    {
     "id": "doc-in-on-at",
     "title": "in on at",
     "file": "S7-2026-2027/English Remediation/in-on-at.jpeg",
     "kind": "image",
-    "order": 999909
+    "order": 999912
+   },
+   {
+    "id": "doc-toeicr-reading-test",
+    "title": "toeicr reading test",
+    "file": "S7-2026-2027/English Remediation/toeicr reading test.pdf",
+    "kind": "pdf",
+    "order": 999913
    }
   ],
   "tdStatements": [],
@@ -774,6 +823,44 @@ window.COURSE_LIBRARY = {
   ],
   "complements": []
  },
+ "nouvelles-technologies-pour-la-mobilite-terrestre": {
+  "subjectMeta": {
+   "name": "Nouvelles technologies pour la mobilité terrestre",
+   "shortName": "Nouvelles technologies MT",
+   "prof": "A.Choukri",
+   "color": "#4f6df5",
+   "sourceFolder": "Nouvelles technologies pour la mobilité terrestre"
+  },
+  "sourceFolders": [
+   "Nouvelles technologies pour la mobilité terrestre"
+  ],
+  "chapters": [
+   {
+    "id": "doc-cours-mobilite-ferroviaire-zwanenburg",
+    "title": "Cours Mobilité Ferroviaire Zwanenburg",
+    "file": "S7-2026-2027/Nouvelles technologies pour la mobilité terrestre/Cours Mobilité Ferroviaire Zwanenburg.pdf",
+    "kind": "pdf",
+    "order": 999900
+   },
+   {
+    "id": "doc-financement-ferroviaire-fr",
+    "title": "Financement ferroviaire fr",
+    "file": "S7-2026-2027/Nouvelles technologies pour la mobilité terrestre/Financement_ferroviaire_fr.pdf",
+    "kind": "pdf",
+    "order": 999901
+   },
+   {
+    "id": "doc-intro-ferroviaire-fr",
+    "title": "Intro Ferroviaire fr",
+    "file": "S7-2026-2027/Nouvelles technologies pour la mobilité terrestre/Intro_Ferroviaire_fr.pdf",
+    "kind": "pdf",
+    "order": 999902
+   }
+  ],
+  "tdStatements": [],
+  "correctionStatements": [],
+  "complements": []
+ },
  "optim-stochastique": {
   "subjectMeta": {
    "name": "Optimisation Stochastique",
@@ -831,6 +918,13 @@ window.COURSE_LIBRARY = {
     "kind": "pdf"
    },
    {
+    "number": 3,
+    "label": "TD",
+    "title": "TD3 TD4 Stochastique",
+    "file": "S7-2026-2027/Optimisation Stochastique/TD3-TD4-Stochastique.pdf",
+    "kind": "pdf"
+   },
+   {
     "number": 5,
     "label": "TD",
     "title": "TD5 RL",
@@ -873,6 +967,13 @@ window.COURSE_LIBRARY = {
     "title": "TD3 TD4 Stochastique Correction",
     "file": "S7-2026-2027/Optimisation Stochastique/TD3-TD4-Stochastique-Correction.pdf",
     "kind": "pdf"
+   },
+   {
+    "number": 4,
+    "label": "TD",
+    "title": "correction td4 main",
+    "file": "S7-2026-2027/Optimisation Stochastique/correction-td4-main.md",
+    "kind": "text"
    }
   ],
   "complements": []
@@ -1051,14 +1152,21 @@ window.COURSE_LIBRARY = {
     "title": "Fascicule élève 01 Simondon milieux V2 detaillé",
     "file": "S7-2026-2027/Réflexion numérique/Fascicule élève_01_Simondon_milieux_V2_detaillé.pdf",
     "kind": "pdf",
-    "order": 100
+    "order": 101
    },
    {
     "id": "doc-llored-premiere-partie-s7-reflexion-info-et-num",
     "title": "LLORED. Première partie.. S7. Réflexion info et num",
     "file": "S7-2026-2027/Réflexion numérique/LLORED. Première partie.. S7. Réflexion info et num.pdf",
     "kind": "pdf",
-    "order": 701
+    "order": 702
+   },
+   {
+    "id": "doc-cm-8",
+    "title": "CM 8",
+    "file": "S7-2026-2027/Réflexion numérique/CM 8.pdf",
+    "kind": "pdf",
+    "order": 800
    }
   ],
   "tdStatements": [],

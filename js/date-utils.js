@@ -23,6 +23,11 @@ function addDays(iso, n) {
   return d.toISOString().slice(0, 10);
 }
 
+function todayLocalIso() {
+  const today = new Date();
+  return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+}
+
 /** Lundi de la semaine calendaire contenant la date ISO donnée. */
 function mondayOfWeek(iso) {
   const d = new Date(`${iso}T12:00:00Z`);
@@ -74,7 +79,7 @@ async function buildFullScheduleContext(options = {}) {
   const langGroup = (options.langGroup || "").trim();
   const dayNames = ["Lun", "Mar", "Mer", "Jeu", "Ven"];
   const now = new Date();
-  const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  const todayIso = todayLocalIso();
   const todayLabel = now.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
   const gridStart = await getWeekGridStart();
   const currentIndex = await currentWeekIndex(weeks.length - 1);
@@ -106,4 +111,4 @@ async function buildFullScheduleContext(options = {}) {
   return text;
 }
 
-window.EM_DATE = { getSemesterStart, getWeekGridStart, realDateFor, currentWeekIndex, addDays, daysUntil, buildFullScheduleContext, DEFAULT_SEMESTER_START };
+window.EM_DATE = { getSemesterStart, getWeekGridStart, realDateFor, currentWeekIndex, addDays, todayLocalIso, daysUntil, buildFullScheduleContext, DEFAULT_SEMESTER_START };

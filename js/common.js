@@ -7,6 +7,13 @@ const NAV_ITEMS = [
   { id: "planning", href: "planning.html", icon: "🗓️", label: "Emploi du temps" },
 ];
 
+function firstUnusedColor(palette, usedColors) {
+  const normalizedUsedColors = new Set(
+    usedColors.filter((color) => typeof color === "string").map((color) => color.trim().toLowerCase()),
+  );
+  return palette.find((color) => !normalizedUsedColors.has(color.toLowerCase())) || palette[0] || "";
+}
+
 function renderSidebar(activeId) {
   const mount = document.getElementById("sidebar-mount");
   if (!mount) return;
@@ -594,7 +601,7 @@ function initTabs() {
 }
 
 window.EM_COMMON = {
-  renderSidebar, toast, fmtDate, escapeHtml, slugify, toggleTheme, renderMarkdown, renderMath, renderAiText, LATEX_INSTRUCTION,
+  renderSidebar, toast, fmtDate, escapeHtml, slugify, toggleTheme, renderMarkdown, renderMath, renderAiText, LATEX_INSTRUCTION, firstUnusedColor,
   initTabs,
   fileKindFromExt, fetchLibraryFileBlock, openLibraryFile, subjectInitials, courseBadge, setFavicon,
 };
