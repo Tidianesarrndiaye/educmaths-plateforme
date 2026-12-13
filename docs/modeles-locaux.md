@@ -1,0 +1,70 @@
+# Modèles IA locaux : Ollama et LM Studio
+
+Ce guide rassemble les étapes pour essayer des modèles sur son propre ordinateur, sans payer l’inférence cloud. Les poids du modèle sont téléchargés sur le PC, puis le calcul s’effectue localement. Un modèle local ne s’entraîne pas automatiquement sur les conversations : pour lui fournir les cours, on peut joindre des documents ou utiliser une fonction de recherche dans les documents (RAG).
+
+> **EducMaths :** l’intégration Ollama Cloud temporaire a été retirée; les fournisseurs IA d’origine restent en place. L’assistant n’est pas connecté à Ollama local ni à LM Studio. Ce guide explique comment les installer et les essayer séparément; le branchement de l’application à un serveur local demanderait une modification distincte.
+
+## Choisir un modèle pour commencer
+
+Les tailles ci-dessous sont celles des variantes publiées par Ollama et indiquent surtout l’espace de téléchargement. La mémoire nécessaire pendant l’exécution est supérieure : le contexte, le système et le cache du modèle en utilisent aussi. Les variantes et tailles peuvent changer.
+
+| Modèle Ollama | Téléchargement annoncé | Usage |
+|---|---:|---|
+| `gemma4:e2b` | 4,6–7,5 Go | Petit modèle multimodal, pour commencer sur une machine limitée. |
+| `gemma4:e4b` | 6,6–9,5 Go | Bon premier essai pour les études; comprend aussi les images. |
+| `qwen3:8b` | 5,2 Go | Texte, raisonnement et mathématiques; la fiche Ollama le liste sans entrée image. |
+| `qwen3:14b` | 9,3 Go | Modèle plus grand; nécessite davantage de mémoire. |
+| `gemma4:12b` | 7,7–8,0 Go | Plus capable, multimodal, mais plus exigeant pendant l’exécution. |
+
+Voir les fiches officielles [Gemma 4](https://ollama.com/library/gemma4) et [Qwen 3](https://ollama.com/library/qwen3).
+
+### Repères matériels
+
+- Ollama peut faire tourner un modèle sur le processeur; une carte graphique dédiée n’est pas obligatoire, mais le calcul peut être lent.
+- Pour LM Studio sous Windows, la documentation recommande au moins **16 Go de RAM** et recommande **4 Go de VRAM dédiée**. Ce sont des repères pour l’application, pas la promesse qu’un modèle de 10 Go tiendra dans 4 Go de VRAM.
+- En pratique, commencer par une petite variante 2B/4B est plus prudent avec 16 Go de RAM. Pour les variantes 8B–14B, 32 Go de RAM ou une carte graphique avec plus de VRAM donnent davantage de marge. Ce sont des estimations; la quantification et la longueur du contexte changent les besoins.
+- Ollama utilise par défaut un contexte de 4K quand la VRAM disponible est inférieure à 24 Gio. Augmenter le contexte consomme plus de mémoire. Vérifier la répartition CPU/GPU avec `ollama ps`.
+- Garder de l’espace libre au-delà de la taille indiquée du modèle. Par défaut, Ollama stocke ses modèles sous `%USERPROFILE%\.ollama\models`.
+
+Sources : [exigences Windows de LM Studio](https://lmstudio.ai/docs/app/system-requirements), [FAQ matérielle Ollama](https://docs.ollama.com/faq), [prise en charge des GPU Ollama](https://docs.ollama.com/gpu) et [longueur du contexte](https://docs.ollama.com/context-length).
+
+## Option 1 — Ollama
+
+1. Télécharger et installer Ollama pour Windows depuis [ollama.com/download](https://ollama.com/download).
+2. Ouvrir PowerShell et vérifier l’installation :
+
+   ```powershell
+   ollama --version
+   ```
+
+3. Télécharger et lancer une première version légère, par exemple :
+
+   ```powershell
+   ollama run gemma4:e2b
+   ```
+
+   Pour essayer le modèle multimodal un peu plus grand, remplacer par `gemma4:e4b`; pour du texte et des mathématiques, essayer `qwen3:8b`. La première exécution télécharge les fichiers.
+
+4. Poser une question dans le terminal. La commande démarre une conversation locale; quitter avec `/bye`.
+5. Voir les modèles déjà téléchargés avec `ollama list` et les modèles actuellement chargés avec `ollama ps`.
+
+Le téléchargement et l’inférence locale ne sont pas facturés par token. À distinguer d’**Ollama Cloud** : son offre « Pay as you go » n’a pas d’abonnement, mais les appels cloud sont facturés selon les tokens. Voir les [tarifs officiels](https://ollama.com/pricing).
+
+Documentation officielle : [démarrage rapide](https://docs.ollama.com/quickstart), [FAQ locale](https://docs.ollama.com/faq), [bibliothèque de modèles](https://ollama.com/library) et [documentation des API](https://docs.ollama.com/api/introduction).
+
+## Option 2 — LM Studio
+
+1. Télécharger LM Studio depuis [lmstudio.ai/download](https://lmstudio.ai/download), puis installer l’application.
+2. Ouvrir l’onglet **Discover** et rechercher `Gemma 4` ou `Qwen3`.
+3. Choisir une variante adaptée à la mémoire disponible. Dans les options de téléchargement, choisir une quantification **4-bit** (par exemple Q4) si la machine est limitée; les variantes plus compressées prennent moins de place, avec une possible perte de qualité.
+4. Télécharger le modèle, ouvrir **My Models** ou le chargeur de modèle, puis charger la variante téléchargée.
+5. Dans **Chat**, commencer par une question courte en français ou un exercice simple. Si le PC manque de mémoire ou répond trop lentement, décharger le modèle et essayer une variante plus petite ou réduire le contexte.
+6. Pour utiliser le modèle depuis un autre programme, ouvrir **Developer** et activer **Start server**. L’API compatible OpenAI est disponible par défaut sur `http://localhost:1234/v1`; le modèle doit être chargé dans LM Studio.
+
+LM Studio peut aussi interroger des documents locaux via son outil de chat avec documents (RAG). Cela fournit du contexte au modèle, mais ne modifie pas ses poids.
+
+Documentation officielle : [démarrage](https://lmstudio.ai/docs/app/basics), [télécharger un modèle](https://lmstudio.ai/docs/app/basics/download-model), [configuration système](https://lmstudio.ai/docs/app/system-requirements), [chat avec des documents](https://lmstudio.ai/docs/app/basics/rag), [fonctionnement hors ligne](https://lmstudio.ai/docs/app/offline), [serveur local](https://lmstudio.ai/docs/developer/core/server) et [API compatible OpenAI](https://lmstudio.ai/docs/developer/openai-compat).
+
+## À propos de l’entraînement
+
+Faire tourner un modèle localement signifie généralement **l’utiliser pour générer des réponses**, pas le réentraîner. Il ne mémorise pas ses conversations en modifiant automatiquement ses poids. Pour travailler avec ses propres cours, commencer par joindre les documents ou utiliser la recherche/RAG; l’entraînement ou le fine-tuning est une opération séparée, plus complexe et plus exigeante en matériel.
