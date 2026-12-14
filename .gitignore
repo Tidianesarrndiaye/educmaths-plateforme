@@ -47,6 +47,8 @@ S7-2026-2027/
 
 # Clés API par défaut (voir js/config.local.example.js) : jamais sur Git
 js/config.local.js
+# Index généré depuis S7-2026-2027/ par outils/importer_cours.py et serveur.py
+js/data-library.js
 .env
 
 # État persistant du serveur local (outils/serveur.py) : données perso (notes, résumés,
