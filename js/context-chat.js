@@ -854,11 +854,15 @@
       input.style.height = "auto";
       input.style.height = `${Math.min(input.scrollHeight, 180)}px`;
     };
-    const draftKey = `context_chat_draft::${location.pathname}${location.search}`;
-    try { input.value = sessionStorage.getItem(draftKey) || ""; } catch (_) { /* Stockage indisponible. */ }
+    const getDraftKey = () => {
+      const p = new URLSearchParams(location.search);
+      const ctxKey = [p.get("slug"), p.get("id")].filter(Boolean).join("::");
+      return `context_chat_draft::${location.pathname}${ctxKey ? "::" + ctxKey : ""}`;
+    };
+    try { input.value = sessionStorage.getItem(getDraftKey()) || ""; } catch (_) { /* Stockage indisponible. */ }
     input.addEventListener("input", () => {
       resizeInput();
-      try { if (input.value) sessionStorage.setItem(draftKey, input.value); else sessionStorage.removeItem(draftKey); } catch (_) { /* ignore */ }
+      try { const k = getDraftKey(); if (input.value) sessionStorage.setItem(k, input.value); else sessionStorage.removeItem(k); } catch (_) { /* ignore */ }
     });
     dictation = createDictation(input, document.getElementById("context-chat-mic"), document.getElementById("context-chat-language"), document.getElementById("context-chat-voice-status"));
 
@@ -943,6 +947,16 @@
         try { await selectContext(await context()); } catch (_) { /* L'erreur sera affichée au prochain envoi. */ }
       }).observe(weekRange, { childList: true, characterData: true, subtree: true });
     }
+    const refreshOnContextNavigation = async () => {
+      try {
+        input.value = sessionStorage.getItem(getDraftKey()) || "";
+        resizeInput();
+      } catch (_) { /* ignore */ }
+      if (panel.hidden || busy) return;
+      try { await selectContext(await context()); } catch (_) { /* L'erreur sera affichée au prochain envoi. */ }
+    };
+    document.addEventListener("em:subjectchange", refreshOnContextNavigation);
+    document.addEventListener("em:coursechange", refreshOnContextNavigation);
   }
   window.EM_CONTEXT_CHAT = { context, createDictation, loadAllSessions, saveAllSessions, createNewSession };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
