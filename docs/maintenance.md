@@ -1,4 +1,4 @@
-﻿# Données, sauvegardes et maintenance
+# Données, sauvegardes et maintenance
 
 ## Que faut-il copier pour changer d’ordinateur ?
 
@@ -39,7 +39,7 @@ Le serveur synchronise la bibliothèque au démarrage. Le bouton **Importer les 
 python outils/importer_cours.py S7-2026-2027/Forum --slug forum --name Forum
 ```
 
-L’index généré est `js/data-library.js`. Pour les catégories et le rangement, consulte [Matières et bibliothèque](matiere.md).
+L’index généré est `js/data-library.js` (fichier local généré au démarrage ou lors de l’import, ignoré par Git via `.gitignore`). Pour les catégories et le rangement, consulte [Matières et bibliothèque](matiere.md).
 
 L’import Excel de la page **Emploi du temps** met à jour le profil courant. L’utilitaire `outils/regenerer_donnees.py` réécrit, lui, les **fichiers de données initiales** `js/data-schedule.js` et `js/data-subjects.js` à partir du classeur fourni. Pour régénérer ces fichiers versionnés, utilise `uv run python outils/regenerer_donnees.py chemin/vers/EDT.xlsx`, ou installe d’abord les dépendances avec `python -m pip install -r requirements.txt`.
 

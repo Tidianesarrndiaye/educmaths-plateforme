@@ -1,4 +1,4 @@
-﻿# Assistant IA
+# Assistant IA
 
 Ouvre **Assistant IA** dans la barre du haut pour configurer ton fournisseur, discuter ou gérer une sauvegarde. Le bouton flottant **✦ Assistant IA** permet aussi de poser une question en gardant le cours à l’écran.
 
@@ -15,7 +15,7 @@ Ouvre **Réglages**, choisis un **Fournisseur IA**, renseigne ta clé personnell
 | Claude (Anthropic) | Colle ta clé Anthropic et sélectionne un modèle auquel ton compte a accès. |
 | Mistral | Colle ta clé Mistral et renseigne un modèle de ton compte compatible avec le texte ou les pièces jointes utilisées. |
 
-Les quotas dépendent du compte et du modèle. Les liens de création des clés figurent dans le [README](../README.md#configurer-lia-pour-les-notes).
+Les quotas dépendent du compte et du modèle. Les liens de création des clés figurent dans le [README](../README.md#configurer-lia-pour-les-notes). Pour essayer des modèles hors ligne en dehors des connecteurs intégrés, consulte [Modèles locaux : Ollama et LM Studio](modeles-locaux.md).
 
 Les réglages incluent aussi la date de rentrée et le nombre de TD par défaut pour les cours. Pour préremplir une installation, copie `js/config.local.example.js` vers `js/config.local.js` et renseigne les fournisseurs voulus. Une clé déjà enregistrée est prioritaire. Clique sur **↻** à côté du champ pour relire la valeur du fichier.
 
@@ -43,7 +43,8 @@ Ouvre **✦ Assistant IA** depuis une matière, un cours ou le planning. Sur la 
 
 - Ouvre **Historique des conversations** pour retrouver une session. Les filtres **Toutes**, **Cette page**, **En cours** et **Closes** permettent de parcourir les discussions.
 - **Nouvelle session** ouvre un fil pour le contexte courant. Une session terminée reste consultable. Pour poursuivre le travail, utilise **Nouvelle discussion**.
-- La croix ferme le panneau. Le balai efface l’affichage en conservant l’historique. La suppression d’une session depuis l’historique demande confirmation et efface ses messages.
+- La croix ferme le panneau. Le balai efface l’affichage en conservant l’historique. Un bouton **Copier** permet de récupérer directement une réponse. La suppression d’une session depuis l’historique demande confirmation et efface ses messages.
+- Changer de matière ou de chapitre sur place depuis la barre latérale met automatiquement à jour le contexte et le brouillon du panneau.
 - Le micro dicte la question en français, anglais ou arabe quand le navigateur prend en charge la reconnaissance vocale. Relis le texte puis envoie-le.
 
 ## Sauvegarder la conversation et les réglages

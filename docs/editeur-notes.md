@@ -1,4 +1,4 @@
-﻿# Éditeur de notes de cours
+# Éditeur de notes de cours
 
 Dans **Matière → Cours → Nouvelle note**, donne un titre à ta note et écris dans la zone d’édition. Tu peux créer plusieurs notes pour un même cours. L’éditeur CodeMirror colore le Markdown pendant la frappe. **Aperçu** affiche le rendu des titres, des listes et des formules LaTeX. **Modifier** ramène au texte source.
 
@@ -8,7 +8,9 @@ Dans **Matière → Cours → Nouvelle note**, donne un titre à ta note et écr
 
 Laisse le serveur Python ouvert. Quand tu écris, l’indicateur passe de **Frappe en cours…** à **Sauvegardé à…**. Attends cette confirmation après ta dernière modification. **Enregistrer** permet aussi de valider un changement de titre. Le bouton corbeille supprime le fichier de la note ouverte.
 
-Les notes sont des fichiers Markdown dans `S7-2026-2027/<dossier matière>/notes/`. La liste d’un cours reconnaît le préfixe exact **`Titre du cours — `** (espaces autour du tiret) et l’extension `.md`. Par exemple, pour ajouter une note au cours « Conférences » de « Forum », dépose `Conférences — Questions.md` dans `S7-2026-2027/Forum/notes/`, puis recharge le cours. Si tu renommes le cours, les fichiers déjà écrits gardent leur ancien préfixe sur disque.
+Les notes sont des fichiers Markdown dans `S7-2026-2027/<dossier matière>/notes/`. La liste des notes (affichée sous **Pièces jointes** avec défilement interne) reconnaît le préfixe exact **`Titre du cours — `** (espaces autour du tiret) et l’extension `.md`. Par exemple, pour ajouter une note au cours « Conférences » de « Forum », dépose `Conférences — Questions.md` dans `S7-2026-2027/Forum/notes/`, puis recharge le cours. Si tu renommes le cours, les fichiers déjà écrits gardent leur ancien préfixe sur disque.
+
+Passer d’un chapitre à un autre via **CHAPITRES** dans la barre latérale bascule la page sur place sans rechargement complet : les sauvegardes automatiques en attente sont validées et une éventuelle dictée en cours est mise en pause et mémorisée avant de charger le nouveau chapitre.
 
 ## Joindre un support
 
@@ -18,12 +20,12 @@ Dans **Pièces jointes**, ajoute une copie de ton document, puis utilise **Lire*
 
 ![Panneau de dictée](images/editor_transcribe.png)
 
-1. Dans une note ouverte, sélectionne **français**, **anglais** ou **arabe**. Utilise un navigateur proposant la reconnaissance vocale, comme Chrome ou Edge, puis clique sur **Démarrer la dictée** et autorise le microphone.
-2. Clique sur **Arrêter la dictée** et relis la transcription. Tu peux corriger un nom, un chiffre ou une formule avant l’insertion.
-3. **Insérer tel quel** ajoute le texte brut à la fin de la note. **Mettre en forme et ajouter à la note** demande au fournisseur choisi de structurer le texte et ajoute le résultat au même endroit. La requête peut inclure jusqu’à trois autres notes récentes de la matière comme exemples de style.
-4. Si la mise en forme échoue ou que la réponse est tronquée, le brouillon reste disponible. Tu peux réessayer avec un passage plus court ou insérer le brut et reprendre au clavier.
+1. Dans l’onglet **Cours**, déplie le lecteur **🎙 Transcription** au-dessus de la note, sélectionne **français**, **anglais** ou **arabe** dans un navigateur compatible (Chrome ou Edge), puis clique sur **🎙 Démarrer la dictée** et autorise le microphone.
+2. Chaque phrase reconnue est horodatée façon YouTube dans la liste des passages. Tu peux **mettre en pause / reprendre**, rechercher un mot en direct, double-cliquer (ou cliquer sur **✏️**) pour corriger un passage, ou cocher uniquement certains passages.
+3. Choisis la destination (**Note active** ou **＋ Nouvelle note**) et si tu souhaites conserver les **Horodatages**, puis clique sur **➕ Insérer tel quel** (texte brut) ou **✨ Mettre en forme IA** (structuration Markdown/LaTeX inspirée d’au plus trois notes récentes de la matière).
+4. Si la mise en forme échoue ou que la réponse est tronquée, la transcription reste conservée ci-dessous pour réessayer sur une sélection plus courte ou insérer le texte brut.
 
-Le brouillon de dictée est mémorisé par matière et par cours dans le navigateur. Si la page est rechargée, reviens au même cours dans le même navigateur pour le retrouver. Pour mettre en forme un passage **déjà tapé**, enregistre-le, colle-le dans l’assistant et copie sa réponse dans une nouvelle note. [Configuration de l’IA](assistant-ia.md)
+La session de dictée horodatée est mémorisée par matière et par cours dans le navigateur (`localStorage`). Si la page est rechargée, reviens au même cours dans le même navigateur pour la retrouver. Pour mettre en forme un passage **déjà tapé**, enregistre-le, colle-le dans l’assistant et copie sa réponse dans une nouvelle note. [Configuration de l’IA](assistant-ia.md)
 
 ## Barre d’outils et raccourcis
 

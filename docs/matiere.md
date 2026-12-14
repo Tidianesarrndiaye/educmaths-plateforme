@@ -1,4 +1,4 @@
-﻿# Matières et bibliothèque
+# Matières et bibliothèque
 
 ## Créer une matière et un cours
 
@@ -10,7 +10,7 @@ Clique sur **＋ Ajouter un cours**, renseigne le titre et éventuellement la da
 
 ![Formulaire d’ajout de cours](images/matiere_modal_ajout.png)
 
-La page présente le niveau global, les cours terminés, la moyenne aux tests et les échéances connues. Dans le menu de la matière, les quatre sections affichent leurs compteurs. Les sections vides indiquent où déposer les documents.
+La page présente le niveau global, les cours terminés, la moyenne aux tests et les échéances connues. Dans le menu de la matière, les quatre sections affichent leurs compteurs. Les sections vides indiquent où déposer les documents. Passer d’une section à l’autre (*Cours*, *TD / TP*, *Corrections*, *Compléments*) ou changer de matière depuis la barre latérale met à jour la vue sur place sans rechargement complet de la page (un **Ctrl+clic** ou clic molette continue d’ouvrir dans un nouvel onglet, et les boutons Précédent/Suivant du navigateur restent synchronisés).
 
 ## Ranger les supports sur disque
 

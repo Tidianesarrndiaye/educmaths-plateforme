@@ -1,4 +1,4 @@
-﻿# EducMaths — plateforme de suivi S7
+# EducMaths — plateforme de suivi S7
 
 EducMaths permet d’organiser les matières du S7 de l’École Centrale Casablanca, de prendre des notes en Markdown et de travailler à partir de ses propres supports. Le serveur Python enregistre les notes sur l’ordinateur. Une connexion Internet et une clé personnelle donnent accès aux fonctions d’IA.
 
@@ -28,7 +28,7 @@ Une seule clé suffit. Depuis la barre du haut, ouvre **Assistant IA → Réglag
 
 1. **Gemini en premier.** Crée une clé personnelle dans un projet Google AI Studio au palier gratuit. Choisis **Gemini (Google)**, colle la clé dans **Clé API Gemini**, puis clique sur **Enregistrer les réglages**. Si le modèle affiché est indisponible, renseigne l’identifiant d’un modèle texte accessible à ton projet. [Créer une clé Gemini](https://aistudio.google.com/apikey) · [Modèles et tarifs](https://ai.google.dev/gemini-api/docs/pricing)
 2. **NVIDIA NIM en dépannage.** Le programme développeur propose un accès gratuit de prototypage dans les limites du compte. Connecte-toi au catalogue, ouvre un modèle texte et génère une clé. Choisis **NVIDIA NIM**, colle la clé, renseigne l’identifiant du modèle et enregistre. Le serveur Python doit rester ouvert. [Catalogue NVIDIA](https://build.nvidia.com/) · [Accès développeur](https://developer.nvidia.com/nim)
-3. Envoie deux lignes d’essai dans l’assistant et demande de les présenter en liste. Pour des notes tapées, copie la réponse dans une nouvelle note. Pour une dictée, utilise dans l’éditeur **Arrêter la dictée**, puis **Mettre en forme et ajouter à la note**. **Insérer tel quel** conserve le texte quand l’IA est indisponible.
+3. Envoie deux lignes d’essai dans l’assistant et demande de les présenter en liste. Pour des notes tapées, copie la réponse dans une nouvelle note. Pour une dictée, utilise dans l’éditeur **Mettre en pause**, puis **✨ Mettre en forme IA** (ou **➕ Insérer tel quel** pour conserver le texte brut quand l’IA est indisponible).
 
 Les réglages proposent également Claude et Mistral. Les fonctions d’IA transmettent au fournisseur le texte et le contexte utilisés. Pour choisir ce contexte ou reprendre une session, consulte le [guide de l’assistant](docs/assistant-ia.md).
 
@@ -63,5 +63,7 @@ python -m unittest discover -s tests -p "test_*.py"
 ```
 
 GitHub Actions exécute ces suites sur les pull requests vers `main` et `developpement`, ainsi que sur les pushs vers `developpement`. Sur `main`, le workflow de version relance les contrôles avant de taguer le commit. [Cycle de publication](VERSIONING.md) · [Tests GitHub Actions](.github/workflows/tests.yml) · [Workflow de version](.github/workflows/version.yml)
+
+Pour suivre ce qui a été réalisé et les prochains chantiers : [Registre des améliorations](docs/registre-ameliorations.md) · [Évolutions futures](docs/evolution.md).
 
 Pour les commandes de réindexation, de régénération Excel et de migration des anciennes notes, consulte le [guide de maintenance](docs/maintenance.md).
