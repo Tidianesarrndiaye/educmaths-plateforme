@@ -11,6 +11,7 @@ Ce registre recense les fonctionnalités ajoutées, les améliorations d’ergon
 
 | Date | Version / Cycle | Évolution | Type | Fichiers clés |
 |---|---|---|---|---|
+| 2026-12-14 | Après 3.1.6 (en cours) | Verrouillage du serveur local sur `127.0.0.1` uniquement (suppression de l’exposition réseau) | Sécurité | `outils/serveur.py`, `tests/test_serveur_logging.py`, `docs/maintenance.md`, `README.md`, `docs/evolution.md` |
 | 2026-12-14 | Après 3.1.6 (`b61ed91`) | Navigation latérale sans rechargement sur Matière et Cours | Fonctionnalité | `js/common.js`, `js/app-matiere.js`, `js/app-cours.js`, `js/context-chat.js`, `tests/critical.test.js` |
 | 2026-12-14 | Après 3.1.6 (`27b0f94`) | Retrait du suivi Git de `js/data-library.js` | Maintenance | `.gitignore` |
 | 2026-12-14 | `3.1.6` (`c0d7c60`) | Lecteur dictée horodaté façon YouTube et défilement interne des notes/résumé | Fonctionnalité | `js/dictation-transcript.js`, `js/app-cours.js`, `cours.html`, `css/style.css`, `tests/critical.test.js` |
@@ -32,7 +33,15 @@ Ce registre recense les fonctionnalités ajoutées, les améliorations d’ergon
 
 ### En cours (après 3.1.6 — décembre 2026)
 
-#### 1. Navigation latérale sans rechargement sur Matière et Cours
+#### 1. Verrouillage du serveur local sur `127.0.0.1` uniquement
+- **Date & référence** : `2026-12-14` · `developpement` (et appliqué sur le worktree `main`)
+- **Contexte** : L’écoute sur `0.0.0.0` (et l’affichage des adresses IPv4 LAN ajouté avec `d98b213`) exposait le serveur HTTP, `data/state.json`, les notes et l’API sur les réseaux Wi-Fi partagés (comme le réseau de l’école) sans authentification.
+- **Solution mise en place** :
+  - Limitation stricte de `ThreadingHTTPServer` dans `outils/serveur.py` à `HOST = "127.0.0.1"`, suppression de `get_lan_ipv4_addresses()` et des imports `ipaddress`/`socket`, et mise à jour de la bannière console.
+  - Mise à jour de `docs/maintenance.md`, `README.md` et recentrage de `EV-05` dans `docs/evolution.md` sur l’indicateur de connexion au serveur local.
+- **Vérification / Garde-fous** : Tests unitaires dans `tests/test_serveur_logging.py` vérifiant `HOST == "127.0.0.1"`, l’absence de `get_lan_ipv4_addresses`, la liaison effective de `ThreadingHTTPServer` sur `127.0.0.1` et les arguments passés dans `main()`.
+
+#### 2. Navigation latérale sans rechargement sur Matière et Cours
 - **Date & référence** : `2026-12-14` · commit `b61ed91` (`developpement`)
 - **Contexte** : Sur `matiere.html` et `cours.html`, cliquer sur une section (*Cours*, *TD / TP*, *Corrections*, *Compléments*), sur une autre matière dans le menu principal ou sur un chapitre dans **CHAPITRES** rechargeait intégralement la page HTML, alors que la barre d’onglets horizontale (`.section-tabs`) basculait instantanément sur place.
 - **Solution mise en place** :
@@ -42,7 +51,7 @@ Ce registre recense les fonctionnalités ajoutées, les améliorations d’ergon
   - Synchronisation du brouillon et du contexte de l’assistant flottant dans `js/context-chat.js` via les événements `em:subjectchange` et `em:coursechange`.
 - **Vérification / Garde-fous** : Couvert dans `tests/critical.test.js` (activation d’onglets, interception des clics simples sur sections/matières/chapitres, maintien des clics modifiés, absence d’interception sur `cours.html` pour les sections et sur `matiere.html` pour les chapitres, mise à jour DOM sur place par `updateCourse`).
 
-#### 2. Retrait du suivi Git du fichier généré `js/data-library.js`
+#### 3. Retrait du suivi Git du fichier généré `js/data-library.js`
 - **Date & référence** : `2026-12-14` · commit `27b0f94`
 - **Contexte** : `js/data-library.js` est régénéré localement à partir des supports personnels déposés dans `S7-2026-2027/` ; son suivi dans Git alourdissait les commits et créait des divergences locales.
 - **Solution mise en place** : Ajout de `js/data-library.js` dans `.gitignore` et retrait de l’index Git. Le fichier reste généré localement par `outils/serveur.py` et `outils/importer_cours.py`.

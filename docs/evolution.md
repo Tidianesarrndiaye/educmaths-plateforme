@@ -31,7 +31,7 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
 | `EV-02` | Recherche globale transversale (matières, cours, notes, supports) | `À l'étude` | `P1` | `js/common.js`, `outils/serveur.py` |
 | `EV-03` | Plan de révision ciblé et rappels avant examens | `À l'étude` | `P2` | `js/stats.js`, `js/app-dashboard.js`, `js/app-planning.js` |
 | `EV-04` | Export imprimable / PDF des notes et résumés avec formules KaTeX | `À l'étude` | `P2` | `js/app-cours.js`, `css/style.css` |
-| `EV-05` | Expérience mobile / Wi-Fi local renforcée et indicateur serveur | `À l'étude` | `P3` | `css/style.css`, `js/common.js`, `js/db.js` |
+| `EV-05` | Indicateur d’état du serveur local (connexion / hors ligne) | `À l'étude` | `P3` | `js/common.js`, `js/db.js`, `css/style.css` |
 
 ---
 
@@ -69,12 +69,12 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
   - Feuille de style `@media print` dans `css/style.css` ciblant le conteneur de prévisualisation actif (`.markdown-body`) et option d’export `.md` autonome depuis `js/app-cours.js`.
 - **Critères de validation** : Rendu lisible en mode clair à l’impression avec formules KaTeX intactes.
 
-### `EV-05` — Expérience mobile / Wi-Fi local renforcée
+### `EV-05` — Indicateur d’état du serveur local (connexion / hors ligne)
 - **Statut** : `À l'étude` · **Priorité** : `P3`
-- **Contexte / besoin** : L’accès depuis un téléphone sur le réseau Wi-Fi local est facilité par l’affichage de l’IPv4 au démarrage du serveur, mais la consultation rapide ou la perte de connexion au serveur restent peu visibles dans l’interface.
-- **Objectif** : Améliorer le confort tactile (lecture de notes/PDF et dictée sur écran étroit) et afficher un indicateur discret lorsque le serveur local n’est plus joignable.
+- **Contexte / besoin** : Le serveur local écoute strictement sur `127.0.0.1`, mais si le terminal du serveur est fermé en cours de session, les échecs de synchronisation ou la perte de connexion restent peu visibles dans l’interface.
+- **Objectif** : Afficher un indicateur discret lorsque le serveur local (`127.0.0.1`) ne répond plus et améliorer la lisibilité de l’interface sur fenêtre étroite.
 - **Pistes techniques** :
-  - Retour visuel sur les appels `EM_DB` en échec dans `js/common.js` et ajustements responsives ciblés dans `css/style.css`.
+  - Retour visuel sur les appels `EM_DB` en échec dans `js/common.js` / `js/db.js` et ajustements CSS ciblés dans `css/style.css`.
 - **Critères de validation** : Aucun blocage en utilisation locale hors ligne (mode lecture IndexedDB préservé).
 
 ---

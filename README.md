@@ -47,7 +47,7 @@ Les réglages proposent également Claude et Mistral. Les fonctions d’IA trans
 
 Pour sauvegarder l’installation, conserve **`data/state.json` et `S7-2026-2027/`**. Le premier contient l’état du profil, le second les notes Markdown et les supports. Le JSON exporté dans les réglages sauvegarde les données de la base du navigateur. Les fichiers Markdown et les supports de bibliothèque se copient séparément.
 
-Pour donner le code à quelqu’un, partage une archive du dépôt. Garde privés les dossiers de données, les exports JSON, les journaux et `js/config.local.js`. Pour accéder au projet depuis un téléphone, utilise un réseau privé de confiance. [Sauvegarde, accès réseau et dépannage](docs/maintenance.md)
+Pour donner le code à quelqu’un, partage une archive du dépôt. Garde privés les dossiers de données, les exports JSON, les journaux et `js/config.local.js`. Le serveur écoute strictement sur cet ordinateur (`localhost`). [Sauvegarde, maintenance et dépannage](docs/maintenance.md)
 
 Pour utiliser la version stable `main` pendant que tu développes sur `developpement`, suis le [guide des worktrees et des données séparées](docs/utiliser-main-et-developpement.md).
 

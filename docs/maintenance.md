@@ -27,7 +27,7 @@ Lance les commandes depuis le dossier du projet avec Python 3.12 ou plus récent
 
 Le fichier par défaut est `data/serveur.log`. Sa rotation intervient à 5 Mio, avec cinq archives. Les journaux peuvent contenir adresses locales, noms et chemins de fichiers.
 
-Le serveur écoute sur toutes les interfaces réseau. Au démarrage, il affiche l’adresse `localhost` pour l’ordinateur et les adresses IPv4 détectées pour les autres appareils. Sur le téléphone connecté au même Wi-Fi, ouvre l’une des adresses affichées, par exemple `http://192.168.1.25:8743/index.html`. Garde le terminal du serveur ouvert. Il s’agit de l’adresse locale du PC, pas de son adresse IP publique. Les appareils qui peuvent joindre le serveur ont accès aux fichiers servis et aux opérations sur l’état partagé ; utilise cette fonction sur un réseau privé de confiance. Pour tester dans un environnement indépendant, utilise une **copie du projet** et un port distinct.
+Le serveur écoute **uniquement en local sur cet ordinateur** (`127.0.0.1`, port `8743` par défaut). Même lorsque le Wi-Fi est actif, aucun autre appareil du réseau ne peut accéder au site, à `data/state.json` ni aux notes. Garde le terminal du serveur ouvert pendant l’utilisation (`http://localhost:8743/index.html`). Pour tester dans un environnement indépendant, utilise une **copie du projet** et un port distinct.
 
 Pour utiliser simultanément `main` et `developpement`, crée deux worktrees et garde leurs données locales séparées. La procédure de migration et les commandes de démarrage sont dans le [guide des worktrees](utiliser-main-et-developpement.md).
 
@@ -49,7 +49,6 @@ Deux scripts concernent les anciennes installations. `outils/migrer_notes_exista
 
 | Symptôme | Vérification |
 |---|---|
-| Le téléphone n’arrive pas à ouvrir l’adresse affichée | Vérifie l’IPv4 de l’interface Wi-Fi du PC avec `ipconfig` et utilise cette adresse avec le port affiché (par défaut `8743`). Autorise Python ou le port TCP concerné dans le pare-feu Windows pour les réseaux privés. Vérifie que le téléphone n’est pas sur un réseau invité et que le routeur n’isole pas les appareils Wi-Fi entre eux. Désactive temporairement le VPN du PC si nécessaire. |
 | Le site s’ouvre mais l’éditeur ne peut pas charger ou enregistrer une note | Vérifie que l’adresse commence par `http://localhost:` sur le PC et que le serveur tourne depuis le bon dossier. Un double-clic sur un fichier HTML ne fournit pas l’API des notes. |
 | Une note existe sur disque mais manque dans le cours | Vérifie le dossier `notes/` de la matière et le préfixe exact du nom du cours. Voir le [format des noms](editeur-notes.md). |
 | Un nouveau support ou dossier manque dans la matière | Lance **Importer les fichiers**. Vérifie la catégorie et l’extension du document, puis les éventuelles exclusions. |
