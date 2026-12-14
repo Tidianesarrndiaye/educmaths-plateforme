@@ -807,7 +807,11 @@ label.field-label { font-size: 12.5px; font-weight: 600; color: var(--muted); di
 hr.sep { border: none; border-top: 1px solid var(--border); margin: 20px 0; }
 
 .two-col { display: grid; grid-template-columns: 1fr 260px; gap: 20px; align-items: start; }
-@media (max-width: 980px) { .two-col { grid-template-columns: 1fr; } }
+.two-col.course-content-grid { grid-template-columns: minmax(0, 1fr) 300px; }
+@media (max-width: 980px) {
+  .two-col,
+  .two-col.course-content-grid { grid-template-columns: 1fr; }
+}
 
 /* ---------- Page Assistant IA : le chat prend toute la hauteur disponible,
    le panneau "Contexte à inclure" reste compact et repliable. ---------- */
@@ -847,7 +851,17 @@ hr.sep { border: none; border-top: 1px solid var(--border); margin: 20px 0; }
 .ai-suggestion-btn:disabled { opacity:.55; cursor:wait; }
 
 /* ---------- Notes de cours (fichiers .md, plusieurs par cours) ---------- */
+.course-main-col,
+.course-side-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.course-notes-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .notes-list { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.course-notes-card .notes-list {
+  max-height: 360px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  padding-right: 2px;
+}
 .note-item {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
   padding: 9px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm);
@@ -855,21 +869,354 @@ hr.sep { border: none; border-top: 1px solid var(--border); margin: 20px 0; }
 }
 .note-item:hover { background: var(--surface-2); }
 .note-item.active { border-color: var(--primary); background: var(--surface-2); }
-.note-item-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.note-item-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .note-item-meta { font-size: 11px; color: var(--muted); flex-shrink: 0; }
 .note-item-empty { font-size: 12.5px; color: var(--muted); line-height: 1.5; padding: 8px 2px; }
 .note-title-input { font-weight: 600; font-size: 14px; }
+.note-empty-state {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 10px;
+  padding: 12px 4px; color: var(--muted); font-size: 13px;
+}
+.note-empty-state p { margin: 0; line-height: 1.5; }
 
-.note-transcribe-panel { margin-top: 12px; padding: 10px 12px; border: 1px dashed var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }
-.note-transcribe-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.note-transcribe-status { font-size: 12px; color: var(--muted); }
+/* ---------- Lecteurs de texte (Notes & Résumé) avec scroll interne ---------- */
+.scrollable-reader {
+  position: relative;
+  min-height: 340px;
+  max-height: min(65vh, 600px);
+  overflow-y: auto;
+  overflow-x: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  padding: 16px 18px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.scrollable-reader-lg {
+  min-height: 380px;
+  max-height: min(70vh, 660px);
+}
+.scrollable-editor-lg {
+  min-height: 380px;
+  max-height: min(70vh, 660px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* ---------- Lecteur dictée / Transcription (façon YouTube) ---------- */
+.yt-transcript-card { padding: 14px 16px; }
+.yt-transcript-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.yt-transcript-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.yt-transcript-collapse-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text);
+  cursor: pointer;
+  font-size: 13px;
+  flex-shrink: 0;
+  transition: background .12s ease, border-color .12s ease;
+}
+.yt-transcript-collapse-btn:hover { border-color: var(--primary); color: var(--primary); }
+.yt-transcript-title-meta { min-width: 0; }
+.yt-transcript-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.yt-transcript-title { font-size: 15px; font-weight: 700; color: var(--text); }
+.yt-transcript-timer {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.yt-transcript-timer.is-recording {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
+  background: color-mix(in srgb, var(--danger) 10%, var(--surface-2));
+}
+.yt-transcript-timer.is-recording::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--danger);
+  animation: note-rec-pulse 1s infinite;
+}
+.yt-transcript-session-meta {
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.yt-transcript-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.yt-transcript-controls select {
+  width: auto;
+  padding: 5px 8px;
+  font-size: 12px;
+  border-radius: 8px;
+}
+.yt-transcript-clear-btn { padding-inline: 8px; color: var(--muted); }
+.yt-transcript-clear-btn:hover { color: var(--danger); }
+
+.yt-transcript-body {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.yt-transcript-body[hidden] { display: none; }
+
+.note-transcribe-status { font-size: 12px; color: var(--muted); min-height: 0; }
+.note-transcribe-status:empty { display: none; }
 .note-transcribe-status.recording { color: var(--danger); display: inline-flex; align-items: center; gap: 6px; }
 .note-transcribe-status.recording::before {
   content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--danger);
   animation: note-rec-pulse 1s infinite;
 }
-.transcript-draft { margin-top: 8px; min-height: 90px; font-size: 12.5px; }
 @keyframes note-rec-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
+
+.yt-transcript-search-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+.yt-transcript-search-wrap:focus-within {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 18%, transparent);
+}
+.yt-transcript-search-icon { flex-shrink: 0; }
+.yt-transcript-search-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  padding: 2px 0;
+  outline: none;
+}
+.yt-transcript-search-count {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.yt-transcript-search-clear {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 3px;
+  border-radius: 999px;
+}
+.yt-transcript-search-clear:hover { color: var(--text); }
+
+.yt-transcript-live {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--primary) 9%, var(--surface-2));
+  border-left: 3px solid var(--primary);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.yt-transcript-live[hidden] { display: none; }
+.yt-transcript-live-text {
+  color: var(--text);
+  font-style: italic;
+  overflow-wrap: anywhere;
+}
+
+.yt-transcript-list {
+  max-height: 290px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 2px;
+}
+.yt-transcript-empty {
+  padding: 18px 12px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+  background: var(--surface-2);
+  border-radius: 10px;
+}
+.yt-transcript-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  transition: background .12s ease;
+}
+.yt-transcript-row:hover { background: var(--surface-2); }
+.yt-transcript-row.is-latest {
+  background: color-mix(in srgb, var(--surface-2) 75%, transparent);
+}
+.yt-transcript-check {
+  width: auto;
+  margin-top: 4px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.yt-transcript-time {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+  margin-top: 1px;
+  user-select: none;
+}
+.yt-transcript-row.is-latest .yt-transcript-time,
+.yt-transcript-time.is-live {
+  background: color-mix(in srgb, var(--warning) 24%, var(--surface-2));
+  color: var(--warning);
+}
+.yt-transcript-content {
+  flex: 1;
+  min-width: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.yt-transcript-row.is-latest .yt-transcript-text { font-weight: 600; }
+.yt-transcript-mark {
+  background: color-mix(in srgb, var(--warning) 36%, transparent);
+  color: inherit;
+  border-radius: 3px;
+  padding: 0 2px;
+}
+.yt-transcript-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  opacity: .42;
+  transition: opacity .12s ease;
+}
+.yt-transcript-row:hover .yt-transcript-row-actions,
+.yt-transcript-row:focus-within .yt-transcript-row-actions { opacity: 1; }
+@media (hover: none) { .yt-transcript-row-actions { opacity: .85; } }
+.yt-transcript-row-btn {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  font-size: 12px;
+  padding: 0;
+}
+.yt-transcript-row-btn:hover { background: var(--surface); color: var(--text); }
+.yt-transcript-row-btn.is-danger:hover { color: var(--danger); }
+
+.yt-transcript-edit-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  width: 100%;
+}
+.yt-transcript-edit-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 54px;
+  padding: 6px 9px;
+  font-size: 13px;
+  line-height: 1.45;
+  border-radius: 8px;
+}
+
+.yt-transcript-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.yt-transcript-actions-options,
+.yt-transcript-actions-send {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.yt-transcript-selection-info { font-size: 11.5px; color: var(--muted); }
+.yt-transcript-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.yt-transcript-opt input { width: auto; }
+.yt-transcript-target-select {
+  width: auto;
+  max-width: 210px;
+  padding: 5px 9px;
+  font-size: 12px;
+  border-radius: 8px;
+}
 
 .settings-row { display: flex; justify-content: space-between; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--border); }
 .settings-row:last-child { border-bottom: none; }
@@ -951,13 +1298,23 @@ hr.sep { border: none; border-top: 1px solid var(--border); margin: 20px 0; }
 /* Apparence de la vue CodeMirror elle-même : en CSS statique (pas via EditorView.theme, qui
    injecte une feuille de style au runtime) pour ne dépendre d'aucun mécanisme d'injection
    dynamique. */
-.enhanced-editor .cm-editor { color: var(--text); background-color: transparent; }
+.enhanced-editor .cm-editor {
+  color: var(--text);
+  background-color: transparent;
+  min-height: 360px;
+  max-height: min(65vh, 600px);
+}
 .enhanced-editor .cm-editor.cm-focused { outline: none; }
 .enhanced-editor .cm-content {
   padding: 12px; caret-color: var(--text); line-height: 1.55; font-family: inherit; font-size: 13.5px;
 }
 .enhanced-editor .cm-line { padding: 0; }
-.enhanced-editor .cm-scroller { font-family: inherit; overflow: auto; }
+.enhanced-editor .cm-scroller {
+  font-family: inherit;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
 .enhanced-editor .cm-placeholder { color: var(--muted); }
 .enhanced-editor .cm-selectionBackground,
 .enhanced-editor .cm-editor.cm-focused .cm-selectionBackground {

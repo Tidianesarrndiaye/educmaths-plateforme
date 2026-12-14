@@ -502,5 +502,87 @@ const providerCtx = loadScript('js/ai-providers.js', {
   assert.equal(loadedSessions.length, 2);
   assert.equal(loadedSessions[1].messages[0].text, 'Première question'); // les messages restent conservés
 
+  // Lecteur dictée (façon YouTube) : horodatage, migration v1->v2, réconciliation SpeechRecognition, recherche et export
+  const dictCtx = loadScript('js/dictation-transcript.js').window.EM_DICTATION;
+  assert.equal(dictCtx.formatDuration(0), '0:00');
+  assert.equal(dictCtx.formatDuration(5), '0:05');
+  assert.equal(dictCtx.formatDuration(281), '4:41');
+  assert.equal(dictCtx.formatDuration(3725), '1:02:05');
+
+  const migrated = dictCtx.migrateDraftPayload({
+    text: 'Première phrase. Deuxième phrase.',
+    savedAt: 1700000000000,
+  });
+  assert.equal(migrated.version, 2);
+  assert.equal(migrated.hasUninsertedChanges, true);
+  assert.deepStrictEqual(Array.from(migrated.segments.map((s) => s.text)), ['Première phrase.', 'Deuxième phrase.']);
+  assert.equal(migrated.segments[0].offsetSec, 0);
+
+  const store = dictCtx.createSessionStore(null);
+  store.beginRun('2026-12-14T10:00:00.000Z');
+  const srResult = (transcript, isFinal) => Object.assign([{ transcript }], { isFinal });
+  // Résultat provisoire à 12s
+  store.onResult([srResult('Théorème de', false)], 12, '2026-12-14T10:00:12.000Z');
+  assert.equal(store.getSegments().length, 0);
+  assert.equal(store.getInterim().text, 'Théorème de');
+  assert.equal(store.getInterim().offsetSec, 12);
+  // Validation finale à 18s (le chrono initial 12s de ce slot est conservé) + nouvelle phrase provisoire
+  store.onResult(
+    [srResult('Théorème de convergence monotone.', true), srResult('Soit une suite', false)],
+    18,
+    '2026-12-14T10:00:18.000Z'
+  );
+  assert.equal(store.getSegments().length, 1);
+  assert.equal(store.getSegments()[0].offsetSec, 12);
+  // Ré-émission par Chrome du résultat déjà finalisé : aucun doublon
+  store.onResult(
+    [srResult('Théorème de convergence monotone.', true), srResult('Soit une suite croissante', false)],
+    22,
+    '2026-12-14T10:00:22.000Z'
+  );
+  assert.equal(store.getSegments().length, 1);
+  // Coupure onend : le provisoire en cours est validé sans perte
+  store.flushInterimOnEnd(23, '2026-12-14T10:00:23.000Z');
+  assert.equal(store.getSegments().length, 2);
+  assert.equal(store.getSegments()[1].text, 'Soit une suite croissante');
+  assert.equal(store.getSegments()[1].offsetSec, 18);
+  // Reprise après coupure : les segments existants restent intacts et les nouveaux s'ajoutent après
+  store.beginRun('2026-12-14T10:00:25.000Z');
+  store.onResult([srResult('Et majorée.', true)], 28, '2026-12-14T10:00:28.000Z');
+  assert.equal(store.getSegments().length, 3);
+  const seg0Id = store.getSegments()[0].id;
+  const seg1Id = store.getSegments()[1].id;
+  const seg2Id = store.getSegments()[2].id;
+  assert.equal(store.updateSegmentText(seg0Id, 'Théorème de convergence monotone (corrigé).'), true);
+  assert.equal(store.deleteSegment(seg1Id), true);
+  assert.deepStrictEqual(
+    Array.from(store.getSegments().map((s) => s.text)),
+    ['Théorème de convergence monotone (corrigé).', 'Et majorée.']
+  );
+
+  // Recherche insensible aux accents + protection XSS
+  assert.equal(
+    dictCtx.highlightMatchHtml('Théorème de convergence', 'theoreme', common.EM_COMMON.escapeHtml),
+    '<mark class="yt-transcript-mark">Théorème</mark> de convergence'
+  );
+  const xssHighlight = dictCtx.highlightMatchHtml(
+    '<img src=x onerror=alert(1)> test',
+    '<img',
+    common.EM_COMMON.escapeHtml
+  );
+  assert.doesNotMatch(xssHighlight, /<img/);
+  assert.match(xssHighlight, /^<mark class="yt-transcript-mark">&lt;img<\/mark>/);
+
+  // Export complet vs sélection, avec et sans horodatages
+  const exportSegs = store.getSegments();
+  assert.equal(
+    dictCtx.buildExportText(exportSegs, { includeTimestamps: false }),
+    'Théorème de convergence monotone (corrigé).\n\nEt majorée.'
+  );
+  assert.equal(
+    dictCtx.buildExportText(exportSegs, { selectedIds: new Set([seg2Id]), includeTimestamps: true }),
+    '- **[0:28]** Et majorée.'
+  );
+
   console.log('critical tests passed');
 })();
