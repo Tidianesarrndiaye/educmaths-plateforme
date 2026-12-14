@@ -29,6 +29,46 @@ Le fichier par défaut est `data/serveur.log`. Sa rotation intervient à 5 Mio, 
 
 Le serveur écoute **uniquement en local sur cet ordinateur** (`127.0.0.1`, port `8743` par défaut). Même lorsque le Wi-Fi est actif, aucun autre appareil du réseau ne peut accéder au site, à `data/state.json` ni aux notes. Garde le terminal du serveur ouvert pendant l’utilisation (`http://localhost:8743/index.html`). Pour tester dans un environnement indépendant, utilise une **copie du projet** et un port distinct.
 
+### Sécurité réseau et pare-feu Windows
+
+#### Vérifier que le serveur est verrouillé en local (`127.0.0.1`)
+
+Dans un terminal PowerShell, vérifie l’interface d’écoute du port `8743` :
+
+```powershell
+Get-NetTCPConnection -LocalPort 8743
+```
+
+La ligne dont l’état (`State`) est **`Listen`** doit afficher `LocalAddress = 127.0.0.1` (et **non** `0.0.0.0`).
+
+#### Gérer la règle pare-feu Windows (port `8743`)
+
+| Action | Commande PowerShell |
+|---|---|
+| Vérifier si la règle existe | `Get-NetFirewallRule -DisplayName "EducMaths local server (8743)" -ErrorAction SilentlyContinue \| Format-Table DisplayName, Enabled, Action, Profile` |
+| Désactiver temporairement (sans supprimer) | `Disable-NetFirewallRule -DisplayName "EducMaths local server (8743)"` |
+| Réactiver une règle désactivée | `Enable-NetFirewallRule -DisplayName "EducMaths local server (8743)"` |
+| Supprimer définitivement la règle | `Remove-NetFirewallRule -DisplayName "EducMaths local server (8743)"` |
+| Recréer la règle (réseau privé uniquement) | `New-NetFirewallRule -DisplayName "EducMaths local server (8743)" -Direction Inbound -Protocol TCP -LocalPort 8743 -Action Allow -Profile Private` |
+
+> [!NOTE]
+> La modification du pare-feu Windows exige un PowerShell ouvert **en tant qu’administrateur** (sinon Windows renvoie *Accès refusé*). Tu peux aussi exécuter une commande isolée avec élévation depuis ton terminal habituel :
+>
+> ```powershell
+> Start-Process powershell -Verb RunAs -ArgumentList '-Command', '<commande>'
+> ```
+
+#### Réactiver ou reverrouiller l’accès réseau dans `outils/serveur.py`
+
+La constante `HOST` définie en haut de `outils/serveur.py` (juste au-dessus de `PORT = 8743`) contrôle l’interface réseau d’écoute :
+
+- **`HOST = "127.0.0.1"`** *(recommandé, par défaut)* : accès limité à cet ordinateur uniquement.
+- **`HOST = "0.0.0.0"`** : réactive l’écoute sur le réseau local. **À n’utiliser que sur un Wi-Fi privé de confiance** (jamais sur un Wi-Fi public ou d’école, car EducMaths ne possède pas d’authentification). Pour l’utiliser ponctuellement :
+  1. Passe `HOST = "0.0.0.0"` dans `outils/serveur.py` puis redémarre le serveur (`Ctrl+C`, puis relance).
+  2. Active ou recrée la règle pare-feu ci-dessus en profil **`Private`** uniquement.
+  3. Repère l’IPv4 de l’interface Wi-Fi avec `ipconfig`, puis ouvre `http://<IPv4>:8743/index.html` sur l’autre appareil.
+  4. Une fois terminé, remets `HOST = "127.0.0.1"`, redémarre le serveur, et désactive ou supprime la règle pare-feu.
+
 Pour utiliser simultanément `main` et `developpement`, crée deux worktrees et garde leurs données locales séparées. La procédure de migration et les commandes de démarrage sont dans le [guide des worktrees](utiliser-main-et-developpement.md).
 
 ## Index de bibliothèque et données initiales

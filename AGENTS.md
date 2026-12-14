@@ -28,6 +28,10 @@ Work directly on `developpement` for all changes, including code, documentation,
 
 Recent commits follow Conventional Commit-style prefixes, for example `feat:`, `chore:`, and `refactor`. Use a concise imperative summary, such as `fix: preserve imported timetable groups`. A pull request should explain the user-facing change, list validation performed, link related issues when available, and include screenshots for visible UI changes. Call out any changes to generated data or local configuration expectations.
 
+## Documentation & Reversible Operations
+
+Whenever suggesting or performing system, firewall, network, or local configuration changes (enabling, disabling, or removing a setting, rule, or capability), document the exact copy-pasteable commands to **verify**, **disable/remove**, and **re-enable/restore** it in `docs/maintenance.md` (or the relevant guide in `docs/`). Keep instructions self-contained so the user can reverse or repeat the operation independently, even after switching agents or sessions.
+
 ## Security & Local Configuration
 
 Never commit API keys, `js/config.local.js`, personal course files, `data/state.json`, or logs. Use `js/config.local.example.js` as the configuration template and keep secrets in the ignored local file.
