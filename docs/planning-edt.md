@@ -1,4 +1,4 @@
-﻿# Emploi du temps et planning de travail
+# Emploi du temps et planning de travail
 
 Ouvre **Emploi du temps** dans la barre du haut. La grille affiche les cours prévus. Le planning de travail, sous la grille, propose des révisions sur les créneaux libres.
 
@@ -16,7 +16,7 @@ Ouvre **Emploi du temps** dans la barre du haut. La grille affiche les cours pr�
 
 Clique sur **Choisir un fichier .xlsx**. Le navigateur lit le classeur et reconstruit la grille. Le nom du dernier fichier importé et sa date s’affichent sur la page. Avant le premier import, l’application utilise sa trame d’exemple.
 
-Utilise la disposition du classeur de l’école. Chaque feuille hebdomadaire doit comporter une ligne avec au moins trois noms de jours reconnaissables et des créneaux horaires en dessous. Les feuilles dont le nom commence par « Feuil » sont ignorées. Si le message « Aucune semaine reconnue » apparaît, vérifie les noms de feuilles et les en-têtes.
+Utilise la disposition du classeur de l’école. Chaque feuille hebdomadaire doit comporter une ligne avec au moins trois noms de jours reconnaissables et des créneaux horaires en dessous. Les feuilles dont le nom commence par « Feuil » sont ignorées. Si le message « Aucune semaine reconnue » apparaît, vérifie les noms de feuilles et les en-têtes. Les cours électifs `CR`, `DR` et les modules `DI` non suivis sont écartés automatiquement à l’import afin de ne retenir que le module `DI-3` suivi (*Nouvelles technologies pour la mobilité terrestre*).
 
 L’import met à jour les semaines du profil. Pour les matières reconnues déjà présentes, il recale les séances de CM numérotées déjà datées (semaine, jour, heure et salle), complète l’enseignant si le champ est vide et actualise les examens et rattrapages détectés. Les cours ajoutés à la main, les notes, les TD et les tests sont conservés. Pour ajouter un chapitre, utilise **Ajouter un cours** sur sa matière ou importe son support.
 

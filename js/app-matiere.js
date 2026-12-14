@@ -8,6 +8,12 @@ function qs(name) {
 
 let CURRENT_SLUG = qs("slug");
 let CURRENT_SUBJECT = null;
+let SIDEBAR = null;
+let NAVIGATION_SEQ = 0;
+
+function getActiveTab() {
+  return document.querySelector(".section-tabs button.active")?.dataset.tab || "cours";
+}
 
 async function courseRealDate(course) {
   if (course.week_index != null) {
@@ -338,31 +344,85 @@ async function deleteSubject() {
   location.href = "index.html";
 }
 
-async function refreshAll() {
+async function refreshAll({ syncSidebar = true, reloadSidebarSubjects = true, seq = ++NAVIGATION_SEQ } = {}) {
   await EM_DB.ensureLibrarySynced();
+  if (seq !== NAVIGATION_SEQ) return;
   const canonicalSlug = EM_DB.resolveSubjectSlug(CURRENT_SLUG);
   if (canonicalSlug !== CURRENT_SLUG) {
     CURRENT_SLUG = canonicalSlug;
     const url = new URL(location.href);
     url.searchParams.set("slug", canonicalSlug);
-    history.replaceState(null, "", url);
+    history.replaceState(history.state, "", url);
   }
   const stat = await EM_STATS.computeSubjectStats(CURRENT_SLUG);
+  if (seq !== NAVIGATION_SEQ) return;
   if (!stat) { location.href = "index.html"; return; }
   CURRENT_SUBJECT = stat.subject;
+  document.title = `EducMaths — ${CURRENT_SUBJECT.shortName || CURRENT_SUBJECT.name}`;
   await renderSubjectHeader(stat);
+  if (seq !== NAVIGATION_SEQ) return;
   await renderCourses();
+  if (seq !== NAVIGATION_SEQ) return;
   renderTds();
   renderTdCorrections();
   renderComplements();
   ensureActiveTabVisible();
+  if (syncSidebar && SIDEBAR) {
+    await SIDEBAR.syncSubject(CURRENT_SLUG, getActiveTab(), { reloadSubjects: reloadSidebarSubjects });
+  }
+}
+
+async function navigateToSubject(targetSlug, { tab = "cours", historyMode = "push" } = {}) {
+  const resolvedSlug = EM_DB.resolveSubjectSlug?.(targetSlug) || targetSlug;
+  if (!resolvedSlug) return;
+  closeCourseModal();
+  closeSubjectModal();
+  closeRemoveDocModal();
+  if (resolvedSlug === CURRENT_SLUG) {
+    EM_COMMON.activateTab(tab, { updateUrl: historyMode !== "none" });
+    return;
+  }
+  const url = new URL(location.href);
+  url.searchParams.set("slug", resolvedSlug);
+  if (tab && tab !== "cours") url.searchParams.set("tab", tab);
+  else url.searchParams.delete("tab");
+  if (historyMode === "push") {
+    history.pushState({ slug: resolvedSlug, tab }, "", url);
+  } else if (historyMode === "replace") {
+    history.replaceState({ slug: resolvedSlug, tab }, "", url);
+  }
+  const seq = ++NAVIGATION_SEQ;
+  CURRENT_SLUG = resolvedSlug;
+  EM_COMMON.activateTab(tab, { updateUrl: false });
+  SIDEBAR?.syncSubject(CURRENT_SLUG, getActiveTab(), {
+    reloadSubjects: false,
+    ensureActiveVisible: historyMode === "none",
+  });
+  await refreshAll({ syncSidebar: true, reloadSidebarSubjects: false, seq });
+  if (seq !== NAVIGATION_SEQ) return;
+  window.scrollTo?.({ top: 0 });
+  document.dispatchEvent(new CustomEvent("em:subjectchange", { detail: { slug: CURRENT_SLUG } }));
 }
 
 (async function init() {
   if (!CURRENT_SLUG) { location.href = "index.html"; return; }
-  EM_COMMON.renderSidebar("matiere");
+  SIDEBAR = EM_COMMON.renderSidebar("matiere", {
+    onSectionSelect: (section) => {
+      EM_COMMON.activateTab(section, { updateUrl: true });
+    },
+    onSubjectSelect: (slug) => {
+      navigateToSubject(slug, { tab: "cours", historyMode: "push" });
+    },
+  });
   EM_COMMON.initTabs();
   await refreshAll();
+
+  window.addEventListener("popstate", () => {
+    const slug = qs("slug");
+    if (!slug) { location.reload(); return; }
+    const tab = qs("tab") || "cours";
+    navigateToSubject(slug, { tab, historyMode: "none" });
+  });
 
   document.getElementById("remove-doc-once-btn").addEventListener("click", () => removeDocConfirmed(false));
   document.getElementById("remove-doc-exclude-btn").addEventListener("click", () => removeDocConfirmed(true));

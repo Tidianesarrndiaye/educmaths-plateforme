@@ -584,5 +584,338 @@ const providerCtx = loadScript('js/ai-providers.js', {
     '- **[0:28]** Et majorée.'
   );
 
+  // Navigation client-side par barre latérale & onglets sur matiere.html (sans rechargement complet)
+  const makeStubEl = (id = '', dataset = {}) => {
+    const classes = new Set();
+    const attrs = {};
+    const listeners = {};
+    return {
+      id,
+      dataset: { ...dataset },
+      style: {},
+      value: '',
+      scrollTop: 0,
+      offsetTop: 0,
+      clientHeight: 100,
+      hidden: false,
+      innerHTML: '',
+      classList: {
+        add(...names) { names.forEach((n) => classes.add(n)); },
+        remove(...names) { names.forEach((n) => classes.delete(n)); },
+        toggle(name, force) {
+          const on = force === undefined ? !classes.has(name) : Boolean(force);
+          if (on) classes.add(name);
+          else classes.delete(name);
+          return on;
+        },
+        contains(name) { return classes.has(name); },
+      },
+      setAttribute(name, val) { attrs[name] = String(val); },
+      getAttribute(name) { return attrs[name] ?? null; },
+      removeAttribute(name) { delete attrs[name]; },
+      addEventListener(type, fn) { (listeners[type] ||= []).push(fn); },
+      removeEventListener(type, fn) {
+        listeners[type] = (listeners[type] || []).filter((f) => f !== fn);
+      },
+      resetListeners() { Object.keys(listeners).forEach((k) => { delete listeners[k]; }); },
+      dispatch(type, event) { (listeners[type] || []).forEach((fn) => fn(event)); },
+      querySelector() { return null; },
+      querySelectorAll() { return []; },
+    };
+  };
+
+  const tabBtns = ['cours', 'tds', 'corrections', 'complements'].map((tab) => {
+    const btn = makeStubEl(`tab-${tab}`, { tab });
+    if (tab === 'cours') btn.classList.add('active');
+    return btn;
+  });
+  const tabPanels = ['cours', 'tds', 'corrections', 'complements'].map((tab) => {
+    const panel = makeStubEl(`panel-${tab}`);
+    if (tab === 'cours') panel.classList.add('active');
+    return panel;
+  });
+  const tabListEl = makeStubEl('section-tabs');
+
+  const mountEl = makeStubEl('sidebar-mount');
+  const themeToggleEl = makeStubEl('theme-toggle');
+  const importBtnEl = makeStubEl('import-library-btn');
+  const panelsEl = makeStubEl('navigation-panels');
+  const topbarToggleEl = makeStubEl('topbar-toggle');
+  const sidebarToggleEl = makeStubEl('sidebar-toggle');
+  const backdropEl = makeStubEl('sidebar-backdrop');
+  const searchInputEl = makeStubEl('subject-search');
+  const subjectsNavEl = makeStubEl('subjects-nav');
+  const subjectSidebarEl = makeStubEl('subject-sidebar');
+  Object.defineProperty(mountEl, 'innerHTML', {
+    get() { return this._html || ''; },
+    set(v) {
+      this._html = String(v);
+      [themeToggleEl, importBtnEl, topbarToggleEl, sidebarToggleEl, backdropEl, searchInputEl, subjectsNavEl, subjectSidebarEl]
+        .forEach((el) => el.resetListeners());
+    },
+  });
+
+  const extractAttrLinks = (html, attrName, datasetKey) => {
+    const items = [];
+    const re = new RegExp(`class="([^"]*)"[^>]*${attrName}="([^"]+)"`, 'g');
+    let m;
+    while ((m = re.exec(html))) {
+      const el = makeStubEl('', { [datasetKey]: m[2] });
+      if (/\bactive\b/.test(m[1])) el.classList.add('active');
+      items.push(el);
+    }
+    return items;
+  };
+  let sectionLinkStubs = [];
+  let courseLinkStubs = [];
+  Object.defineProperty(subjectSidebarEl, 'innerHTML', {
+    get() { return this._html || ''; },
+    set(v) {
+      this._html = String(v);
+      sectionLinkStubs = extractAttrLinks(this._html, 'data-subject-section', 'subjectSection');
+      courseLinkStubs = extractAttrLinks(this._html, 'data-course-id', 'courseId');
+    },
+  });
+  mountEl.querySelectorAll = (sel) => {
+    if (sel === '[data-subject-section]') return sectionLinkStubs;
+    if (sel === '[data-course-id]') return courseLinkStubs;
+    return [];
+  };
+
+  const navElementsById = {
+    'sidebar-mount': mountEl,
+    'theme-toggle': themeToggleEl,
+    'import-library-btn': importBtnEl,
+    'navigation-panels': panelsEl,
+    'topbar-toggle': topbarToggleEl,
+    'sidebar-toggle': sidebarToggleEl,
+    'sidebar-backdrop': backdropEl,
+    'subject-search': searchInputEl,
+    'subjects-nav': subjectsNavEl,
+    'subject-sidebar': subjectSidebarEl,
+    'panel-cours': tabPanels[0],
+    'panel-tds': tabPanels[1],
+    'panel-corrections': tabPanels[2],
+    'panel-complements': tabPanels[3],
+  };
+
+  const docListeners = {};
+  const dispatchedEvents = [];
+  const historyCalls = [];
+  const navLocation = {
+    href: 'http://localhost:8743/matiere.html?slug=acsp',
+    search: '?slug=acsp',
+  };
+  const stubSubjects = [
+    { slug: 'acsp', name: 'ACSP Full', shortName: 'ACSP', prof: 'F. Riane', color: '#4f6df5', courses: [{ id: 'c1', title: 'Cours 1' }] },
+    { slug: 'edp', name: 'Équations aux dérivées partielles', shortName: 'EDP', prof: 'A. Prof', color: '#0ea5a3', courses: [{ id: 'e1', title: 'Intro EDP' }, { id: 'e2', title: 'Laplacien' }] },
+  ];
+
+  const navCtx = loadScript('js/common.js', {
+    URL,
+    CustomEvent: function CustomEvent(type, init) { this.type = type; this.detail = init?.detail; },
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+    location: navLocation,
+    history: {
+      state: null,
+      replaceState(state, title, url) {
+        const nextUrl = String(url);
+        historyCalls.push(nextUrl);
+        navLocation.href = nextUrl;
+        navLocation.search = new URL(nextUrl).search;
+      },
+    },
+    EM_DB: {
+      getAllSubjects: async () => stubSubjects,
+      resolveSubjectSlug: (slug) => slug,
+      getSubjectLibrary: () => ({ tdStatements: [], correctionStatements: [], complements: [] }),
+    },
+    document: {
+      documentElement: { getAttribute() { return 'dark'; }, setAttribute() {} },
+      getElementById(id) { return navElementsById[id] || null; },
+      querySelectorAll(sel) {
+        if (sel === '.section-tabs button[data-tab]') return tabBtns;
+        if (sel === '.tab-panel') return tabPanels;
+        if (sel === '.section-tabs') return [tabListEl];
+        return [];
+      },
+      addEventListener(type, fn) { (docListeners[type] ||= []).push(fn); },
+      removeEventListener(type, fn) {
+        docListeners[type] = (docListeners[type] || []).filter((f) => f !== fn);
+      },
+      dispatchEvent(ev) {
+        dispatchedEvents.push(ev);
+        (docListeners[ev.type] || []).forEach((fn) => fn(ev));
+      },
+      createElement() { return makeStubEl(); },
+      body: { appendChild() {} },
+    },
+  }).window;
+
+  navCtx.EM_COMMON.initTabs();
+  assert.equal(navCtx.EM_COMMON.activateTab('corrections', { updateUrl: true }), true);
+  assert.equal(tabBtns[2].classList.contains('active'), true);
+  assert.equal(tabBtns[2].getAttribute('aria-selected'), 'true');
+  assert.equal(tabBtns[0].classList.contains('active'), false);
+  assert.equal(tabPanels[2].classList.contains('active'), true);
+  assert.equal(tabPanels[0].classList.contains('active'), false);
+  assert.match(historyCalls.at(-1), /slug=acsp&tab=corrections/);
+  assert.equal(dispatchedEvents.at(-1).type, 'em:sectionchange');
+  assert.equal(dispatchedEvents.at(-1).detail.tab, 'corrections');
+
+  const selectedSections = [];
+  const selectedSubjects = [];
+  const sidebarCtrl = navCtx.EM_COMMON.renderSidebar('matiere', {
+    onSectionSelect: (sec) => selectedSections.push(sec),
+    onSubjectSelect: (slug) => selectedSubjects.push(slug),
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.match(subjectsNavEl.innerHTML, /data-subject-slug="acsp"/);
+  assert.match(subjectsNavEl.innerHTML, /data-subject-slug="edp"/);
+  assert.match(subjectSidebarEl.innerHTML, /<h2>ACSP<\/h2>/);
+  assert.equal(sectionLinkStubs.find((s) => s.dataset.subjectSection === 'corrections').classList.contains('active'), true);
+
+  // Clic gauche simple sur une section : intercepté, pas de rechargement
+  let prevented = false;
+  subjectSidebarEl.dispatch('click', {
+    button: 0,
+    defaultPrevented: false,
+    metaKey: false,
+    ctrlKey: false,
+    shiftKey: false,
+    altKey: false,
+    preventDefault() { prevented = true; },
+    target: { closest: (sel) => (sel === 'a.section-link[data-subject-section]' ? { dataset: { subjectSection: 'corrections' } } : null) },
+  });
+  assert.equal(prevented, true);
+  assert.deepStrictEqual(selectedSections, ['corrections']);
+
+  // Clic gauche simple sur une matière : intercepté, pas de rechargement
+  prevented = false;
+  subjectsNavEl.dispatch('click', {
+    button: 0,
+    defaultPrevented: false,
+    metaKey: false,
+    ctrlKey: false,
+    shiftKey: false,
+    altKey: false,
+    preventDefault() { prevented = true; },
+    target: { closest: (sel) => (sel === 'a.subject-link-main[data-subject-slug]' ? { dataset: { subjectSlug: 'edp' } } : null) },
+  });
+  assert.equal(prevented, true);
+  assert.deepStrictEqual(selectedSubjects, ['edp']);
+
+  // Ctrl+clic ou clic molette : laisse le navigateur ouvrir normalement
+  for (const modEvent of [
+    { button: 0, ctrlKey: true },
+    { button: 1, ctrlKey: false },
+  ]) {
+    let modPrevented = false;
+    subjectsNavEl.dispatch('click', {
+      ...modEvent,
+      defaultPrevented: false,
+      metaKey: false,
+      shiftKey: false,
+      altKey: false,
+      preventDefault() { modPrevented = true; },
+      target: { closest: () => ({ dataset: { subjectSlug: 'edp' } }) },
+    });
+    assert.equal(modPrevented, false);
+    assert.deepStrictEqual(selectedSubjects, ['edp']);
+  }
+
+  // syncSubject met à jour le panneau de droite et la section active sans recharger les matières
+  await sidebarCtrl.syncSubject('edp', 'tds', { reloadSubjects: false });
+  assert.match(subjectSidebarEl.innerHTML, /<h2>EDP<\/h2>/);
+  assert.match(subjectSidebarEl.innerHTML, /Intro EDP/);
+  assert.equal(sectionLinkStubs.find((s) => s.dataset.subjectSection === 'tds').classList.contains('active'), true);
+
+  // Les liens de chapitres portent data-course-id et data-course-slug, et ne sont pas interceptés sur matiere.html (sans onCourseSelect)
+  assert.match(subjectSidebarEl.innerHTML, /data-course-id="e1" data-course-slug="edp"/);
+  let courseOnMatierePrevented = false;
+  subjectSidebarEl.dispatch('click', {
+    button: 0,
+    defaultPrevented: false,
+    metaKey: false,
+    ctrlKey: false,
+    shiftKey: false,
+    altKey: false,
+    preventDefault() { courseOnMatierePrevented = true; },
+    target: { closest: (sel) => (sel === 'a.course-link[data-course-id]' ? { dataset: { courseId: 'e1', courseSlug: 'edp' } } : null) },
+  });
+  assert.equal(courseOnMatierePrevented, false);
+
+  // Sur cours.html (avec onCourseSelect), les clics simples sur CHAPITRES basculent sur place sans rechargement
+  navLocation.href = 'http://localhost:8743/cours.html?slug=edp&id=e1';
+  navLocation.search = '?slug=edp&id=e1';
+  const selectedCourses = [];
+  const courseSidebarCtrl = navCtx.EM_COMMON.renderSidebar('matiere', {
+    onCourseSelect: (courseId, slug) => selectedCourses.push({ courseId, slug }),
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+
+  let coursePrevented = false;
+  subjectSidebarEl.dispatch('click', {
+    button: 0,
+    defaultPrevented: false,
+    metaKey: false,
+    ctrlKey: false,
+    shiftKey: false,
+    altKey: false,
+    preventDefault() { coursePrevented = true; },
+    target: { closest: (sel) => (sel === 'a.course-link[data-course-id]' ? { dataset: { courseId: 'e2', courseSlug: 'edp' } } : null) },
+  });
+  assert.equal(coursePrevented, true);
+  assert.deepStrictEqual(selectedCourses, [{ courseId: 'e2', slug: 'edp' }]);
+
+  // Ctrl+clic ou clic molette sur un chapitre : laisse le navigateur ouvrir normalement
+  for (const modEvent of [
+    { button: 0, ctrlKey: true },
+    { button: 1, ctrlKey: false },
+  ]) {
+    let modCoursePrevented = false;
+    subjectSidebarEl.dispatch('click', {
+      ...modEvent,
+      defaultPrevented: false,
+      metaKey: false,
+      shiftKey: false,
+      altKey: false,
+      preventDefault() { modCoursePrevented = true; },
+      target: { closest: (sel) => (sel === 'a.course-link[data-course-id]' ? { dataset: { courseId: 'e2', courseSlug: 'edp' } } : null) },
+    });
+    assert.equal(modCoursePrevented, false);
+    assert.deepStrictEqual(selectedCourses, [{ courseId: 'e2', slug: 'edp' }]);
+  }
+
+  // updateCourse met à jour l'état actif sur place sans reconstruire subjectSidebarEl.innerHTML
+  const htmlBeforeUpdateCourse = subjectSidebarEl.innerHTML;
+  courseSidebarCtrl.updateCourse('e2');
+  assert.equal(subjectSidebarEl.innerHTML, htmlBeforeUpdateCourse);
+  assert.equal(courseLinkStubs.find((c) => c.dataset.courseId === 'e1').classList.contains('active'), false);
+  assert.equal(courseLinkStubs.find((c) => c.dataset.courseId === 'e2').classList.contains('active'), true);
+  assert.equal(courseLinkStubs.find((c) => c.dataset.courseId === 'e2').getAttribute('aria-current'), 'page');
+
+  // syncCourse bascule le panneau sur une autre matière et marque le chapitre cible actif
+  await courseSidebarCtrl.syncCourse('acsp', 'c1', { reloadSubjects: false });
+  assert.match(subjectSidebarEl.innerHTML, /<h2>ACSP<\/h2>/);
+  assert.equal(courseLinkStubs.find((c) => c.dataset.courseId === 'c1').classList.contains('active'), true);
+
+  // Sans callbacks, renderSidebar n'intercepte aucun clic
+  navCtx.EM_COMMON.renderSidebar('matiere');
+  await new Promise((resolve) => setImmediate(resolve));
+  let passthroughPrevented = false;
+  subjectSidebarEl.dispatch('click', {
+    button: 0,
+    defaultPrevented: false,
+    metaKey: false,
+    ctrlKey: false,
+    shiftKey: false,
+    altKey: false,
+    preventDefault() { passthroughPrevented = true; },
+    target: { closest: () => ({ dataset: { subjectSection: 'tds', courseId: 'c1', courseSlug: 'acsp' } }) },
+  });
+  assert.equal(passthroughPrevented, false);
+
   console.log('critical tests passed');
 })();

@@ -13,7 +13,7 @@ Le résumé et le QCM utilisent le support officiel disponible, les notes Markdo
 | Élément | Fonction |
 |---|---|
 | **🤖 Générer / régénérer avec l'IA** | Demande à l'IA un résumé de révision structuré (définitions clés, théorèmes, méthodes, pièges classiques) à partir du contexte de cours. Écrase le résumé existant. |
-| Zone de texte | Le résumé est modifiable à la main à tout moment (Markdown + LaTeX). Sauvegarde automatique ~800 ms après la dernière frappe. |
+| Zone de texte / Aperçu | Le résumé est modifiable à la main à tout moment (Markdown + LaTeX) dans une zone à défilement interne. Sauvegarde automatique ~800 ms après la dernière frappe (validée aussi avant un changement de chapitre via **CHAPITRES**). |
 | **👁 Aperçu** / **✏️ Modifier** | Bascule entre le texte brut et son rendu (titres, gras, LaTeX). |
 | **Enregistrer le résumé** | Sauvegarde immédiate. |
 

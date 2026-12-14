@@ -10,6 +10,12 @@ let COURSE_ID = qsc("id");
 let SUBJECT = null;
 let COURSE = null;
 let PROGRESS = null;
+let SIDEBAR = null;
+let NAVIGATION_SEQ = 0;
+let CONTENT_CTRL = null;
+let TRANSCRIPTION_CTRL = null;
+let RESUME_CTRL = null;
+let TEST_CTRL = null;
 
 /* ---------------- Utilitaires blocs de contenu depuis pièce jointe stockée ---------------- */
 
@@ -104,6 +110,7 @@ async function fileInputToAttachment(file) {
 /* ---------------- Header ---------------- */
 
 async function renderHeader() {
+  document.title = `EducMaths — ${COURSE.title}`;
   document.getElementById("bc-subject-text").textContent = SUBJECT.shortName;
   const bcDot = document.getElementById("bc-subject-dot");
   if (bcDot) bcDot.style.background = SUBJECT.color || "var(--primary)";
@@ -164,8 +171,10 @@ function initRename() {
       const idx = SUBJECT.courses.findIndex((c) => c.id === COURSE_ID);
       SUBJECT.courses[idx] = COURSE;
       await EM_DB.saveSubject(SUBJECT);
+      document.title = `EducMaths — ${val}`;
       document.getElementById("course-title").textContent = val;
       document.getElementById("bc-course").textContent = val;
+      SIDEBAR?.syncCourse(SLUG, COURSE_ID, { reloadSubjects: true });
     }
     editEl.style.display = "none";
   }
@@ -238,6 +247,11 @@ function showEmptyNoteState() {
   currentNoteName = null;
   const editor = document.getElementById("note-editor");
   const emptyState = document.getElementById("note-empty-state");
+  const titleInput = document.getElementById("note-title-input");
+  const metaEl = document.getElementById("note-autosave-meta");
+  if (titleInput) titleInput.value = "";
+  if (metaEl) metaEl.textContent = "";
+  syncNoteEditor("");
   if (editor) editor.style.display = "none";
   if (emptyState) emptyState.style.display = "";
   updateTranscriptTargetSelectLabel();
@@ -289,9 +303,11 @@ async function refreshNotesList(selectedName) {
   return notes;
 }
 
-async function openNote(name) {
+async function openNote(name, seq = NAVIGATION_SEQ) {
   // La dictée reste indépendante de la note consultée : changer de note n'interrompt pas l'enregistrement.
   currentNoteName = name || null;
+  const targetSlug = SUBJECT.slug;
+  const targetCourseId = COURSE.id;
   const emptyState = document.getElementById("note-empty-state");
   const editor = document.getElementById("note-editor");
   const titleInput = document.getElementById("note-title-input");
@@ -300,7 +316,8 @@ async function openNote(name) {
   if (emptyState) emptyState.style.display = "none";
   editor.style.display = "";
   if (name) {
-    const note = await EM_DB.readCourseNote(SUBJECT.slug, COURSE.id, name);
+    const note = await EM_DB.readCourseNote(targetSlug, targetCourseId, name);
+    if (seq !== NAVIGATION_SEQ || SLUG !== targetSlug || COURSE_ID !== targetCourseId) return;
     titleInput.value = note.title;
     syncNoteEditor(note.text);
   } else {
@@ -311,12 +328,13 @@ async function openNote(name) {
   if (textEl.value) showNotePreview(); else showNoteEdit();
   updateTranscriptTargetSelectLabel();
   await refreshNotesList(currentNoteName);
+  if (seq !== NAVIGATION_SEQ || SLUG !== targetSlug || COURSE_ID !== targetCourseId) return;
   if (!name) titleInput.focus();
 }
 
 function initContentTab() {
   renderAttachments();
-  initTranscription();
+  TRANSCRIPTION_CTRL = initTranscription();
 
   noteEditor = new EnhancedMathEditor(document.getElementById("note-editor-surface"), {
     placeholder: "Commencez à écrire vos notes...",
@@ -342,8 +360,12 @@ function initContentTab() {
   const doSaveNote = async () => {
     const titleInput = document.getElementById("note-title-input");
     const textEl = document.getElementById("note-text");
+    const targetSlug = SUBJECT.slug;
+    const targetCourseId = COURSE.id;
+    const targetNoteName = currentNoteName;
     const title = titleInput.value.trim() || "Note sans titre";
-    const saved = await EM_DB.saveCourseNote(SUBJECT.slug, COURSE.id, currentNoteName, title, textEl.value);
+    const saved = await EM_DB.saveCourseNote(targetSlug, targetCourseId, targetNoteName, title, textEl.value);
+    if (SLUG !== targetSlug || COURSE_ID !== targetCourseId) return;
     currentNoteName = saved.name;
     titleInput.value = saved.title;
     if (autosaveMeta) autosaveMeta.textContent = `Sauvegardé à ${new Date().toLocaleTimeString("fr-FR")}`;
@@ -351,6 +373,12 @@ function initContentTab() {
     await refreshNotesList(currentNoteName);
   };
   saveCurrentNoteFn = doSaveNote;
+  const flushPendingNoteSave = async () => {
+    if (!autosaveTimer) return;
+    clearTimeout(autosaveTimer);
+    autosaveTimer = null;
+    try { await doSaveNote(); } catch (err) { EM_COMMON.toast(`⚠️ ${err.message}`); }
+  };
 
   document.getElementById("note-text").addEventListener("input", () => {
     clearTimeout(autosaveTimer);
@@ -388,13 +416,20 @@ function initContentTab() {
     }
   });
 
-  refreshNotesList(null).then((notes) => {
+  const reloadForCourse = async (seq = NAVIGATION_SEQ) => {
+    clearTimeout(autosaveTimer);
+    autosaveTimer = null;
+    showEmptyNoteState();
+    renderAttachments();
+    const notes = await refreshNotesList(null);
+    if (seq !== NAVIGATION_SEQ) return;
     if (notes && notes.length && currentNoteName === null && document.getElementById("note-editor").style.display === "none") {
-      openNote(notes[0].name);
+      await openNote(notes[0].name, seq);
     } else if (!notes || !notes.length) {
       showEmptyNoteState();
     }
-  });
+  };
+  reloadForCourse(NAVIGATION_SEQ);
 
   document.getElementById("attach-input").addEventListener("change", async (e) => {
     const files = Array.from(e.target.files || []);
@@ -405,6 +440,8 @@ function initContentTab() {
     renderAttachments();
     EM_COMMON.toast("Pièce(s) jointe(s) ajoutée(s) ✅");
   });
+
+  return { flushPendingNoteSave, reloadForCourse };
 }
 
 /* ---------------- Transcription vocale des notes ----------------
@@ -640,13 +677,15 @@ function initTranscription() {
   const formatBtn = document.getElementById("format-transcript-btn");
   const insertRawBtn = document.getElementById("insert-raw-transcript-btn");
 
-  const sessionStore = EM_DICTATION.createSessionStore(readPersistedTranscriptDraft());
+  let sessionStore = EM_DICTATION.createSessionStore(readPersistedTranscriptDraft());
   const selectedSegmentIds = new Set();
   let editingSegmentId = null;
   let searchQuery = "";
   let timerInterval = null;
   let runStartedAtMs = 0;
   let baseElapsedMs = sessionStore.getElapsedMs();
+  let activeRunCourseKey = null;
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 
   const currentElapsedMs = () => {
     if (!isRecording) return sessionStore.getElapsedMs();
@@ -984,11 +1023,70 @@ function initTranscription() {
     EM_COMMON.toast("Transcription brute ajoutée à la note ✅");
   });
 
-  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  // Fin de l'enregistrement côté interface (arrêt demandé, erreur fatale ou abandon après échecs répétés).
+  const finishRecordingUi = () => {
+    sessionStore.setElapsedMs(currentElapsedMs());
+    isRecording = false;
+    clearInterval(timerInterval);
+    timerInterval = null;
+    const ls = document.getElementById("record-lang-select");
+    if (ls) ls.disabled = false;
+    const hasSegments = sessionStore.getSegments().length > 0;
+    toggleBtn.textContent = hasSegments ? "🎙 Reprendre" : "🎙 Démarrer la dictée";
+    statusEl.classList.remove("recording");
+    if (!statusEl.textContent.startsWith("⚠️") && !statusEl.textContent.startsWith("✓")) {
+      statusEl.textContent = hasSegments ? "Dictée en pause." : "";
+    }
+    persistTranscriptSession(sessionStore);
+    renderTranscriptSegments();
+  };
+
+  const applyRestoredSessionState = () => {
+    sessionStore = EM_DICTATION.createSessionStore(readPersistedTranscriptDraft());
+    selectedSegmentIds.clear();
+    editingSegmentId = null;
+    searchQuery = "";
+    if (searchInput) searchInput.value = "";
+    baseElapsedMs = sessionStore.getElapsedMs();
+    const hasRestored = sessionStore.getSegments().length > 0;
+    setCollapsed(!hasRestored);
+    if (statusEl) {
+      statusEl.classList.remove("recording");
+      if (hasRestored) {
+        statusEl.textContent = sessionStore.hasUninsertedChanges()
+          ? `📝 Session restaurée (${sessionStore.getSegments().length} passage(s) non encore inséré(s)).`
+          : `📝 Dernière transcription conservée (${sessionStore.getSegments().length} passage(s)).`;
+      } else {
+        statusEl.textContent = !SR ? "⚠️ Dictée vocale non supportée par ce navigateur (utilise Chrome ou Edge)." : "";
+      }
+    }
+    if (toggleBtn) {
+      toggleBtn.disabled = !SR;
+      toggleBtn.textContent = hasRestored ? "🎙 Reprendre" : "🎙 Démarrer la dictée";
+    }
+    renderTranscriptSegments();
+    updateTranscriptTargetSelectLabel();
+  };
+
+  const onBeforeCourseLeave = () => {
+    if (isRecording) {
+      recordingShouldContinue = false;
+      sessionStore.flushInterimOnEnd(currentElapsedSec(), new Date().toISOString());
+      try { speechRecognizer?.stop(); } catch (_) { /* déjà arrêté */ }
+      finishRecordingUi();
+    } else {
+      persistTranscriptSession(sessionStore);
+    }
+    activeRunCourseKey = null;
+  };
+
+  const reloadForCourse = () => {
+    applyRestoredSessionState();
+  };
+
   if (!SR) {
-    toggleBtn.disabled = true;
-    if (!hasRestored) statusEl.textContent = "⚠️ Dictée vocale non supportée par ce navigateur (utilise Chrome ou Edge).";
-    return;
+    applyRestoredSessionState();
+    return { onBeforeCourseLeave, reloadForCourse };
   }
 
   speechRecognizer = new SR();
@@ -1009,26 +1107,9 @@ function initTranscription() {
   speechRecognizer.interimResults = true;
 
   speechRecognizer.onresult = (e) => {
+    if (!isRecording || activeRunCourseKey !== `${SUBJECT.slug}::${COURSE.id}`) return;
     restartAttemptsInARow = 0;
     sessionStore.onResult(e.results, currentElapsedSec(), new Date().toISOString());
-    persistTranscriptSession(sessionStore);
-    renderTranscriptSegments();
-  };
-
-  // Fin de l'enregistrement côté interface (arrêt demandé, erreur fatale ou abandon après échecs répétés).
-  const finishRecordingUi = () => {
-    sessionStore.setElapsedMs(currentElapsedMs());
-    isRecording = false;
-    clearInterval(timerInterval);
-    timerInterval = null;
-    const ls = document.getElementById("record-lang-select");
-    if (ls) ls.disabled = false;
-    const hasSegments = sessionStore.getSegments().length > 0;
-    toggleBtn.textContent = hasSegments ? "🎙 Reprendre" : "🎙 Démarrer la dictée";
-    statusEl.classList.remove("recording");
-    if (!statusEl.textContent.startsWith("⚠️") && !statusEl.textContent.startsWith("✓")) {
-      statusEl.textContent = hasSegments ? "Dictée en pause." : "";
-    }
     persistTranscriptSession(sessionStore);
     renderTranscriptSegments();
   };
@@ -1052,6 +1133,7 @@ function initTranscription() {
     // onend se déclenche juste après et se charge de relancer la dictée.
   };
   speechRecognizer.onend = () => {
+    if (!isRecording && !recordingShouldContinue) return;
     // Le texte encore provisoire serait perdu à la coupure : on le valide en segment horodaté.
     sessionStore.flushInterimOnEnd(currentElapsedSec(), new Date().toISOString());
     persistTranscriptSession(sessionStore);
@@ -1091,6 +1173,7 @@ function initTranscription() {
       recognitionStartedAt = Date.now();
       runStartedAtMs = Date.now();
       baseElapsedMs = sessionStore.getElapsedMs();
+      activeRunCourseKey = `${SUBJECT.slug}::${COURSE.id}`;
       recordingShouldContinue = true;
       isRecording = true;
       if (langSelect) langSelect.disabled = true; // changer de langue en cours d'enregistrement n'a pas d'effet
@@ -1108,6 +1191,8 @@ function initTranscription() {
       try { speechRecognizer.stop(); } catch (_) { finishRecordingUi(); }
     }
   });
+
+  return { onBeforeCourseLeave, reloadForCourse };
 }
 
 /* ---------------- Onglet Résumé ---------------- */
@@ -1191,20 +1276,38 @@ function initResumeTab() {
     if (textEl.style.display === "none") showEdit(); else showPreview();
   });
 
-  textEl.value = PROGRESS.resume.text || "";
   const metaEl = document.getElementById("resume-meta");
-  metaEl.textContent = PROGRESS.resume.generatedAt
-    ? `Généré le ${new Date(PROGRESS.resume.generatedAt).toLocaleString("fr-FR")}` : "";
-  if (textEl.value) showPreview(); else showEdit();
+  let autosaveTimer = null;
+
+  const reloadForCourse = () => {
+    const existingBanner = document.getElementById("resume-error-banner");
+    if (existingBanner) existingBanner.remove();
+    clearTimeout(autosaveTimer);
+    autosaveTimer = null;
+    textEl.value = PROGRESS.resume.text || "";
+    metaEl.textContent = PROGRESS.resume.generatedAt
+      ? `Généré le ${new Date(PROGRESS.resume.generatedAt).toLocaleString("fr-FR")}` : "";
+    if (textEl.value) showPreview(); else showEdit();
+  };
+  reloadForCourse();
 
   // Sauvegarde auto (debounce 800ms), même logique que pour les notes de cours : évite
   // de perdre une modification manuelle du résumé si l'onglet est rechargé/fermé avant
   // d'avoir cliqué "Enregistrer".
-  let autosaveTimer = null;
   const doSaveResume = async () => {
-    PROGRESS.resume.text = textEl.value;
-    await EM_DB.saveProgress(PROGRESS);
-    metaEl.textContent = `Sauvegardé automatiquement à ${new Date().toLocaleTimeString("fr-FR")}`;
+    const targetProgress = PROGRESS;
+    const targetCourseId = COURSE_ID;
+    targetProgress.resume.text = textEl.value;
+    await EM_DB.saveProgress(targetProgress);
+    if (COURSE_ID === targetCourseId) {
+      metaEl.textContent = `Sauvegardé automatiquement à ${new Date().toLocaleTimeString("fr-FR")}`;
+    }
+  };
+  const flushPendingSave = async () => {
+    if (!autosaveTimer) return;
+    clearTimeout(autosaveTimer);
+    autosaveTimer = null;
+    await doSaveResume();
   };
   textEl.addEventListener("input", () => {
     clearTimeout(autosaveTimer);
@@ -1213,6 +1316,7 @@ function initResumeTab() {
 
   document.getElementById("save-resume-btn").addEventListener("click", async () => {
     clearTimeout(autosaveTimer);
+    autosaveTimer = null;
     PROGRESS.resume.text = textEl.value;
     await EM_DB.saveProgress(PROGRESS);
     EM_COMMON.toast("Résumé enregistré ✅");
@@ -1227,6 +1331,9 @@ function initResumeTab() {
       EM_COMMON.toast("⚠️ Ajoute d'abord du contenu ou une pièce jointe dans l'onglet Cours.");
       return;
     }
+    const targetProgress = PROGRESS;
+    const targetSlug = SLUG;
+    const targetCourseId = COURSE_ID;
     const btn = document.getElementById("gen-resume-btn");
     btn.disabled = true; btn.textContent = "Génération...";
     try {
@@ -1240,24 +1347,28 @@ function initResumeTab() {
           EM_COMMON.LATEX_INSTRUCTION,
         messages: [{ role: "user", content: [...blocks, { type: "text", text: "Génère le résumé de ce cours." }] }],
         maxTokens: 2000,
-        cacheKey: `${SLUG}::${COURSE_ID}`,
+        cacheKey: `${targetSlug}::${targetCourseId}`,
       });
-      textEl.value = text;
-      PROGRESS.resume = { text, generatedAt: new Date().toISOString() };
-      await EM_DB.saveProgress(PROGRESS);
-      document.getElementById("resume-meta").textContent = `Généré le ${new Date().toLocaleString("fr-FR")}`;
-      showPreview();
+      targetProgress.resume = { text, generatedAt: new Date().toISOString() };
+      await EM_DB.saveProgress(targetProgress);
+      if (SLUG === targetSlug && COURSE_ID === targetCourseId) {
+        textEl.value = text;
+        document.getElementById("resume-meta").textContent = `Généré le ${new Date().toLocaleString("fr-FR")}`;
+        showPreview();
+      }
       EM_COMMON.toast("Résumé généré ✅");
     } catch (err) {
-      const meta = document.getElementById("resume-meta");
-      const errHtml = `
-        <div class="error-banner" id="resume-error-banner">
-          <div class="error-banner-text">⚠️ Échec de la génération : ${EM_COMMON.escapeHtml(err.message)}</div>
-          <button class="retry-action-btn" id="retry-resume-btn">🔄 Réessayer la génération</button>
-        </div>
-      `;
-      meta.insertAdjacentHTML("beforebegin", errHtml);
-      document.getElementById("retry-resume-btn")?.addEventListener("click", triggerGenerateResume);
+      if (SLUG === targetSlug && COURSE_ID === targetCourseId) {
+        const meta = document.getElementById("resume-meta");
+        const errHtml = `
+          <div class="error-banner" id="resume-error-banner">
+            <div class="error-banner-text">⚠️ Échec de la génération : ${EM_COMMON.escapeHtml(err.message)}</div>
+            <button class="retry-action-btn" id="retry-resume-btn">🔄 Réessayer la génération</button>
+          </div>
+        `;
+        meta.insertAdjacentHTML("beforebegin", errHtml);
+        document.getElementById("retry-resume-btn")?.addEventListener("click", triggerGenerateResume);
+      }
       EM_COMMON.toast("Erreur : " + err.message, 5000);
     } finally {
       btn.disabled = false; btn.textContent = "🤖 Générer / régénérer avec l'IA";
@@ -1265,6 +1376,7 @@ function initResumeTab() {
   };
 
   document.getElementById("gen-resume-btn").addEventListener("click", triggerGenerateResume);
+  return { flushPendingSave, reloadForCourse };
 }
 
 /* ---------------- Onglet TDs ---------------- */
@@ -1353,8 +1465,11 @@ function renderTdSlots() {
 }
 
 async function correctTd(i) {
-  const slot = PROGRESS.tds[i];
-  if (!slot.submission) return;
+  const targetProgress = PROGRESS;
+  const targetSlug = SLUG;
+  const targetCourseId = COURSE_ID;
+  const slot = targetProgress.tds[i];
+  if (!slot?.submission) return;
   const blocks = [];
   blocks.push({ type: "text", text: "Voici l'énoncé du TD (si fourni) puis la réponse de l'étudiant à corriger." });
   if (slot.statementLibraryFile) {
@@ -1384,27 +1499,29 @@ async function correctTd(i) {
         EM_COMMON.LATEX_INSTRUCTION,
       messages: [{ role: "user", content: blocks }],
       maxTokens: 8000,
-      cacheKey: `${SLUG}::${COURSE_ID}::td${i}`,
+      cacheKey: `${targetSlug}::${targetCourseId}::td${i}`,
     });
     const text = result.truncated
       ? `${result.text}\n\n> La correction a atteint la limite de sortie du modèle. Demande « continue à partir de la dernière section » pour poursuivre.`
       : result.text;
     slot.correction = { text, date: new Date().toISOString() };
-    await EM_DB.saveProgress(PROGRESS);
-    renderTdSlots();
+    await EM_DB.saveProgress(targetProgress);
+    if (SLUG === targetSlug && COURSE_ID === targetCourseId) renderTdSlots();
     EM_COMMON.toast("TD corrigé ✅");
   } catch (err) {
     EM_COMMON.toast("Erreur : " + err.message, 5000);
-    btn.disabled = false; btn.textContent = "🤖 Corriger avec l'IA";
-    if (slotCard) {
-      const errHtml = `
-        <div class="error-banner" data-td-error="${i}" style="margin-top:10px;">
-          <div class="error-banner-text">⚠️ Échec de la correction : ${EM_COMMON.escapeHtml(err.message)}</div>
-          <button class="retry-action-btn" data-retry-td="${i}">🔄 Réessayer la correction</button>
-        </div>
-      `;
-      slotCard.insertAdjacentHTML("beforeend", errHtml);
-      slotCard.querySelector(`[data-retry-td="${i}"]`)?.addEventListener("click", () => correctTd(i));
+    if (SLUG === targetSlug && COURSE_ID === targetCourseId) {
+      btn.disabled = false; btn.textContent = "🤖 Corriger avec l'IA";
+      if (slotCard) {
+        const errHtml = `
+          <div class="error-banner" data-td-error="${i}" style="margin-top:10px;">
+            <div class="error-banner-text">⚠️ Échec de la correction : ${EM_COMMON.escapeHtml(err.message)}</div>
+            <button class="retry-action-btn" data-retry-td="${i}">🔄 Réessayer la correction</button>
+          </div>
+        `;
+        slotCard.insertAdjacentHTML("beforeend", errHtml);
+        slotCard.querySelector(`[data-retry-td="${i}"]`)?.addEventListener("click", () => correctTd(i));
+      }
     }
   }
 }
@@ -1549,10 +1666,16 @@ async function renderAttemptsList() {
 }
 
 function initTestTab() {
-  renderAttemptsList();
-  EM_DB.getLatestTest(SLUG, COURSE_ID).then((t) => {
+  const reloadForCourse = async (seq = NAVIGATION_SEQ) => {
+    const box = document.getElementById("quiz-box");
+    if (box) box.innerHTML = "";
+    await renderAttemptsList();
+    if (seq !== NAVIGATION_SEQ) return;
+    const t = await EM_DB.getLatestTest(SLUG, COURSE_ID);
+    if (seq !== NAVIGATION_SEQ) return;
     if (t && t.questions && t.questions.length) renderQuiz({ questions: t.questions });
-  });
+  };
+  reloadForCourse(NAVIGATION_SEQ);
 
   const triggerGenerateTest = async () => {
     const btn = document.getElementById("gen-test-btn");
@@ -1565,6 +1688,8 @@ function initTestTab() {
     const oldErr = document.getElementById("quiz-error-banner");
     if (oldErr) oldErr.remove();
 
+    const targetSlug = SLUG;
+    const targetCourseId = COURSE_ID;
     try {
       const contentBlocks = await courseContextBlocks();
       const promptText = contentBlocks.length
@@ -1578,23 +1703,25 @@ function initTestTab() {
           `4 options par question, une seule correcte, explication brève en français.`,
         messages: [{ role: "user", content: [...contentBlocks, { type: "text", text: promptText }] }],
         maxTokens: 8000,
-        cacheKey: `${SLUG}::${COURSE_ID}`,
+        cacheKey: `${targetSlug}::${targetCourseId}`,
         onRepair: () => { btn.textContent = "Correction du format…"; },
       });
-      await EM_DB.saveTest(SLUG, COURSE_ID, quiz.questions);
-      renderQuiz(quiz);
+      await EM_DB.saveTest(targetSlug, targetCourseId, quiz.questions);
+      if (SLUG === targetSlug && COURSE_ID === targetCourseId) renderQuiz(quiz);
       EM_COMMON.toast("Test généré ✅");
     } catch (err) {
       EM_COMMON.toast("Erreur : " + err.message, 5000);
-      const quizBox = document.getElementById("quiz-box");
-      if (quizBox) {
-        quizBox.insertAdjacentHTML("afterbegin", `
-          <div class="error-banner" id="quiz-error-banner">
-            <div class="error-banner-text">⚠️ Échec de la génération : ${EM_COMMON.escapeHtml(err.message)}</div>
-            <button class="retry-action-btn" id="retry-quiz-btn">🔄 Réessayer la génération</button>
-          </div>
-        `);
-        document.getElementById("retry-quiz-btn")?.addEventListener("click", triggerGenerateTest);
+      if (SLUG === targetSlug && COURSE_ID === targetCourseId) {
+        const quizBox = document.getElementById("quiz-box");
+        if (quizBox) {
+          quizBox.insertAdjacentHTML("afterbegin", `
+            <div class="error-banner" id="quiz-error-banner">
+              <div class="error-banner-text">⚠️ Échec de la génération : ${EM_COMMON.escapeHtml(err.message)}</div>
+              <button class="retry-action-btn" id="retry-quiz-btn">🔄 Réessayer la génération</button>
+            </div>
+          `);
+          document.getElementById("retry-quiz-btn")?.addEventListener("click", triggerGenerateTest);
+        }
       }
     } finally {
       btn.disabled = false; btn.textContent = "🤖 Générer un nouveau test";
@@ -1604,9 +1731,80 @@ function initTestTab() {
   };
 
   document.getElementById("gen-test-btn").addEventListener("click", triggerGenerateTest);
+  return { reloadForCourse };
 }
 
-/* ---------------- Init ---------------- */
+/* ---------------- Init & navigation sur place ---------------- */
+
+async function navigateToCourse(targetCourseId, targetSlug = SLUG, { tab = "contenu", historyMode = "push" } = {}) {
+  const resolvedSlug = EM_DB.resolveSubjectSlug?.(targetSlug) || targetSlug;
+  const resolvedCourseId = EM_DB.resolveCourseId?.(resolvedSlug, targetCourseId) || targetCourseId;
+  if (!resolvedSlug || !resolvedCourseId) return;
+
+  const titleEditEl = document.getElementById("course-title-edit");
+  if (titleEditEl) titleEditEl.style.display = "none";
+  const removeDocModal = document.getElementById("remove-doc-modal");
+  if (removeDocModal) removeDocModal.style.display = "none";
+
+  if (resolvedSlug === SLUG && resolvedCourseId === COURSE_ID) {
+    EM_COMMON.activateTab(tab, { updateUrl: historyMode !== "none" });
+    return;
+  }
+
+  await CONTENT_CTRL?.flushPendingNoteSave();
+  await RESUME_CTRL?.flushPendingSave();
+  TRANSCRIPTION_CTRL?.onBeforeCourseLeave();
+
+  const url = new URL(location.href);
+  url.searchParams.set("slug", resolvedSlug);
+  url.searchParams.set("id", resolvedCourseId);
+  if (tab && tab !== "contenu") url.searchParams.set("tab", tab);
+  else url.searchParams.delete("tab");
+  if (historyMode === "push") {
+    history.pushState({ slug: resolvedSlug, id: resolvedCourseId, tab }, "", url);
+  } else if (historyMode === "replace") {
+    history.replaceState({ slug: resolvedSlug, id: resolvedCourseId, tab }, "", url);
+  }
+
+  const seq = ++NAVIGATION_SEQ;
+  const subjectChanged = resolvedSlug !== SLUG;
+  SLUG = resolvedSlug;
+  COURSE_ID = resolvedCourseId;
+
+  EM_COMMON.activateTab(tab, { updateUrl: false });
+  if (!subjectChanged) {
+    SIDEBAR?.updateCourse(COURSE_ID, { ensureActiveVisible: historyMode === "none" });
+  } else {
+    SIDEBAR?.syncCourse(SLUG, COURSE_ID, { reloadSubjects: false, ensureActiveVisible: true });
+  }
+
+  const subject = await EM_DB.getSubject(SLUG);
+  if (seq !== NAVIGATION_SEQ) return;
+  if (!subject) { location.href = "index.html"; return; }
+  const course = subject.courses.find((c) => c.id === COURSE_ID);
+  if (!course) { location.href = `matiere.html?slug=${encodeURIComponent(SLUG)}`; return; }
+  const progress = await EM_DB.getProgress(SLUG, COURSE_ID);
+  if (seq !== NAVIGATION_SEQ) return;
+
+  SUBJECT = subject;
+  COURSE = course;
+  PROGRESS = progress;
+
+  await renderHeader();
+  if (seq !== NAVIGATION_SEQ) return;
+  await renderLibraryContent();
+  if (seq !== NAVIGATION_SEQ) return;
+  TRANSCRIPTION_CTRL?.reloadForCourse();
+  await CONTENT_CTRL?.reloadForCourse(seq);
+  if (seq !== NAVIGATION_SEQ) return;
+  RESUME_CTRL?.reloadForCourse();
+  renderTdSlots();
+  await TEST_CTRL?.reloadForCourse(seq);
+  if (seq !== NAVIGATION_SEQ) return;
+
+  window.scrollTo?.({ top: 0 });
+  document.dispatchEvent(new CustomEvent("em:coursechange", { detail: { slug: SLUG, courseId: COURSE_ID } }));
+}
 
 (async function init() {
   if (!SLUG || !COURSE_ID) { location.href = "index.html"; return; }
@@ -1619,9 +1817,13 @@ function initTestTab() {
     const url = new URL(location.href);
     url.searchParams.set("slug", SLUG);
     url.searchParams.set("id", COURSE_ID);
-    history.replaceState(null, "", url);
+    history.replaceState(history.state, "", url);
   }
-  EM_COMMON.renderSidebar("matiere");
+  SIDEBAR = EM_COMMON.renderSidebar("matiere", {
+    onCourseSelect: (courseId, slug) => {
+      navigateToCourse(courseId, slug, { tab: "contenu", historyMode: "push" });
+    },
+  });
 
   SUBJECT = await EM_DB.getSubject(SLUG);
   if (!SUBJECT) { location.href = "index.html"; return; }
@@ -1635,8 +1837,16 @@ function initTestTab() {
   document.getElementById("done-btn").addEventListener("click", toggleDone);
   await renderLibraryContent();
   initDeleteCourse();
-  initContentTab();
-  initResumeTab();
+  CONTENT_CTRL = initContentTab();
+  RESUME_CTRL = initResumeTab();
   initTdsTab();
-  initTestTab();
+  TEST_CTRL = initTestTab();
+
+  window.addEventListener("popstate", () => {
+    const slug = qsc("slug");
+    const id = qsc("id");
+    if (!slug || !id) { location.reload(); return; }
+    const tab = qsc("tab") || "contenu";
+    navigateToCourse(id, slug, { tab, historyMode: "none" });
+  });
 })();
