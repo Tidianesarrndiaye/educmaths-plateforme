@@ -11,9 +11,9 @@ Ce registre recense les fonctionnalités ajoutées, les améliorations d’ergon
 
 | Date | Version / Cycle | Évolution | Type | Fichiers clés |
 |---|---|---|---|---|
-| 2026-12-14 | Après 3.1.6 (en cours) | Verrouillage du serveur local sur `127.0.0.1` uniquement (suppression de l’exposition réseau) | Sécurité | `outils/serveur.py`, `tests/test_serveur_logging.py`, `docs/maintenance.md`, `README.md`, `docs/evolution.md` |
-| 2026-12-14 | Après 3.1.6 (`b61ed91`) | Navigation latérale sans rechargement sur Matière et Cours | Fonctionnalité | `js/common.js`, `js/app-matiere.js`, `js/app-cours.js`, `js/context-chat.js`, `tests/critical.test.js` |
-| 2026-12-14 | Après 3.1.6 (`27b0f94`) | Retrait du suivi Git de `js/data-library.js` | Maintenance | `.gitignore` |
+| 2026-12-14 | `3.1.7` (`086aa47`) | Verrouillage du serveur local sur `127.0.0.1` uniquement (suppression de l’exposition réseau) | Sécurité | `outils/serveur.py`, `tests/test_serveur_logging.py`, `docs/maintenance.md`, `README.md`, `docs/evolution.md` |
+| 2026-12-14 | `3.1.7` (`b61ed91`) | Navigation latérale sans rechargement sur Matière et Cours | Fonctionnalité | `js/common.js`, `js/app-matiere.js`, `js/app-cours.js`, `js/context-chat.js`, `tests/critical.test.js` |
+| 2026-12-14 | `3.1.7` (`27b0f94`) | Retrait du suivi Git de `js/data-library.js` | Maintenance | `.gitignore` |
 | 2026-12-14 | `3.1.6` (`c0d7c60`) | Lecteur dictée horodaté façon YouTube et défilement interne des notes/résumé | Fonctionnalité | `js/dictation-transcript.js`, `js/app-cours.js`, `cours.html`, `css/style.css`, `tests/critical.test.js` |
 | 2026-12-13 | `3.1.6` (`ea9dee0`) | Documentation et configuration des modèles IA locaux (Ollama, LM Studio) | Documentation | `docs/modeles-locaux.md`, `docs/README.md`, `.gitignore` |
 | 2026-12-10 | `3.1.5` (`7b1ded3`) | Filtrage ciblé des modules électifs DI-3 à l’import d’emploi du temps | Correctif | `js/edt-import.js`, `outils/regenerer_donnees.py`, `tests/critical.test.js`, `tests/test_regenerer_donnees.py` |
@@ -31,10 +31,10 @@ Ce registre recense les fonctionnalités ajoutées, les améliorations d’ergon
 
 ## Journal détaillé
 
-### En cours (après 3.1.6 — décembre 2026)
+### Version 3.1.7 (`2026-12-14`, tag `v3.1.7`)
 
 #### 1. Verrouillage du serveur local sur `127.0.0.1` uniquement
-- **Date & référence** : `2026-12-14` · `developpement` (et appliqué sur le worktree `main`)
+- **Date & référence** : `2026-12-14` · commit `086aa47` (`developpement`, et appliqué sur le worktree `main`)
 - **Contexte** : L’écoute sur `0.0.0.0` (et l’affichage des adresses IPv4 LAN ajouté avec `d98b213`) exposait le serveur HTTP, `data/state.json`, les notes et l’API sur les réseaux Wi-Fi partagés (comme le réseau de l’école) sans authentification.
 - **Solution mise en place** :
   - Limitation stricte de `ThreadingHTTPServer` dans `outils/serveur.py` à `HOST = "127.0.0.1"`, suppression de `get_lan_ipv4_addresses()` et des imports `ipaddress`/`socket`, et mise à jour de la bannière console.
