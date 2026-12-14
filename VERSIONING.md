@@ -23,3 +23,5 @@ Schéma : **MAJEUR.MINEUR.CORRECTIF** (SemVer). Le versionnement démarre à **3
 - **3.1.2** — suggestions IA contextuelles, génération affinée selon l’historique récent et emploi du temps complet daté pour les assistants.
 - **3.1.3** — tests JavaScript et Python sur les pull requests et sur `developpement`, vérification des versions et création automatique du tag sur `main`.
 - **3.1.4** — amélioration de l’assistant contextuel (emploi du temps, suggestions, interface et copie), accès depuis le réseau local, bibliothèque de cours enrichie et formulaires d’ajout de cours et de matières améliorés.
+- **3.1.5** — extraction améliorée des créneaux d’emploi du temps (modules DI-3) et consolidation du workflow de publication.
+- **3.1.6** — nouveau lecteur dictée horodaté inspiré de YouTube (recherche en direct, édition par segment et envoi flexible vers les notes), déplacement de la liste des notes sous les pièces jointes, défilement interne des lecteurs de notes et de résumé, et documentation des modèles locaux (Ollama / LM Studio).

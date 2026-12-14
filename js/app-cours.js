@@ -211,10 +211,36 @@ function renderAttachments() {
    pour ne pas laisser de notes fantômes vides). */
 let currentNoteName = null;
 let noteEditor = null;
+let saveCurrentNoteFn = null;
 
 function fmtNoteDate(iso) {
   try { return new Date(iso).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }); }
   catch (_) { return ""; }
+}
+
+function updateTranscriptTargetSelectLabel() {
+  const select = document.getElementById("transcript-target-select");
+  if (!select) return;
+  const activeOption = select.querySelector('option[value="active"]');
+  if (!activeOption) return;
+  const editor = document.getElementById("note-editor");
+  const isOpen = editor && editor.style.display !== "none";
+  if (!isOpen) {
+    activeOption.textContent = "Note active (nouvelle note auto)";
+    return;
+  }
+  const titleVal = (document.getElementById("note-title-input")?.value || "").trim() || "Note sans titre";
+  const shortTitle = titleVal.length > 26 ? titleVal.slice(0, 24) + "…" : titleVal;
+  activeOption.textContent = `Note : ${shortTitle}`;
+}
+
+function showEmptyNoteState() {
+  currentNoteName = null;
+  const editor = document.getElementById("note-editor");
+  const emptyState = document.getElementById("note-empty-state");
+  if (editor) editor.style.display = "none";
+  if (emptyState) emptyState.style.display = "";
+  updateTranscriptTargetSelectLabel();
 }
 
 function showNotePreview() {
@@ -264,12 +290,14 @@ async function refreshNotesList(selectedName) {
 }
 
 async function openNote(name) {
-  stopRecordingIfActive();
+  // La dictée reste indépendante de la note consultée : changer de note n'interrompt pas l'enregistrement.
   currentNoteName = name || null;
+  const emptyState = document.getElementById("note-empty-state");
   const editor = document.getElementById("note-editor");
   const titleInput = document.getElementById("note-title-input");
   const textEl = document.getElementById("note-text");
   const metaEl = document.getElementById("note-autosave-meta");
+  if (emptyState) emptyState.style.display = "none";
   editor.style.display = "";
   if (name) {
     const note = await EM_DB.readCourseNote(SUBJECT.slug, COURSE.id, name);
@@ -281,13 +309,13 @@ async function openNote(name) {
   }
   metaEl.textContent = "";
   if (textEl.value) showNotePreview(); else showNoteEdit();
+  updateTranscriptTargetSelectLabel();
   await refreshNotesList(currentNoteName);
   if (!name) titleInput.focus();
 }
 
 function initContentTab() {
   renderAttachments();
-  refreshNotesList(null);
   initTranscription();
 
   noteEditor = new EnhancedMathEditor(document.getElementById("note-editor-surface"), {
@@ -302,11 +330,12 @@ function initContentTab() {
 
   const toggleBtn = document.getElementById("toggle-note-view-btn");
   toggleBtn.addEventListener("click", () => {
-    const textEl = document.getElementById("note-text");
     if (document.getElementById("note-render").style.display !== "none") showNoteEdit(); else showNotePreview();
   });
 
   document.getElementById("new-note-btn").addEventListener("click", () => openNote(null));
+  document.getElementById("empty-new-note-btn")?.addEventListener("click", () => openNote(null));
+  document.getElementById("note-title-input")?.addEventListener("input", updateTranscriptTargetSelectLabel);
 
   let autosaveTimer = null;
   const autosaveMeta = document.getElementById("note-autosave-meta");
@@ -318,8 +347,11 @@ function initContentTab() {
     currentNoteName = saved.name;
     titleInput.value = saved.title;
     if (autosaveMeta) autosaveMeta.textContent = `Sauvegardé à ${new Date().toLocaleTimeString("fr-FR")}`;
+    updateTranscriptTargetSelectLabel();
     await refreshNotesList(currentNoteName);
   };
+  saveCurrentNoteFn = doSaveNote;
+
   document.getElementById("note-text").addEventListener("input", () => {
     clearTimeout(autosaveTimer);
     if (autosaveMeta) autosaveMeta.textContent = "Frappe en cours…";
@@ -331,27 +363,36 @@ function initContentTab() {
     try {
       await doSaveNote();
       EM_COMMON.toast("Note enregistrée ✅");
-      const textEl = document.getElementById("note-text");
-      if (textEl.style.display !== "none") showNotePreview();
+      if (document.getElementById("note-render").style.display === "none") showNotePreview();
     } catch (err) {
       EM_COMMON.toast(`⚠️ ${err.message}`);
     }
   });
 
   document.getElementById("delete-note-btn").addEventListener("click", async () => {
-    stopRecordingIfActive();
     if (!currentNoteName) {
-      document.getElementById("note-editor").style.display = "none";
+      const remaining = await refreshNotesList(null);
+      if (remaining && remaining.length) await openNote(remaining[0].name);
+      else showEmptyNoteState();
       return;
     }
     try {
       await EM_DB.deleteCourseNote(SUBJECT.slug, COURSE.id, currentNoteName);
       EM_COMMON.toast("Note supprimée ✅");
       currentNoteName = null;
-      document.getElementById("note-editor").style.display = "none";
-      await refreshNotesList(null);
+      const remaining = await refreshNotesList(null);
+      if (remaining && remaining.length) await openNote(remaining[0].name);
+      else showEmptyNoteState();
     } catch (err) {
       EM_COMMON.toast(`⚠️ ${err.message}`);
+    }
+  });
+
+  refreshNotesList(null).then((notes) => {
+    if (notes && notes.length && currentNoteName === null && document.getElementById("note-editor").style.display === "none") {
+      openNote(notes[0].name);
+    } else if (!notes || !notes.length) {
+      showEmptyNoteState();
     }
   });
 
@@ -376,12 +417,6 @@ function initContentTab() {
 let speechRecognizer = null;
 let isRecording = false;
 let recordingShouldContinue = false;
-let transcriptFinalText = "";
-// Fin de phrase encore "provisoire" (non validée par le navigateur) : déjà affichée dans le brouillon,
-// à conserver si la session se coupe avant validation (voir onend).
-let pendingInterimText = "";
-// Texte acquis avant le début de la session de reconnaissance en cours.
-let sessionBaseText = "";
 let restartAttemptsInARow = 0;
 let recognitionStartedAt = 0;
 // Erreurs qui signifient qu'il est inutile de relancer (permission refusée, pas de micro...) :
@@ -390,19 +425,17 @@ let recognitionStartedAt = 0;
 // n'a pas cliqué sur "Arrêter".
 const SPEECH_FATAL_ERRORS = new Set(["not-allowed", "service-not-allowed", "audio-capture", "language-not-supported"]);
 
-/* ---------------- Filet de sécurité : brouillon de dictée sauvegardé en local ----------------
-   Le brouillon (texte dicté pas encore inséré dans la note) ne vit qu'en mémoire JS tant qu'on
-   n'a pas cliqué sur "Mettre en forme"/"Insérer le texte brut" : un rechargement de page avant
-   ce clic le perdait entièrement, sans aucune copie nulle part (ni serveur, ni IndexedDB). On le
-   sauvegarde donc en localStorage au fil de la dictée, par matière+cours, et on le restaure au
-   chargement de la page s'il n'a jamais été inséré. */
+/* ---------------- Filet de sécurité : session de dictée sauvegardée en local ----------------
+   Les segments horodatés vivent dans localStorage par matière+cours : un rechargement de
+   page ne fait perdre ni le texte, ni les repères temporels. */
 function transcriptDraftStorageKey() {
   return `em_transcript_draft:${SUBJECT.slug}:${COURSE.id}`;
 }
-function persistTranscriptDraft(text) {
+function persistTranscriptSession(sessionStore) {
   try {
-    if (text && text.trim()) {
-      localStorage.setItem(transcriptDraftStorageKey(), JSON.stringify({ text: text.trim(), savedAt: Date.now() }));
+    const segments = sessionStore.getSegments();
+    if (segments.length) {
+      localStorage.setItem(transcriptDraftStorageKey(), JSON.stringify(sessionStore.toPersistedObject()));
     } else {
       localStorage.removeItem(transcriptDraftStorageKey());
     }
@@ -475,10 +508,13 @@ function splitTranscriptForFormatting(text, maxChars = TRANSCRIPT_FORMAT_CHUNK_S
   return chunks;
 }
 
-async function formatTranscriptWithAI(rawText) {
+async function formatTranscriptWithAI(rawText, { includeTimestamps = false } = {}) {
   const chunks = splitTranscriptForFormatting(rawText);
   const exampleBlocks = await getStyleExampleNotes(3);
   const formattedChunks = [];
+  const timestampInstruction = includeTimestamps
+    ? ` Chaque passage est précédé d'un repère temporel [M:SS] (ou [H:MM:SS]) : conserve des repères temporels [M:SS] en début de section ou de puce clé pour situer les moments importants.`
+    : "";
 
   for (let i = 0; i < chunks.length; i++) {
     const styleInstruction = i === 0 && exampleBlocks.length
@@ -492,6 +528,7 @@ async function formatTranscriptWithAI(rawText) {
         `La transcription vient d'une reconnaissance vocale : ponctuation quasi absente, hésitations et répétitions orales, formules mathématiques dites à voix haute ` +
         `(ex. "x au carré", "intégrale de zéro à l'infini de f de x dx") à convertir en notation standard. ` +
         styleInstruction +
+        timestampInstruction +
         ` N'invente et n'ajoute AUCUN contenu, résultat ou explication qui n'est pas dans la transcription : reformule et structure uniquement ce qui a été dicté. ` +
         `Réponds dans la langue de la transcription (français, anglais ou arabe ; si plusieurs, garde la langue dominante et ne traduis rien), uniquement avec la note reformulée, sans commentaire ni préambule. ` +
         EM_COMMON.LATEX_INSTRUCTION,
@@ -506,15 +543,15 @@ async function formatTranscriptWithAI(rawText) {
     });
     if (result.truncated) {
       const error = new Error(
-        "La réponse de l'IA a été tronquée. Le brouillon original a été conservé ; " +
-        "réessaie avec une transcription plus courte."
+        "La réponse de l'IA a été tronquée. La transcription originale a été conservée ; " +
+        "réessaie avec une sélection plus courte."
       );
       error.code = "TRANSCRIPT_FORMAT_TRUNCATED";
       throw error;
     }
     const formatted = (result.text || "").trim();
     if (!formatted) {
-      throw new Error("L'IA n'a renvoyé aucun contenu. Le brouillon original a été conservé.");
+      throw new Error("L'IA n'a renvoyé aucun contenu. La transcription originale a été conservée.");
     }
     formattedChunks.push(formatted);
   }
@@ -539,83 +576,418 @@ function appendTextToNote(extraText) {
   showNoteEdit();
 }
 
+function defaultDictationNoteTitle() {
+  const d = new Date();
+  const dd = String(d.getDate()).padStart(2, "0");
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const hh = String(d.getHours()).padStart(2, "0");
+  const min = String(d.getMinutes()).padStart(2, "0");
+  return `Dictée du ${dd}/${mm} à ${hh}h${min}`;
+}
+
+async function insertIntoTargetNote(contentToInsert, { forceNew = false } = {}) {
+  const text = String(contentToInsert || "").trim();
+  if (!text) return;
+  const targetSelect = document.getElementById("transcript-target-select");
+  const editorEl = document.getElementById("note-editor");
+  const useNewNote = forceNew || (targetSelect && targetSelect.value === "new") || !editorEl || editorEl.style.display === "none";
+
+  if (useNewNote) {
+    currentNoteName = null;
+    const emptyState = document.getElementById("note-empty-state");
+    const titleInput = document.getElementById("note-title-input");
+    const textEl = document.getElementById("note-text");
+    if (emptyState) emptyState.style.display = "none";
+    if (editorEl) editorEl.style.display = "";
+    if (titleInput) titleInput.value = defaultDictationNoteTitle();
+    if (textEl) textEl.value = text;
+    if (noteEditor) noteEditor.setContent(text);
+    showNoteEdit();
+    updateTranscriptTargetSelectLabel();
+    if (typeof saveCurrentNoteFn === "function") {
+      try {
+        await saveCurrentNoteFn();
+      } catch (err) {
+        EM_COMMON.toast(`Note préparée dans l'éditeur (sauvegarde serveur : ${err.message})`, 4500);
+      }
+    }
+    return;
+  }
+
+  appendTextToNote(text);
+}
+
 function initTranscription() {
+  const panelEl = document.getElementById("note-transcribe-panel");
+  const collapseBtn = document.getElementById("transcript-collapse-btn");
+  const bodyEl = document.getElementById("transcript-body");
   const toggleBtn = document.getElementById("record-toggle-btn");
+  const clearBtn = document.getElementById("clear-transcript-btn");
+  const timerBadge = document.getElementById("record-timer-badge");
+  const sessionMetaEl = document.getElementById("transcript-session-meta");
   const statusEl = document.getElementById("record-status");
-  const draftEl = document.getElementById("transcript-draft");
+  const searchInput = document.getElementById("transcript-search-input");
+  const searchCountEl = document.getElementById("transcript-search-count");
+  const searchClearBtn = document.getElementById("transcript-search-clear");
+  const liveBarEl = document.getElementById("transcript-live-bar");
+  const liveTimeEl = document.getElementById("transcript-live-time");
+  const liveTextEl = document.getElementById("transcript-live-text");
+  const listEl = document.getElementById("transcript-segments-list");
+  const actionsBarEl = document.getElementById("transcript-actions-bar");
+  const selectAllBtn = document.getElementById("transcript-select-all-btn");
+  const selectionInfoEl = document.getElementById("transcript-selection-info");
+  const includeTimestampsEl = document.getElementById("transcript-include-timestamps");
   const formatBtn = document.getElementById("format-transcript-btn");
   const insertRawBtn = document.getElementById("insert-raw-transcript-btn");
 
-  let restoredDraftAt = null;
-  const savedDraft = readPersistedTranscriptDraft();
-  if (savedDraft && savedDraft.text && savedDraft.text.trim()) {
-    transcriptFinalText = savedDraft.text.trim() + " ";
-    draftEl.value = savedDraft.text.trim();
-    draftEl.style.display = "";
-    draftEl.readOnly = false;
-    formatBtn.style.display = "";
-    insertRawBtn.style.display = "";
-    restoredDraftAt = savedDraft.savedAt;
-    statusEl.textContent = `📝 Brouillon de dictée restauré (non inséré, du ${new Date(savedDraft.savedAt).toLocaleString("fr-FR")}) — vérifie puis ajoute-le à la note.`;
+  const sessionStore = EM_DICTATION.createSessionStore(readPersistedTranscriptDraft());
+  const selectedSegmentIds = new Set();
+  let editingSegmentId = null;
+  let searchQuery = "";
+  let timerInterval = null;
+  let runStartedAtMs = 0;
+  let baseElapsedMs = sessionStore.getElapsedMs();
+
+  const currentElapsedMs = () => {
+    if (!isRecording) return sessionStore.getElapsedMs();
+    return baseElapsedMs + Math.max(0, Date.now() - runStartedAtMs);
+  };
+  const currentElapsedSec = () => Math.floor(currentElapsedMs() / 1000);
+
+  const setCollapsed = (collapsed) => {
+    if (!panelEl || !bodyEl || !collapseBtn) return;
+    panelEl.classList.toggle("is-collapsed", collapsed);
+    bodyEl.hidden = collapsed;
+    collapseBtn.textContent = collapsed ? "▸" : "▾";
+    collapseBtn.setAttribute("aria-expanded", String(!collapsed));
+  };
+
+  const updateTimerUi = () => {
+    const secs = currentElapsedSec();
+    if (timerBadge) {
+      timerBadge.textContent = EM_DICTATION.formatDuration(secs);
+      timerBadge.classList.toggle("is-recording", isRecording);
+    }
+    if (liveTimeEl) liveTimeEl.textContent = EM_DICTATION.formatDuration(secs);
+    if (sessionMetaEl) {
+      sessionMetaEl.textContent = EM_DICTATION.formatSessionHeader(sessionStore.getSessionStartedAt());
+    }
+  };
+
+  const renderTranscriptSegments = () => {
+    const segments = sessionStore.getSegments();
+    const existingIds = new Set(segments.map((s) => s.id));
+    for (const id of [...selectedSegmentIds]) {
+      if (!existingIds.has(id)) selectedSegmentIds.delete(id);
+    }
+    if (editingSegmentId && !existingIds.has(editingSegmentId)) editingSegmentId = null;
+
+    if (clearBtn) clearBtn.style.display = segments.length ? "" : "none";
+    if (actionsBarEl) actionsBarEl.style.display = segments.length ? "" : "none";
+
+    if (selectionInfoEl) {
+      selectionInfoEl.textContent = selectedSegmentIds.size
+        ? `${selectedSegmentIds.size} sélectionné(s)`
+        : `${segments.length} passage(s)`;
+    }
+    if (selectAllBtn) {
+      const allSelected = segments.length > 0 && selectedSegmentIds.size === segments.length;
+      selectAllBtn.textContent = allSelected ? "☐ Aucun" : "☑ Tout";
+    }
+
+    const normQuery = EM_DICTATION.normalizeForSearch(searchQuery).trim();
+    const filtered = normQuery
+      ? segments.filter((seg) => EM_DICTATION.normalizeForSearch(seg.text).includes(normQuery))
+      : segments;
+
+    if (searchClearBtn) searchClearBtn.hidden = !searchQuery;
+    if (searchCountEl) {
+      searchCountEl.textContent = normQuery ? `${filtered.length}/${segments.length}` : "";
+    }
+
+    const interim = sessionStore.getInterim();
+    if (liveBarEl && liveTextEl) {
+      if (isRecording && interim && interim.text) {
+        liveBarEl.hidden = false;
+        if (liveTimeEl) liveTimeEl.textContent = EM_DICTATION.formatDuration(interim.offsetSec);
+        liveTextEl.textContent = interim.text;
+      } else {
+        liveBarEl.hidden = true;
+        liveTextEl.textContent = "";
+      }
+    }
+
+    updateTimerUi();
+
+    if (!listEl) return;
+    if (!segments.length) {
+      listEl.innerHTML = `<div class="yt-transcript-empty">Clique sur <strong>🎙 Démarrer la dictée</strong> pour enregistrer une transcription horodatée (façon YouTube).</div>`;
+      return;
+    }
+    if (!filtered.length) {
+      listEl.innerHTML = `<div class="yt-transcript-empty">Aucun passage ne correspond à « ${EM_COMMON.escapeHtml(searchQuery)} ».</div>`;
+      return;
+    }
+
+    const latestId = segments[segments.length - 1].id;
+    const wasNearBottom = listEl.scrollHeight - listEl.scrollTop - listEl.clientHeight < 48;
+
+    listEl.innerHTML = filtered.map((seg) => {
+      const idAttr = EM_COMMON.escapeHtml(seg.id);
+      const isLatest = seg.id === latestId;
+      const isEditing = editingSegmentId === seg.id;
+      const checked = selectedSegmentIds.has(seg.id);
+      const clock = EM_DICTATION.formatClockTime(seg.createdAt);
+      const timeLabel = EM_DICTATION.formatDuration(seg.offsetSec);
+      const clockTitle = clock ? `Dicté à ${EM_COMMON.escapeHtml(clock)}` : "";
+
+      if (isEditing) {
+        return `
+          <div class="yt-transcript-row ${isLatest ? "is-latest" : ""}" data-seg-id="${idAttr}">
+            <span class="yt-transcript-time" title="${clockTitle}">${timeLabel}</span>
+            <div class="yt-transcript-edit-box">
+              <textarea class="yt-transcript-edit-input" data-edit-input="${idAttr}">${EM_COMMON.escapeHtml(seg.text)}</textarea>
+              <button type="button" class="yt-transcript-row-btn" data-edit-save="${idAttr}" title="Valider (Entrée)" aria-label="Valider">✓</button>
+              <button type="button" class="yt-transcript-row-btn" data-edit-cancel="${idAttr}" title="Annuler (Échap)" aria-label="Annuler">✕</button>
+            </div>
+          </div>
+        `;
+      }
+
+      return `
+        <div class="yt-transcript-row ${isLatest ? "is-latest" : ""}" data-seg-id="${idAttr}">
+          <input type="checkbox" class="yt-transcript-check" data-seg-check="${idAttr}" ${checked ? "checked" : ""} aria-label="Sélectionner ce passage" />
+          <span class="yt-transcript-time" title="${clockTitle}">${timeLabel}</span>
+          <div class="yt-transcript-content">
+            <span class="yt-transcript-text" data-seg-text="${idAttr}" title="Double-cliquer pour modifier">${EM_DICTATION.highlightMatchHtml(seg.text, searchQuery, EM_COMMON.escapeHtml)}</span>
+          </div>
+          <div class="yt-transcript-row-actions">
+            <button type="button" class="yt-transcript-row-btn" data-seg-edit="${idAttr}" title="Modifier ce passage" aria-label="Modifier">✏️</button>
+            <button type="button" class="yt-transcript-row-btn" data-seg-insert="${idAttr}" title="Ajouter ce passage à la note" aria-label="Ajouter à la note">➕</button>
+            <button type="button" class="yt-transcript-row-btn is-danger" data-seg-delete="${idAttr}" title="Supprimer ce passage" aria-label="Supprimer">✕</button>
+          </div>
+        </div>
+      `;
+    }).join("");
+
+    if (editingSegmentId) {
+      const editField = listEl.querySelector(`[data-edit-input="${CSS.escape ? CSS.escape(editingSegmentId) : editingSegmentId}"]`);
+      if (editField) {
+        editField.focus();
+        editField.setSelectionRange(editField.value.length, editField.value.length);
+      }
+    } else if (isRecording && !normQuery && wasNearBottom) {
+      listEl.scrollTop = listEl.scrollHeight;
+    }
+  };
+
+  const commitInlineEdit = (id) => {
+    const input = listEl?.querySelector(`[data-edit-input="${CSS.escape ? CSS.escape(id) : id}"]`);
+    if (!input) return;
+    sessionStore.updateSegmentText(id, input.value);
+    editingSegmentId = null;
+    persistTranscriptSession(sessionStore);
+    renderTranscriptSegments();
+  };
+
+  // État initial : ouvert s'il y a déjà une session restaurée, replié sinon pour alléger la page.
+  const hasRestored = sessionStore.getSegments().length > 0;
+  setCollapsed(!hasRestored);
+  if (hasRestored) {
+    statusEl.textContent = sessionStore.hasUninsertedChanges()
+      ? `📝 Session restaurée (${sessionStore.getSegments().length} passage(s) non encore inséré(s)).`
+      : `📝 Dernière transcription conservée (${sessionStore.getSegments().length} passage(s)).`;
+  }
+  renderTranscriptSegments();
+  updateTranscriptTargetSelectLabel();
+
+  if (collapseBtn) {
+    collapseBtn.addEventListener("click", () => {
+      setCollapsed(!panelEl.classList.contains("is-collapsed"));
+    });
   }
 
-  // Corrections manuelles du brouillon restauré (ou fait après l'arrêt de la dictée) : on les persiste aussi.
-  draftEl.addEventListener("input", () => {
-    if (!draftEl.readOnly) persistTranscriptDraft(draftEl.value);
-  });
+  if (searchInput) {
+    searchInput.addEventListener("input", () => {
+      searchQuery = searchInput.value;
+      renderTranscriptSegments();
+    });
+  }
+  if (searchClearBtn) {
+    searchClearBtn.addEventListener("click", () => {
+      searchQuery = "";
+      if (searchInput) {
+        searchInput.value = "";
+        searchInput.focus();
+      }
+      renderTranscriptSegments();
+    });
+  }
 
-  // Avertit avant de quitter/recharger la page tant qu'une dictée est en cours ou qu'un brouillon
-  // n'a pas encore été inséré dans la note : c'est exactement la situation qui a fait perdre une
-  // transcription complète par le passé (page rechargée avant le clic "Insérer").
+  if (selectAllBtn) {
+    selectAllBtn.addEventListener("click", () => {
+      const segments = sessionStore.getSegments();
+      if (selectedSegmentIds.size === segments.length) {
+        selectedSegmentIds.clear();
+      } else {
+        for (const seg of segments) selectedSegmentIds.add(seg.id);
+      }
+      renderTranscriptSegments();
+    });
+  }
+
+  if (listEl) {
+    listEl.addEventListener("change", (e) => {
+      const check = e.target.closest("[data-seg-check]");
+      if (!check) return;
+      const id = check.dataset.segCheck;
+      if (check.checked) selectedSegmentIds.add(id);
+      else selectedSegmentIds.delete(id);
+      renderTranscriptSegments();
+    });
+
+    listEl.addEventListener("click", async (e) => {
+      const editBtn = e.target.closest("[data-seg-edit]");
+      if (editBtn) {
+        editingSegmentId = editBtn.dataset.segEdit;
+        renderTranscriptSegments();
+        return;
+      }
+      const saveBtn = e.target.closest("[data-edit-save]");
+      if (saveBtn) {
+        commitInlineEdit(saveBtn.dataset.editSave);
+        return;
+      }
+      const cancelBtn = e.target.closest("[data-edit-cancel]");
+      if (cancelBtn) {
+        editingSegmentId = null;
+        renderTranscriptSegments();
+        return;
+      }
+      const delBtn = e.target.closest("[data-seg-delete]");
+      if (delBtn) {
+        const id = delBtn.dataset.segDelete;
+        sessionStore.deleteSegment(id);
+        selectedSegmentIds.delete(id);
+        persistTranscriptSession(sessionStore);
+        renderTranscriptSegments();
+        return;
+      }
+      const insertBtn = e.target.closest("[data-seg-insert]");
+      if (insertBtn) {
+        const id = insertBtn.dataset.segInsert;
+        const seg = sessionStore.getSegments().find((s) => s.id === id);
+        if (!seg) return;
+        const text = EM_DICTATION.buildExportText([seg], {
+          includeTimestamps: Boolean(includeTimestampsEl && includeTimestampsEl.checked),
+        });
+        await insertIntoTargetNote(text);
+        EM_COMMON.toast("Passage ajouté à la note ✅");
+      }
+    });
+
+    listEl.addEventListener("dblclick", (e) => {
+      if (isRecording) return;
+      const textSpan = e.target.closest("[data-seg-text]");
+      if (!textSpan) return;
+      editingSegmentId = textSpan.dataset.segText;
+      renderTranscriptSegments();
+    });
+
+    listEl.addEventListener("keydown", (e) => {
+      const editInput = e.target.closest("[data-edit-input]");
+      if (!editInput) return;
+      const id = editInput.dataset.editInput;
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        commitInlineEdit(id);
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        editingSegmentId = null;
+        renderTranscriptSegments();
+      }
+    });
+  }
+
+  if (clearBtn) {
+    clearBtn.addEventListener("click", () => {
+      if (sessionStore.getSegments().length && !confirm("Effacer toute la transcription de cette session ?")) return;
+      stopRecordingIfActive();
+      clearInterval(timerInterval);
+      timerInterval = null;
+      sessionStore.clear();
+      selectedSegmentIds.clear();
+      editingSegmentId = null;
+      baseElapsedMs = 0;
+      clearPersistedTranscriptDraft();
+      statusEl.textContent = "";
+      renderTranscriptSegments();
+    });
+  }
+
+  // Avertit avant de quitter/recharger la page tant qu'une dictée est en cours ou qu'une
+  // transcription n'a pas encore été ajoutée à la note.
   window.addEventListener("beforeunload", (e) => {
-    if (isRecording || draftEl.value.trim()) {
+    if (isRecording || sessionStore.hasUninsertedChanges()) {
       e.preventDefault();
       e.returnValue = "";
     }
   });
 
+  const exportSelectionOrAll = ({ includeTimestamps }) => {
+    const segments = sessionStore.getSegments();
+    const useSelection = selectedSegmentIds.size > 0;
+    const raw = EM_DICTATION.buildExportText(segments, {
+      selectedIds: useSelection ? selectedSegmentIds : null,
+      includeTimestamps,
+    });
+    return { raw, segments, useSelection };
+  };
+
+  const markExportCompleted = (useSelection, count) => {
+    if (useSelection) selectedSegmentIds.clear();
+    if (!useSelection || count === sessionStore.getSegments().length) {
+      sessionStore.markInserted();
+      statusEl.textContent = "✓ Ajouté à la note (transcription conservée ci-dessous).";
+    } else {
+      statusEl.textContent = `✓ ${count} passage(s) ajouté(s) à la note.`;
+    }
+    persistTranscriptSession(sessionStore);
+    renderTranscriptSegments();
+  };
+
   formatBtn.addEventListener("click", async () => {
-    const raw = draftEl.value.trim();
+    const includeTs = Boolean(includeTimestampsEl && includeTimestampsEl.checked);
+    const { raw, segments, useSelection } = exportSelectionOrAll({ includeTimestamps: includeTs });
     if (!raw) return;
     formatBtn.disabled = true;
     formatBtn.textContent = "Mise en forme...";
     try {
-      const formatted = await formatTranscriptWithAI(raw);
-      appendTextToNote(formatted);
-      draftEl.value = "";
-      draftEl.style.display = "none";
-      formatBtn.style.display = "none";
-      insertRawBtn.style.display = "none";
-      statusEl.textContent = "";
-      transcriptFinalText = "";
-      clearPersistedTranscriptDraft();
+      const formatted = await formatTranscriptWithAI(raw, { includeTimestamps: includeTs });
+      await insertIntoTargetNote(formatted);
+      markExportCompleted(useSelection, useSelection ? selectedSegmentIds.size : segments.length);
       EM_COMMON.toast("Transcription mise en forme et ajoutée à la note ✅");
     } catch (err) {
       EM_COMMON.toast("Erreur : " + err.message, 5000);
     } finally {
       formatBtn.disabled = false;
-      formatBtn.textContent = "✨ Mettre en forme et ajouter à la note";
+      formatBtn.textContent = "✨ Mettre en forme IA";
     }
   });
 
-  insertRawBtn.addEventListener("click", () => {
-    const raw = draftEl.value.trim();
+  insertRawBtn.addEventListener("click", async () => {
+    const includeTs = Boolean(includeTimestampsEl && includeTimestampsEl.checked);
+    const { raw, segments, useSelection } = exportSelectionOrAll({ includeTimestamps: includeTs });
     if (!raw) return;
-    appendTextToNote(raw);
-    draftEl.value = "";
-    draftEl.style.display = "none";
-    formatBtn.style.display = "none";
-    insertRawBtn.style.display = "none";
-    statusEl.textContent = "";
-    transcriptFinalText = "";
-    clearPersistedTranscriptDraft();
+    await insertIntoTargetNote(raw);
+    markExportCompleted(useSelection, useSelection ? selectedSegmentIds.size : segments.length);
     EM_COMMON.toast("Transcription brute ajoutée à la note ✅");
   });
 
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) {
     toggleBtn.disabled = true;
-    if (!restoredDraftAt) statusEl.textContent = "⚠️ Dictée vocale non supportée par ce navigateur (utilise Chrome ou Edge).";
+    if (!hasRestored) statusEl.textContent = "⚠️ Dictée vocale non supportée par ce navigateur (utilise Chrome ou Edge).";
     return;
   }
 
@@ -638,40 +1010,38 @@ function initTranscription() {
 
   speechRecognizer.onresult = (e) => {
     restartAttemptsInARow = 0;
-    // On reconstruit le texte de la session à partir de TOUS les résultats à chaque événement (et non
-    // seulement à partir de e.resultIndex) : le navigateur révise ses hypothèses provisoires et peut
-    // ré-émettre des résultats déjà reçus. L'ancien cumul incrémental supprimait des bouts de phrase
-    // encore provisoires ou dupliquait des phrases validées.
-    let sessionFinal = "";
-    let interim = "";
-    for (let i = 0; i < e.results.length; i++) {
-      const transcript = e.results[i][0].transcript;
-      if (e.results[i].isFinal) sessionFinal += transcript.trim() + " ";
-      else interim += (interim ? " " : "") + transcript.trim();
-    }
-    transcriptFinalText = sessionBaseText + sessionFinal;
-    pendingInterimText = interim;
-    draftEl.value = (transcriptFinalText + interim).trim();
-    draftEl.scrollTop = draftEl.scrollHeight;
-    persistTranscriptDraft(draftEl.value);
+    sessionStore.onResult(e.results, currentElapsedSec(), new Date().toISOString());
+    persistTranscriptSession(sessionStore);
+    renderTranscriptSegments();
   };
+
   // Fin de l'enregistrement côté interface (arrêt demandé, erreur fatale ou abandon après échecs répétés).
   const finishRecordingUi = () => {
+    sessionStore.setElapsedMs(currentElapsedMs());
     isRecording = false;
-    draftEl.readOnly = false; // corrections manuelles possibles une fois la dictée terminée
+    clearInterval(timerInterval);
+    timerInterval = null;
     const ls = document.getElementById("record-lang-select");
     if (ls) ls.disabled = false;
-    toggleBtn.textContent = "🎙 Démarrer la dictée";
+    const hasSegments = sessionStore.getSegments().length > 0;
+    toggleBtn.textContent = hasSegments ? "🎙 Reprendre" : "🎙 Démarrer la dictée";
     statusEl.classList.remove("recording");
-    const hasText = transcriptFinalText.trim().length > 0;
-    if (!statusEl.textContent.startsWith("⚠️")) statusEl.textContent = hasText ? "Dictée arrêtée." : "";
-    formatBtn.style.display = hasText ? "" : "none";
-    insertRawBtn.style.display = hasText ? "" : "none";
+    if (!statusEl.textContent.startsWith("⚠️") && !statusEl.textContent.startsWith("✓")) {
+      statusEl.textContent = hasSegments ? "Dictée en pause." : "";
+    }
+    persistTranscriptSession(sessionStore);
+    renderTranscriptSegments();
   };
-  // Chaque session du navigateur repart de zéro (e.results vide) : on mémorise le texte déjà acquis.
-  speechRecognizer.onstart = () => { recognitionStartedAt = Date.now(); sessionBaseText = transcriptFinalText; };
+
+  // Chaque session du navigateur repart de zéro (e.results vide) : on mémorise la base acquise.
+  speechRecognizer.onstart = () => {
+    recognitionStartedAt = Date.now();
+    sessionStore.beginRun(new Date().toISOString());
+  };
   // Le micro capte réellement : c'est le signal que l'on peut parler (les relances laissent un court trou).
-  speechRecognizer.onaudiostart = () => { if (recordingShouldContinue) statusEl.textContent = "Enregistrement en cours…"; };
+  speechRecognizer.onaudiostart = () => {
+    if (recordingShouldContinue) statusEl.textContent = "Enregistrement en cours…";
+  };
   speechRecognizer.onerror = (e) => {
     if (SPEECH_FATAL_ERRORS.has(e.error)) {
       recordingShouldContinue = false;
@@ -682,30 +1052,17 @@ function initTranscription() {
     // onend se déclenche juste après et se charge de relancer la dictée.
   };
   speechRecognizer.onend = () => {
-    // Le navigateur coupe automatiquement la session après un silence ou une brève
-    // coupure réseau : tant que l'utilisateur n'a pas cliqué sur "Arrêter", on relance
-    // (avec un court délai pour éviter une erreur "already started") — le texte déjà
-    // transcrit reste dans transcriptFinalText, donc rien n'est perdu.
-    // Le texte encore provisoire, lui, ne serait jamais validé par le navigateur : il s'effacerait du
-    // brouillon au résultat suivant. On le garde comme du texte validé.
-    if (pendingInterimText.trim()) {
-      transcriptFinalText += pendingInterimText.trim() + " ";
-      pendingInterimText = "";
-      draftEl.value = transcriptFinalText.trim();
-      persistTranscriptDraft(draftEl.value);
-    }
+    // Le texte encore provisoire serait perdu à la coupure : on le valide en segment horodaté.
+    sessionStore.flushInterimOnEnd(currentElapsedSec(), new Date().toISOString());
+    persistTranscriptSession(sessionStore);
+    renderTranscriptSegments();
+
     if (recordingShouldContinue) {
       const sessionMs = Date.now() - recognitionStartedAt;
-      // Une session qui a tenu quelques secondes (silence, limite de durée du navigateur) est une
-      // coupure normale, pas un échec : seuls les échecs immédiats et répétés arrêtent la dictée.
       if (sessionMs >= 3000) restartAttemptsInARow = 0;
       restartAttemptsInARow++;
       if (restartAttemptsInARow <= 20) {
         statusEl.textContent = "🔄 Relance du micro…";
-        // Relance immédiate : chaque instant d'attente est de la parole qui n'est pas captée.
-        // Attente de 300 ms seulement si la session vient de s'arrêter aussitôt (échec en boucle).
-        // Si le navigateur refuse encore de démarrer ("déjà démarré"), on réessaie vite au lieu
-        // de laisser la dictée morte alors que l'écran affiche "Enregistrement en cours…".
         const restart = (retriesLeft) => {
           if (!recordingShouldContinue) return;
           try {
@@ -713,15 +1070,13 @@ function initTranscription() {
           } catch (_) {
             if (retriesLeft > 0) { setTimeout(() => restart(retriesLeft - 1), 100); return; }
             recordingShouldContinue = false;
-            statusEl.textContent = "⚠️ Le micro n'a pas pu être relancé : clique sur « Démarrer la dictée » pour reprendre.";
+            statusEl.textContent = "⚠️ Le micro n'a pas pu être relancé : clique sur « Reprendre ».";
             finishRecordingUi();
           }
         };
         if (sessionMs < 1000) setTimeout(() => restart(5), 300); else restart(5);
         return;
       }
-      // Trop d'échecs de relance consécutifs (ex. connexion coupée en continu) :
-      // on abandonne plutôt que de boucler indéfiniment en silence.
       recordingShouldContinue = false;
       statusEl.textContent = "⚠️ La dictée s'est interrompue plusieurs fois de suite (vérifie ta connexion) et a été arrêtée.";
     }
@@ -730,28 +1085,27 @@ function initTranscription() {
 
   toggleBtn.addEventListener("click", () => {
     if (!isRecording) {
-      // Reprend à la suite du brouillon non inséré (éventuellement corrigé à la main) au lieu de l'effacer :
-      // il n'est vidé que lorsqu'on l'ajoute à la note.
-      transcriptFinalText = draftEl.value.trim() ? draftEl.value.trim() + " " : "";
-      pendingInterimText = "";
+      setCollapsed(false);
+      editingSegmentId = null;
       restartAttemptsInARow = 0;
       recognitionStartedAt = Date.now();
-      // Pendant l'enregistrement le brouillon est réécrit à chaque résultat : toute frappe y serait écrasée.
-      draftEl.readOnly = true;
-      draftEl.style.display = "";
-      formatBtn.style.display = "none";
-      insertRawBtn.style.display = "none";
+      runStartedAtMs = Date.now();
+      baseElapsedMs = sessionStore.getElapsedMs();
       recordingShouldContinue = true;
       isRecording = true;
       if (langSelect) langSelect.disabled = true; // changer de langue en cours d'enregistrement n'a pas d'effet
-      toggleBtn.textContent = "⏹ Arrêter la dictée";
+      toggleBtn.textContent = "⏸ Mettre en pause";
       statusEl.textContent = "Enregistrement en cours…";
       statusEl.classList.add("recording");
+      clearInterval(timerInterval);
+      timerInterval = setInterval(updateTimerUi, 500);
+      updateTimerUi();
+      renderTranscriptSegments();
       try { speechRecognizer.start(); } catch (_) { /* déjà démarré */ }
     } else {
       recordingShouldContinue = false;
       statusEl.textContent = "Arrêt en cours…";
-      speechRecognizer.stop();
+      try { speechRecognizer.stop(); } catch (_) { finishRecordingUi(); }
     }
   });
 }

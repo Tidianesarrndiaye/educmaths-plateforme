@@ -51,51 +51,111 @@
           <button class="btn primary sm" id="library-content-read-btn">▶ Lire</button>
         </div>
       </div>
-      <div class="two-col">
-        <div class="card">
-          <div style="display:flex; justify-content:space-between; align-items:center;">
-            <label class="field-label" style="margin:0;">Notes</label>
-            <button class="btn sm" id="new-note-btn">＋ Nouvelle note</button>
-          </div>
-          <div id="notes-list" class="notes-list"></div>
-
-          <div id="note-editor" style="display:none; margin-top:16px; padding-top:16px; border-top:1px solid var(--border);">
-            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-              <input type="text" id="note-title-input" class="note-title-input" placeholder="Titre de la note" />
-              <div style="display:flex; gap:8px; flex-shrink:0;">
-                <button class="btn sm" id="toggle-note-view-btn">👁 Aperçu</button>
-                <button class="btn sm danger" id="delete-note-btn" title="Supprimer cette note">🗑</button>
+      <div class="two-col course-content-grid">
+        <div class="course-main-col">
+          <!-- Lecteur Dictée / Transcription façon YouTube -->
+          <section class="card yt-transcript-card" id="note-transcribe-panel" aria-label="Lecteur dictée et transcription">
+            <div class="yt-transcript-header">
+              <div class="yt-transcript-title-group">
+                <button type="button" class="yt-transcript-collapse-btn" id="transcript-collapse-btn" aria-expanded="true" aria-controls="transcript-body" title="Replier/déplier le lecteur dictée">▾</button>
+                <div class="yt-transcript-title-meta">
+                  <div class="yt-transcript-title-row">
+                    <span class="yt-transcript-title">🎙 Transcription</span>
+                    <span class="yt-transcript-timer" id="record-timer-badge">0:00</span>
+                  </div>
+                  <div class="yt-transcript-session-meta" id="transcript-session-meta">Aucune session active</div>
+                </div>
               </div>
-            </div>
-
-            <div class="note-transcribe-panel" id="note-transcribe-panel">
-              <div class="note-transcribe-row">
+              <div class="yt-transcript-controls">
                 <select id="record-lang-select" class="btn sm ghost" title="Langue de la dictée" aria-label="Langue de la dictée">
-                  <option value="fr-FR">🇫🇷 Français</option>
-                  <option value="en-US">🇬🇧 English</option>
-                  <option value="ar-SA">🇸🇦 العربية</option>
+                  <option value="fr-FR">🇫🇷 FR</option>
+                  <option value="en-US">🇬🇧 EN</option>
+                  <option value="ar-SA">🇸🇦 AR</option>
                 </select>
                 <button type="button" class="btn sm" id="record-toggle-btn">🎙 Démarrer la dictée</button>
-                <span id="record-status" class="note-transcribe-status"></span>
-                <button type="button" class="btn sm ghost" id="insert-raw-transcript-btn" style="display:none;">➕ Insérer tel quel</button>
-                <button type="button" class="btn primary sm" id="format-transcript-btn" style="display:none;">✨ Mettre en forme et ajouter à la note</button>
+                <button type="button" class="btn sm ghost yt-transcript-clear-btn" id="clear-transcript-btn" title="Effacer la transcription" aria-label="Effacer la transcription" style="display:none;">🗑</button>
               </div>
-              <textarea id="transcript-draft" class="transcript-draft" style="display:none;" placeholder="Le texte dicté apparaîtra ici au fur et à mesure de l'enregistrement…"></textarea>
             </div>
 
-            <div id="note-render" class="markdown-body" style="display:none; margin-top:10px;"></div>
-            <div id="note-editor-surface" style="margin-top:10px;"></div>
-            <textarea id="note-text" hidden aria-hidden="true"></textarea>
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-top:10px;">
-              <span id="note-autosave-meta" style="font-size:11.5px; color:var(--muted);"></span>
-              <button class="btn primary sm" id="save-note-btn">Enregistrer</button>
+            <div class="yt-transcript-body" id="transcript-body">
+              <div id="record-status" class="note-transcribe-status" role="status"></div>
+
+              <div class="yt-transcript-search-wrap" id="transcript-search-wrap">
+                <svg class="yt-transcript-search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+                <input type="search" id="transcript-search-input" class="yt-transcript-search-input" placeholder="Rechercher dans la transcription…" aria-label="Rechercher dans la transcription" autocomplete="off" />
+                <span class="yt-transcript-search-count" id="transcript-search-count"></span>
+                <button type="button" class="yt-transcript-search-clear" id="transcript-search-clear" title="Effacer la recherche" aria-label="Effacer la recherche" hidden>×</button>
+              </div>
+
+              <div class="yt-transcript-live" id="transcript-live-bar" hidden>
+                <span class="yt-transcript-time is-live" id="transcript-live-time">0:00</span>
+                <span class="yt-transcript-live-text" id="transcript-live-text"></span>
+              </div>
+
+              <div id="transcript-segments-list" class="yt-transcript-list" role="log" aria-live="polite"></div>
+
+              <div class="yt-transcript-actions" id="transcript-actions-bar" style="display:none;">
+                <div class="yt-transcript-actions-options">
+                  <button type="button" class="btn sm ghost" id="transcript-select-all-btn" title="Tout sélectionner / désélectionner">☑ Tout</button>
+                  <span class="yt-transcript-selection-info" id="transcript-selection-info"></span>
+                  <label class="yt-transcript-opt">
+                    <input type="checkbox" id="transcript-include-timestamps" />
+                    <span>Horodatages</span>
+                  </label>
+                </div>
+                <div class="yt-transcript-actions-send">
+                  <select id="transcript-target-select" class="yt-transcript-target-select" aria-label="Note de destination">
+                    <option value="active">Note active</option>
+                    <option value="new">＋ Nouvelle note</option>
+                  </select>
+                  <button type="button" class="btn sm" id="insert-raw-transcript-btn">➕ Insérer tel quel</button>
+                  <button type="button" class="btn primary sm" id="format-transcript-btn">✨ Mettre en forme IA</button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Note active -->
+          <div class="card" id="note-card">
+            <div id="note-empty-state" class="note-empty-state">
+              <p>Aucune note sélectionnée. Choisis une note dans la colonne de droite, crée une nouvelle note ou lance une dictée ci-dessus.</p>
+              <button type="button" class="btn sm" id="empty-new-note-btn">＋ Nouvelle note</button>
+            </div>
+
+            <div id="note-editor" style="display:none;">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                <input type="text" id="note-title-input" class="note-title-input" placeholder="Titre de la note" />
+                <div style="display:flex; gap:8px; flex-shrink:0;">
+                  <button class="btn sm" id="toggle-note-view-btn">👁 Aperçu</button>
+                  <button class="btn sm danger" id="delete-note-btn" title="Supprimer cette note">🗑</button>
+                </div>
+              </div>
+
+              <div id="note-render" class="markdown-body scrollable-reader" style="display:none; margin-top:12px;"></div>
+              <div id="note-editor-surface" style="margin-top:12px;"></div>
+              <textarea id="note-text" hidden aria-hidden="true"></textarea>
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-top:10px;">
+                <span id="note-autosave-meta" style="font-size:11.5px; color:var(--muted);"></span>
+                <button class="btn primary sm" id="save-note-btn">Enregistrer</button>
+              </div>
             </div>
           </div>
         </div>
-        <div class="card">
-          <label class="field-label">Pièces jointes (PDF, images, .txt)</label>
-          <input type="file" id="attach-input" multiple />
-          <div id="attach-list" style="margin-top:12px;"></div>
+
+        <div class="course-side-col">
+          <div class="card">
+            <label class="field-label">Pièces jointes (PDF, images, .txt)</label>
+            <input type="file" id="attach-input" multiple />
+            <div id="attach-list" style="margin-top:12px;"></div>
+          </div>
+
+          <div class="card course-notes-card">
+            <div class="course-notes-head">
+              <label class="field-label" style="margin:0;">Notes</label>
+              <button class="btn sm" id="new-note-btn">＋ Nouvelle note</button>
+            </div>
+            <div id="notes-list" class="notes-list"></div>
+          </div>
         </div>
       </div>
     </div>
@@ -108,8 +168,8 @@
           <button class="btn primary sm" id="gen-resume-btn">🤖 Générer / régénérer avec l'IA</button>
         </div>
         <div id="resume-meta" style="font-size:12px; color:var(--muted); margin:6px 0;"></div>
-        <div id="resume-render" class="markdown-body" style="display:none;"></div>
-        <textarea id="resume-text" style="min-height:260px;" placeholder="Le résumé généré apparaîtra ici (modifiable). Formules en LaTeX entre $...$ (inline) ou $$...$$ (bloc)."></textarea>
+        <div id="resume-render" class="markdown-body scrollable-reader scrollable-reader-lg" style="display:none;"></div>
+        <textarea id="resume-text" class="scrollable-editor-lg" placeholder="Le résumé généré apparaîtra ici (modifiable). Formules en LaTeX entre $...$ (inline) ou $$...$$ (bloc)."></textarea>
         <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:10px;">
           <button class="btn sm" id="toggle-resume-view-btn">👁 Aperçu</button>
           <button class="btn sm" id="save-resume-btn">Enregistrer le résumé</button>
@@ -191,6 +251,7 @@
 <script src="js/editor-enhanced.js"></script>
 <script src="js/quiz-history.js"></script>
 <script src="js/quiz-generator.js"></script>
+<script src="js/dictation-transcript.js"></script>
 <script src="js/app-cours.js"></script>
 <script src="js/context-chat.js"></script>
 </body>

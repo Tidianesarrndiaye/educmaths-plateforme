@@ -8,6 +8,7 @@ Pour lancer le serveur et créer ta première note, commence par le [démarrage 
 | Écrire, dicter et retrouver une note sur disque | [Éditeur de notes](editeur-notes.md) |
 | Réviser un cours, corriger une copie ou revoir un QCM | [Résumé, TD/TP et tests de maîtrise](cours-resume-tds-test.md) |
 | Choisir une clé, poser une question ou retrouver une discussion | [Assistant IA et sessions](assistant-ia.md) |
+| Installer et utiliser des modèles IA locaux gratuitement | [Modèles locaux : Ollama et LM Studio](modeles-locaux.md) |
 | Importer le classeur de l’école et planifier sa semaine | [Emploi du temps](planning-edt.md) |
 | Sauvegarder le projet, le restaurer ou diagnostiquer le serveur | [Données et maintenance](maintenance.md) |
 | Préparer une version et suivre les contrôles GitHub | [Versionnement](../VERSIONING.md) |
