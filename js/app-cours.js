@@ -230,6 +230,7 @@ function renderAttachments() {
 let currentNoteName = null;
 let noteEditor = null;
 let saveCurrentNoteFn = null;
+let clearNoteFormatUndoFn = null;
 
 function fmtNoteDate(iso) {
   try { return new Date(iso).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }); }
@@ -254,6 +255,7 @@ function updateTranscriptTargetSelectLabel() {
 
 function showEmptyNoteState() {
   currentNoteName = null;
+  clearNoteFormatUndoFn?.();
   const editor = document.getElementById("note-editor");
   const emptyState = document.getElementById("note-empty-state");
   const titleInput = document.getElementById("note-title-input");
@@ -315,6 +317,7 @@ async function refreshNotesList(selectedName) {
 async function openNote(name, seq = NAVIGATION_SEQ) {
   // La dictée reste indépendante de la note consultée : changer de note n'interrompt pas l'enregistrement.
   currentNoteName = name || null;
+  clearNoteFormatUndoFn?.();
   const targetSlug = SUBJECT.slug;
   const targetCourseId = COURSE.id;
   const emptyState = document.getElementById("note-empty-state");
@@ -395,6 +398,14 @@ function initContentTab() {
     autosaveTimer = setTimeout(() => doSaveNote().catch((err) => EM_COMMON.toast(`⚠️ ${err.message}`)), 900);
   });
 
+  let isFormattingNote = false;
+  let lastFormattedNoteBackup = null;
+  clearNoteFormatUndoFn = () => {
+    lastFormattedNoteBackup = null;
+    const undoBtn = document.getElementById("undo-format-note-btn");
+    if (undoBtn) undoBtn.style.display = "none";
+  };
+
   document.getElementById("save-note-btn").addEventListener("click", async () => {
     clearTimeout(autosaveTimer);
     try {
@@ -406,7 +417,118 @@ function initContentTab() {
     }
   });
 
+  document.getElementById("undo-format-note-btn")?.addEventListener("click", async () => {
+    if (!lastFormattedNoteBackup) return;
+    if (
+      SLUG !== lastFormattedNoteBackup.slug ||
+      COURSE_ID !== lastFormattedNoteBackup.courseId ||
+      currentNoteName !== lastFormattedNoteBackup.noteName
+    ) {
+      clearNoteFormatUndoFn?.();
+      return;
+    }
+    const previousText = lastFormattedNoteBackup.previousText;
+    clearTimeout(autosaveTimer);
+    autosaveTimer = null;
+    syncNoteEditor(previousText);
+    clearNoteFormatUndoFn?.();
+    try {
+      await doSaveNote();
+      if (document.getElementById("note-render").style.display !== "none") showNotePreview();
+      EM_COMMON.toast("Contenu original restauré ↩");
+    } catch (err) {
+      EM_COMMON.toast(`⚠️ ${err.message}`);
+    }
+  });
+
+  document.getElementById("format-note-btn")?.addEventListener("click", async () => {
+    if (isFormattingNote) return;
+    const formatNoteBtn = document.getElementById("format-note-btn");
+    const undoFormatBtn = document.getElementById("undo-format-note-btn");
+    const textEl = document.getElementById("note-text");
+    const titleInput = document.getElementById("note-title-input");
+    if (!textEl || !textEl.value.trim()) {
+      EM_COMMON.toast("La note est vide : rien à mettre en forme.");
+      return;
+    }
+
+    isFormattingNote = true;
+    formatNoteBtn.disabled = true;
+    formatNoteBtn.textContent = "Mise en forme…";
+    clearNoteFormatUndoFn?.();
+
+    const targetSlug = SUBJECT.slug;
+    const targetCourseId = COURSE.id;
+    let targetNoteName = currentNoteName;
+    let targetTitle = (titleInput?.value || "").trim() || "Note sans titre";
+    const originalText = textEl.value;
+
+    try {
+      await flushPendingNoteSave();
+      targetNoteName = currentNoteName;
+      targetTitle = (titleInput?.value || "").trim() || targetTitle;
+
+      const formatted = await formatTranscriptWithAI(originalText, {
+        sourceType: "note",
+        excludeNoteName: targetNoteName,
+      });
+
+      const editorEl = document.getElementById("note-editor");
+      const sameActiveNote = (
+        SLUG === targetSlug &&
+        COURSE_ID === targetCourseId &&
+        currentNoteName === targetNoteName &&
+        editorEl && editorEl.style.display !== "none"
+      );
+
+      if (sameActiveNote && textEl.value === originalText) {
+        clearTimeout(autosaveTimer);
+        autosaveTimer = null;
+        syncNoteEditor(formatted);
+        await doSaveNote();
+        lastFormattedNoteBackup = {
+          slug: targetSlug,
+          courseId: targetCourseId,
+          noteName: currentNoteName,
+          previousText: originalText,
+        };
+        if (undoFormatBtn) undoFormatBtn.style.display = "";
+        showNotePreview();
+        EM_COMMON.toast("Note mise en forme par l'IA ✨");
+      } else if (sameActiveNote) {
+        await EM_DB.saveCourseNote(
+          targetSlug,
+          targetCourseId,
+          null,
+          `${targetTitle} (mise en forme IA)`,
+          formatted,
+        );
+        await refreshNotesList(currentNoteName);
+        EM_COMMON.toast("Note modifiée pendant le traitement : version mise en forme enregistrée dans une nouvelle note ✅");
+      } else {
+        await EM_DB.saveCourseNote(
+          targetSlug,
+          targetCourseId,
+          targetNoteName,
+          targetTitle,
+          formatted,
+        );
+        if (SLUG === targetSlug && COURSE_ID === targetCourseId) {
+          await refreshNotesList(currentNoteName);
+        }
+        EM_COMMON.toast(`Note « ${targetTitle} » mise en forme et enregistrée ✅`);
+      }
+    } catch (err) {
+      EM_COMMON.toast("Erreur : " + err.message, 5000);
+    } finally {
+      isFormattingNote = false;
+      formatNoteBtn.disabled = false;
+      formatNoteBtn.textContent = "✨ Mettre en forme IA";
+    }
+  });
+
   document.getElementById("delete-note-btn").addEventListener("click", async () => {
+    clearNoteFormatUndoFn?.();
     if (!currentNoteName) {
       const remaining = await refreshNotesList(null);
       if (remaining && remaining.length) await openNote(remaining[0].name);
@@ -428,6 +550,7 @@ function initContentTab() {
   const reloadForCourse = async (seq = NAVIGATION_SEQ) => {
     clearTimeout(autosaveTimer);
     autosaveTimer = null;
+    clearNoteFormatUndoFn?.();
     showEmptyNoteState();
     renderAttachments();
     const notes = await refreshNotesList(null);
@@ -453,6 +576,7 @@ function initContentTab() {
   const destroy = () => {
     clearTimeout(autosaveTimer);
     autosaveTimer = null;
+    clearNoteFormatUndoFn = null;
     if (noteEditor) {
       noteEditor.destroy?.();
       noteEditor = null;
@@ -509,14 +633,18 @@ function readPersistedTranscriptDraft() {
 
 // Sélectionne quelques notes existantes de la matière (autres que celle en cours
 // d'édition) comme exemples de style pour l'IA — les plus récentes d'abord.
-async function getStyleExampleNotes(maxCount = 3) {
+async function getStyleExampleNotes(
+  maxCount = 3,
+  { excludeNoteName = currentNoteName, subject = SUBJECT, course = COURSE } = {},
+) {
   const candidates = [];
-  for (const course of SUBJECT.courses) {
+  if (!subject || !Array.isArray(subject.courses)) return candidates;
+  for (const subjCourse of subject.courses) {
     let notes;
-    try { notes = await EM_DB.listCourseNotes(SUBJECT.slug, course.id); } catch (_) { continue; }
+    try { notes = await EM_DB.listCourseNotes(subject.slug, subjCourse.id); } catch (_) { continue; }
     for (const n of notes) {
-      if (course.id === COURSE.id && n.name === currentNoteName) continue;
-      candidates.push({ ...n, courseId: course.id, courseTitle: course.title });
+      if (course && subjCourse.id === course.id && n.name === excludeNoteName) continue;
+      candidates.push({ ...n, courseId: subjCourse.id, courseTitle: subjCourse.title });
     }
   }
   candidates.sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
@@ -524,7 +652,7 @@ async function getStyleExampleNotes(maxCount = 3) {
   const blocks = [];
   for (const candidate of candidates.slice(0, maxCount)) {
     try {
-      const note = await EM_DB.readCourseNote(SUBJECT.slug, candidate.courseId, candidate.name);
+      const note = await EM_DB.readCourseNote(subject.slug, candidate.courseId, candidate.name);
       if (note.text && note.text.trim()) {
         blocks.push({
           type: "text",
@@ -537,6 +665,10 @@ async function getStyleExampleNotes(maxCount = 3) {
 }
 
 const TRANSCRIPT_FORMAT_CHUNK_SIZE = 10000;
+
+function hasTimestampMarkers(text) {
+  return /\[\d{1,2}:\d{2}(?::\d{2})?\]/.test(String(text || ""));
+}
 
 function splitTranscriptForFormatting(text, maxChars = TRANSCRIPT_FORMAT_CHUNK_SIZE) {
   const chunks = [];
@@ -564,50 +696,69 @@ function splitTranscriptForFormatting(text, maxChars = TRANSCRIPT_FORMAT_CHUNK_S
   return chunks;
 }
 
-async function formatTranscriptWithAI(rawText, { includeTimestamps = false } = {}) {
+async function formatTranscriptWithAI(
+  rawText,
+  { includeTimestamps = false, sourceType = "transcript", excludeNoteName = currentNoteName } = {},
+) {
+  const isNoteSource = sourceType === "note";
+  const subjectSnapshot = SUBJECT;
+  const courseSnapshot = COURSE;
   const chunks = splitTranscriptForFormatting(rawText);
-  const exampleBlocks = await getStyleExampleNotes(3);
+  const exampleBlocks = await getStyleExampleNotes(3, {
+    excludeNoteName,
+    subject: subjectSnapshot,
+    course: courseSnapshot,
+  });
   const formattedChunks = [];
-  const timestampInstruction = includeTimestamps
-    ? ` Chaque passage est précédé d'un repère temporel [M:SS] (ou [H:MM:SS]) : conserve des repères temporels [M:SS] en début de section ou de puce clé pour situer les moments importants.`
+  const keepTimestamps = includeTimestamps || (isNoteSource && hasTimestampMarkers(rawText));
+  const timestampInstruction = keepTimestamps
+    ? ` Des repères temporels [M:SS] (ou [H:MM:SS]) sont présents : conserve des repères temporels [M:SS] en début de section ou de puce clé pour situer les moments importants.`
     : "";
+  const sourceLabel = isNoteSource ? "La note originale" : "La transcription originale";
 
   for (let i = 0; i < chunks.length; i++) {
     const styleInstruction = i === 0 && exampleBlocks.length
       ? `Reproduis fidèlement le style, le niveau de détail et la mise en forme des exemples de notes de l'étudiant fournis ci-dessous (titres, listes, mise en gras, usage du LaTeX).`
       : `Utilise une mise en forme claire et standard pour des notes de cours de maths ("## " pour les titres, "- " pour les listes, "**mot**" pour les termes clés).`;
     const contextBlocks = i === 0 ? exampleBlocks : [];
+    const roleIntro = isNoteSource
+      ? `Tu aides un étudiant ingénieur (S7, École Centrale Casablanca) à restructurer et mettre en forme une note de cours existante (pouvant mêler passages issus de plusieurs dictées audio brutes, prises de notes rapides et Markdown/LaTeX partiel). `
+      : `Tu aides un étudiant ingénieur (S7, École Centrale Casablanca) à transformer une transcription orale brute d'une dictée en note de cours propre. `;
+    const sourceRules = isNoteSource
+      ? `Corrige la ponctuation et l'orthographe, supprime les hésitations et répétitions orales, unifie et hiérarchise les sections, et convertis les formules mathématiques dites à voix haute ou écrites en texte brut (ex. "x au carré", "intégrale de zéro à l'infini de f de x dx") en notation LaTeX standard, tout en préservant les formules LaTeX déjà correctes. `
+      : `La transcription vient d'une reconnaissance vocale : ponctuation quasi absente, hésitations et répétitions orales, formules mathématiques dites à voix haute (ex. "x au carré", "intégrale de zéro à l'infini de f de x dx") à convertir en notation standard. `;
+    const userLabel = isNoteSource ? "Note de cours à mettre en forme" : "Transcription brute à mettre en forme";
+
     const result = await EM_AI.callAI({
       system:
-        `Tu aides un étudiant ingénieur (S7, École Centrale Casablanca) à transformer une transcription orale brute d'une dictée en note de cours propre. ` +
-        `Matière : ${SUBJECT.name}. Cours : "${COURSE.title}". ` +
-        `La transcription vient d'une reconnaissance vocale : ponctuation quasi absente, hésitations et répétitions orales, formules mathématiques dites à voix haute ` +
-        `(ex. "x au carré", "intégrale de zéro à l'infini de f de x dx") à convertir en notation standard. ` +
+        roleIntro +
+        `Matière : ${subjectSnapshot.name}. Cours : "${courseSnapshot.title}". ` +
+        sourceRules +
         styleInstruction +
         timestampInstruction +
-        ` N'invente et n'ajoute AUCUN contenu, résultat ou explication qui n'est pas dans la transcription : reformule et structure uniquement ce qui a été dicté. ` +
-        `Réponds dans la langue de la transcription (français, anglais ou arabe ; si plusieurs, garde la langue dominante et ne traduis rien), uniquement avec la note reformulée, sans commentaire ni préambule. ` +
+        ` N'invente et n'ajoute AUCUN contenu, résultat ou explication qui n'est pas dans le texte source : reformule et structure uniquement ce qui s'y trouve déjà. ` +
+        `Réponds dans la langue du texte (français, anglais ou arabe ; si plusieurs, garde la langue dominante et ne traduis rien), uniquement avec la note reformulée, sans commentaire ni préambule. ` +
         EM_COMMON.LATEX_INSTRUCTION,
       messages: [{
         role: "user",
         content: [
           ...contextBlocks,
-          { type: "text", text: `Transcription brute à mettre en forme${chunks.length > 1 ? ` (partie ${i + 1}/${chunks.length})` : ""} :\n\n${chunks[i]}` },
+          { type: "text", text: `${userLabel}${chunks.length > 1 ? ` (partie ${i + 1}/${chunks.length})` : ""} :\n\n${chunks[i]}` },
         ],
       }],
       maxTokens: 4000,
     });
     if (result.truncated) {
       const error = new Error(
-        "La réponse de l'IA a été tronquée. La transcription originale a été conservée ; " +
-        "réessaie avec une sélection plus courte."
+        `La réponse de l'IA a été tronquée. ${sourceLabel} a été conservée ; ` +
+        "réessaie avec un texte plus court."
       );
       error.code = "TRANSCRIPT_FORMAT_TRUNCATED";
       throw error;
     }
     const formatted = (result.text || "").trim();
     if (!formatted) {
-      throw new Error("L'IA n'a renvoyé aucun contenu. La transcription originale a été conservée.");
+      throw new Error(`L'IA n'a renvoyé aucun contenu. ${sourceLabel} a été conservée.`);
     }
     formattedChunks.push(formatted);
   }

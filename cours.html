@@ -141,9 +141,13 @@
               <div id="note-render" class="markdown-body scrollable-reader" style="display:none; margin-top:12px;"></div>
               <div id="note-editor-surface" style="margin-top:12px;"></div>
               <textarea id="note-text" hidden aria-hidden="true"></textarea>
-              <div style="display:flex; justify-content:space-between; align-items:center; margin-top:10px;">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-top:10px;">
                 <span id="note-autosave-meta" style="font-size:11.5px; color:var(--muted);"></span>
-                <button class="btn primary sm" id="save-note-btn">Enregistrer</button>
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                  <button type="button" class="btn sm" id="undo-format-note-btn" style="display:none;" title="Restaurer le contenu de la note avant la mise en forme IA">↩ Annuler la mise en forme</button>
+                  <button type="button" class="btn sm" id="format-note-btn" title="Mettre en forme toute cette note avec l'IA (structure, Markdown et LaTeX)">✨ Mettre en forme IA</button>
+                  <button type="button" class="btn primary sm" id="save-note-btn">Enregistrer</button>
+                </div>
               </div>
             </div>
           </div>
