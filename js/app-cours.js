@@ -2,10 +2,11 @@
    EducMaths — logique de la page Cours (contenu, résumé, TDs, test, terminé)
    ============================================================ */
 
+(function () {
 function qsc(name) { return new URLSearchParams(location.search).get(name); }
 
-let SLUG = qsc("slug");
-let COURSE_ID = qsc("id");
+let SLUG = null;
+let COURSE_ID = null;
 
 let SUBJECT = null;
 let COURSE = null;
@@ -16,6 +17,14 @@ let CONTENT_CTRL = null;
 let TRANSCRIPTION_CTRL = null;
 let RESUME_CTRL = null;
 let TEST_CTRL = null;
+
+function navigateOut(targetUrl, { historyMode = "replace", reloadSidebarSubjects = false } = {}) {
+  if (window.EM_ROUTER) {
+    EM_ROUTER.navigate(targetUrl, { historyMode, reloadSidebarSubjects });
+  } else {
+    location.href = targetUrl;
+  }
+}
 
 /* ---------------- Utilitaires blocs de contenu depuis pièce jointe stockée ---------------- */
 
@@ -79,7 +88,7 @@ function initDeleteCourse() {
     } else {
       if (!confirm(`Supprimer définitivement le cours "${COURSE.title}" ? Cette action est irréversible.`)) return;
       EM_DB.deleteCourseData(SLUG, COURSE_ID).then(() => {
-        location.href = `matiere.html?slug=${encodeURIComponent(SLUG)}`;
+        navigateOut(`matiere.html?slug=${encodeURIComponent(SLUG)}`, { historyMode: "replace", reloadSidebarSubjects: true });
       });
     }
   });
@@ -88,7 +97,7 @@ function initDeleteCourse() {
   });
   const confirmRemoval = (exclude) => async () => {
     await EM_DB.removeLibraryCourse(SLUG, COURSE_ID, { exclude });
-    location.href = `matiere.html?slug=${encodeURIComponent(SLUG)}`;
+    navigateOut(`matiere.html?slug=${encodeURIComponent(SLUG)}`, { historyMode: "replace", reloadSidebarSubjects: true });
   };
   document.getElementById("remove-doc-once-btn").addEventListener("click", confirmRemoval(false));
   document.getElementById("remove-doc-exclude-btn").addEventListener("click", confirmRemoval(true));
@@ -441,7 +450,16 @@ function initContentTab() {
     EM_COMMON.toast("Pièce(s) jointe(s) ajoutée(s) ✅");
   });
 
-  return { flushPendingNoteSave, reloadForCourse };
+  const destroy = () => {
+    clearTimeout(autosaveTimer);
+    autosaveTimer = null;
+    if (noteEditor) {
+      noteEditor.destroy?.();
+      noteEditor = null;
+    }
+  };
+
+  return { flushPendingNoteSave, reloadForCourse, destroy };
 }
 
 /* ---------------- Transcription vocale des notes ----------------
@@ -452,6 +470,7 @@ function initContentTab() {
    dans cette matière (quelques exemples envoyés comme référence de mise en forme). */
 
 let speechRecognizer = null;
+let activeStopRecordingHandler = null;
 let isRecording = false;
 let recordingShouldContinue = false;
 let restartAttemptsInARow = 0;
@@ -597,7 +616,9 @@ async function formatTranscriptWithAI(rawText, { includeTimestamps = false } = {
 }
 
 function stopRecordingIfActive() {
-  if (isRecording && speechRecognizer) {
+  if (isRecording && typeof activeStopRecordingHandler === "function") {
+    activeStopRecordingHandler();
+  } else if (isRecording && speechRecognizer) {
     recordingShouldContinue = false;
     try { speechRecognizer.stop(); } catch (_) { /* déjà arrêté */ }
   }
@@ -666,6 +687,8 @@ function initTranscription() {
   const searchInput = document.getElementById("transcript-search-input");
   const searchCountEl = document.getElementById("transcript-search-count");
   const searchClearBtn = document.getElementById("transcript-search-clear");
+  const engineSelect = document.getElementById("record-engine-select");
+  const langSelect = document.getElementById("record-lang-select");
   const liveBarEl = document.getElementById("transcript-live-bar");
   const liveTimeEl = document.getElementById("transcript-live-time");
   const liveTextEl = document.getElementById("transcript-live-text");
@@ -685,7 +708,51 @@ function initTranscription() {
   let runStartedAtMs = 0;
   let baseElapsedMs = sessionStore.getElapsedMs();
   let activeRunCourseKey = null;
+  let lastRenderedListHtml = "";
+  let sessionGeneration = 0;
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const canRecordMedia = Boolean(
+    navigator.mediaDevices && navigator.mediaDevices.getUserMedia && typeof MediaRecorder !== "undefined"
+  );
+  const AI_AUDIO_MIN_MS = 15000;
+  const AI_AUDIO_MAX_MS = 30000;
+  const AI_AUDIO_FALLBACK_MS = 25000;
+  const AI_SILENCE_HOLD_MS = 350;
+  const AI_SILENCE_RMS_THRESHOLD = 0.012;
+  const AI_CHUNK_SILENT_RMS_THRESHOLD = 0.005;
+  const ENGINE_LABELS = { browser: "Navigateur", gemini: "Gemini Audio", nvidia: "NVIDIA NIM" };
+
+  let aiStream = null;
+  let aiRecorder = null;
+  let aiChunkTimer = null;
+  let aiSilencePollTimer = null;
+  let aiAudioContext = null;
+  let aiAnalyser = null;
+  let aiAnalyserData = null;
+  let aiPendingCount = 0;
+  let aiTranscribeChain = Promise.resolve();
+  let recordingEngineMode = "browser";
+  let speechRecognizerRunning = false;
+  let stopFallbackTimer = null;
+
+  try {
+    const savedEngine = localStorage.getItem("em_dictation_engine");
+    if (engineSelect && savedEngine && [...engineSelect.options].some((o) => o.value === savedEngine)) {
+      engineSelect.value = savedEngine;
+    } else if (engineSelect && !SR && canRecordMedia) {
+      engineSelect.value = "gemini";
+    }
+  } catch (_) { /* ignore */ }
+  try {
+    const savedLang = localStorage.getItem("em_dictation_lang");
+    if (langSelect && savedLang && [...langSelect.options].some((o) => o.value === savedLang)) langSelect.value = savedLang;
+  } catch (_) { /* ignore */ }
+
+  const selectedEngine = () => (engineSelect ? engineSelect.value : "browser");
+  const isSelectedEngineSupported = () => (selectedEngine() === "browser" ? Boolean(SR) : canRecordMedia);
+  const unsupportedEngineMessage = () => (selectedEngine() === "browser"
+    ? "⚠️ Dictée navigateur non supportée ici (utilise Chrome/Edge ou choisis Gemini Audio / NVIDIA NIM)."
+    : "⚠️ Capture microphone (MediaRecorder) non supportée par ce navigateur.");
 
   const currentElapsedMs = () => {
     if (!isRecording) return sessionStore.getElapsedMs();
@@ -713,8 +780,9 @@ function initTranscription() {
     }
   };
 
-  const renderTranscriptSegments = () => {
+  const renderTranscriptSegments = ({ preserveInlineEdit = false } = {}) => {
     const segments = sessionStore.getSegments();
+    const uninsertedCount = sessionStore.getUninsertedSegments().length;
     const existingIds = new Set(segments.map((s) => s.id));
     for (const id of [...selectedSegmentIds]) {
       if (!existingIds.has(id)) selectedSegmentIds.delete(id);
@@ -725,9 +793,15 @@ function initTranscription() {
     if (actionsBarEl) actionsBarEl.style.display = segments.length ? "" : "none";
 
     if (selectionInfoEl) {
-      selectionInfoEl.textContent = selectedSegmentIds.size
-        ? `${selectedSegmentIds.size} sélectionné(s)`
-        : `${segments.length} passage(s)`;
+      if (selectedSegmentIds.size) {
+        selectionInfoEl.textContent = `${selectedSegmentIds.size} sélectionné(s)`;
+      } else if (segments.length > 0 && uninsertedCount === 0) {
+        selectionInfoEl.textContent = `${segments.length} passage(s) · tous insérés ✓`;
+      } else if (uninsertedCount < segments.length) {
+        selectionInfoEl.textContent = `${uninsertedCount} nouveau(x) / ${segments.length}`;
+      } else {
+        selectionInfoEl.textContent = `${segments.length} passage(s)`;
+      }
     }
     if (selectAllBtn) {
       const allSelected = segments.length > 0 && selectedSegmentIds.size === segments.length;
@@ -746,12 +820,33 @@ function initTranscription() {
 
     const interim = sessionStore.getInterim();
     if (liveBarEl && liveTextEl) {
-      if (isRecording && interim && interim.text) {
+      if (isRecording || aiPendingCount > 0) {
+        const isAiActive = recordingEngineMode !== "browser" || aiPendingCount > 0;
+        const hasInterim = Boolean(interim && interim.text);
+        const engineLabel = ENGINE_LABELS[recordingEngineMode] || ENGINE_LABELS[selectedEngine()] || "IA";
         liveBarEl.hidden = false;
-        if (liveTimeEl) liveTimeEl.textContent = EM_DICTATION.formatDuration(interim.offsetSec);
-        liveTextEl.textContent = interim.text;
+        if (isRecording && hasInterim) {
+          liveBarEl.classList.remove("is-idle");
+          if (liveTimeEl) liveTimeEl.textContent = EM_DICTATION.formatDuration(interim.offsetSec);
+          liveTextEl.textContent = interim.text;
+        } else if (aiPendingCount > 0 && !isRecording) {
+          liveBarEl.classList.add("is-idle");
+          if (liveTimeEl) liveTimeEl.textContent = EM_DICTATION.formatDuration(currentElapsedSec());
+          liveTextEl.textContent = `⏳ Transcription (${engineLabel}) en cours…`;
+        } else if (isRecording && isAiActive) {
+          liveBarEl.classList.add("is-idle");
+          if (liveTimeEl) liveTimeEl.textContent = EM_DICTATION.formatDuration(currentElapsedSec());
+          liveTextEl.textContent = aiPendingCount > 0
+            ? `🎙 Enregistrement · transcription (${engineLabel}) en cours…`
+            : `🎙 Enregistrement audio (${engineLabel}) — coupe auto sur silence (15–30 s)…`;
+        } else {
+          liveBarEl.classList.add("is-idle");
+          if (liveTimeEl) liveTimeEl.textContent = EM_DICTATION.formatDuration(currentElapsedSec());
+          liveTextEl.textContent = "À l'écoute…";
+        }
       } else {
         liveBarEl.hidden = true;
+        liveBarEl.classList.remove("is-idle");
         liveTextEl.textContent = "";
       }
     }
@@ -759,55 +854,63 @@ function initTranscription() {
     updateTimerUi();
 
     if (!listEl) return;
+    // Pendant une édition inline active, ne pas réécrire la liste sur onresult/onend
+    // pour ne pas détruire le champ en cours de saisie.
+    if (preserveInlineEdit && editingSegmentId) return;
+
+    let nextHtml;
     if (!segments.length) {
-      listEl.innerHTML = `<div class="yt-transcript-empty">Clique sur <strong>🎙 Démarrer la dictée</strong> pour enregistrer une transcription horodatée (façon YouTube).</div>`;
-      return;
-    }
-    if (!filtered.length) {
-      listEl.innerHTML = `<div class="yt-transcript-empty">Aucun passage ne correspond à « ${EM_COMMON.escapeHtml(searchQuery)} ».</div>`;
-      return;
-    }
+      nextHtml = `<div class="yt-transcript-empty">Clique sur <strong>🎙 Démarrer la dictée</strong> pour enregistrer une transcription horodatée (façon YouTube).</div>`;
+    } else if (!filtered.length) {
+      nextHtml = `<div class="yt-transcript-empty">Aucun passage ne correspond à « ${EM_COMMON.escapeHtml(searchQuery)} ».</div>`;
+    } else {
+      const latestId = segments[segments.length - 1].id;
+      nextHtml = filtered.map((seg) => {
+        const idAttr = EM_COMMON.escapeHtml(seg.id);
+        const isLatest = seg.id === latestId;
+        const isInserted = Boolean(seg.inserted);
+        const isEditing = editingSegmentId === seg.id;
+        const checked = selectedSegmentIds.has(seg.id);
+        const clock = EM_DICTATION.formatClockTime(seg.createdAt);
+        const timeLabel = EM_DICTATION.formatDuration(seg.offsetSec);
+        const clockTitle = clock ? `Dicté à ${EM_COMMON.escapeHtml(clock)}` : "";
 
-    const latestId = segments[segments.length - 1].id;
-    const wasNearBottom = listEl.scrollHeight - listEl.scrollTop - listEl.clientHeight < 48;
+        if (isEditing) {
+          return `
+            <div class="yt-transcript-row ${isLatest ? "is-latest" : ""} ${isInserted ? "is-inserted" : ""}" data-seg-id="${idAttr}">
+              <span class="yt-transcript-time" title="${clockTitle}">${timeLabel}</span>
+              <div class="yt-transcript-edit-box">
+                <textarea class="yt-transcript-edit-input" data-edit-input="${idAttr}">${EM_COMMON.escapeHtml(seg.text)}</textarea>
+                <button type="button" class="yt-transcript-row-btn" data-edit-save="${idAttr}" title="Valider (Entrée)" aria-label="Valider">✓</button>
+                <button type="button" class="yt-transcript-row-btn" data-edit-cancel="${idAttr}" title="Annuler (Échap)" aria-label="Annuler">✕</button>
+              </div>
+            </div>
+          `;
+        }
 
-    listEl.innerHTML = filtered.map((seg) => {
-      const idAttr = EM_COMMON.escapeHtml(seg.id);
-      const isLatest = seg.id === latestId;
-      const isEditing = editingSegmentId === seg.id;
-      const checked = selectedSegmentIds.has(seg.id);
-      const clock = EM_DICTATION.formatClockTime(seg.createdAt);
-      const timeLabel = EM_DICTATION.formatDuration(seg.offsetSec);
-      const clockTitle = clock ? `Dicté à ${EM_COMMON.escapeHtml(clock)}` : "";
-
-      if (isEditing) {
         return `
-          <div class="yt-transcript-row ${isLatest ? "is-latest" : ""}" data-seg-id="${idAttr}">
+          <div class="yt-transcript-row ${isLatest ? "is-latest" : ""} ${isInserted ? "is-inserted" : ""}" data-seg-id="${idAttr}">
+            <input type="checkbox" class="yt-transcript-check" data-seg-check="${idAttr}" ${checked ? "checked" : ""} aria-label="Sélectionner ce passage" />
             <span class="yt-transcript-time" title="${clockTitle}">${timeLabel}</span>
-            <div class="yt-transcript-edit-box">
-              <textarea class="yt-transcript-edit-input" data-edit-input="${idAttr}">${EM_COMMON.escapeHtml(seg.text)}</textarea>
-              <button type="button" class="yt-transcript-row-btn" data-edit-save="${idAttr}" title="Valider (Entrée)" aria-label="Valider">✓</button>
-              <button type="button" class="yt-transcript-row-btn" data-edit-cancel="${idAttr}" title="Annuler (Échap)" aria-label="Annuler">✕</button>
+            <div class="yt-transcript-content">
+              <span class="yt-transcript-text" data-seg-text="${idAttr}" title="Double-cliquer pour modifier">${EM_DICTATION.highlightMatchHtml(seg.text, searchQuery, EM_COMMON.escapeHtml)}</span>${isInserted ? `<span class="yt-transcript-inserted-badge" title="Déjà ajouté à la note">✓</span>` : ""}
+            </div>
+            <div class="yt-transcript-row-actions">
+              <button type="button" class="yt-transcript-row-btn" data-seg-edit="${idAttr}" title="Modifier ce passage" aria-label="Modifier">✏️</button>
+              <button type="button" class="yt-transcript-row-btn" data-seg-insert="${idAttr}" title="Ajouter ce passage à la note" aria-label="Ajouter à la note">➕</button>
+              <button type="button" class="yt-transcript-row-btn is-danger" data-seg-delete="${idAttr}" title="Supprimer ce passage" aria-label="Supprimer">✕</button>
             </div>
           </div>
         `;
-      }
+      }).join("");
+    }
 
-      return `
-        <div class="yt-transcript-row ${isLatest ? "is-latest" : ""}" data-seg-id="${idAttr}">
-          <input type="checkbox" class="yt-transcript-check" data-seg-check="${idAttr}" ${checked ? "checked" : ""} aria-label="Sélectionner ce passage" />
-          <span class="yt-transcript-time" title="${clockTitle}">${timeLabel}</span>
-          <div class="yt-transcript-content">
-            <span class="yt-transcript-text" data-seg-text="${idAttr}" title="Double-cliquer pour modifier">${EM_DICTATION.highlightMatchHtml(seg.text, searchQuery, EM_COMMON.escapeHtml)}</span>
-          </div>
-          <div class="yt-transcript-row-actions">
-            <button type="button" class="yt-transcript-row-btn" data-seg-edit="${idAttr}" title="Modifier ce passage" aria-label="Modifier">✏️</button>
-            <button type="button" class="yt-transcript-row-btn" data-seg-insert="${idAttr}" title="Ajouter ce passage à la note" aria-label="Ajouter à la note">➕</button>
-            <button type="button" class="yt-transcript-row-btn is-danger" data-seg-delete="${idAttr}" title="Supprimer ce passage" aria-label="Supprimer">✕</button>
-          </div>
-        </div>
-      `;
-    }).join("");
+    if (nextHtml === lastRenderedListHtml) return;
+
+    const prevScrollTop = listEl.scrollTop;
+    const wasAtBottom = listEl.scrollHeight - listEl.scrollTop - listEl.clientHeight <= 24;
+    listEl.innerHTML = nextHtml;
+    lastRenderedListHtml = nextHtml;
 
     if (editingSegmentId) {
       const editField = listEl.querySelector(`[data-edit-input="${CSS.escape ? CSS.escape(editingSegmentId) : editingSegmentId}"]`);
@@ -815,8 +918,10 @@ function initTranscription() {
         editField.focus();
         editField.setSelectionRange(editField.value.length, editField.value.length);
       }
-    } else if (isRecording && !normQuery && wasNearBottom) {
+    } else if (isRecording && !normQuery && wasAtBottom) {
       listEl.scrollTop = listEl.scrollHeight;
+    } else {
+      listEl.scrollTop = prevScrollTop;
     }
   };
 
@@ -921,12 +1026,14 @@ function initTranscription() {
           includeTimestamps: Boolean(includeTimestampsEl && includeTimestampsEl.checked),
         });
         await insertIntoTargetNote(text);
+        sessionStore.markSegmentsInserted([seg.id]);
+        persistTranscriptSession(sessionStore);
+        renderTranscriptSegments();
         EM_COMMON.toast("Passage ajouté à la note ✅");
       }
     });
 
     listEl.addEventListener("dblclick", (e) => {
-      if (isRecording) return;
       const textSpan = e.target.closest("[data-seg-text]");
       if (!textSpan) return;
       editingSegmentId = textSpan.dataset.segText;
@@ -954,6 +1061,7 @@ function initTranscription() {
       stopRecordingIfActive();
       clearInterval(timerInterval);
       timerInterval = null;
+      sessionGeneration++;
       sessionStore.clear();
       selectedSegmentIds.clear();
       editingSegmentId = null;
@@ -966,30 +1074,36 @@ function initTranscription() {
 
   // Avertit avant de quitter/recharger la page tant qu'une dictée est en cours ou qu'une
   // transcription n'a pas encore été ajoutée à la note.
-  window.addEventListener("beforeunload", (e) => {
+  const handleBeforeUnload = (e) => {
     if (isRecording || sessionStore.hasUninsertedChanges()) {
       e.preventDefault();
       e.returnValue = "";
     }
-  });
+  };
+  window.addEventListener("beforeunload", handleBeforeUnload);
 
   const exportSelectionOrAll = ({ includeTimestamps }) => {
     const segments = sessionStore.getSegments();
     const useSelection = selectedSegmentIds.size > 0;
+    const exportedIds = useSelection
+      ? [...selectedSegmentIds]
+      : sessionStore.getUninsertedSegments().map((seg) => seg.id);
     const raw = EM_DICTATION.buildExportText(segments, {
       selectedIds: useSelection ? selectedSegmentIds : null,
+      onlyUninserted: !useSelection,
       includeTimestamps,
     });
-    return { raw, segments, useSelection };
+    return { raw, segments, exportedIds, useSelection };
   };
 
-  const markExportCompleted = (useSelection, count) => {
+  const markExportCompleted = (exportedIds, useSelection) => {
     if (useSelection) selectedSegmentIds.clear();
-    if (!useSelection || count === sessionStore.getSegments().length) {
-      sessionStore.markInserted();
+    sessionStore.markSegmentsInserted(exportedIds);
+    const remaining = sessionStore.getUninsertedSegments().length;
+    if (remaining === 0) {
       statusEl.textContent = "✓ Ajouté à la note (transcription conservée ci-dessous).";
     } else {
-      statusEl.textContent = `✓ ${count} passage(s) ajouté(s) à la note.`;
+      statusEl.textContent = `✓ ${exportedIds.length} passage(s) ajouté(s) à la note (${remaining} restant(s)).`;
     }
     persistTranscriptSession(sessionStore);
     renderTranscriptSegments();
@@ -997,14 +1111,19 @@ function initTranscription() {
 
   formatBtn.addEventListener("click", async () => {
     const includeTs = Boolean(includeTimestampsEl && includeTimestampsEl.checked);
-    const { raw, segments, useSelection } = exportSelectionOrAll({ includeTimestamps: includeTs });
-    if (!raw) return;
+    const { raw, segments, exportedIds, useSelection } = exportSelectionOrAll({ includeTimestamps: includeTs });
+    if (!raw) {
+      if (segments.length && !useSelection) {
+        EM_COMMON.toast("Tous les passages sont déjà dans la note (coche des passages pour les réinsérer).");
+      }
+      return;
+    }
     formatBtn.disabled = true;
     formatBtn.textContent = "Mise en forme...";
     try {
       const formatted = await formatTranscriptWithAI(raw, { includeTimestamps: includeTs });
       await insertIntoTargetNote(formatted);
-      markExportCompleted(useSelection, useSelection ? selectedSegmentIds.size : segments.length);
+      markExportCompleted(exportedIds, useSelection);
       EM_COMMON.toast("Transcription mise en forme et ajoutée à la note ✅");
     } catch (err) {
       EM_COMMON.toast("Erreur : " + err.message, 5000);
@@ -1016,36 +1135,293 @@ function initTranscription() {
 
   insertRawBtn.addEventListener("click", async () => {
     const includeTs = Boolean(includeTimestampsEl && includeTimestampsEl.checked);
-    const { raw, segments, useSelection } = exportSelectionOrAll({ includeTimestamps: includeTs });
-    if (!raw) return;
+    const { raw, segments, exportedIds, useSelection } = exportSelectionOrAll({ includeTimestamps: includeTs });
+    if (!raw) {
+      if (segments.length && !useSelection) {
+        EM_COMMON.toast("Tous les passages sont déjà dans la note (coche des passages pour les réinsérer).");
+      }
+      return;
+    }
     await insertIntoTargetNote(raw);
-    markExportCompleted(useSelection, useSelection ? selectedSegmentIds.size : segments.length);
+    markExportCompleted(exportedIds, useSelection);
     EM_COMMON.toast("Transcription brute ajoutée à la note ✅");
   });
 
   // Fin de l'enregistrement côté interface (arrêt demandé, erreur fatale ou abandon après échecs répétés).
   const finishRecordingUi = () => {
+    clearTimeout(stopFallbackTimer);
+    stopFallbackTimer = null;
+    speechRecognizerRunning = false;
     sessionStore.setElapsedMs(currentElapsedMs());
     isRecording = false;
     clearInterval(timerInterval);
     timerInterval = null;
-    const ls = document.getElementById("record-lang-select");
-    if (ls) ls.disabled = false;
+    if (langSelect) langSelect.disabled = false;
+    if (engineSelect) engineSelect.disabled = false;
     const hasSegments = sessionStore.getSegments().length > 0;
-    toggleBtn.textContent = hasSegments ? "🎙 Reprendre" : "🎙 Démarrer la dictée";
+    if (toggleBtn) {
+      toggleBtn.disabled = !isSelectedEngineSupported();
+      toggleBtn.textContent = hasSegments ? "🎙 Reprendre" : "🎙 Démarrer la dictée";
+    }
     statusEl.classList.remove("recording");
     if (!statusEl.textContent.startsWith("⚠️") && !statusEl.textContent.startsWith("✓")) {
-      statusEl.textContent = hasSegments ? "Dictée en pause." : "";
+      statusEl.textContent = aiPendingCount > 0
+        ? "⏳ Finalisation de la transcription IA…"
+        : (hasSegments ? "Dictée en pause." : "");
     }
     persistTranscriptSession(sessionStore);
+    renderTranscriptSegments({ preserveInlineEdit: true });
+  };
+
+  const releaseAiMedia = () => {
+    clearTimeout(aiChunkTimer);
+    aiChunkTimer = null;
+    clearInterval(aiSilencePollTimer);
+    aiSilencePollTimer = null;
+    if (aiAudioContext) {
+      try { aiAudioContext.close(); } catch (_) { /* ignore */ }
+      aiAudioContext = null;
+    }
+    aiAnalyser = null;
+    aiAnalyserData = null;
+    if (aiStream) {
+      try { aiStream.getTracks().forEach((track) => track.stop()); } catch (_) { /* ignore */ }
+      aiStream = null;
+    }
+    aiRecorder = null;
+  };
+
+  const enqueueAiAudioChunk = ({ blob, offsetSec, iso, courseKey, generation, engine, lang }) => {
+    if (!blob || blob.size < 256) return;
+    aiPendingCount++;
+    renderTranscriptSegments({ preserveInlineEdit: true });
+    aiTranscribeChain = aiTranscribeChain.then(async () => {
+      try {
+        const { wavBlob, rms } = await EM_DICTATION.prepareAudioChunk(blob);
+        if (!wavBlob || wavBlob.size < 64) return;
+        // Saute les tranches purement silencieuses pour économiser tokens et requêtes RPD.
+        if (rms !== null && rms < AI_CHUNK_SILENT_RMS_THRESHOLD) return;
+        const base64 = await EM_DICTATION.blobToBase64(wavBlob);
+        let result;
+        if (engine === "gemini") {
+          result = await EM_GEMINI.transcribeAudio({
+            base64,
+            mimeType: wavBlob.type || "audio/wav",
+            language: lang,
+            subjectName: SUBJECT ? SUBJECT.name : "",
+            courseTitle: COURSE ? COURSE.title : "",
+          });
+        } else {
+          result = await EM_NVIDIA.transcribeAudio({
+            base64,
+            language: lang,
+          });
+        }
+        const text = (result && result.text ? result.text : "").trim();
+        if (!text) return;
+        if (generation !== sessionGeneration || `${SUBJECT.slug}::${COURSE.id}` !== courseKey) return;
+        sessionStore.addCommittedSegment(text, offsetSec, iso);
+        persistTranscriptSession(sessionStore);
+      } catch (err) {
+        if (statusEl) statusEl.textContent = `⚠️ ${err.message}`;
+        EM_COMMON.toast(`Transcription ${ENGINE_LABELS[engine] || engine} : ${err.message}`, 5000);
+      } finally {
+        aiPendingCount = Math.max(0, aiPendingCount - 1);
+        if (!isRecording && aiPendingCount === 0 && statusEl && statusEl.textContent.startsWith("⏳")) {
+          statusEl.textContent = sessionStore.getSegments().length ? "Dictée en pause." : "";
+        }
+        renderTranscriptSegments({ preserveInlineEdit: true });
+      }
+    });
+  };
+
+  const startAiChunkCycle = (courseKey, generation, engine, lang) => {
+    if (!recordingShouldContinue || !aiStream) return;
+    const chunkOffsetSec = currentElapsedSec();
+    const chunkIso = new Date().toISOString();
+    const chunks = [];
+    let recorder;
+    try {
+      const mimeCandidate = MediaRecorder.isTypeSupported?.("audio/webm;codecs=opus")
+        ? "audio/webm;codecs=opus"
+        : (MediaRecorder.isTypeSupported?.("audio/webm") ? "audio/webm" : "");
+      recorder = mimeCandidate ? new MediaRecorder(aiStream, { mimeType: mimeCandidate }) : new MediaRecorder(aiStream);
+    } catch (err) {
+      recordingShouldContinue = false;
+      releaseAiMedia();
+      if (statusEl) statusEl.textContent = `⚠️ Impossible de démarrer l'audio : ${err.message}`;
+      finishRecordingUi();
+      return;
+    }
+    aiRecorder = recorder;
+    recorder.ondataavailable = (ev) => {
+      if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+    };
+    recorder.onstop = () => {
+      clearInterval(aiSilencePollTimer);
+      aiSilencePollTimer = null;
+      clearTimeout(aiChunkTimer);
+      aiChunkTimer = null;
+      const blob = chunks.length ? new Blob(chunks, { type: recorder.mimeType || "audio/webm" }) : null;
+      if (blob && blob.size > 0) {
+        enqueueAiAudioChunk({
+          blob,
+          offsetSec: chunkOffsetSec,
+          iso: chunkIso,
+          courseKey,
+          generation,
+          engine,
+          lang,
+        });
+      }
+      if (recordingShouldContinue && aiStream) {
+        startAiChunkCycle(courseKey, generation, engine, lang);
+      } else {
+        releaseAiMedia();
+        if (isRecording) finishRecordingUi();
+      }
+    };
+    recorder.start();
+    const cycleStartedAt = Date.now();
+    let silentSinceMs = 0;
+    clearInterval(aiSilencePollTimer);
+    aiSilencePollTimer = null;
+    if (aiAnalyser && aiAnalyserData) {
+      aiSilencePollTimer = setInterval(() => {
+        if (recorder.state !== "recording") return;
+        if (Date.now() - cycleStartedAt < AI_AUDIO_MIN_MS) return;
+        try {
+          aiAnalyser.getFloatTimeDomainData(aiAnalyserData);
+          const rms = EM_DICTATION.computePcmRms(aiAnalyserData);
+          if (rms < AI_SILENCE_RMS_THRESHOLD) {
+            if (!silentSinceMs) silentSinceMs = Date.now();
+            else if (Date.now() - silentSinceMs >= AI_SILENCE_HOLD_MS) {
+              clearInterval(aiSilencePollTimer);
+              aiSilencePollTimer = null;
+              recorder.stop();
+            }
+          } else {
+            silentSinceMs = 0;
+          }
+        } catch (_) { /* ignore */ }
+      }, 100);
+    }
+    clearTimeout(aiChunkTimer);
+    aiChunkTimer = setTimeout(() => {
+      if (recorder.state === "recording") {
+        try { recorder.stop(); } catch (_) { /* ignore */ }
+      }
+    }, aiAnalyser ? AI_AUDIO_MAX_MS : AI_AUDIO_FALLBACK_MS);
+  };
+
+  const stopAiAudioRecording = () => {
+    recordingShouldContinue = false;
+    clearTimeout(aiChunkTimer);
+    aiChunkTimer = null;
+    clearInterval(aiSilencePollTimer);
+    aiSilencePollTimer = null;
+    if (aiRecorder && aiRecorder.state === "recording") {
+      clearTimeout(stopFallbackTimer);
+      stopFallbackTimer = setTimeout(() => {
+        if (isRecording && recordingEngineMode !== "browser") {
+          releaseAiMedia();
+          finishRecordingUi();
+        }
+      }, 800);
+      try { aiRecorder.stop(); } catch (_) { releaseAiMedia(); finishRecordingUi(); }
+    } else {
+      releaseAiMedia();
+      finishRecordingUi();
+    }
+  };
+
+  const startAiAudioRecording = async (engine) => {
+    const lang = langSelect ? langSelect.value : "fr-FR";
+    if (engine === "gemini" && !(await EM_GEMINI.geminiApiKey())) {
+      EM_COMMON.toast("⚠️ Configure d'abord ta clé API Gemini dans Assistant IA → Réglages.", 5000);
+      return;
+    }
+    if (engine === "nvidia" && !(await EM_NVIDIA.nvidiaApiKey())) {
+      EM_COMMON.toast("⚠️ Configure d'abord ta clé API NVIDIA dans Assistant IA → Réglages.", 5000);
+      return;
+    }
+    setCollapsed(false);
+    editingSegmentId = null;
+    recordingEngineMode = engine;
+    activeRunCourseKey = `${SUBJECT.slug}::${COURSE.id}`;
+    const generation = sessionGeneration;
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (err) {
+      statusEl.textContent = `⚠️ Accès micro refusé : ${err.message}`;
+      return;
+    }
+    aiStream = stream;
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (AudioCtx) {
+        aiAudioContext = new AudioCtx();
+        const source = aiAudioContext.createMediaStreamSource(stream);
+        aiAnalyser = aiAudioContext.createAnalyser();
+        aiAnalyser.fftSize = 1024;
+        aiAnalyserData = new Float32Array(aiAnalyser.fftSize);
+        source.connect(aiAnalyser);
+      }
+    } catch (_) {
+      aiAnalyser = null;
+      aiAnalyserData = null;
+    }
+    runStartedAtMs = Date.now();
+    baseElapsedMs = sessionStore.getElapsedMs();
+    recordingShouldContinue = true;
+    isRecording = true;
+    if (langSelect) langSelect.disabled = true;
+    if (engineSelect) engineSelect.disabled = true;
+    toggleBtn.textContent = "⏸ Mettre en pause";
+    statusEl.textContent = `Enregistrement (${ENGINE_LABELS[engine] || engine})…`;
+    statusEl.classList.add("recording");
+    clearInterval(timerInterval);
+    timerInterval = setInterval(updateTimerUi, 500);
+    updateTimerUi();
     renderTranscriptSegments();
+    startAiChunkCycle(activeRunCourseKey, generation, engine, lang);
+  };
+
+  activeStopRecordingHandler = () => {
+    if (!isRecording) return;
+    if (recordingEngineMode === "browser") {
+      recordingShouldContinue = false;
+      statusEl.textContent = "Arrêt en cours…";
+      if (!speechRecognizerRunning) {
+        sessionStore.flushInterimOnEnd(currentElapsedSec(), new Date().toISOString());
+        finishRecordingUi();
+        return;
+      }
+      clearTimeout(stopFallbackTimer);
+      stopFallbackTimer = setTimeout(() => {
+        if (isRecording && recordingEngineMode === "browser") {
+          sessionStore.flushInterimOnEnd(currentElapsedSec(), new Date().toISOString());
+          finishRecordingUi();
+        }
+      }, 500);
+      try { speechRecognizer?.stop(); } catch (_) {
+        sessionStore.flushInterimOnEnd(currentElapsedSec(), new Date().toISOString());
+        finishRecordingUi();
+      }
+    } else {
+      statusEl.textContent = "Finalisation de l'audio…";
+      stopAiAudioRecording();
+    }
   };
 
   const applyRestoredSessionState = () => {
+    sessionGeneration++;
     sessionStore = EM_DICTATION.createSessionStore(readPersistedTranscriptDraft());
     selectedSegmentIds.clear();
     editingSegmentId = null;
     searchQuery = "";
+    lastRenderedListHtml = "";
     if (searchInput) searchInput.value = "";
     baseElapsedMs = sessionStore.getElapsedMs();
     const hasRestored = sessionStore.getSegments().length > 0;
@@ -1057,11 +1433,11 @@ function initTranscription() {
           ? `📝 Session restaurée (${sessionStore.getSegments().length} passage(s) non encore inséré(s)).`
           : `📝 Dernière transcription conservée (${sessionStore.getSegments().length} passage(s)).`;
       } else {
-        statusEl.textContent = !SR ? "⚠️ Dictée vocale non supportée par ce navigateur (utilise Chrome ou Edge)." : "";
+        statusEl.textContent = !isSelectedEngineSupported() ? unsupportedEngineMessage() : "";
       }
     }
     if (toggleBtn) {
-      toggleBtn.disabled = !SR;
+      toggleBtn.disabled = !isSelectedEngineSupported();
       toggleBtn.textContent = hasRestored ? "🎙 Reprendre" : "🎙 Démarrer la dictée";
     }
     renderTranscriptSegments();
@@ -1070,10 +1446,14 @@ function initTranscription() {
 
   const onBeforeCourseLeave = () => {
     if (isRecording) {
-      recordingShouldContinue = false;
-      sessionStore.flushInterimOnEnd(currentElapsedSec(), new Date().toISOString());
-      try { speechRecognizer?.stop(); } catch (_) { /* déjà arrêté */ }
-      finishRecordingUi();
+      if (recordingEngineMode === "browser") {
+        recordingShouldContinue = false;
+        sessionStore.flushInterimOnEnd(currentElapsedSec(), new Date().toISOString());
+        try { speechRecognizer?.stop(); } catch (_) { /* déjà arrêté */ }
+        finishRecordingUi();
+      } else {
+        stopAiAudioRecording();
+      }
     } else {
       persistTranscriptSession(sessionStore);
     }
@@ -1084,91 +1464,125 @@ function initTranscription() {
     applyRestoredSessionState();
   };
 
-  if (!SR) {
-    applyRestoredSessionState();
-    return { onBeforeCourseLeave, reloadForCourse };
+  const destroy = () => {
+    onBeforeCourseLeave();
+    activeStopRecordingHandler = null;
+    clearTimeout(stopFallbackTimer);
+    stopFallbackTimer = null;
+    clearInterval(timerInterval);
+    timerInterval = null;
+    window.removeEventListener("beforeunload", handleBeforeUnload);
+  };
+
+  if (engineSelect) {
+    engineSelect.addEventListener("change", () => {
+      try { localStorage.setItem("em_dictation_engine", engineSelect.value); } catch (_) { /* ignore */ }
+      if (toggleBtn) toggleBtn.disabled = !isSelectedEngineSupported();
+      if (!isSelectedEngineSupported()) {
+        if (statusEl) statusEl.textContent = unsupportedEngineMessage();
+      } else if (statusEl && statusEl.textContent.startsWith("⚠️")) {
+        statusEl.textContent = "";
+      }
+    });
   }
 
-  speechRecognizer = new SR();
-  // L'API Web Speech ne reconnaît qu'UNE langue à la fois : l'utilisateur choisit (FR/EN/AR) avant de dicter.
-  const langSelect = document.getElementById("record-lang-select");
-  try {
-    const savedLang = localStorage.getItem("em_dictation_lang");
-    if (langSelect && savedLang && [...langSelect.options].some((o) => o.value === savedLang)) langSelect.value = savedLang;
-  } catch (_) { /* ignore */ }
-  speechRecognizer.lang = langSelect ? langSelect.value : "fr-FR";
   if (langSelect) {
     langSelect.addEventListener("change", () => {
-      speechRecognizer.lang = langSelect.value;
+      if (speechRecognizer) speechRecognizer.lang = langSelect.value;
       try { localStorage.setItem("em_dictation_lang", langSelect.value); } catch (_) { /* ignore */ }
     });
   }
-  speechRecognizer.continuous = true;
-  speechRecognizer.interimResults = true;
 
-  speechRecognizer.onresult = (e) => {
-    if (!isRecording || activeRunCourseKey !== `${SUBJECT.slug}::${COURSE.id}`) return;
-    restartAttemptsInARow = 0;
-    sessionStore.onResult(e.results, currentElapsedSec(), new Date().toISOString());
-    persistTranscriptSession(sessionStore);
-    renderTranscriptSegments();
-  };
+  if (SR) {
+    speechRecognizer = new SR();
+    // L'API Web Speech ne reconnaît qu'UNE langue à la fois : l'utilisateur choisit (FR/EN/AR) avant de dicter.
+    speechRecognizer.lang = langSelect ? langSelect.value : "fr-FR";
+    speechRecognizer.continuous = true;
+    speechRecognizer.interimResults = true;
 
-  // Chaque session du navigateur repart de zéro (e.results vide) : on mémorise la base acquise.
-  speechRecognizer.onstart = () => {
-    recognitionStartedAt = Date.now();
-    sessionStore.beginRun(new Date().toISOString());
-  };
-  // Le micro capte réellement : c'est le signal que l'on peut parler (les relances laissent un court trou).
-  speechRecognizer.onaudiostart = () => {
-    if (recordingShouldContinue) statusEl.textContent = "Enregistrement en cours…";
-  };
-  speechRecognizer.onerror = (e) => {
-    if (SPEECH_FATAL_ERRORS.has(e.error)) {
-      recordingShouldContinue = false;
-      statusEl.textContent = `⚠️ Erreur de reconnaissance vocale : ${e.error}`;
-      statusEl.classList.remove("recording");
-    }
-    // Les autres erreurs ("no-speech", "network", "aborted"...) sont transitoires :
-    // onend se déclenche juste après et se charge de relancer la dictée.
-  };
-  speechRecognizer.onend = () => {
-    if (!isRecording && !recordingShouldContinue) return;
-    // Le texte encore provisoire serait perdu à la coupure : on le valide en segment horodaté.
-    sessionStore.flushInterimOnEnd(currentElapsedSec(), new Date().toISOString());
-    persistTranscriptSession(sessionStore);
-    renderTranscriptSegments();
+    speechRecognizer.onresult = (e) => {
+      if (!isRecording || recordingEngineMode !== "browser" || activeRunCourseKey !== `${SUBJECT.slug}::${COURSE.id}`) return;
+      restartAttemptsInARow = 0;
+      sessionStore.onResult(e.results, currentElapsedSec(), new Date().toISOString());
+      persistTranscriptSession(sessionStore);
+      renderTranscriptSegments({ preserveInlineEdit: true });
+    };
 
-    if (recordingShouldContinue) {
-      const sessionMs = Date.now() - recognitionStartedAt;
-      if (sessionMs >= 3000) restartAttemptsInARow = 0;
-      restartAttemptsInARow++;
-      if (restartAttemptsInARow <= 20) {
-        statusEl.textContent = "🔄 Relance du micro…";
-        const restart = (retriesLeft) => {
-          if (!recordingShouldContinue) return;
-          try {
-            speechRecognizer.start();
-          } catch (_) {
-            if (retriesLeft > 0) { setTimeout(() => restart(retriesLeft - 1), 100); return; }
-            recordingShouldContinue = false;
-            statusEl.textContent = "⚠️ Le micro n'a pas pu être relancé : clique sur « Reprendre ».";
-            finishRecordingUi();
-          }
-        };
-        if (sessionMs < 1000) setTimeout(() => restart(5), 300); else restart(5);
+    // Chaque session du navigateur repart de zéro (e.results vide) : on mémorise la base acquise.
+    speechRecognizer.onstart = () => {
+      if (!recordingShouldContinue) {
+        speechRecognizerRunning = false;
+        try { speechRecognizer.stop(); } catch (_) {}
         return;
       }
-      recordingShouldContinue = false;
-      statusEl.textContent = "⚠️ La dictée s'est interrompue plusieurs fois de suite (vérifie ta connexion) et a été arrêtée.";
-    }
-    finishRecordingUi();
-  };
+      speechRecognizerRunning = true;
+      recognitionStartedAt = Date.now();
+      sessionStore.beginRun(new Date().toISOString());
+    };
+    // Le micro capte réellement : c'est le signal que l'on peut parler (les relances laissent un court trou).
+    speechRecognizer.onaudiostart = () => {
+      if (recordingShouldContinue) statusEl.textContent = "Enregistrement en cours…";
+    };
+    speechRecognizer.onerror = (e) => {
+      if (SPEECH_FATAL_ERRORS.has(e.error)) {
+        recordingShouldContinue = false;
+        statusEl.textContent = `⚠️ Erreur de reconnaissance vocale : ${e.error}`;
+        statusEl.classList.remove("recording");
+      }
+      // Les autres erreurs ("no-speech", "network", "aborted"...) sont transitoires :
+      // onend se déclenche juste après et se charge de relancer la dictée.
+    };
+    speechRecognizer.onend = () => {
+      speechRecognizerRunning = false;
+      if (recordingEngineMode !== "browser" || (!isRecording && !recordingShouldContinue)) return;
+      // Le texte encore provisoire serait perdu à la coupure : on le valide en segment horodaté.
+      sessionStore.flushInterimOnEnd(currentElapsedSec(), new Date().toISOString());
+      persistTranscriptSession(sessionStore);
+      renderTranscriptSegments({ preserveInlineEdit: true });
+
+      if (recordingShouldContinue) {
+        const sessionMs = Date.now() - recognitionStartedAt;
+        if (sessionMs >= 3000) restartAttemptsInARow = 0;
+        restartAttemptsInARow++;
+        if (restartAttemptsInARow <= 20) {
+          statusEl.textContent = "🔄 Relance du micro…";
+          const restart = (retriesLeft) => {
+            if (!recordingShouldContinue) return;
+            try {
+              speechRecognizerRunning = true;
+              speechRecognizer.start();
+            } catch (_) {
+              speechRecognizerRunning = false;
+              if (retriesLeft > 0) { setTimeout(() => restart(retriesLeft - 1), 100); return; }
+              recordingShouldContinue = false;
+              statusEl.textContent = "⚠️ Le micro n'a pas pu être relancé : clique sur « Reprendre ».";
+              finishRecordingUi();
+            }
+          };
+          if (sessionMs < 1000) setTimeout(() => restart(5), 300); else restart(5);
+          return;
+        }
+        recordingShouldContinue = false;
+        statusEl.textContent = "⚠️ La dictée s'est interrompue plusieurs fois de suite (vérifie ta connexion) et a été arrêtée.";
+      }
+      finishRecordingUi();
+    };
+  }
 
   toggleBtn.addEventListener("click", () => {
     if (!isRecording) {
+      const engine = selectedEngine();
+      if (engine !== "browser") {
+        startAiAudioRecording(engine);
+        return;
+      }
+      if (!speechRecognizer) {
+        statusEl.textContent = unsupportedEngineMessage();
+        return;
+      }
       setCollapsed(false);
       editingSegmentId = null;
+      recordingEngineMode = "browser";
       restartAttemptsInARow = 0;
       recognitionStartedAt = Date.now();
       runStartedAtMs = Date.now();
@@ -1177,6 +1591,7 @@ function initTranscription() {
       recordingShouldContinue = true;
       isRecording = true;
       if (langSelect) langSelect.disabled = true; // changer de langue en cours d'enregistrement n'a pas d'effet
+      if (engineSelect) engineSelect.disabled = true;
       toggleBtn.textContent = "⏸ Mettre en pause";
       statusEl.textContent = "Enregistrement en cours…";
       statusEl.classList.add("recording");
@@ -1184,15 +1599,20 @@ function initTranscription() {
       timerInterval = setInterval(updateTimerUi, 500);
       updateTimerUi();
       renderTranscriptSegments();
-      try { speechRecognizer.start(); } catch (_) { /* déjà démarré */ }
+      try {
+        speechRecognizerRunning = true;
+        speechRecognizer.start();
+      } catch (_) { /* déjà démarré */ }
     } else {
-      recordingShouldContinue = false;
-      statusEl.textContent = "Arrêt en cours…";
-      try { speechRecognizer.stop(); } catch (_) { finishRecordingUi(); }
+      activeStopRecordingHandler();
     }
   });
 
-  return { onBeforeCourseLeave, reloadForCourse };
+  if (!isSelectedEngineSupported()) {
+    applyRestoredSessionState();
+  }
+
+  return { onBeforeCourseLeave, reloadForCourse, destroy };
 }
 
 /* ---------------- Onglet Résumé ---------------- */
@@ -1278,16 +1698,50 @@ function initResumeTab() {
 
   const metaEl = document.getElementById("resume-meta");
   let autosaveTimer = null;
+  let hasUnsavedInput = false;
+
+  const syncResumeToDisk = async (slug, courseId, text) => {
+    if (typeof EM_DB.saveCourseResume !== "function") return;
+    try {
+      await EM_DB.saveCourseResume(slug, courseId, text);
+    } catch (_) { /* serveur local indisponible : IndexedDB/state.json reste à jour */ }
+  };
 
   const reloadForCourse = () => {
     const existingBanner = document.getElementById("resume-error-banner");
     if (existingBanner) existingBanner.remove();
     clearTimeout(autosaveTimer);
     autosaveTimer = null;
+    hasUnsavedInput = false;
     textEl.value = PROGRESS.resume.text || "";
     metaEl.textContent = PROGRESS.resume.generatedAt
       ? `Généré le ${new Date(PROGRESS.resume.generatedAt).toLocaleString("fr-FR")}` : "";
     if (textEl.value) showPreview(); else showEdit();
+
+    const targetSlug = SLUG;
+    const targetCourseId = COURSE_ID;
+    const targetProgress = PROGRESS;
+    if (typeof EM_DB.readCourseResume === "function") {
+      EM_DB.readCourseResume(targetSlug, targetCourseId).then(async (disk) => {
+        if (SLUG !== targetSlug || COURSE_ID !== targetCourseId) return;
+        const currentText = targetProgress.resume.text || "";
+        if (disk && disk.exists && disk.text && disk.text.trim()) {
+          if (disk.text !== currentText && !hasUnsavedInput && document.activeElement !== textEl) {
+            targetProgress.resume.text = disk.text;
+            if (!targetProgress.resume.generatedAt && disk.updatedAt) {
+              targetProgress.resume.generatedAt = disk.updatedAt;
+            }
+            textEl.value = disk.text;
+            metaEl.textContent = targetProgress.resume.generatedAt
+              ? `Généré le ${new Date(targetProgress.resume.generatedAt).toLocaleString("fr-FR")}` : "";
+            showPreview();
+            await EM_DB.saveProgress(targetProgress);
+          }
+        } else if ((!disk || !disk.exists) && currentText.trim()) {
+          await syncResumeToDisk(targetSlug, targetCourseId, currentText);
+        }
+      }).catch(() => { /* serveur local indisponible */ });
+    }
   };
   reloadForCourse();
 
@@ -1296,10 +1750,13 @@ function initResumeTab() {
   // d'avoir cliqué "Enregistrer".
   const doSaveResume = async () => {
     const targetProgress = PROGRESS;
+    const targetSlug = SLUG;
     const targetCourseId = COURSE_ID;
     targetProgress.resume.text = textEl.value;
     await EM_DB.saveProgress(targetProgress);
+    await syncResumeToDisk(targetSlug, targetCourseId, textEl.value);
     if (COURSE_ID === targetCourseId) {
+      hasUnsavedInput = false;
       metaEl.textContent = `Sauvegardé automatiquement à ${new Date().toLocaleTimeString("fr-FR")}`;
     }
   };
@@ -1310,6 +1767,7 @@ function initResumeTab() {
     await doSaveResume();
   };
   textEl.addEventListener("input", () => {
+    hasUnsavedInput = true;
     clearTimeout(autosaveTimer);
     autosaveTimer = setTimeout(doSaveResume, 800);
   });
@@ -1317,8 +1775,10 @@ function initResumeTab() {
   document.getElementById("save-resume-btn").addEventListener("click", async () => {
     clearTimeout(autosaveTimer);
     autosaveTimer = null;
+    hasUnsavedInput = false;
     PROGRESS.resume.text = textEl.value;
     await EM_DB.saveProgress(PROGRESS);
+    await syncResumeToDisk(SLUG, COURSE_ID, textEl.value);
     EM_COMMON.toast("Résumé enregistré ✅");
   });
 
@@ -1346,12 +1806,18 @@ function initResumeTab() {
           `Formatage : utilise "## " pour les titres de section, "- " pour les listes, "**mot**" pour les termes clés. ` +
           EM_COMMON.LATEX_INSTRUCTION,
         messages: [{ role: "user", content: [...blocks, { type: "text", text: "Génère le résumé de ce cours." }] }],
-        maxTokens: 2000,
+        maxTokens: 4096,
         cacheKey: `${targetSlug}::${targetCourseId}`,
+        task: "heavy",
       });
+      if (!text || !text.trim()) {
+        throw new Error("Réponse vide reçue du modèle IA — le résumé existant a été conservé.");
+      }
       targetProgress.resume = { text, generatedAt: new Date().toISOString() };
       await EM_DB.saveProgress(targetProgress);
+      await syncResumeToDisk(targetSlug, targetCourseId, text);
       if (SLUG === targetSlug && COURSE_ID === targetCourseId) {
+        hasUnsavedInput = false;
         textEl.value = text;
         document.getElementById("resume-meta").textContent = `Généré le ${new Date().toLocaleString("fr-FR")}`;
         showPreview();
@@ -1376,7 +1842,12 @@ function initResumeTab() {
   };
 
   document.getElementById("gen-resume-btn").addEventListener("click", triggerGenerateResume);
-  return { flushPendingSave, reloadForCourse };
+  const destroy = () => {
+    clearTimeout(autosaveTimer);
+    autosaveTimer = null;
+  };
+
+  return { flushPendingSave, reloadForCourse, destroy };
 }
 
 /* ---------------- Onglet TDs ---------------- */
@@ -1500,6 +1971,7 @@ async function correctTd(i) {
       messages: [{ role: "user", content: blocks }],
       maxTokens: 8000,
       cacheKey: `${targetSlug}::${targetCourseId}::td${i}`,
+      task: "heavy",
     });
     const text = result.truncated
       ? `${result.text}\n\n> La correction a atteint la limite de sortie du modèle. Demande « continue à partir de la dernière section » pour poursuivre.`
@@ -1704,6 +2176,7 @@ function initTestTab() {
         messages: [{ role: "user", content: [...contentBlocks, { type: "text", text: promptText }] }],
         maxTokens: 8000,
         cacheKey: `${targetSlug}::${targetCourseId}`,
+        task: "heavy",
         onRepair: () => { btn.textContent = "Correction du format…"; },
       });
       await EM_DB.saveTest(targetSlug, targetCourseId, quiz.questions);
@@ -1780,9 +2253,9 @@ async function navigateToCourse(targetCourseId, targetSlug = SLUG, { tab = "cont
 
   const subject = await EM_DB.getSubject(SLUG);
   if (seq !== NAVIGATION_SEQ) return;
-  if (!subject) { location.href = "index.html"; return; }
+  if (!subject) { navigateOut("index.html"); return; }
   const course = subject.courses.find((c) => c.id === COURSE_ID);
-  if (!course) { location.href = `matiere.html?slug=${encodeURIComponent(SLUG)}`; return; }
+  if (!course) { navigateOut(`matiere.html?slug=${encodeURIComponent(SLUG)}`); return; }
   const progress = await EM_DB.getProgress(SLUG, COURSE_ID);
   if (seq !== NAVIGATION_SEQ) return;
 
@@ -1806,9 +2279,20 @@ async function navigateToCourse(targetCourseId, targetSlug = SLUG, { tab = "cont
   document.dispatchEvent(new CustomEvent("em:coursechange", { detail: { slug: SLUG, courseId: COURSE_ID } }));
 }
 
-(async function init() {
-  if (!SLUG || !COURSE_ID) { location.href = "index.html"; return; }
+async function beforeLeave() {
+  await CONTENT_CTRL?.flushPendingNoteSave();
+  await RESUME_CTRL?.flushPendingSave();
+  TRANSCRIPTION_CTRL?.onBeforeCourseLeave();
+  return true;
+}
+
+async function mount({ reloadSidebarSubjects = false } = {}) {
+  SLUG = qsc("slug");
+  COURSE_ID = qsc("id");
+  if (!SLUG || !COURSE_ID) { navigateOut("index.html"); return; }
+  const seq = ++NAVIGATION_SEQ;
   await EM_DB.ensureLibrarySynced();
+  if (seq !== NAVIGATION_SEQ) return;
   const canonicalCourseId = EM_DB.resolveCourseId(SLUG, COURSE_ID);
   const canonicalSlug = EM_DB.resolveSubjectSlug(SLUG);
   if (canonicalSlug !== SLUG || canonicalCourseId !== COURSE_ID) {
@@ -1819,29 +2303,62 @@ async function navigateToCourse(targetCourseId, targetSlug = SLUG, { tab = "cont
     url.searchParams.set("id", COURSE_ID);
     history.replaceState(history.state, "", url);
   }
-  SIDEBAR = EM_COMMON.renderSidebar("matiere", {
+  SIDEBAR = EM_COMMON.ensureSidebar("matiere", {
+    reloadSubjects: reloadSidebarSubjects,
     onCourseSelect: (courseId, slug) => {
       navigateToCourse(courseId, slug, { tab: "contenu", historyMode: "push" });
     },
   });
 
   SUBJECT = await EM_DB.getSubject(SLUG);
-  if (!SUBJECT) { location.href = "index.html"; return; }
+  if (seq !== NAVIGATION_SEQ) return;
+  if (!SUBJECT) { navigateOut("index.html"); return; }
   COURSE = SUBJECT.courses.find((c) => c.id === COURSE_ID);
-  if (!COURSE) { location.href = `matiere.html?slug=${encodeURIComponent(SLUG)}`; return; }
+  if (!COURSE) { navigateOut(`matiere.html?slug=${encodeURIComponent(SLUG)}`); return; }
   PROGRESS = await EM_DB.getProgress(SLUG, COURSE_ID);
+  if (seq !== NAVIGATION_SEQ) return;
 
   EM_COMMON.initTabs();
   await renderHeader();
+  if (seq !== NAVIGATION_SEQ) return;
   initRename();
   document.getElementById("done-btn").addEventListener("click", toggleDone);
   await renderLibraryContent();
+  if (seq !== NAVIGATION_SEQ) return;
   initDeleteCourse();
   CONTENT_CTRL = initContentTab();
   RESUME_CTRL = initResumeTab();
   initTdsTab();
   TEST_CTRL = initTestTab();
+}
 
+async function onSamePageNavigate(url, { historyMode = "push" } = {}) {
+  const slug = url.searchParams.get("slug");
+  const id = url.searchParams.get("id");
+  if (!slug || !id) { navigateOut("index.html"); return; }
+  const tab = url.searchParams.get("tab") || "contenu";
+  await navigateToCourse(id, slug, { tab, historyMode });
+}
+
+function unmount() {
+  NAVIGATION_SEQ++;
+  TRANSCRIPTION_CTRL?.destroy?.();
+  CONTENT_CTRL?.destroy?.();
+  RESUME_CTRL?.destroy?.();
+  TRANSCRIPTION_CTRL = null;
+  CONTENT_CTRL = null;
+  RESUME_CTRL = null;
+  TEST_CTRL = null;
+  SIDEBAR = null;
+  SUBJECT = null;
+  COURSE = null;
+  PROGRESS = null;
+}
+
+if (window.EM_ROUTER) {
+  EM_ROUTER.registerPage("cours.html", { mount, unmount, beforeLeave, onSamePageNavigate });
+} else {
+  mount();
   window.addEventListener("popstate", () => {
     const slug = qsc("slug");
     const id = qsc("id");
@@ -1849,4 +2366,5 @@ async function navigateToCourse(targetCourseId, targetSlug = SLUG, { tab = "cont
     const tab = qsc("tab") || "contenu";
     navigateToCourse(id, slug, { tab, historyMode: "none" });
   });
+}
 })();

@@ -106,8 +106,8 @@ window.EM_QUIZ_GENERATOR = (() => {
     throw validationError || new Error("Le format du test renvoyé par l'IA est invalide.");
   }
 
-  async function generate({ system, messages, maxTokens = 8000, cacheKey, onRepair }) {
-    const response = await EM_AI.callAI({ system: `${system}\n${FORMAT}`, messages, maxTokens, cacheKey });
+  async function generate({ system, messages, maxTokens = 8000, cacheKey, task = "heavy", onRepair }) {
+    const response = await EM_AI.callAI({ system: `${system}\n${FORMAT}`, messages, maxTokens, cacheKey, task });
     if (response.truncated) throw new Error("La réponse de l'IA a atteint la limite de génération. Réessaie.");
     try {
       return parse(response.text);

@@ -27,18 +27,24 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
 
 | ID | Évolution | Statut | Priorité | Zone principale |
 |---|---|---|---|---|
-| `EV-01` | Navigation fluide entre toutes les pages de la plateforme | `À l'étude` | `P1` | `js/common.js`, pages HTML |
+| `EV-01` | Navigation fluide entre toutes les pages de la plateforme | `Livré` | `P1` | `js/router.js`, `js/common.js`, contrôleurs `app-*.js`, pages HTML |
 | `EV-02` | Recherche globale transversale (matières, cours, notes, supports) | `À l'étude` | `P1` | `js/common.js`, `outils/serveur.py` |
 | `EV-03` | Plan de révision ciblé et rappels avant examens | `À l'étude` | `P2` | `js/stats.js`, `js/app-dashboard.js`, `js/app-planning.js` |
 | `EV-04` | Export imprimable / PDF des notes et résumés avec formules KaTeX | `À l'étude` | `P2` | `js/app-cours.js`, `css/style.css` |
 | `EV-05` | Indicateur d’état du serveur local (connexion / hors ligne) | `À l'étude` | `P3` | `js/common.js`, `js/db.js`, `css/style.css` |
+| `EV-06` | Transcription audio IA multi-fournisseurs (Gemini Audio & NVIDIA NIM ASR) | `Livré` | `P1` | `cours.html`, `assistant.html`, `js/dictation-transcript.js`, `js/ai-gemini.js`, `js/ai-nvidia.js`, `js/app-cours.js`, `outils/serveur.py` |
+| `EV-07` | Support des modèles IA locaux (Ollama / LM Studio) | `À l'étude` | `P2` | `js/ai-providers.js`, `assistant.html`, `docs/modeles-locaux.md` |
+| `EV-08` | Transcription vocale hors ligne en local (Whisper / faster-whisper) | `À l'étude` | `P3` | `outils/serveur.py`, `js/app-cours.js` |
+| `EV-09` | Architecture multi-semestres et gestion des cycles / années (S7 → S8…) | `À l'étude` | `P1` | `js/db.js`, `js/common.js`, `js/app-dashboard.js`, `outils/serveur.py`, `outils/importer_cours.py` |
+| `EV-10` | Plateforme modulaire multi-niveaux et multi-établissements (profils configurables) | `À l'étude` | `P1` | `js/common.js`, `js/edt-import.js`, `js/data-subjects.js`, `js/ai-*.js`, `outils/` |
+| `EV-11` | Version hébergeable avec base de données et authentification (multi-utilisateurs / HTTPS) | `À l'étude` | `P2` | `js/db.js`, backend API / BDD, authentification, déploiement HTTPS |
 
 ---
 
 ## Fiches détaillées
 
 ### `EV-01` — Navigation fluide entre toutes les pages de la plateforme
-- **Statut** : `À l'étude` · **Priorité** : `P1`
+- **Statut** : `Livré` · **Priorité** : `P1`
 - **Contexte / besoin** : La navigation intra-page sans rechargement est désormais en place pour les sections et matières sur `matiere.html` ainsi que pour les chapitres sur `cours.html`. En revanche, passer d’une page à une autre (`index.html` ↔ `matiere.html` ↔ `cours.html` ↔ `planning.html` ↔ `assistant.html`) déclenche encore un rechargement complet.
 - **Objectif** : Réduire le clignotement et préserver l’état de la barre latérale ou de l’assistant flottant lors des transitions entre vues principales.
 - **Pistes techniques** :
@@ -76,6 +82,63 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
 - **Pistes techniques** :
   - Retour visuel sur les appels `EM_DB` en échec dans `js/common.js` / `js/db.js` et ajustements CSS ciblés dans `css/style.css`.
 - **Critères de validation** : Aucun blocage en utilisation locale hors ligne (mode lecture IndexedDB préservé).
+
+### `EV-06` — Transcription audio IA multi-fournisseurs (Gemini Audio & NVIDIA NIM ASR)
+- **Statut** : `Livré` · **Priorité** : `P1`
+- **Contexte / besoin** : La Web Speech API dépend entièrement du navigateur (Google sous Chrome, Microsoft sous Edge, absente sous Firefox) et déforme souvent les termes mathématiques ou techniques.
+- **Objectif** : Permettre à l’étudiant de choisir un moteur IA fiable (Gemini Audio via `inlineData` ou NVIDIA Riva gRPC `grpc.nvcf.nvidia.com:443` avec `openai/whisper-large-v3`, `nvidia/canary-1b-asr`, `nvidia/parakeet-ctc-1.1b-asr`) directement depuis le lecteur dictée, tout en gardant la dictée navigateur en option rapide.
+- **Pistes techniques** :
+  - Capture micro `MediaRecorder` par tranches autonomes de 15 s encodées en WAV 16 kHz mono dans `js/dictation-transcript.js`, appel `EM_GEMINI.transcribeAudio` / `EM_NVIDIA.transcribeAudio`, passerelle Riva gRPC `/api/nvidia/audio` (`nvidia-riva-client`) dans `outils/serveur.py` et réglage du modèle ASR dans `assistant.html`.
+- **Critères de validation** : Tests unitaires JS (`encodeWavFromPcm16`, `addCommittedSegment`, `EM_GEMINI.transcribeAudio`, `EM_NVIDIA.transcribeAudio`) et Python (`/api/nvidia/audio`).
+
+### `EV-07` — Support des modèles IA locaux (Ollama / LM Studio)
+- **Statut** : `À l'étude` · **Priorité** : `P2`
+- **Contexte / besoin** : Pouvoir exécuter le chat, les résumés, les QCM et la mise en forme de notes entièrement en local, sans quota ni coût API, en complément des guides déjà rédigés dans [Modèles locaux : Ollama et LM Studio](modeles-locaux.md).
+- **Objectif** : Intégrer un fournisseur `local` compatible OpenAI (`http://127.0.0.1:11434/v1` ou `:1234/v1`) dans `js/ai-providers.js` et les Réglages de `assistant.html`.
+- **Pistes techniques** :
+  - Client JS léger (ou relais via `outils/serveur.py` si CORS bloqué), sélection d’URL locale et du nom de modèle, et tests de non-régression dans `tests/critical.test.js`.
+- **Critères de validation** : Appels chat/résumé/mise en forme fonctionnels hors ligne avec Ollama ou LM Studio.
+
+### `EV-08` — Transcription vocale hors ligne en local (Whisper / faster-whisper)
+- **Statut** : `À l'étude` · **Priorité** : `P3`
+- **Contexte / besoin** : Offrir une dictée 100 % gratuite, illimitée et hors ligne pour les postes disposant d’un GPU (ou d’un CPU suffisamment rapide avec des modèles légers quantifiés).
+- **Objectif** : Ajouter une option « Whisper local » dans le sélecteur de moteur du lecteur dictée, s’appuyant sur le même flux WAV 16 kHz par tranches déjà en place.
+- **Pistes techniques** :
+  - Endpoint local optionnel dans `outils/serveur.py` délégant à `faster-whisper` (ou `whisper.cpp`), avec détection gracieuse si la dépendance n’est pas installée.
+- **Critères de validation** : Transcription locale fonctionnelle sans accès Internet et dégradation propre si le moteur n’est pas installé.
+
+### `EV-09` — Architecture multi-semestres et gestion des cycles / années (S7 → S8…)
+- **Statut** : `À l'étude` · **Priorité** : `P1`
+- **Contexte / besoin** : Le dossier `S7-2026-2027/`, les dates de rentrée (`js/app-dashboard.js`), les matières initiales (`js/data-subjects.js`), l’emploi du temps (`js/data-schedule.js`) et les prompts IA (`js/app-assistant.js`, `js/app-cours.js`, `js/app-planning.js`) sont aujourd’hui codés en dur pour le Semestre 7. Passer au S8 ou à une nouvelle année impose sinon de tout dupliquer ou réécrire manuellement.
+- **Objectif** : Permettre de créer, basculer et archiver plusieurs semestres ou cycles (S7, S8, années suivantes) directement depuis l’interface, avec adaptation automatique de l’en-tête, des dates, des dossiers de supports, de l’emploi du temps et du contexte IA, sans perdre les données des périodes précédentes.
+- **Pistes techniques** :
+  - Modèle `semesters` + `activeSemesterId` dans `data/state.json` et `js/db.js`, avec migration automatique et sans perte des données S7 existantes.
+  - Dossier de bibliothèque dynamique par période dans `outils/serveur.py` et `outils/importer_cours.py` (en remplacement de la constante `LIBRARY_DIR_NAME = "S7-2026-2027"`).
+  - Sélecteur de période dans `js/common.js`, assistant de création de nouveau semestre/cycle (dates, matières, import EDT) et injection dynamique de la période active dans les prompts IA.
+- **Critères de validation** : Migration transparente du S7 actuel, création d’un S8 opérationnel en quelques clics, consultation fluide des archives S7 et couverture par tests JS/Python.
+
+### `EV-10` — Plateforme modulaire multi-niveaux et multi-établissements (profils configurables)
+- **Statut** : `À l'étude` · **Priorité** : `P1`
+- **Contexte / besoin** : Les libellés d’interface (`js/common.js`, `js/app-dashboard.js`), le filtrage de groupes/électifs (`js/edt-import.js`, `outils/regenerer_donnees.py`), les matières initiales et le contexte pédagogique IA sont actuellement spécifiques au S7 de l’École Centrale Casablanca.
+- **Objectif** : Rendre la plateforme entièrement modulaire pour passer facilement d’une classe ou d’une année à une autre — d’abord pour tous les niveaux et filières de l’école, puis pour **n’importe quelle école, université ou classe** — sans avoir à modifier le code source.
+- **Pistes techniques** :
+  - Profil d’espace de travail configurable (`workspaceProfile` : établissement, niveau/cycle, filière, structure des groupes, matières, persona IA) et packs/modèles JSON partageables (strictement sans données personnelles ni clés API).
+  - Import d’emploi du temps modulaire reposant sur un parseur générique (CSV, Excel, ICS) complété par des adaptateurs optionnels par établissement.
+  - Assistant de configuration initiale permettant d’adapter la plateforme à son niveau et à son programme en quelques minutes.
+- **Critères de validation** : Aucune référence d’école ou de niveau codée en dur dans le cœur applicatif, instanciation autonome d’une nouvelle classe ou d’un autre établissement par configuration uniquement, et rétrocompatibilité complète avec le profil ECC existant.
+
+### `EV-11` — Version hébergeable avec base de données et authentification (multi-utilisateurs / HTTPS)
+- **Statut** : `À l'étude` · **Priorité** : `P2`
+- **Contexte / besoin** : Le serveur actuel (`outils/serveur.py`) est volontairement verrouillé sur `127.0.0.1` avec un fichier plat `data/state.json` sans authentification — sûr pour un usage individuel sur un seul ordinateur, mais inadapté à l’hébergement en ligne, à l’accès multi-appareils sécurisé (téléphone/tablette) ou au déploiement à l’échelle d’une promotion ou d’une école.
+- **Objectif** : Proposer une architecture hébergeable en HTTPS dotée d’une base de connexion (comptes utilisateurs, authentification, rôles), d’une base de données persistante et d’un stockage de documents isolé par utilisateur ou espace de travail, tout en conservant la compatibilité avec le mode local autonome.
+- **Pistes techniques** :
+  - Abstraction de la couche de persistance (`js/db.js`) afin de communiquer indifféremment avec le serveur local ou une API backend hébergée.
+  - Backend dédié (ex. FastAPI + PostgreSQL/SQLite) avec authentification sécurisée (mots de passe hachés Argon2/bcrypt ou SSO établissement, sessions `HttpOnly`, protection CSRF, isolation stricte par compte/classe), stockage cloisonné des notes et PDF, et conteneurisation (Docker + reverse proxy HTTPS type Caddy ou Nginx).
+  - Outil d’import/migration d’un profil local (`data/state.json` + bibliothèque de cours) vers un compte hébergé.
+- **Critères de validation** : Accès HTTPS sécurisé depuis ordinateur et mobile, isolation vérifiée des données et clés API entre utilisateurs, migration sans perte d’un profil local vers le serveur hébergé, et tests automatisés d’authentification et d’autorisation.
+
+> [!NOTE]
+> Ces trois chantiers forment une progression naturelle : **`EV-09`** (multi-semestres et cycles) → **`EV-10`** (modularité multi-niveaux et multi-établissements) → **`EV-11`** (hébergement, base de données et authentification).
 
 ---
 

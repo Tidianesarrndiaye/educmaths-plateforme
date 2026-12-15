@@ -2,6 +2,9 @@
    EducMaths — logique de la page Assistant IA
    ============================================================ */
 
+(function () {
+let MOUNT_SEQ = 0;
+
 function isMathEntryAssistant(text) {
   const low = text.toLowerCase();
   return ["bifurcation", "dérivées partielles", "optimisation stochastique", "edp"].some((k) => low.includes(k));
@@ -20,10 +23,26 @@ async function loadSettings() {
   document.getElementById("s-model").value = await EM_DB.getSetting("claude_model", EM_CLAUDE.DEFAULT_MODEL);
   document.getElementById("s-gemini-apikey").value = await EM_GEMINI.geminiApiKey();
   document.getElementById("s-gemini-model").value = await EM_DB.getSetting("gemini_model", EM_GEMINI.DEFAULT_MODEL);
+  const geminiAudioInput = document.getElementById("s-gemini-audio-model");
+  if (geminiAudioInput) {
+    geminiAudioInput.value = await EM_DB.getSetting("gemini_audio_model", EM_GEMINI.DEFAULT_AUDIO_MODEL || "gemini-3.1-flash-lite");
+  }
+  const geminiHeavyInput = document.getElementById("s-gemini-heavy-model");
+  if (geminiHeavyInput) {
+    geminiHeavyInput.value = await EM_DB.getSetting("gemini_heavy_model", "");
+  }
+  const geminiAutoFallback = document.getElementById("s-gemini-auto-fallback");
+  if (geminiAutoFallback) {
+    geminiAutoFallback.checked = (await EM_DB.getSetting("gemini_auto_fallback", true)) !== false;
+  }
   document.getElementById("s-mistral-apikey").value = await EM_MISTRAL.mistralApiKey();
   document.getElementById("s-mistral-model").value = await EM_DB.getSetting("mistral_model", EM_MISTRAL.DEFAULT_MODEL);
   document.getElementById("s-nvidia-apikey").value = await EM_NVIDIA.nvidiaApiKey();
   document.getElementById("s-nvidia-model").value = await EM_DB.getSetting("nvidia_model", EM_NVIDIA.DEFAULT_MODEL);
+  const nvidiaAsrInput = document.getElementById("s-nvidia-asr-model");
+  if (nvidiaAsrInput) {
+    nvidiaAsrInput.value = await EM_DB.getSetting("nvidia_asr_model", EM_NVIDIA.DEFAULT_ASR_MODEL || "openai/whisper-large-v3");
+  }
   updateProviderFieldsVisibility();
   document.getElementById("s-semester-start").value = await EM_DATE.getSemesterStart();
   document.getElementById("s-td-count").value = await EM_DB.getSetting("default_td_slots", 3);
@@ -34,10 +53,26 @@ async function saveSettings() {
   await EM_DB.setSetting("claude_model", document.getElementById("s-model").value);
   await EM_DB.setSetting("gemini_api_key", document.getElementById("s-gemini-apikey").value.trim());
   await EM_DB.setSetting("gemini_model", document.getElementById("s-gemini-model").value.trim() || EM_GEMINI.DEFAULT_MODEL);
+  const geminiAudioInput = document.getElementById("s-gemini-audio-model");
+  if (geminiAudioInput) {
+    await EM_DB.setSetting("gemini_audio_model", geminiAudioInput.value.trim() || EM_GEMINI.DEFAULT_AUDIO_MODEL || "gemini-3.1-flash-lite");
+  }
+  const geminiHeavyInput = document.getElementById("s-gemini-heavy-model");
+  if (geminiHeavyInput) {
+    await EM_DB.setSetting("gemini_heavy_model", geminiHeavyInput.value.trim());
+  }
+  const geminiAutoFallback = document.getElementById("s-gemini-auto-fallback");
+  if (geminiAutoFallback) {
+    await EM_DB.setSetting("gemini_auto_fallback", Boolean(geminiAutoFallback.checked));
+  }
   await EM_DB.setSetting("mistral_api_key", document.getElementById("s-mistral-apikey").value.trim());
   await EM_DB.setSetting("mistral_model", document.getElementById("s-mistral-model").value.trim() || EM_MISTRAL.DEFAULT_MODEL);
   await EM_DB.setSetting("nvidia_api_key", document.getElementById("s-nvidia-apikey").value.trim());
   await EM_DB.setSetting("nvidia_model", document.getElementById("s-nvidia-model").value.trim() || EM_NVIDIA.DEFAULT_MODEL);
+  const nvidiaAsrInput = document.getElementById("s-nvidia-asr-model");
+  if (nvidiaAsrInput) {
+    await EM_DB.setSetting("nvidia_asr_model", nvidiaAsrInput.value.trim() || EM_NVIDIA.DEFAULT_ASR_MODEL || "openai/whisper-large-v3");
+  }
   await EM_DB.setSetting("semestre_start", document.getElementById("s-semester-start").value.trim() || EM_DATE.DEFAULT_SEMESTER_START);
   await EM_DB.setSetting("default_td_slots", Number(document.getElementById("s-td-count").value) || 3);
   EM_COMMON.toast("Réglages enregistrés ✅");
@@ -79,6 +114,7 @@ async function renderChatHistory() {
   const win = document.getElementById("chat-window");
   const all = await EM_DB.DB.getAll("chat");
   all.sort((a, b) => a.id - b.id);
+  const isGeminiProvider = (await EM_AI.getAIProvider()) === "gemini";
 
   win.innerHTML = all
     .map((m) => {
@@ -91,6 +127,11 @@ async function renderChatHistory() {
               <button class="retry-chat-btn" data-retry-id="${m.id}">
                 🔄 Réessayer ce prompt
               </button>
+              ${isGeminiProvider ? `
+                <button class="retry-chat-btn" data-recommended-id="${m.id}">
+                  ⚡ Modèle conseillé
+                </button>
+              ` : ""}
             </div>
           </div>
         `;
@@ -129,11 +170,27 @@ async function renderChatHistory() {
   });
 
   // Attache les événements de relance automatique
-  win.querySelectorAll(".retry-chat-btn").forEach((btn) => {
+  win.querySelectorAll("[data-retry-id]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const msgId = Number(btn.dataset.retryId);
       const msg = all.find((item) => item.id === msgId);
       if (!msg) return;
+      const promptToRetry = msg.failedPrompt || "";
+      if (promptToRetry) {
+        await executeChatTurn(promptToRetry, msgId);
+      }
+    });
+  });
+
+  win.querySelectorAll("[data-recommended-id]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const msgId = Number(btn.dataset.recommendedId);
+      const msg = all.find((item) => item.id === msgId);
+      if (!msg) return;
+      await EM_DB.setSetting("gemini_model", "gemini-3.5-flash-lite");
+      const modelInput = document.getElementById("s-gemini-model");
+      if (modelInput) modelInput.value = "gemini-3.5-flash-lite";
+      EM_COMMON.toast("⚡ Modèle principal basculé sur gemini-3.5-flash-lite");
       const promptToRetry = msg.failedPrompt || "";
       if (promptToRetry) {
         await executeChatTurn(promptToRetry, msgId);
@@ -377,12 +434,17 @@ async function regenerateAssistantSuggestions(statusElement = null) {
   }
 }
 
-(async function init() {
-  EM_COMMON.renderSidebar("assistant");
+async function mount() {
+  const seq = ++MOUNT_SEQ;
+  EM_COMMON.ensureSidebar("assistant");
   await loadSettings();
+  if (seq !== MOUNT_SEQ) return;
   await populateCourseSelect();
+  if (seq !== MOUNT_SEQ) return;
   await renderChatHistory();
+  if (seq !== MOUNT_SEQ) return;
   const initialSuggestions = await EM_DB.getSetting(FULL_ASSISTANT_SUGGESTIONS_KEY, []);
+  if (seq !== MOUNT_SEQ) return;
   renderSuggestions(Array.isArray(initialSuggestions) ? initialSuggestions : []);
   if (!initialSuggestions.length) regenerateAssistantSuggestions();
 
@@ -479,5 +541,19 @@ async function regenerateAssistantSuggestions(statusElement = null) {
   const provider = await EM_AI.getAIProvider();
   const keyGetter = { claude: EM_CLAUDE.claudeApiKey, gemini: EM_GEMINI.geminiApiKey, mistral: EM_MISTRAL.mistralApiKey, nvidia: EM_NVIDIA.nvidiaApiKey }[provider];
   const key = await keyGetter();
-  if (!key) document.getElementById("settings-card").style.display = "block";
+  if (seq === MOUNT_SEQ && !key) {
+    const card = document.getElementById("settings-card");
+    if (card) card.style.display = "block";
+  }
+}
+
+function unmount() {
+  MOUNT_SEQ++;
+}
+
+if (window.EM_ROUTER) {
+  EM_ROUTER.registerPage("assistant.html", { mount, unmount });
+} else {
+  mount();
+}
 })();

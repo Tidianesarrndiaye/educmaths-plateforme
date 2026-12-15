@@ -2,10 +2,12 @@
    EducMaths — logique de la page Emploi du temps
    ============================================================ */
 
+(function () {
 const DAY_NAMES = ["Lun", "Mar", "Mer", "Jeu", "Ven"];
 let CURRENT_WEEK_IDX = 0;
 let MY_GROUP = "";
 let MY_LANG_GROUP = "";
+let MOUNT_SEQ = 0;
 
 // Une ligne d'EDT propre à un groupe TD/TP commence par "GRPTD<n>" (parfois "GRPTD3EDP..."
 // sans tiret, ou "GRPTD2 -..." avec un espace). Les cours de langues utilisent un tout autre
@@ -177,23 +179,30 @@ async function handleImportFile(file) {
   }
 }
 
-(async function init() {
-  EM_COMMON.renderSidebar("planning");
+async function mount() {
+  const seq = ++MOUNT_SEQ;
+  EM_COMMON.ensureSidebar("planning");
   await populateWeekSelect();
+  if (seq !== MOUNT_SEQ) return;
   await renderImportInfo();
+  if (seq !== MOUNT_SEQ) return;
 
   MY_GROUP = await EM_DB.getSetting("mon_groupe_td", "2");
+  if (seq !== MOUNT_SEQ) return;
   document.getElementById("my-group-select").value = MY_GROUP;
 
   const langSelect = document.getElementById("my-lang-group-select");
   langSelect.innerHTML = '<option value="">Tous</option>' +
     Array.from({ length: 12 }, (_, i) => i + 1).map((n) => `<option value="${n}">Groupe ${n}</option>`).join("");
   MY_LANG_GROUP = await EM_DB.getSetting("mon_groupe_langue", "12");
+  if (seq !== MOUNT_SEQ) return;
   langSelect.value = MY_LANG_GROUP;
 
   const weeks = await EM_DB.getScheduleWeeks();
   const defaultIdx = await EM_DATE.currentWeekIndex(weeks.length - 1);
+  if (seq !== MOUNT_SEQ) return;
   await renderWeek(defaultIdx);
+  if (seq !== MOUNT_SEQ) return;
 
   document.getElementById("week-select").addEventListener("change", (e) => renderWeek(Number(e.target.value)));
   document.getElementById("prev-week").addEventListener("click", () => renderWeek(CURRENT_WEEK_IDX - 1));
@@ -215,4 +224,15 @@ async function handleImportFile(file) {
     if (file) handleImportFile(file);
     e.target.value = "";
   });
+}
+
+function unmount() {
+  MOUNT_SEQ++;
+}
+
+if (window.EM_ROUTER) {
+  EM_ROUTER.registerPage("planning.html", { mount, unmount });
+} else {
+  mount();
+}
 })();

@@ -594,6 +594,19 @@
       this.lastContent = this.getContent();
       this.updateToc();
     }
+
+    destroy() {
+      clearTimeout(this.changeTimer);
+      this.changeTimer = null;
+      if (this.resizeObserver) {
+        this.resizeObserver.disconnect();
+        this.resizeObserver = null;
+      }
+      if (this.view) {
+        this.view.destroy();
+        this.view = null;
+      }
+    }
   }
 
   window.EnhancedMathEditor = EnhancedMathEditor;

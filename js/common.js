@@ -133,10 +133,11 @@ function renderSidebar(activeId, options = {}) {
     if (!mobile.matches || !mount.classList.contains("navigation-open")) return;
     if (event.key === "Escape") {
       closeMobileSidebar();
-      toggleBtn.focus();
+      (topbarToggleBtn || sidebarToggleBtn)?.focus();
     }
     if (event.key === "Tab") {
-      const focusable = [toggleBtn, ...panels.querySelectorAll('a[href], button:not([disabled]), input')].filter((el) => el.getClientRects().length);
+      const focusTrigger = topbarToggleBtn || sidebarToggleBtn;
+      const focusable = [focusTrigger, ...panels.querySelectorAll('a[href], button:not([disabled]), input')].filter((el) => el && el.getClientRects().length);
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
       if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
@@ -219,39 +220,72 @@ function renderSidebar(activeId, options = {}) {
     updateSection(activeTab);
   };
 
+  const callbacks = {
+    onSectionSelect: typeof options.onSectionSelect === "function" ? options.onSectionSelect : null,
+    onSubjectSelect: typeof options.onSubjectSelect === "function" ? options.onSubjectSelect : null,
+    onCourseSelect: typeof options.onCourseSelect === "function" ? options.onCourseSelect : null,
+  };
+
   if (searchInput) {
     searchInput.addEventListener("input", (event) => renderSubjects(event.target.value));
   }
-  if (box && typeof options.onSubjectSelect === "function") {
+  if (box) {
     box.addEventListener("click", (event) => {
+      if (typeof callbacks.onSubjectSelect !== "function") return;
       if (!isPlainPrimaryClick(event)) return;
       const link = event.target?.closest?.("a.subject-link-main[data-subject-slug]");
       if (!link) return;
       event.preventDefault();
       if (mobile.matches) closeMobileSidebar();
-      options.onSubjectSelect(link.dataset.subjectSlug);
+      callbacks.onSubjectSelect(link.dataset.subjectSlug);
     });
   }
-  if (subjectPanel && typeof options.onSectionSelect === "function") {
+  if (subjectPanel) {
     subjectPanel.addEventListener("click", (event) => {
       if (!isPlainPrimaryClick(event)) return;
-      const link = event.target?.closest?.("a.section-link[data-subject-section]");
-      if (!link) return;
-      event.preventDefault();
-      if (mobile.matches) closeMobileSidebar();
-      options.onSectionSelect(link.dataset.subjectSection);
+      if (typeof callbacks.onSectionSelect === "function") {
+        const sectionLink = event.target?.closest?.("a.section-link[data-subject-section]");
+        if (sectionLink) {
+          event.preventDefault();
+          if (mobile.matches) closeMobileSidebar();
+          callbacks.onSectionSelect(sectionLink.dataset.subjectSection);
+          return;
+        }
+      }
+      if (typeof callbacks.onCourseSelect === "function") {
+        const courseLink = event.target?.closest?.("a.course-link[data-course-id]");
+        if (courseLink) {
+          event.preventDefault();
+          if (mobile.matches) closeMobileSidebar();
+          callbacks.onCourseSelect(courseLink.dataset.courseId, courseLink.dataset.courseSlug);
+        }
+      }
     });
   }
-  if (subjectPanel && typeof options.onCourseSelect === "function") {
-    subjectPanel.addEventListener("click", (event) => {
-      if (!isPlainPrimaryClick(event)) return;
-      const link = event.target?.closest?.("a.course-link[data-course-id]");
-      if (!link) return;
-      event.preventDefault();
-      if (mobile.matches) closeMobileSidebar();
-      options.onCourseSelect(link.dataset.courseId, link.dataset.courseSlug);
+
+  const hideSubjectPanel = () => {
+    if (subjectPanel) subjectPanel.hidden = true;
+    mount.classList.remove("has-subject-panel", "subject-panel-collapsed");
+    renderedSubjectSlug = null;
+    updateMenuState();
+  };
+
+  const updateActiveNavLinks = (nextActiveId) => {
+    mount.querySelectorAll(".topbar-link").forEach((link) => {
+      const item = NAV_ITEMS.find((entry) => entry.href === link.getAttribute("href"));
+      const isActive = Boolean(item && item.id === nextActiveId);
+      link.classList.toggle("active", isActive);
+      if (isActive) link.setAttribute("aria-current", "page");
+      else link.removeAttribute("aria-current");
     });
-  }
+    const homeLink = mount.querySelector('a.nav-link[href="index.html"]');
+    if (homeLink) {
+      const isHome = nextActiveId === "dashboard";
+      homeLink.classList.toggle("active", isHome);
+      if (isHome) homeLink.setAttribute("aria-current", "page");
+      else homeLink.removeAttribute("aria-current");
+    }
+  };
 
   async function loadAndRender({ reloadSubjects = true, centerActive = false, ensureActiveVisible = false, resetPanelScroll = false } = {}) {
     if (!box) return;
@@ -261,7 +295,7 @@ function renderSidebar(activeId, options = {}) {
       if (seq !== loadSeq) return;
       cachedSubjects = subjects;
     }
-    currentSlug = EM_DB.resolveSubjectSlug?.(currentSlug) || currentSlug;
+    currentSlug = currentSlug ? (EM_DB.resolveSubjectSlug?.(currentSlug) || currentSlug) : null;
     const prevBoxScroll = box.scrollTop;
     const query = searchInput ? searchInput.value : "";
     renderSubjects(query);
@@ -272,8 +306,9 @@ function renderSidebar(activeId, options = {}) {
       box.scrollTop = prevBoxScroll;
       if (ensureActiveVisible) activeLink?.scrollIntoView?.({ block: "nearest" });
     }
-    const subject = cachedSubjects.find((s) => s.slug === currentSlug);
-    renderSubjectPanel(subject, { resetScroll: resetPanelScroll });
+    const subject = currentSlug ? cachedSubjects.find((s) => s.slug === currentSlug) : null;
+    if (subject) renderSubjectPanel(subject, { resetScroll: resetPanelScroll });
+    else hideSubjectPanel();
   }
 
   loadAndRender({ reloadSubjects: true, centerActive: true }).catch((error) => {
@@ -281,9 +316,45 @@ function renderSidebar(activeId, options = {}) {
     if (box) box.innerHTML = '<p class="navigation-empty" role="status">Impossible de charger les matières. Rechargez la page.</p>';
   });
 
-  return {
+  const controller = {
     updateSection,
     updateCourse,
+    setRoute(nextActiveId, nextOptions = {}) {
+      callbacks.onSectionSelect = typeof nextOptions.onSectionSelect === "function" ? nextOptions.onSectionSelect : null;
+      callbacks.onSubjectSelect = typeof nextOptions.onSubjectSelect === "function" ? nextOptions.onSubjectSelect : null;
+      callbacks.onCourseSelect = typeof nextOptions.onCourseSelect === "function" ? nextOptions.onCourseSelect : null;
+
+      const nextParams = new URLSearchParams(location.search);
+      const nextSlug = nextActiveId === "matiere" ? nextParams.get("slug") : null;
+      const nextCourseId = nextParams.get("id");
+      const nextTab = nextParams.get("tab") || "cours";
+      const prevSlug = currentSlug;
+      currentSlug = nextSlug;
+      currentCourseId = nextCourseId || null;
+      activeTab = nextTab;
+
+      const nextCollapsed = nextActiveId === "matiere" || localStorage.getItem("em_sidebar_collapsed") === "1";
+      mount.classList.toggle("navigation-collapsed", nextCollapsed);
+      if (mobile.matches) mount.classList.remove("navigation-open");
+      updateActiveNavLinks(nextActiveId);
+
+      if (!nextSlug) {
+        hideSubjectPanel();
+        const prevBoxScroll = box ? box.scrollTop : 0;
+        renderSubjects(searchInput ? searchInput.value : "");
+        if (box) box.scrollTop = prevBoxScroll;
+        return Promise.resolve();
+      }
+      return loadAndRender({
+        reloadSubjects: Boolean(nextOptions.reloadSubjects),
+        centerActive: false,
+        ensureActiveVisible: false,
+        resetPanelScroll: nextSlug !== prevSlug,
+      });
+    },
+    async reloadSubjects() {
+      await loadAndRender({ reloadSubjects: true, centerActive: false, ensureActiveVisible: false, resetPanelScroll: false });
+    },
     async syncSubject(slug, tab, { reloadSubjects = false, ensureActiveVisible = false } = {}) {
       const resolved = EM_DB.resolveSubjectSlug?.(slug) || slug;
       const changed = resolved !== currentSlug;
@@ -315,6 +386,17 @@ function renderSidebar(activeId, options = {}) {
       if (ensureActiveVisible) updateCourse(currentCourseId, { ensureActiveVisible: true });
     },
   };
+  mount._sidebarCtrl = controller;
+  return controller;
+}
+
+function ensureSidebar(activeId, options = {}) {
+  const mount = document.getElementById("sidebar-mount");
+  if (mount && mount._sidebarCtrl && typeof mount._sidebarCtrl.setRoute === "function") {
+    mount._sidebarCtrl.setRoute(activeId, options);
+    return mount._sidebarCtrl;
+  }
+  return renderSidebar(activeId, options);
 }
 
 function initTheme() {
@@ -655,6 +737,13 @@ function setFavicon(color, text) {
   link.href = "data:image/svg+xml," + encodeURIComponent(svg);
 }
 
+function resetFavicon() {
+  let link = document.querySelector('link[rel="icon"]');
+  if (!link) { link = document.createElement("link"); link.rel = "icon"; document.head.appendChild(link); }
+  link.type = "image/svg+xml";
+  link.href = "img/logo.svg";
+}
+
 async function fetchLibraryFileBlock(filePath, kind, label) {
   try {
     const res = await fetch(encodeURI(filePath));
@@ -726,7 +815,8 @@ function initTabs() {
 }
 
 window.EM_COMMON = {
-  renderSidebar, toast, fmtDate, escapeHtml, slugify, toggleTheme, renderMarkdown, renderMath, renderAiText, LATEX_INSTRUCTION, firstUnusedColor,
+  renderSidebar, ensureSidebar, isPlainPrimaryClick,
+  toast, fmtDate, escapeHtml, slugify, toggleTheme, renderMarkdown, renderMath, renderAiText, LATEX_INSTRUCTION, firstUnusedColor,
   activateTab, initTabs,
-  fileKindFromExt, fetchLibraryFileBlock, openLibraryFile, subjectInitials, courseBadge, setFavicon,
+  fileKindFromExt, fetchLibraryFileBlock, openLibraryFile, subjectInitials, courseBadge, setFavicon, resetFavicon,
 };

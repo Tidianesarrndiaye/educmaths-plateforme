@@ -917,5 +917,414 @@ const providerCtx = loadScript('js/ai-providers.js', {
   });
   assert.equal(passthroughPrevented, false);
 
+  // 13) EV-01 : ensureSidebar préserve le champ de recherche et réutilise le DOM sans dupliquer d'écouteurs
+  navLocation.href = 'http://localhost:8743/matiere.html?slug=edp';
+  navLocation.search = '?slug=edp';
+  const persistentSidebar = navCtx.EM_COMMON.ensureSidebar('matiere', {
+    onSubjectSelect: (slug) => selectedSubjects.push(`ensured:${slug}`),
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  const sidebarSearchInput = navElementsById['subject-search'];
+  sidebarSearchInput.value = 'edp';
+  const sidebarHtmlBeforeRouteChange = mountEl.innerHTML;
+
+  // Passage vers planning.html : le DOM de la sidebar n'est pas reconstruit, la recherche reste, le panneau matière se masque
+  navLocation.href = 'http://localhost:8743/planning.html';
+  navLocation.search = '';
+  const reusedSidebar = navCtx.EM_COMMON.ensureSidebar('planning');
+  assert.strictEqual(reusedSidebar, persistentSidebar);
+  assert.equal(mountEl.innerHTML, sidebarHtmlBeforeRouteChange);
+  assert.equal(sidebarSearchInput.value, 'edp');
+  assert.equal(subjectSidebarEl.hidden, true);
+  assert.equal(mountEl.classList.contains('has-subject-panel'), false);
+
+  // 14) EV-01 : routeur léger (canInterceptLink, cycle de vie mount/unmount/beforeLeave, popstate, clics modifiés)
+  const routerLocation = {
+    protocol: 'http:',
+    origin: 'http://localhost:8743',
+    pathname: '/index.html',
+    search: '',
+    hash: '',
+    href: 'http://localhost:8743/index.html',
+  };
+  const routerHistoryCalls = [];
+  const routerWindowListeners = {};
+  const routerDocListeners = {};
+  const routerDispatched = [];
+  let faviconResetCount = 0;
+  let scrollTopCalls = 0;
+
+  const makeDomNode = (tag, attrs = {}) => {
+    const node = {
+      tagName: tag.toUpperCase(),
+      attrs: { ...attrs },
+      children: [],
+      parentNode: null,
+      focused: false,
+      getAttribute(name) { return Object.prototype.hasOwnProperty.call(this.attrs, name) ? this.attrs[name] : null; },
+      setAttribute(name, value) { this.attrs[name] = String(value); },
+      hasAttribute(name) { return Object.prototype.hasOwnProperty.call(this.attrs, name); },
+      focus() { this.focused = true; },
+      remove() {
+        if (this.parentNode) {
+          this.parentNode.children = this.parentNode.children.filter((c) => c !== this);
+          this.parentNode = null;
+        }
+      },
+      appendChild(child) {
+        child.parentNode = this;
+        this.children.push(child);
+        return child;
+      },
+      insertBefore(child, ref) {
+        child.parentNode = this;
+        const idx = this.children.indexOf(ref);
+        if (idx >= 0) this.children.splice(idx, 0, child);
+        else this.children.push(child);
+        return child;
+      },
+      replaceChild(next, prev) {
+        const idx = this.children.indexOf(prev);
+        if (idx >= 0) {
+          prev.parentNode = null;
+          next.parentNode = this;
+          this.children[idx] = next;
+        }
+        return prev;
+      },
+    };
+    return node;
+  };
+
+  const routerShell = makeDomNode('div');
+  const initialMain = makeDomNode('main', { 'data-page': 'index' });
+  routerShell.appendChild(initialMain);
+  const routerBody = makeDomNode('body');
+  routerBody.appendChild(routerShell);
+  const chatRootNode = makeDomNode('div', { class: 'context-chat-root' });
+  routerBody.appendChild(chatRootNode);
+
+  const fetchedPages = [];
+  const routerDoc = {
+    title: 'EducMaths — Accueil',
+    body: routerBody,
+    addEventListener(type, fn) { (routerDocListeners[type] ||= []).push(fn); },
+    dispatchEvent(ev) { routerDispatched.push(ev); },
+    querySelector(sel) {
+      if (sel === 'main') return routerShell.children.find((c) => c.tagName === 'MAIN') || null;
+      if (sel === '.context-chat-root') return chatRootNode;
+      return null;
+    },
+    querySelectorAll(sel) {
+      if (sel === 'script[src]') return [];
+      if (sel === '[data-page-modal]') return routerBody.children.filter((c) => c.hasAttribute('data-page-modal'));
+      return [];
+    },
+    importNode(node) {
+      return makeDomNode(node.tagName.toLowerCase(), { ...node.attrs });
+    },
+    createElement(tag) {
+      return makeDomNode(tag);
+    },
+  };
+
+  const routerSandbox = loadScript('js/router.js', {
+    URL,
+    CustomEvent: function CustomEvent(type, init = {}) { this.type = type; this.detail = init.detail; },
+    location: routerLocation,
+    history: {
+      pushState(state, title, url) {
+        const u = new URL(String(url), routerLocation.href);
+        routerLocation.href = u.href;
+        routerLocation.pathname = u.pathname;
+        routerLocation.search = u.search;
+        routerLocation.hash = u.hash;
+        routerHistoryCalls.push({ op: 'push', href: u.href });
+      },
+      replaceState(state, title, url) {
+        const u = new URL(String(url), routerLocation.href);
+        routerLocation.href = u.href;
+        routerLocation.pathname = u.pathname;
+        routerLocation.search = u.search;
+        routerLocation.hash = u.hash;
+        routerHistoryCalls.push({ op: 'replace', href: u.href });
+      },
+    },
+    fetch: async (pageName) => {
+      fetchedPages.push(pageName);
+      return { ok: true, status: 200, text: async () => `<html><title>Page ${pageName}</title></html>` };
+    },
+    DOMParser: function DOMParser() {
+      this.parseFromString = (html) => {
+        const pageMatch = html.match(/Page ([^<]+)/);
+        const page = pageMatch ? pageMatch[1] : 'unknown';
+        const parsedMain = makeDomNode('main', { 'data-page': page });
+        const parsedModals = page === 'matiere.html' ? [makeDomNode('div', { id: 'course-modal', 'data-page-modal': '' })] : [];
+        return {
+          title: `EducMaths — ${page}`,
+          querySelector: (sel) => (sel === 'main' ? parsedMain : null),
+          querySelectorAll: (sel) => (sel === '[data-page-modal]' ? parsedModals : []),
+        };
+      };
+    },
+    EM_COMMON: {
+      isPlainPrimaryClick: common.EM_COMMON.isPlainPrimaryClick,
+      resetFavicon() { faviconResetCount++; },
+    },
+    matchMedia: () => ({ matches: false }),
+    scrollTo() { scrollTopCalls++; },
+    addEventListener(type, fn) { (routerWindowListeners[type] ||= []).push(fn); },
+    document: routerDoc,
+  }).window;
+
+  const makeAnchor = (attrs) => makeDomNode('a', attrs);
+  const plainClick = { button: 0, defaultPrevented: false, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false };
+
+  // Liens internes autorisés
+  assert.ok(routerSandbox.EM_ROUTER.canInterceptLink(makeAnchor({ href: 'planning.html' }), plainClick));
+  assert.ok(routerSandbox.EM_ROUTER.canInterceptLink(makeAnchor({ href: 'matiere.html?slug=edp' }), plainClick));
+  assert.ok(routerSandbox.EM_ROUTER.canInterceptLink(makeAnchor({ href: 'cours.html?slug=edp&id=e1' }), plainClick));
+  assert.ok(routerSandbox.EM_ROUTER.canInterceptLink(makeAnchor({ href: 'assistant.html' }), plainClick));
+  assert.ok(routerSandbox.EM_ROUTER.canInterceptLink(makeAnchor({ href: 'matiere-nouvelle.html' }), plainClick));
+
+  // Clics modifiés, liens externes, _blank, download, data-no-spa, lecteur.html : jamais interceptés
+  assert.equal(routerSandbox.EM_ROUTER.canInterceptLink(makeAnchor({ href: 'planning.html' }), { ...plainClick, ctrlKey: true }), null);
+  assert.equal(routerSandbox.EM_ROUTER.canInterceptLink(makeAnchor({ href: 'planning.html' }), { ...plainClick, button: 1 }), null);
+  assert.equal(routerSandbox.EM_ROUTER.canInterceptLink(makeAnchor({ href: 'planning.html', target: '_blank' }), plainClick), null);
+  assert.equal(routerSandbox.EM_ROUTER.canInterceptLink(makeAnchor({ href: 'planning.html', download: '' }), plainClick), null);
+  assert.equal(routerSandbox.EM_ROUTER.canInterceptLink(makeAnchor({ href: 'planning.html', 'data-no-spa': '' }), plainClick), null);
+  assert.equal(routerSandbox.EM_ROUTER.canInterceptLink(makeAnchor({ href: 'lecteur.html?src=foo.pdf' }), plainClick), null);
+  assert.equal(routerSandbox.EM_ROUTER.canInterceptLink(makeAnchor({ href: 'https://example.com/page' }), plainClick), null);
+  assert.equal(routerSandbox.EM_ROUTER.canInterceptLink(makeAnchor({ href: '#section' }), plainClick), null);
+
+  // Protocole file:// : dégradation gracieuse sans interception
+  routerLocation.protocol = 'file:';
+  assert.equal(routerSandbox.EM_ROUTER.canInterceptLink(makeAnchor({ href: 'planning.html' }), plainClick), null);
+  routerLocation.protocol = 'http:';
+
+  // Cycle de vie complet : index.html -> matiere.html -> même page -> retour popstate
+  const lifecycleEvents = [];
+  let allowLeaveIndex = true;
+  routerSandbox.EM_ROUTER.registerPage('index.html', {
+    mount() { lifecycleEvents.push('index:mount'); },
+    beforeLeave() { lifecycleEvents.push('index:beforeLeave'); return allowLeaveIndex; },
+    unmount() { lifecycleEvents.push('index:unmount'); },
+  });
+  routerSandbox.EM_ROUTER.registerPage('matiere.html', {
+    mount() { lifecycleEvents.push('matiere:mount'); },
+    onSamePageNavigate(url, { historyMode }) { lifecycleEvents.push(`matiere:same:${url.search}:${historyMode}`); },
+    unmount() { lifecycleEvents.push('matiere:unmount'); },
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepStrictEqual(lifecycleEvents, ['index:mount']);
+
+  // Blocage par beforeLeave
+  allowLeaveIndex = false;
+  const blocked = await routerSandbox.EM_ROUTER.navigate('matiere.html?slug=edp');
+  assert.equal(blocked, false);
+  assert.equal(routerSandbox.EM_ROUTER.getCurrentPage(), 'index.html');
+  assert.deepStrictEqual(fetchedPages, []);
+
+  // Navigation inter-page autorisée : unmount, swap DOM + modales, resetFavicon, mount, em:pagechange, focus
+  allowLeaveIndex = true;
+  const navigated = await routerSandbox.EM_ROUTER.navigate('matiere.html?slug=edp');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(navigated, true);
+  assert.equal(routerSandbox.EM_ROUTER.getCurrentPage(), 'matiere.html');
+  assert.equal(routerDoc.querySelector('main').getAttribute('data-page'), 'matiere.html');
+  assert.equal(routerDoc.querySelector('main').focused, true);
+  assert.equal(routerDoc.querySelectorAll('[data-page-modal]').length, 1);
+  assert.equal(faviconResetCount, 1);
+  assert.equal(scrollTopCalls, 1);
+  assert.equal(routerDispatched.at(-1).type, 'em:pagechange');
+  assert.equal(routerDispatched.at(-1).detail.page, 'matiere.html');
+  assert.deepStrictEqual(routerHistoryCalls.at(-1), { op: 'push', href: 'http://localhost:8743/matiere.html?slug=edp' });
+
+  // Navigation intra-page déléguée à onSamePageNavigate (sans refetch ni unmount)
+  await routerSandbox.EM_ROUTER.navigate('matiere.html?slug=acsp&tab=tds');
+  assert.equal(lifecycleEvents.at(-1), 'matiere:same:?slug=acsp&tab=tds:push');
+  assert.deepStrictEqual(fetchedPages, ['matiere.html']);
+
+  // Retour navigateur (popstate) vers index.html : historyMode "none" (pas de pushState supplémentaire), modales nettoyées
+  const historyCountBeforePop = routerHistoryCalls.length;
+  routerLocation.href = 'http://localhost:8743/index.html';
+  routerLocation.pathname = '/index.html';
+  routerLocation.search = '';
+  routerWindowListeners.popstate.forEach((fn) => fn());
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(routerSandbox.EM_ROUTER.getCurrentPage(), 'index.html');
+  assert.equal(routerHistoryCalls.length, historyCountBeforePop);
+  assert.equal(routerDoc.querySelectorAll('[data-page-modal]').length, 0);
+  assert.equal(lifecycleEvents.includes('matiere:unmount'), true);
+
+  // Édition pendant un run actif : la ré-émission onResult ne doit pas écraser la correction manuelle
+  const liveStore = dictCtx.createSessionStore(null);
+  liveStore.beginRun('2026-12-14T11:00:00.000Z');
+  liveStore.onResult([srResult('Phrase brute erronée.', true)], 5, '2026-12-14T11:00:05.000Z');
+  const liveSeg0Id = liveStore.getSegments()[0].id;
+  assert.equal(liveStore.updateSegmentText(liveSeg0Id, 'Phrase corrigée en direct.'), true);
+  liveStore.onResult(
+    [srResult('Phrase brute erronée.', true), srResult('Deuxième phrase.', true)],
+    10,
+    '2026-12-14T11:00:10.000Z'
+  );
+  assert.deepStrictEqual(
+    Array.from(liveStore.getSegments().map((s) => s.text)),
+    ['Phrase corrigée en direct.', 'Deuxième phrase.']
+  );
+
+  // Insertion incrémentale sans doublons : onlyUninserted n'exporte que les nouveaux passages
+  const liveSeg1Id = liveStore.getSegments()[1].id;
+  liveStore.markSegmentsInserted([liveSeg0Id, liveSeg1Id]);
+  assert.equal(liveStore.hasUninsertedChanges(), false);
+  assert.equal(dictCtx.buildExportText(liveStore.getSegments(), { onlyUninserted: true }), '');
+  liveStore.onResult(
+    [srResult('Phrase brute erronée.', true), srResult('Deuxième phrase.', true), srResult('Troisième phrase ajoutée.', true)],
+    16,
+    '2026-12-14T11:00:16.000Z'
+  );
+  assert.equal(liveStore.hasUninsertedChanges(), true);
+  assert.equal(
+    dictCtx.buildExportText(liveStore.getSegments(), { onlyUninserted: true }),
+    'Troisième phrase ajoutée.'
+  );
+  // Une sélection explicite permet tout de même de réinsérer un passage déjà inséré
+  assert.equal(
+    dictCtx.buildExportText(liveStore.getSegments(), { selectedIds: new Set([liveSeg0Id]), onlyUninserted: true }),
+    'Phrase corrigée en direct.'
+  );
+
+  // Encodage WAV PCM 16 kHz mono + ajout direct de segments IA
+  const wavBuf = dictCtx.encodeWavFromPcm16(new Float32Array([0, 0.5, -0.5]), 16000);
+  const wavBytes = new Uint8Array(wavBuf);
+  assert.equal(wavBuf.byteLength, 44 + 3 * 2);
+  assert.equal(String.fromCharCode(...wavBytes.slice(0, 4)), 'RIFF');
+  assert.equal(String.fromCharCode(...wavBytes.slice(8, 12)), 'WAVE');
+  const aiAdded = liveStore.addCommittedSegment('ln(x + 2) * 45\nax + b', 42, '2026-12-14T11:00:42.000Z');
+  assert.equal(aiAdded.length, 2);
+  assert.equal(aiAdded[0].offsetSec, 42);
+  assert.equal(aiAdded[1].text, 'ax + b');
+
+  // Transcription audio Gemini (inlineData) et NVIDIA NIM (/api/nvidia/audio multipart)
+  let geminiAudioReq = null;
+  const geminiAudioCtx = loadScript('js/ai-gemini.js', {
+    EM_DB: {
+      getSetting: async (key, fallback = null) => (key === 'gemini_api_key' ? 'AIza-test' : fallback),
+      setSetting: async () => {},
+    },
+    fetch: async (_url, opts) => {
+      geminiAudioReq = JSON.parse(opts.body);
+      return {
+        ok: true,
+        json: async () => ({ candidates: [{ content: { parts: [{ text: 'ln(x + 2) * 45' }] } }] }),
+      };
+    },
+  }).window.EM_GEMINI;
+  const geminiTr = await geminiAudioCtx.transcribeAudio({ base64: 'UklGRg==', mimeType: 'audio/wav', language: 'fr-FR' });
+  assert.equal(geminiTr.text, 'ln(x + 2) * 45');
+  assert.equal(geminiAudioReq.contents[0].parts[0].inlineData.mimeType, 'audio/wav');
+  assert.equal(geminiAudioReq.contents[0].parts[0].inlineData.data, 'UklGRg==');
+
+  let nvidiaAudioFetch = null;
+  const nvidiaAudioCtx = loadScript('js/ai-nvidia.js', {
+    EM_DB: {
+      getSetting: async (key, fallback = null) => (key === 'nvidia_api_key' ? 'nvapi-test' : fallback),
+      setSetting: async () => {},
+    },
+    fetch: async (url, opts) => {
+      nvidiaAudioFetch = { url, opts, body: JSON.parse(opts.body) };
+      return { ok: true, json: async () => ({ text: 'fonction linéaire ax + b' }) };
+    },
+  }).window.EM_NVIDIA;
+  const nvidiaTr = await nvidiaAudioCtx.transcribeAudio({ base64: 'UklGRg==', language: 'fr-FR' });
+  assert.equal(nvidiaTr.text, 'fonction linéaire ax + b');
+  assert.equal(nvidiaAudioFetch.url, '/api/nvidia/audio');
+  assert.equal(nvidiaAudioFetch.opts.headers.authorization, 'Bearer nvapi-test');
+  assert.equal(nvidiaAudioFetch.body.model, 'openai/whisper-large-v3');
+  assert.equal(nvidiaAudioFetch.body.language, 'fr-FR');
+  assert.equal(nvidiaAudioFetch.body.audioBase64, 'UklGRg==');
+
+  // Détection de niveau RMS (silence vs parole)
+  assert.equal(dictCtx.computePcmRms(new Float32Array([0, 0, 0, 0])), 0);
+  assert.ok(dictCtx.computePcmRms(new Float32Array([0.2, -0.2, 0.2, -0.2])) > 0.1);
+
+  // Routage Gemini par tâche + bascule auto sur 429 et 503
+  const geminiTaskCalls = [];
+  const geminiTaskSettings = {
+    gemini_api_key: 'AIza-task',
+    gemini_model: 'gemini-flash-lite-latest',
+    gemini_audio_model: 'gemini-3.1-flash-lite',
+    gemini_heavy_model: 'gemini-3.6-flash',
+    gemini_auto_fallback: true,
+  };
+  let nextGeminiStatuses = [];
+  const geminiRoutingCtx = loadScript('js/ai-gemini.js', {
+    setTimeout: (fn) => { fn(); return 0; },
+    EM_COMMON: { toast() {} },
+    EM_DB: {
+      getSetting: async (key, fallback = null) => (key in geminiTaskSettings ? geminiTaskSettings[key] : fallback),
+      setSetting: async (key, val) => { geminiTaskSettings[key] = val; },
+    },
+    fetch: async (url) => {
+      const m = url.match(/models\/([^:]+):generateContent/);
+      const modelUsed = m ? decodeURIComponent(m[1]) : '';
+      geminiTaskCalls.push(modelUsed);
+      const status = nextGeminiStatuses.length ? nextGeminiStatuses.shift() : 200;
+      if (status !== 200) {
+        return { ok: false, status, text: async () => JSON.stringify({ error: { message: `Err ${status}` } }) };
+      }
+      return { ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: `ok:${modelUsed}` }] } }] }) };
+    },
+  }).window.EM_GEMINI;
+
+  assert.equal((await geminiRoutingCtx.callGemini({ messages: [{ role: 'user', content: 'hi' }], task: 'audio' })).text, 'ok:gemini-3.1-flash-lite');
+  assert.equal((await geminiRoutingCtx.callGemini({ messages: [{ role: 'user', content: 'hi' }], task: 'heavy' })).text, 'ok:gemini-3.6-flash');
+
+  // 429 sur gemini-3.6-flash -> bascule immédiate sur gemini-3.5-flash-lite (sans retry sur 3.6)
+  geminiTaskCalls.length = 0;
+  nextGeminiStatuses = [429, 200];
+  const after429 = await geminiRoutingCtx.callGemini({ messages: [{ role: 'user', content: 'hi' }], task: 'heavy' });
+  assert.equal(after429.text, 'ok:gemini-3.5-flash-lite');
+  assert.deepStrictEqual(geminiTaskCalls, ['gemini-3.6-flash', 'gemini-3.5-flash-lite']);
+
+  // 503 sur gemini-3.6-flash -> 1 retry sur le même modèle, puis bascule sur gemini-3.5-flash-lite
+  geminiTaskCalls.length = 0;
+  nextGeminiStatuses = [503, 503, 200];
+  const after503 = await geminiRoutingCtx.callGemini({ messages: [{ role: 'user', content: 'hi' }], task: 'heavy' });
+  assert.equal(after503.text, 'ok:gemini-3.5-flash-lite');
+  assert.deepStrictEqual(geminiTaskCalls, ['gemini-3.6-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite']);
+
+  // Réponse Gemini : filtre les parts `thought: true` et rejette une réponse textuelle vide (ex. MAX_TOKENS)
+  let nextGeminiRawPayload = null;
+  const geminiEmptyGuardCtx = loadScript('js/ai-gemini.js', {
+    setTimeout: (fn) => { fn(); return 0; },
+    EM_COMMON: { toast() {} },
+    EM_DB: {
+      getSetting: async (key, fallback = null) => (key === 'gemini_api_key' ? 'AIza-test' : fallback),
+    },
+    fetch: async () => ({ ok: true, json: async () => nextGeminiRawPayload }),
+  }).window.EM_GEMINI;
+
+  nextGeminiRawPayload = {
+    candidates: [{
+      content: { parts: [{ thought: true, text: 'brouillon interne' }, { text: 'Résumé final' }] },
+      finishReason: 'STOP',
+    }],
+  };
+  const withThought = await geminiEmptyGuardCtx.callGemini({ messages: [{ role: 'user', content: 'hi' }] });
+  assert.equal(withThought.text, 'Résumé final');
+
+  nextGeminiRawPayload = {
+    candidates: [{
+      content: { parts: [{ thought: true, text: 'raisonnement coupé' }] },
+      finishReason: 'MAX_TOKENS',
+    }],
+  };
+  await assert.rejects(
+    () => geminiEmptyGuardCtx.callGemini({ messages: [{ role: 'user', content: 'hi' }] }),
+    /limite de tokens/i
+  );
+
   console.log('critical tests passed');
 })();

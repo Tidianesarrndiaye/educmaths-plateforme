@@ -92,6 +92,7 @@ class TestServeurLogging(unittest.TestCase):
             sys.stdout = captured_out
             with mock.patch.object(sys, "argv", ["serveur.py", "--port", "0", "--log-file", self.log_path]), \
                  mock.patch.object(serveur, "synchroniser_bibliotheque", return_value={"files": 0, "added": []}), \
+                 mock.patch.object(serveur, "sync_resumes_to_disk", return_value=0), \
                  mock.patch.object(serveur, "ThreadingHTTPServer", return_value=fake_server) as mock_cls:
                 ret = serveur.main()
         finally:
@@ -104,6 +105,160 @@ class TestServeurLogging(unittest.TestCase):
         self.assertIn("127.0.0.1", output)
         self.assertNotIn("Wi-Fi", output)
         self.assertNotIn("téléphone", output)
+
+    def test_nvidia_audio_proxy_route_uses_riva_grpc(self):
+        import base64
+        import json
+        import types
+        import wave
+
+        self.assertEqual(serveur.NVIDIA_RIVA_URI, "grpc.nvcf.nvidia.com:443")
+        self.assertEqual(
+            serveur.resolve_nvidia_asr_function_id("openai/whisper-large-v3"),
+            "b702f636-f60c-4a3d-a6f4-f3568c13bd7d",
+        )
+        custom_uuid = "12345678-1234-1234-1234-1234567890ab"
+        self.assertEqual(serveur.resolve_nvidia_asr_function_id(custom_uuid), custom_uuid)
+
+        wav_io = io.BytesIO()
+        with wave.open(wav_io, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(16000)
+            wf.writeframes(b"\x00\x00" * 16)
+        payload = json.dumps({
+            "audioBase64": base64.b64encode(wav_io.getvalue()).decode("ascii"),
+            "model": "openai/whisper-large-v3",
+            "language": "fr-FR",
+        }).encode("utf-8")
+
+        captured = {}
+        class FakeASRService:
+            def __init__(self, auth):
+                captured["auth"] = auth
+            def offline_recognize(self, pcm, config):
+                captured["pcm_len"] = len(pcm)
+                captured["config"] = config
+                alt = types.SimpleNamespace(transcript="ln(x + 2) * 45")
+                return types.SimpleNamespace(results=[types.SimpleNamespace(alternatives=[alt])])
+
+        fake_client = types.SimpleNamespace(
+            Auth=lambda **kw: captured.setdefault("auth_kwargs", kw) or kw,
+            ASRService=FakeASRService,
+            AudioEncoding=types.SimpleNamespace(LINEAR_PCM=1),
+            RecognitionConfig=lambda **kw: kw,
+        )
+        fake_riva = types.SimpleNamespace(client=fake_client)
+
+        handler = serveur.Handler.__new__(serveur.Handler)
+        handler.path = "/api/nvidia/audio"
+        handler.headers = {"Content-Length": str(len(payload)), "Authorization": "Bearer nvapi-x"}
+        handler.rfile = io.BytesIO(payload)
+        sent = {}
+        handler._send_json = lambda status, obj: sent.update(status=status, obj=obj)
+
+        with mock.patch.dict(sys.modules, {"riva": fake_riva, "riva.client": fake_client}):
+            serveur.Handler.do_POST(handler)
+
+        self.assertEqual(sent["status"], 200)
+        self.assertEqual(sent["obj"], {"text": "ln(x + 2) * 45"})
+        self.assertEqual(captured["auth_kwargs"]["uri"], "grpc.nvcf.nvidia.com:443")
+        self.assertEqual(captured["config"]["language_code"], "fr")
+        self.assertEqual(captured["config"]["sample_rate_hertz"], 16000)
+        self.assertEqual(captured["pcm_len"], 32)
+
+    def test_resume_disk_endpoints_and_backfill(self):
+        import json
+
+        tmp_root = self.temp_dir.name
+        state_path = os.path.join(tmp_root, "data", "state.json")
+        os.makedirs(os.path.dirname(state_path), exist_ok=True)
+        os.makedirs(os.path.join(tmp_root, "S7-2026-2027", "ACSP"), exist_ok=True)
+
+        state = {
+            "_app": "educmaths",
+            "stores": {
+                "subjects": [
+                    {
+                        "slug": "acsp-test",
+                        "name": "ACSP",
+                        "sourceFolder": "ACSP",
+                        "courses": [
+                            {"id": "c4", "title": "Cours 4"},
+                            {"id": "c5", "title": "Cours 5"},
+                        ],
+                    }
+                ],
+                "progress": [
+                    {
+                        "key": "acsp-test::c5",
+                        "slug": "acsp-test",
+                        "courseId": "c5",
+                        "resume": {"text": "## Résumé C5\nContenu depuis state.json"},
+                    }
+                ],
+            },
+        }
+        with open(state_path, "w", encoding="utf-8") as f:
+            json.dump(state, f, ensure_ascii=False)
+
+        with mock.patch.object(serveur, "REPO_ROOT", tmp_root), \
+             mock.patch.object(serveur, "STATE_PATH", state_path):
+            # 1) GET avant création -> exists: False
+            handler_get = serveur.Handler.__new__(serveur.Handler)
+            handler_get.client_address = ("127.0.0.1", 0)
+            handler_get.path = "/api/resumes/read?slug=acsp-test&course=c4"
+            sent_get = {}
+            handler_get._send_json = lambda status, obj: sent_get.update(status=status, obj=obj)
+            serveur.Handler.do_GET(handler_get)
+            self.assertEqual(sent_get["status"], 200)
+            self.assertFalse(sent_get["obj"]["exists"])
+            self.assertEqual(sent_get["obj"]["name"], "Cours 4.md")
+
+            # 2) POST /api/resumes/save -> crée <tmp>/S7-2026-2027/ACSP/resumes/Cours 4.md
+            save_payload = json.dumps({
+                "slug": "acsp-test",
+                "course": "c4",
+                "text": "## Cours 4\nRésumé persisté sur disque.",
+            }).encode("utf-8")
+            handler_post = serveur.Handler.__new__(serveur.Handler)
+            handler_post.client_address = ("127.0.0.1", 0)
+            handler_post.path = "/api/resumes/save"
+            handler_post.headers = {"Content-Length": str(len(save_payload))}
+            handler_post.rfile = io.BytesIO(save_payload)
+            sent_post = {}
+            handler_post._send_json = lambda status, obj: sent_post.update(status=status, obj=obj)
+            serveur.Handler.do_POST(handler_post)
+            self.assertEqual(sent_post["status"], 200)
+            self.assertFalse(sent_post["obj"]["deleted"])
+
+            c4_path = os.path.join(tmp_root, "S7-2026-2027", "ACSP", "resumes", "Cours 4.md")
+            self.assertTrue(os.path.isfile(c4_path))
+            with open(c4_path, "r", encoding="utf-8") as f:
+                self.assertEqual(f.read(), "## Cours 4\nRésumé persisté sur disque.")
+
+            # 3) GET après création -> exists: True et même texte
+            sent_get.clear()
+            serveur.Handler.do_GET(handler_get)
+            self.assertEqual(sent_get["status"], 200)
+            self.assertTrue(sent_get["obj"]["exists"])
+            self.assertEqual(sent_get["obj"]["text"], "## Cours 4\nRésumé persisté sur disque.")
+
+            # 4) Backfill depuis state.json écrit Cours 5.md sans écraser Cours 4.md déjà présent
+            state["stores"]["progress"].append({
+                "key": "acsp-test::c4",
+                "slug": "acsp-test",
+                "courseId": "c4",
+                "resume": {"text": "ANCIEN TEXTE NE DOIT PAS ECRASER"},
+            })
+            written = serveur.sync_resumes_to_disk(state)
+            self.assertEqual(written, 1)
+            c5_path = os.path.join(tmp_root, "S7-2026-2027", "ACSP", "resumes", "Cours 5.md")
+            self.assertTrue(os.path.isfile(c5_path))
+            with open(c5_path, "r", encoding="utf-8") as f:
+                self.assertEqual(f.read(), "## Résumé C5\nContenu depuis state.json")
+            with open(c4_path, "r", encoding="utf-8") as f:
+                self.assertEqual(f.read(), "## Cours 4\nRésumé persisté sur disque.")
 
 
 if __name__ == "__main__":

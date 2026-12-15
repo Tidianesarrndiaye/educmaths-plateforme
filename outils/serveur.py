@@ -24,9 +24,11 @@ Usage :
     python3 outils/serveur.py --analyser    # affiche le rapport d'analyse des logs
 """
 import argparse
+import base64
 import collections
 import datetime
 import http.server
+import io
 import json
 import logging
 from logging.handlers import RotatingFileHandler
@@ -39,6 +41,7 @@ import threading
 import urllib.error
 import urllib.parse
 import urllib.request
+import wave
 
 import importer_cours  # outils/importer_cours.py (même dossier que ce script)
 
@@ -119,6 +122,41 @@ _SAFE_SEGMENT_RE = re.compile(r"^[^\\/\x00]+$")
 
 
 NVIDIA_ENDPOINT = "https://integrate.api.nvidia.com/v1/chat/completions"
+NVIDIA_RIVA_URI = "grpc.nvcf.nvidia.com:443"
+NVIDIA_ASR_FUNCTION_IDS = {
+    "openai/whisper-large-v3": "b702f636-f60c-4a3d-a6f4-f3568c13bd7d",
+    "nvidia/canary-1b-asr": "b0e8b4a5-217c-40b7-9b96-17d84e666317",
+    "nvidia/canary-1b-v2": "b0e8b4a5-217c-40b7-9b96-17d84e666317",
+    "nvidia/parakeet-ctc-1.1b-asr": "1598d209-5e27-4d3c-8079-4751568b1081",
+    "nvidia/parakeet-tdt-0.6b-v3": "1598d209-5e27-4d3c-8079-4751568b1081",
+}
+_UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{12}$")
+
+
+def resolve_nvidia_asr_function_id(model_or_id):
+    key = (model_or_id or "").strip()
+    if _UUID_RE.match(key):
+        return key
+    return NVIDIA_ASR_FUNCTION_IDS.get(key, NVIDIA_ASR_FUNCTION_IDS["openai/whisper-large-v3"])
+
+
+def _normalize_riva_language(language, model_or_id, function_id):
+    raw = (language or "fr-FR").strip()
+    is_whisper = (
+        "whisper" in (model_or_id or "").lower()
+        or function_id == NVIDIA_ASR_FUNCTION_IDS["openai/whisper-large-v3"]
+    )
+    if is_whisper:
+        return raw.split("-")[0].split("_")[0].lower() or "fr"
+    return raw if "-" in raw else {"fr": "fr-FR", "en": "en-US", "ar": "ar-SA"}.get(raw.lower(), raw)
+
+
+def _extract_wav_pcm(audio_bytes):
+    try:
+        with wave.open(io.BytesIO(audio_bytes), "rb") as wf:
+            return wf.readframes(wf.getnframes()), wf.getframerate() or 16000, wf.getnchannels() or 1
+    except Exception:
+        return audio_bytes, 16000, 1
 
 
 def _safe_segment(value):
@@ -197,15 +235,64 @@ def resolve_subject_folder(state, slug):
     return subject, _safe_segment(fallback)
 
 
-def resolve_course_notes_location(slug, course_id):
-    state = load_state()
+def _resolve_course_folder_and_title(slug, course_id, state=None):
+    state = state if state is not None else load_state()
     subject, folder = resolve_subject_folder(state, slug)
     course = next((c for c in subject.get("courses", []) if c.get("id") == course_id), None)
     if course and course.get("sourceFolder"):
         folder = _safe_segment(course["sourceFolder"])
     course_title = _slugify_note_title(course.get("title") if course else course_id)
+    return folder, course_title
+
+
+def resolve_course_notes_location(slug, course_id, state=None):
+    folder, course_title = _resolve_course_folder_and_title(slug, course_id, state=state)
     notes_dir = os.path.join(REPO_ROOT, LIBRARY_DIR_NAME, folder, "notes")
     return notes_dir, course_title
+
+
+def resolve_course_resume_location(slug, course_id, state=None):
+    folder, course_title = _resolve_course_folder_and_title(slug, course_id, state=state)
+    resumes_dir = os.path.join(REPO_ROOT, LIBRARY_DIR_NAME, folder, "resumes")
+    return resumes_dir, f"{course_title}.md"
+
+
+def sync_resumes_to_disk(state=None):
+    """Matérialise en .md dans <Matière>/resumes/ les résumés non vides de state.json sans écraser les fichiers existants."""
+    if state is None:
+        if not os.path.exists(STATE_PATH):
+            return 0
+        state = load_state()
+    written = 0
+    for entry in state.get("stores", {}).get("progress", []):
+        if not isinstance(entry, dict):
+            continue
+        resume = entry.get("resume")
+        text = resume.get("text") if isinstance(resume, dict) else (resume if isinstance(resume, str) else "")
+        if not isinstance(text, str) or not text.strip():
+            continue
+        slug = entry.get("slug") or ""
+        course_id = entry.get("courseId") or ""
+        if (not slug or not course_id) and "::" in str(entry.get("key") or ""):
+            parts = str(entry["key"]).split("::", 1)
+            slug = slug or parts[0]
+            course_id = course_id or parts[1]
+        if not slug or not course_id:
+            continue
+        try:
+            resumes_dir, filename = resolve_course_resume_location(
+                _safe_segment(slug), _safe_segment(course_id), state=state
+            )
+        except ValueError:
+            continue
+        full = os.path.join(resumes_dir, filename)
+        if os.path.exists(full):
+            continue
+        os.makedirs(resumes_dir, exist_ok=True)
+        with open(full, "w", encoding="utf-8") as f:
+            f.write(text)
+        written += 1
+    return written
 
 
 def ensure_subject_folders(state):
@@ -283,6 +370,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if parsed.path == "/api/notes/read":
             self._handle_read_note(urllib.parse.parse_qs(parsed.query))
             return
+        if parsed.path == "/api/resumes/read":
+            self._handle_read_resume(urllib.parse.parse_qs(parsed.query))
+            return
         super().do_GET()
 
     def do_POST(self):
@@ -299,32 +389,41 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if parsed.path == "/api/notes/delete":
             self._handle_delete_note()
             return
+        if parsed.path == "/api/resumes/save":
+            self._handle_save_resume()
+            return
         if parsed.path == "/api/importer":
             self._handle_import_library()
             return
         if parsed.path == "/api/nvidia":
             self._handle_nvidia_proxy()
             return
+        if parsed.path == "/api/nvidia/audio":
+            self._handle_nvidia_audio_proxy()
+            return
         self.send_error(404, "Not found")
 
-    def _handle_nvidia_proxy(self):
-        """Relaie un appel chat/completions vers NVIDIA NIM : l'API NVIDIA n'envoie pas
-        d'en-têtes CORS, le navigateur ne peut donc pas l'appeler directement. La clé
-        (en-tête Authorization) est transmise telle quelle et n'est jamais journalisée."""
+    def _relay_nvidia_request(self, target_url, content_type, timeout=180, context_label="_handle_nvidia_proxy"):
+        """Relaie une requête POST vers NVIDIA NIM sans journaliser Authorization."""
         length = int(self.headers.get("Content-Length", 0))
         raw = self.rfile.read(length) if length else b""
         req = urllib.request.Request(
-            NVIDIA_ENDPOINT, data=raw, method="POST",
-            headers={"Content-Type": "application/json", "Accept": "application/json",
-                     "Authorization": self.headers.get("Authorization", "")},
+            target_url,
+            data=raw,
+            method="POST",
+            headers={
+                "Content-Type": content_type,
+                "Accept": "application/json",
+                "Authorization": self.headers.get("Authorization", ""),
+            },
         )
         try:
-            with urllib.request.urlopen(req, timeout=180) as resp:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
                 status, payload = resp.status, resp.read()
         except urllib.error.HTTPError as exc:
             status, payload = exc.code, exc.read()
         except Exception as exc:
-            logger.warning(f"{self.address_string()} - [_handle_nvidia_proxy] NVIDIA injoignable : {exc}")
+            logger.warning(f"{self.address_string()} - [{context_label}] NVIDIA injoignable : {exc}")
             self._send_json(502, {"error": {"message": f"NVIDIA injoignable : {exc}"}})
             return
         self.send_response(status)
@@ -333,6 +432,80 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(payload)
+
+    def _handle_nvidia_proxy(self):
+        """Relaie un appel chat/completions vers NVIDIA NIM : l'API NVIDIA n'envoie pas
+        d'en-têtes CORS, le navigateur ne peut donc pas l'appeler directement. La clé
+        (en-tête Authorization) est transmise telle quelle et n'est jamais journalisée."""
+        self._relay_nvidia_request(NVIDIA_ENDPOINT, "application/json", timeout=180, context_label="_handle_nvidia_proxy")
+
+    def _handle_nvidia_audio_proxy(self):
+        """Transcrit un extrait audio WAV via NVIDIA Riva gRPC (grpc.nvcf.nvidia.com:443)."""
+        try:
+            body = self._read_json_body()
+            audio_b64 = body.get("audioBase64") or ""
+            model = body.get("model") or ""
+            language = body.get("language") or "fr-FR"
+            if not audio_b64:
+                raise ValueError("audioBase64 manquant")
+            audio_bytes = base64.b64decode(audio_b64)
+        except Exception as exc:
+            self._send_json(400, {"error": {"message": f"Requête audio invalide : {exc}"}})
+            return
+
+        auth_header = (self.headers.get("Authorization") or "").strip()
+        if not auth_header:
+            self._send_json(401, {"error": {"message": "En-tête Authorization manquant."}})
+            return
+
+        try:
+            import riva.client  # type: ignore
+        except ImportError as exc:
+            logger.warning(f"{self.address_string()} - [_handle_nvidia_audio_proxy] nvidia-riva-client absent : {exc}")
+            self._send_json(501, {"error": {"message": "Le module Python nvidia-riva-client n'est pas installé (lance avec uv run python outils/serveur.py)."}})
+            return
+
+        function_id = resolve_nvidia_asr_function_id(model)
+        lang_code = _normalize_riva_language(language, model, function_id)
+        pcm_bytes, sample_rate, channels = _extract_wav_pcm(audio_bytes)
+
+        try:
+            auth = riva.client.Auth(
+                uri=NVIDIA_RIVA_URI,
+                use_ssl=True,
+                metadata_args=[
+                    ["authorization", auth_header],
+                    ["function-id", function_id],
+                ],
+            )
+            asr_service = riva.client.ASRService(auth)
+            config = riva.client.RecognitionConfig(
+                encoding=riva.client.AudioEncoding.LINEAR_PCM,
+                sample_rate_hertz=sample_rate,
+                audio_channel_count=channels,
+                language_code=lang_code,
+                max_alternatives=1,
+                enable_automatic_punctuation=True,
+            )
+            response = asr_service.offline_recognize(pcm_bytes, config)
+            transcript = " ".join(
+                res.alternatives[0].transcript.strip()
+                for res in getattr(response, "results", [])
+                if getattr(res, "alternatives", None) and res.alternatives[0].transcript.strip()
+            ).strip()
+            self._send_json(200, {"text": transcript})
+        except Exception as exc:
+            code_name = getattr(getattr(exc, "code", lambda: None)(), "name", "")
+            detail = getattr(exc, "details", lambda: None)() or str(exc)
+            http_status = {
+                "UNAUTHENTICATED": 401,
+                "PERMISSION_DENIED": 403,
+                "NOT_FOUND": 404,
+                "INVALID_ARGUMENT": 400,
+                "RESOURCE_EXHAUSTED": 429,
+            }.get(code_name, 502)
+            logger.warning(f"{self.address_string()} - [_handle_nvidia_audio_proxy] Erreur Riva ({code_name or http_status}) : {detail}")
+            self._send_json(http_status, {"error": {"message": detail}})
 
     def _handle_import_library(self):
         try:
@@ -453,12 +626,18 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         return json.loads(raw.decode("utf-8")) if raw else {}
 
     def _course_from(self, params_or_body):
+        return self._resolve_from(params_or_body, resolve_course_notes_location)
+
+    def _resume_from(self, params_or_body):
+        return self._resolve_from(params_or_body, resolve_course_resume_location)
+
+    def _resolve_from(self, params_or_body, resolver):
         def get(name):
             v = params_or_body.get(name, "")
             return v[0] if isinstance(v, list) else v
         slug = _safe_segment(get("slug"))
         course = _safe_segment(get("course"))
-        return resolve_course_notes_location(slug, course)
+        return resolver(slug, course)
 
     # ---- Notes de cours : chaque note est un simple fichier .md dans le dossier de
     # la matière concernée, sous S7-2026-2027/<dossier matière>/notes/, nommé
@@ -563,6 +742,56 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             logger.info(f"{self.address_string()} - Note supprimée : {name}")
         self.send_response(204)
         self.end_headers()
+
+    def _handle_read_resume(self, query):
+        try:
+            resumes_dir, filename = self._resume_from(query)
+        except ValueError as exc:
+            logger.warning(f"{self.address_string()} - [_handle_read_resume] Paramètres invalides : {exc}")
+            self.send_error(400, str(exc))
+            return
+        full = os.path.join(resumes_dir, filename)
+        if not os.path.isfile(full):
+            self._send_json(200, {"exists": False, "name": filename, "text": "", "updatedAt": None, "size": 0})
+            return
+        with open(full, "r", encoding="utf-8") as f:
+            text = f.read()
+        stat = os.stat(full)
+        self._send_json(200, {
+            "exists": True,
+            "name": filename,
+            "text": text,
+            "updatedAt": datetime.datetime.fromtimestamp(stat.st_mtime).isoformat(),
+            "size": stat.st_size,
+        })
+
+    def _handle_save_resume(self):
+        try:
+            body = self._read_json_body()
+            resumes_dir, filename = self._resume_from(body)
+            text = body.get("text") or ""
+        except Exception as exc:
+            logger.warning(f"{self.address_string()} - [_handle_save_resume] Corps invalide : {exc}")
+            self.send_error(400, f"Corps invalide : {exc}")
+            return
+        full = os.path.join(resumes_dir, filename)
+        if not str(text).strip():
+            if os.path.isfile(full):
+                os.remove(full)
+                logger.info(f"{self.address_string()} - Résumé supprimé : {filename}")
+            self._send_json(200, {"name": filename, "updatedAt": None, "size": 0, "deleted": True})
+            return
+        os.makedirs(resumes_dir, exist_ok=True)
+        with open(full, "w", encoding="utf-8") as f:
+            f.write(text)
+        stat = os.stat(full)
+        logger.info(f"{self.address_string()} - Résumé enregistré : {filename} ({stat.st_size} octets)")
+        self._send_json(200, {
+            "name": filename,
+            "updatedAt": datetime.datetime.fromtimestamp(stat.st_mtime).isoformat(),
+            "size": stat.st_size,
+            "deleted": False,
+        })
 
 
 class ThreadingHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
@@ -719,6 +948,13 @@ def main():
         logger.info(f"Bibliothèque de cours synchronisée : {result['files']} fichier(s), {len(result['added'])} nouveau(x)")
     except (Exception, SystemExit) as exc:
         logger.error(f"Import de la bibliothèque impossible au démarrage : {exc}", exc_info=True)
+
+    try:
+        synced_resumes = sync_resumes_to_disk()
+        if synced_resumes:
+            logger.info(f"Résumés matérialisés sur disque : {synced_resumes} fichier(s)")
+    except Exception as exc:
+        logger.warning(f"Synchronisation des résumés sur disque impossible au démarrage : {exc}")
 
     server = ThreadingHTTPServer((HOST, args.port), Handler)
     logger.info(f"EducMaths — serveur démarré sur http://localhost:{args.port}/ (écoute {HOST}:{args.port} uniquement)")

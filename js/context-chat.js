@@ -762,7 +762,13 @@
     }
   }
 
+  function isAssistantPage() {
+    const seg = location.pathname.split("/").filter(Boolean).pop() || "";
+    return seg === "assistant.html";
+  }
+
   function init() {
+    if (document.querySelector(".context-chat-root")) return;
     const root = document.createElement("div");
     root.className = "context-chat";
     root.innerHTML = `<button type="button" class="context-chat-launcher" aria-expanded="false" aria-controls="context-chat-panel">✦ <span>Assistant IA</span></button>
@@ -940,14 +946,37 @@
         else close();
       }
     });
-    const weekRange = document.getElementById("week-range");
-    if (weekRange) {
-      new MutationObserver(async () => {
-        if (panel.hidden || busy) return;
-        try { await selectContext(await context()); } catch (_) { /* L'erreur sera affichée au prochain envoi. */ }
-      }).observe(weekRange, { childList: true, characterData: true, subtree: true });
-    }
+    let weekRangeObserver = null;
+    const attachWeekRangeObserver = () => {
+      if (weekRangeObserver) {
+        weekRangeObserver.disconnect();
+        weekRangeObserver = null;
+      }
+      const weekRange = document.getElementById("week-range");
+      if (weekRange) {
+        weekRangeObserver = new MutationObserver(async () => {
+          if (panel.hidden || busy) return;
+          try { await selectContext(await context()); } catch (_) { /* L'erreur sera affichée au prochain envoi. */ }
+        });
+        weekRangeObserver.observe(weekRange, { childList: true, characterData: true, subtree: true });
+      }
+    };
+    const syncVisibilityForPage = () => {
+      const hiddenOnPage = isAssistantPage();
+      root.hidden = hiddenOnPage;
+      if (hiddenOnPage && !panel.hidden) {
+        dictation.stop();
+        panel.hidden = true;
+        root.classList.remove("is-open");
+        launcher.setAttribute("aria-expanded", "false");
+      }
+    };
+    syncVisibilityForPage();
+    attachWeekRangeObserver();
     const refreshOnContextNavigation = async () => {
+      syncVisibilityForPage();
+      attachWeekRangeObserver();
+      if (root.hidden) return;
       try {
         input.value = sessionStorage.getItem(getDraftKey()) || "";
         resizeInput();
@@ -957,6 +986,7 @@
     };
     document.addEventListener("em:subjectchange", refreshOnContextNavigation);
     document.addEventListener("em:coursechange", refreshOnContextNavigation);
+    document.addEventListener("em:pagechange", refreshOnContextNavigation);
   }
   window.EM_CONTEXT_CHAT = { context, createDictation, loadAllSessions, saveAllSessions, createNewSession };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);

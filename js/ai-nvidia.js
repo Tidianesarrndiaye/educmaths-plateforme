@@ -16,7 +16,9 @@
 */
 
 const NVIDIA_DEFAULT_MODEL = "nvidia/nemotron-3-super-120b-a12b";
+const NVIDIA_DEFAULT_ASR_MODEL = "openai/whisper-large-v3";
 const NVIDIA_PROXY_URL = "/api/nvidia";
+const NVIDIA_AUDIO_PROXY_URL = "/api/nvidia/audio";
 
 function nvidiaFriendlyMessage(status, detail) {
   const msg = String(detail || "");
@@ -45,6 +47,24 @@ async function nvidiaApiKey() {
 }
 async function nvidiaModel() {
   return EM_DB.getSetting("nvidia_model", NVIDIA_DEFAULT_MODEL);
+}
+async function nvidiaAsrModel() {
+  return EM_DB.getSetting("nvidia_asr_model", NVIDIA_DEFAULT_ASR_MODEL);
+}
+
+async function buildNvidiaHttpError(res) {
+  let rawDetail = "";
+  try {
+    rawDetail = await res.text();
+  } catch (_) {
+    rawDetail = res.statusText || "Réponse d'erreur illisible";
+  }
+  let detail = rawDetail;
+  try { const j = JSON.parse(rawDetail); detail = j.error?.message || j.detail || j.message || rawDetail; } catch (_) {}
+  const err = new Error(nvidiaFriendlyMessage(res.status, detail) + " Détail : " + detail);
+  err.status = res.status;
+  err.isRetryable = res.status === 429 || res.status >= 500;
+  return err;
 }
 
 /* Traduit un bloc de contenu (text/image/document en base64, même format que pour
@@ -92,18 +112,7 @@ async function callNvidia({ system, messages, maxTokens = 2048 }) {
   }
 
   if (!res.ok) {
-    let rawDetail = "";
-    try {
-      rawDetail = await res.text();
-    } catch (_) {
-      rawDetail = res.statusText || "Réponse d'erreur illisible";
-    }
-    let detail = rawDetail;
-    try { const j = JSON.parse(rawDetail); detail = j.error?.message || j.detail || j.message || rawDetail; } catch (_) {}
-    const err = new Error(nvidiaFriendlyMessage(res.status, detail) + " Détail : " + detail);
-    err.status = res.status;
-    err.isRetryable = res.status === 429 || res.status >= 500;
-    throw err;
+    throw await buildNvidiaHttpError(res);
   }
 
   const data = await res.json();
@@ -112,8 +121,49 @@ async function callNvidia({ system, messages, maxTokens = 2048 }) {
   return { text, raw: data, truncated: data.choices?.[0]?.finish_reason === "length" };
 }
 
+/**
+ * Transcrit un extrait audio (WAV en base64) via NVIDIA Riva gRPC relayé par /api/nvidia/audio.
+ */
+async function transcribeAudio({ base64, language = "fr-FR" }) {
+  if (!base64) return { text: "", raw: null };
+  const apiKey = await nvidiaApiKey();
+  if (!apiKey) {
+    throw new Error("Aucune clé API NVIDIA configurée. Va dans 'Assistant IA' → Réglages pour l'ajouter.");
+  }
+  const model = await nvidiaAsrModel();
+
+  let res;
+  try {
+    res = await fetch(NVIDIA_AUDIO_PROXY_URL, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "authorization": `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({ audioBase64: base64, model, language }),
+    });
+  } catch (networkErr) {
+    const err = new Error(nvidiaFriendlyMessage(0, networkErr.message) + " Détail : " + networkErr.message);
+    err.status = 0;
+    err.isRetryable = true;
+    throw err;
+  }
+
+  if (!res.ok) {
+    throw await buildNvidiaHttpError(res);
+  }
+
+  const data = await res.json();
+  return { text: String(data.text || "").trim(), raw: data };
+}
+
 window.EM_NVIDIA = {
-  callNvidia, nvidiaApiKey, nvidiaModel,
+  callNvidia,
+  transcribeAudio,
+  nvidiaApiKey,
+  nvidiaModel,
+  nvidiaAsrModel,
   DEFAULT_MODEL: NVIDIA_DEFAULT_MODEL,
+  DEFAULT_ASR_MODEL: NVIDIA_DEFAULT_ASR_MODEL,
   friendlyFallbackMessage: (err) => nvidiaFriendlyMessage(0, err && err.message ? err.message : err),
 };

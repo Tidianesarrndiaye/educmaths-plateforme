@@ -57,39 +57,8 @@
 <script src="vendor/katex/katex.min.js"></script>
 <script src="vendor/katex/auto-render.min.js"></script>
 <script src="js/common.js"></script>
-<script>
-EM_COMMON.renderSidebar("matiere");
-const SUBJECT_COLOR_PALETTE = [
-  "#4f6df5", "#0ea5a3", "#8b5cf6", "#dc2626", "#10b981", "#f59e0b",
-  "#0891b2", "#0d9488", "#e2711d", "#ec4899", "#84cc16", "#64748b",
-];
-const colorInput = document.getElementById("f-color");
-let colorManuallyEdited = false;
-colorInput.addEventListener("input", () => { colorManuallyEdited = true; });
-const colorSuggestion = EM_DB.getAllSubjects()
-  .then((subjects) => EM_COMMON.firstUnusedColor(SUBJECT_COLOR_PALETTE, subjects.map((subject) => subject.color)))
-  .then((color) => {
-    if (!colorManuallyEdited) colorInput.value = color;
-    return color;
-  })
-  .catch((error) => {
-    console.error("Impossible de charger les matières pour proposer une couleur :", error);
-    EM_COMMON.toast("Impossible de charger les matières pour proposer une couleur.");
-    return null;
-  });
-document.getElementById("create-btn").addEventListener("click", async () => {
-  const name = document.getElementById("f-name").value.trim();
-  if (!name) return;
-  const shortName = document.getElementById("f-short").value.trim() || name;
-  const prof = document.getElementById("f-prof").value.trim();
-  const suggestedColor = await colorSuggestion;
-  if (!suggestedColor) return;
-  const color = colorInput.value.trim() || suggestedColor;
-  const slug = EM_COMMON.slugify(name) + "-" + Date.now().toString(36).slice(-4);
-  await EM_DB.saveSubject({ slug, name, shortName, prof, color, courses: [] });
-  location.href = `matiere.html?slug=${encodeURIComponent(slug)}`;
-});
-</script>
+<script src="js/router.js"></script>
+<script src="js/app-matiere-nouvelle.js"></script>
 <script src="js/context-chat.js"></script>
 </body>
 </html>

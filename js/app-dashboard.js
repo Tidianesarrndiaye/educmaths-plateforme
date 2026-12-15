@@ -2,9 +2,11 @@
    EducMaths — logique de la page d'accueil
    ============================================================ */
 
+(function () {
 const FIRST_NAME = "Ahmed Tidiane Sarr";
 const LAST_NAME = "NDIAYE";
 const MATH_KEYWORDS = ["bifurcation", "dérivées partielles", "optimisation stochastique", "edp"];
+let MOUNT_SEQ = 0;
 
 // Même logique que dans app-planning.js : une ligne d'EDT propre à un groupe TD/TP
 // commence par "GRPTD<n>" ; les cours de langues utilisent leur propre numérotation
@@ -173,13 +175,30 @@ async function renderDeadlines(stats) {
     .join("");
 }
 
-(async function init() {
-  EM_COMMON.renderSidebar("dashboard");
+async function mount({ reloadSidebarSubjects = false } = {}) {
+  const seq = ++MOUNT_SEQ;
+  EM_COMMON.ensureSidebar("dashboard", { reloadSubjects: reloadSidebarSubjects });
   MY_GROUP = await EM_DB.getSetting("mon_groupe_td", "2");
   MY_LANG_GROUP = await EM_DB.getSetting("mon_groupe_langue", "12");
+  if (seq !== MOUNT_SEQ) return;
   await renderGreeting();
+  if (seq !== MOUNT_SEQ) return;
   const stats = await renderOverallStats();
+  if (seq !== MOUNT_SEQ) return;
   await renderSubjectCards(stats);
+  if (seq !== MOUNT_SEQ) return;
   await renderTodayBox();
+  if (seq !== MOUNT_SEQ) return;
   await renderDeadlines(stats);
+}
+
+function unmount() {
+  MOUNT_SEQ++;
+}
+
+if (window.EM_ROUTER) {
+  EM_ROUTER.registerPage("index.html", { mount, unmount });
+} else {
+  mount();
+}
 })();
