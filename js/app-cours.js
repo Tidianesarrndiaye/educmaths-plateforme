@@ -1450,7 +1450,9 @@ function initTranscription() {
     const generation = sessionGeneration;
     let stream;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true },
+      });
     } catch (err) {
       statusEl.textContent = `⚠️ Accès micro refusé : ${err.message}`;
       return;
@@ -1542,7 +1544,8 @@ function initTranscription() {
 
   const syncGlobalLiveSegment = (courseKey, generation) => {
     if (generation !== sessionGeneration || `${SUBJECT.slug}::${COURSE.id}` !== courseKey) return;
-    const fullText = appendLiveText(liveCommittedBaseText, liveWsText);
+    const stableText = appendLiveText(liveCommittedBaseText, liveWsText);
+    const fullText = appendLiveText(stableText, liveInterimChunk);
     if (!fullText) return;
     const seg = sessionStore.upsertLiveSegment(
       liveSegmentId,
@@ -1551,11 +1554,16 @@ function initTranscription() {
       new Date().toISOString()
     );
     if (seg) liveSegmentId = seg.id;
+    sessionStore.setInterim("", currentElapsedSec(), new Date().toISOString());
     persistTranscriptSession(sessionStore);
     renderTranscriptSegments({ preserveInlineEdit: true });
   };
 
   const freezeCurrentLiveWsText = () => {
+    if (liveInterimChunk && liveInterimChunk.trim()) {
+      liveWsText = EM_DICTATION.mergeLiveTranscriptText(liveWsText, liveInterimChunk).text;
+      liveInterimChunk = "";
+    }
     if (liveWsText && liveWsText.trim()) {
       liveCommittedBaseText = appendLiveText(liveCommittedBaseText, liveWsText);
       liveWsText = "";
@@ -1602,9 +1610,19 @@ function initTranscription() {
         if (sessionRef !== liveSession || !isRecording || generation !== sessionGeneration || `${SUBJECT.slug}::${COURSE.id}` !== courseKey) return;
         const rawInterim = String(text || "").trim();
         const { delta } = EM_DICTATION.extractLiveDelta(liveWsText, rawInterim);
-        liveInterimChunk = delta;
-        sessionStore.setInterim(delta, currentElapsedSec(), new Date().toISOString());
-        renderTranscriptSegments({ preserveInlineEdit: true });
+        if (!delta) return;
+        if (liveInterimChunk) {
+          const merged = EM_DICTATION.mergeLiveTranscriptText(liveInterimChunk, delta);
+          if (merged.mode === "append") {
+            liveWsText = EM_DICTATION.mergeLiveTranscriptText(liveWsText, liveInterimChunk).text;
+            liveInterimChunk = delta;
+          } else {
+            liveInterimChunk = merged.text;
+          }
+        } else {
+          liveInterimChunk = delta;
+        }
+        syncGlobalLiveSegment(courseKey, generation);
       },
       onFinal: (chunk) => {
         if (sessionRef !== liveSession || generation !== sessionGeneration || `${SUBJECT.slug}::${COURSE.id}` !== courseKey) return;
@@ -1612,7 +1630,6 @@ function initTranscription() {
         if (chunk && chunk.trim()) {
           liveWsText = EM_DICTATION.mergeLiveTranscriptText(liveWsText, chunk).text;
           liveInterimChunk = "";
-          sessionStore.setInterim("", currentElapsedSec(), new Date().toISOString());
           syncGlobalLiveSegment(courseKey, generation);
         }
       },
@@ -1736,7 +1753,7 @@ function initTranscription() {
     let stream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true },
       });
     } catch (err) {
       statusEl.textContent = `⚠️ Accès micro refusé : ${err.message}`;

@@ -289,9 +289,9 @@ function buildLiveTranscribeSetupMessage({
       automaticActivityDetection: {
         disabled: false,
         startOfSpeechSensitivity: "START_SENSITIVITY_HIGH",
-        endOfSpeechSensitivity: "END_SENSITIVITY_LOW",
+        endOfSpeechSensitivity: "END_SENSITIVITY_HIGH",
         prefixPaddingMs: 300,
-        silenceDurationMs: 1200,
+        silenceDurationMs: 600,
         ...(vadConfig && typeof vadConfig === "object" ? vadConfig : {}),
       },
     };
@@ -437,6 +437,7 @@ async function openLiveTranscribeSession(options = {}) {
   let errorNotified = false;
   let seenInputTranscription = false;
   const pendingChunks = [];
+  let messageChain = Promise.resolve();
 
   const emitError = (err) => {
     if (errorNotified || closedByClient) return;
@@ -458,46 +459,50 @@ async function openLiveTranscribeSession(options = {}) {
     }
   };
 
-  ws.onmessage = async (ev) => {
-    if (closed) return;
-    let rawText = "";
-    try {
-      rawText = await decodeLiveWsPayload(ev?.data);
-    } catch (_) {
-      return;
-    }
-    const parsed = parseLiveTranscribeMessage(rawText);
-    if (!parsed) return;
+  ws.onmessage = (ev) => {
+    if (closed) return Promise.resolve();
+    messageChain = messageChain.then(async () => {
+      if (closed) return;
+      let rawText = "";
+      try {
+        rawText = await decodeLiveWsPayload(ev?.data);
+      } catch (_) {
+        return;
+      }
+      const parsed = parseLiveTranscribeMessage(rawText);
+      if (!parsed) return;
 
-    if (parsed.type === "setupComplete") {
-      ready = true;
-      wasSetupComplete = true;
-      while (pendingChunks.length && !closed && ws.readyState === 1) {
-        try {
-          ws.send(pendingChunks.shift());
-        } catch (_) {
-          break;
+      if (parsed.type === "setupComplete") {
+        ready = true;
+        wasSetupComplete = true;
+        while (pendingChunks.length && !closed && ws.readyState === 1) {
+          try {
+            ws.send(pendingChunks.shift());
+          } catch (_) {
+            break;
+          }
+        }
+        onSetupComplete?.({ model: resolvedModel });
+        return;
+      }
+
+      if (parsed.type === "goAway") {
+        onGoAway?.({ timeLeft: parsed.timeLeft });
+        return;
+      }
+
+      if (parsed.type === "content") {
+        if (parsed.interimText || parsed.finalText) {
+          seenInputTranscription = true;
+        }
+        if (parsed.interimText) onInterim?.(parsed.interimText, parsed);
+        const finalChunk = parsed.finalText || (!seenInputTranscription ? parsed.modelText : "");
+        if (finalChunk || parsed.turnComplete) {
+          onFinal?.(finalChunk, parsed);
         }
       }
-      onSetupComplete?.({ model: resolvedModel });
-      return;
-    }
-
-    if (parsed.type === "goAway") {
-      onGoAway?.({ timeLeft: parsed.timeLeft });
-      return;
-    }
-
-    if (parsed.type === "content") {
-      if (parsed.interimText || parsed.finalText) {
-        seenInputTranscription = true;
-      }
-      if (parsed.interimText) onInterim?.(parsed.interimText, parsed);
-      const finalChunk = parsed.finalText || (!seenInputTranscription ? parsed.modelText : "");
-      if (finalChunk || parsed.turnComplete) {
-        onFinal?.(finalChunk, parsed);
-      }
-    }
+    }).catch(() => { /* ignore */ });
+    return messageChain;
   };
 
   ws.onerror = () => {

@@ -1363,9 +1363,9 @@ const providerCtx = loadScript('js/ai-providers.js', {
           automaticActivityDetection: {
             disabled: false,
             startOfSpeechSensitivity: 'START_SENSITIVITY_HIGH',
-            endOfSpeechSensitivity: 'END_SENSITIVITY_LOW',
+            endOfSpeechSensitivity: 'END_SENSITIVITY_HIGH',
             prefixPaddingMs: 300,
-            silenceDurationMs: 1200,
+            silenceDurationMs: 600,
           },
         },
       },
@@ -1656,6 +1656,41 @@ const providerCtx = loadScript('js/ai-providers.js', {
     await dedupWs.onmessage({ data: JSON.stringify({ serverContent: { modelTurn: { parts: [{ text: 'Phrase officielle.' }] }, turnComplete: true } }) });
     assert.deepStrictEqual(seenFinals, ['Phrase officielle.']);
     dedupCtrl.close();
+
+    // Traitement strictement ordonné des trames Blob asynchrones (1 lente puis 2 rapide)
+    let orderWs = null;
+    const orderedEvents = [];
+    class OrderedWs {
+      constructor(url) { this.url = url; this.readyState = 1; orderWs = this; }
+      send() {}
+      close() { this.readyState = 3; }
+    }
+    const orderCtrl = await liveGeminiCtx.openLiveTranscribeSession({
+      WebSocketImpl: OrderedWs,
+      onFinal: (t) => { if (t) orderedEvents.push(t); },
+    });
+    orderWs.onopen();
+    await orderWs.onmessage({ data: JSON.stringify({ setupComplete: {} }) });
+    const p1 = orderWs.onmessage({
+      data: {
+        text: () => new Promise((resolve) => setTimeout(
+          () => resolve(JSON.stringify({ serverContent: { inputTranscription: { text: '1-premier' } } })),
+          20
+        )),
+      },
+    });
+    const p2 = orderWs.onmessage({
+      data: {
+        text: async () => JSON.stringify({ serverContent: { inputTranscription: { text: '2-second' } } }),
+      },
+    });
+    await Promise.all([p1, p2]);
+    assert.deepStrictEqual(orderedEvents, ['1-premier', '2-second']);
+    orderCtrl.close();
+
+    // Capture micro : echoCancellation et noiseSuppression désactivés pour ne pas couper les cours
+    const appCoursSrc = fs.readFileSync('js/app-cours.js', 'utf8');
+    assert.match(appCoursSrc, /echoCancellation:\s*false,\s*noiseSuppression:\s*false,\s*autoGainControl:\s*true/);
   }
 
   console.log('critical tests passed');
