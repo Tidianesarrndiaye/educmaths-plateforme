@@ -1493,5 +1493,30 @@ const providerCtx = loadScript('js/ai-providers.js', {
     'gemini-transcribe-live-1'
   );
 
+  // Batch de réglages : setSettings doit regrouper les clés en un seul DB.batch (un seul POST /api/state)
+  {
+    const batchCalls = [];
+    const batchCtx = loadScript('js/db.js', {
+      fetch: async () => ({ ok: false }),
+    }).window;
+    batchCtx.EM_DB.DB.batch = async (changes) => {
+      batchCalls.push(cloneJson(changes));
+    };
+    await batchCtx.EM_DB.setSettings({
+      ai_provider: 'gemini',
+      gemini_model: 'gemini-flash-lite-latest',
+      gemini_heavy_model: 'gemini-3.6-flash',
+    });
+    assert.equal(batchCalls.length, 1);
+    assert.deepStrictEqual(batchCalls[0], [
+      { store: 'settings', value: { key: 'ai_provider', value: 'gemini' } },
+      { store: 'settings', value: { key: 'gemini_model', value: 'gemini-flash-lite-latest' } },
+      { store: 'settings', value: { key: 'gemini_heavy_model', value: 'gemini-3.6-flash' } },
+    ]);
+    const assistantSrc = fs.readFileSync('js/app-assistant.js', 'utf8');
+    assert.match(assistantSrc, /await EM_DB\.setSettings\(entries\)/);
+    assert.doesNotMatch(assistantSrc, /for \(const m of all\) await EM_DB\.DB\.delete\("chat"/);
+  }
+
   console.log('critical tests passed');
 })();

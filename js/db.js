@@ -48,11 +48,23 @@ function scheduleServerPush() {
     try {
       if (typeof fetch !== "function") return;
       const dump = await exportAllData();
-      await fetch(SYNC_ENDPOINT, {
+      const body = JSON.stringify(dump);
+      let res = await fetch(SYNC_ENDPOINT, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(dump),
+        body,
       });
+      if (res && !res.ok && res.status >= 500) {
+        await new Promise((r) => setTimeout(r, 300));
+        res = await fetch(SYNC_ENDPOINT, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body,
+        });
+      }
+      if (res && !res.ok) {
+        console.warn(`EducMaths : le serveur local a refusé la sauvegarde (HTTP ${res.status}).`);
+      }
     } catch (e) {
       console.warn("EducMaths : échec de la sauvegarde vers le serveur local (data/state.json).", e);
     }
@@ -184,7 +196,7 @@ const DB = {
   },
   async batch(changes) {
     if (!changes.length) return;
-    await _initialSyncPromise;
+    if (!_isApplyingServerState) await _initialSyncPromise;
     const db = await openDB();
     await new Promise((resolve, reject) => {
       const transaction = db.transaction([...new Set(changes.map((change) => change.store))], "readwrite");
@@ -216,10 +228,9 @@ function ensureSubjectsBootstrapped() {
     const existing = await DB.getAll("subjects");
     const seed = (window.SUBJECTS_SEED && window.SUBJECTS_SEED.subjects) || [];
     const existingSlugs = new Set(existing.map((subject) => subject.slug));
-    for (const subject of seed) {
-      if (!existingSlugs.has(subject.slug)) {
-        await DB.put("subjects", subject);
-      }
+    const missing = seed.filter((subject) => !existingSlugs.has(subject.slug));
+    if (missing.length) {
+      await DB.batch(missing.map((subject) => ({ store: "subjects", value: subject })));
     }
     return DB.getAll("subjects");
   })();
@@ -767,6 +778,12 @@ async function getSetting(key, fallback = null) {
 async function setSetting(key, value) {
   return DB.put("settings", { key, value });
 }
+async function setSettings(entries) {
+  const pairs = Array.isArray(entries) ? entries : Object.entries(entries || {});
+  const changes = pairs.map(([key, value]) => ({ store: "settings", value: { key, value } }));
+  if (!changes.length) return;
+  return DB.batch(changes);
+}
 
 /* ---------- File helpers ---------- */
 
@@ -819,12 +836,28 @@ async function importAllData(dump) {
   if (!dump || dump._app !== "educmaths" || !dump.stores) {
     throw new Error("Fichier de sauvegarde invalide.");
   }
+  const changes = [];
   for (const [store, rows] of Object.entries(dump.stores)) {
-    if (!STORES[store]) continue;
+    if (!STORES[store] || !Array.isArray(rows)) continue;
     for (const row of rows) {
-      await DB.put(store, row);
+      changes.push({ store, value: row });
     }
   }
+  if (!changes.length) return;
+  if (_isApplyingServerState) {
+    const db = await openDB();
+    await new Promise((resolve, reject) => {
+      const transaction = db.transaction([...new Set(changes.map((change) => change.store))], "readwrite");
+      transaction.oncomplete = resolve;
+      transaction.onabort = () => reject(transaction.error || new Error("Impossible d'appliquer l'état serveur."));
+      transaction.onerror = () => reject(transaction.error);
+      for (const change of changes) {
+        transaction.objectStore(change.store).put(change.value);
+      }
+    });
+    return;
+  }
+  await DB.batch(changes);
 }
 
 async function clearAllData() {
@@ -900,7 +933,7 @@ async function saveCourseResume(slug, courseId, text) {
 window.EM_DB = {
   DB, getAllSubjects, getSubject, saveSubject,
   getProgress, saveProgress, getAllProgressForSubject, progressKey,
-  getSetting, setSetting, fileToBase64, fileToText,
+  getSetting, setSetting, setSettings, fileToBase64, fileToText,
   exportAllData, importAllData, clearAllData,
   getScheduleWeeks, getScheduleMeta, setScheduleWeeks,
   ensureLibrarySynced, syncLibrary, getSubjectLibrary, resolveSubjectSlug, resolveCourseId, removeLibraryCourse, deleteCourseData, deleteSubjectData, removeTdStatementLink, excludeLibraryFile,

@@ -55,43 +55,66 @@ async function loadSettings() {
   document.getElementById("s-semester-start").value = await EM_DATE.getSemesterStart();
   document.getElementById("s-td-count").value = await EM_DB.getSetting("default_td_slots", 3);
 }
+let isSavingSettings = false;
+
 async function saveSettings() {
-  await EM_AI.setAIProvider(document.getElementById("s-provider").value);
-  await EM_DB.setSetting("claude_api_key", document.getElementById("s-apikey").value.trim());
-  await EM_DB.setSetting("claude_model", document.getElementById("s-model").value);
-  await EM_DB.setSetting("gemini_api_key", document.getElementById("s-gemini-apikey").value.trim());
-  await EM_DB.setSetting("gemini_model", document.getElementById("s-gemini-model").value.trim() || EM_GEMINI.DEFAULT_MODEL);
-  const geminiAudioInput = document.getElementById("s-gemini-audio-model");
-  if (geminiAudioInput) {
-    await EM_DB.setSetting("gemini_audio_model", geminiAudioInput.value.trim() || EM_GEMINI.DEFAULT_AUDIO_MODEL || "gemini-3.1-flash-lite");
+  if (isSavingSettings) return;
+  isSavingSettings = true;
+  const saveBtn = document.getElementById("save-settings-btn");
+  const originalLabel = saveBtn ? saveBtn.textContent : "";
+  if (saveBtn) {
+    saveBtn.disabled = true;
+    saveBtn.textContent = "Enregistrement…";
   }
-  const geminiHeavyInput = document.getElementById("s-gemini-heavy-model");
-  if (geminiHeavyInput) {
-    await EM_DB.setSetting("gemini_heavy_model", geminiHeavyInput.value.trim());
+  try {
+    const entries = {
+      ai_provider: document.getElementById("s-provider").value,
+      claude_api_key: document.getElementById("s-apikey").value.trim(),
+      claude_model: document.getElementById("s-model").value,
+      gemini_api_key: document.getElementById("s-gemini-apikey").value.trim(),
+      gemini_model: document.getElementById("s-gemini-model").value.trim() || EM_GEMINI.DEFAULT_MODEL,
+      mistral_api_key: document.getElementById("s-mistral-apikey").value.trim(),
+      mistral_model: document.getElementById("s-mistral-model").value.trim() || EM_MISTRAL.DEFAULT_MODEL,
+      nvidia_api_key: document.getElementById("s-nvidia-apikey").value.trim(),
+      nvidia_model: document.getElementById("s-nvidia-model").value.trim() || EM_NVIDIA.DEFAULT_MODEL,
+      semestre_start: document.getElementById("s-semester-start").value.trim() || EM_DATE.DEFAULT_SEMESTER_START,
+      default_td_slots: Number(document.getElementById("s-td-count").value) || 3,
+    };
+    const geminiAudioInput = document.getElementById("s-gemini-audio-model");
+    if (geminiAudioInput) {
+      entries.gemini_audio_model = geminiAudioInput.value.trim() || EM_GEMINI.DEFAULT_AUDIO_MODEL || "gemini-3.1-flash-lite";
+    }
+    const geminiHeavyInput = document.getElementById("s-gemini-heavy-model");
+    if (geminiHeavyInput) {
+      entries.gemini_heavy_model = geminiHeavyInput.value.trim();
+    }
+    const geminiAutoFallback = document.getElementById("s-gemini-auto-fallback");
+    if (geminiAutoFallback) {
+      entries.gemini_auto_fallback = Boolean(geminiAutoFallback.checked);
+    }
+    const geminiLiveModelInput = document.getElementById("s-gemini-live-model");
+    if (geminiLiveModelInput) {
+      entries.gemini_live_model = geminiLiveModelInput.value.trim() || EM_GEMINI.DEFAULT_LIVE_MODEL || "gemini-transcribe-live-1";
+    }
+    const geminiLiveModeSelect = document.getElementById("s-gemini-live-mode");
+    if (geminiLiveModeSelect) {
+      entries.gemini_live_mode = geminiLiveModeSelect.value || "smart";
+    }
+    const nvidiaAsrInput = document.getElementById("s-nvidia-asr-model");
+    if (nvidiaAsrInput) {
+      entries.nvidia_asr_model = nvidiaAsrInput.value.trim() || EM_NVIDIA.DEFAULT_ASR_MODEL || "openai/whisper-large-v3";
+    }
+    await EM_DB.setSettings(entries);
+    EM_COMMON.toast("Réglages enregistrés ✅");
+  } catch (err) {
+    EM_COMMON.toast("Échec de l'enregistrement des réglages : " + (err?.message || err), 5000);
+  } finally {
+    isSavingSettings = false;
+    if (saveBtn) {
+      saveBtn.disabled = false;
+      saveBtn.textContent = originalLabel || "Enregistrer les réglages";
+    }
   }
-  const geminiAutoFallback = document.getElementById("s-gemini-auto-fallback");
-  if (geminiAutoFallback) {
-    await EM_DB.setSetting("gemini_auto_fallback", Boolean(geminiAutoFallback.checked));
-  }
-  const geminiLiveModelInput = document.getElementById("s-gemini-live-model");
-  if (geminiLiveModelInput) {
-    await EM_DB.setSetting("gemini_live_model", geminiLiveModelInput.value.trim() || EM_GEMINI.DEFAULT_LIVE_MODEL || "gemini-transcribe-live-1");
-  }
-  const geminiLiveModeSelect = document.getElementById("s-gemini-live-mode");
-  if (geminiLiveModeSelect) {
-    await EM_DB.setSetting("gemini_live_mode", geminiLiveModeSelect.value || "smart");
-  }
-  await EM_DB.setSetting("mistral_api_key", document.getElementById("s-mistral-apikey").value.trim());
-  await EM_DB.setSetting("mistral_model", document.getElementById("s-mistral-model").value.trim() || EM_MISTRAL.DEFAULT_MODEL);
-  await EM_DB.setSetting("nvidia_api_key", document.getElementById("s-nvidia-apikey").value.trim());
-  await EM_DB.setSetting("nvidia_model", document.getElementById("s-nvidia-model").value.trim() || EM_NVIDIA.DEFAULT_MODEL);
-  const nvidiaAsrInput = document.getElementById("s-nvidia-asr-model");
-  if (nvidiaAsrInput) {
-    await EM_DB.setSetting("nvidia_asr_model", nvidiaAsrInput.value.trim() || EM_NVIDIA.DEFAULT_ASR_MODEL || "openai/whisper-large-v3");
-  }
-  await EM_DB.setSetting("semestre_start", document.getElementById("s-semester-start").value.trim() || EM_DATE.DEFAULT_SEMESTER_START);
-  await EM_DB.setSetting("default_td_slots", Number(document.getElementById("s-td-count").value) || 3);
-  EM_COMMON.toast("Réglages enregistrés ✅");
 }
 
 // La clé de js/config.local.js n'est utilisée qu'une seule fois, au tout premier chargement
@@ -549,7 +572,9 @@ async function mount() {
   document.getElementById("clear-chat-btn").addEventListener("click", async () => {
     if (!confirm("Effacer tout l'historique de chat ?")) return;
     const all = await EM_DB.DB.getAll("chat");
-    for (const m of all) await EM_DB.DB.delete("chat", m.id);
+    if (all.length) {
+      await EM_DB.DB.batch(all.map((m) => ({ store: "chat", key: m.id, delete: true })));
+    }
     await renderChatHistory();
   });
 

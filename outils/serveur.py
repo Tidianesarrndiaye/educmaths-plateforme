@@ -38,6 +38,7 @@ import shutil
 import socketserver
 import sys
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -188,7 +189,38 @@ def _unique_note_filename(dir_path, base, exclude=None):
 
 
 _library_sync_lock = threading.Lock()
-_state_write_lock = threading.Lock()
+_state_write_lock = threading.RLock()
+
+
+def _atomic_write_json(path, data, retries=8, base_delay=0.05):
+    """Écrit un fichier JSON de façon atomique avec tentatives de reprise sur Windows.
+
+    Sur Windows, os.replace() peut lever PermissionError (WinError 5) ou WinError 32
+    si un lecteur (antivirus, indexeur Windows, autre requête) tient brièvement un
+    verrou sur le fichier cible au moment du remplacement.
+    """
+    parent = os.path.dirname(os.path.abspath(path))
+    os.makedirs(parent, exist_ok=True)
+    tmp_path = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
+    try:
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)
+        for attempt in range(retries):
+            try:
+                os.replace(tmp_path, path)
+                return
+            except OSError as exc:
+                winerror = getattr(exc, "winerror", None)
+                is_transient_lock = isinstance(exc, PermissionError) or winerror in (5, 32)
+                if not is_transient_lock or attempt == retries - 1:
+                    raise
+                time.sleep(base_delay * (1.5 ** attempt))
+    finally:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
 
 
 def synchroniser_bibliotheque():
@@ -202,10 +234,11 @@ def synchroniser_bibliotheque():
 
 
 def load_state():
-    if not os.path.exists(STATE_PATH):
-        raise ValueError("data/state.json introuvable — enregistre au moins une fois depuis la plateforme avant d'utiliser les notes")
-    with open(STATE_PATH, "r", encoding="utf-8") as f:
-        return json.load(f)
+    with _state_write_lock:
+        if not os.path.exists(STATE_PATH):
+            raise ValueError("data/state.json introuvable — enregistre au moins une fois depuis la plateforme avant d'utiliser les notes")
+        with open(STATE_PATH, "r", encoding="utf-8") as f:
+            return json.load(f)
 
 
 def resolve_subject_folder(state, slug):
@@ -518,11 +551,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self._send_json(200, {"ok": True, **result})
 
     def _handle_get_state(self):
-        if os.path.exists(STATE_PATH):
-            with open(STATE_PATH, "r", encoding="utf-8") as f:
-                body = f.read()
-        else:
-            body = "{}"
+        with _state_write_lock:
+            if os.path.exists(STATE_PATH):
+                with open(STATE_PATH, "r", encoding="utf-8") as f:
+                    body = f.read()
+            else:
+                body = "{}"
         payload = body.encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -596,12 +630,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         try:
             with _state_write_lock, _library_sync_lock:
                 ensure_subject_folders(dump)
-                os.makedirs(DATA_DIR, exist_ok=True)
                 # Un seul écrivain, puis remplacement atomique de l'état complet.
-                tmp_path = STATE_PATH + ".tmp"
-                with open(tmp_path, "w", encoding="utf-8") as f:
-                    json.dump(dump, f, ensure_ascii=False)
-                os.replace(tmp_path, STATE_PATH)
+                _atomic_write_json(STATE_PATH, dump)
         except (OSError, ValueError) as exc:
             logger.error(f"{self.address_string()} - Sauvegarde impossible : {exc}")
             self._send_json(500, {"ok": False, "error": str(exc)})
