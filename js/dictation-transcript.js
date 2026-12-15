@@ -121,6 +121,7 @@
         sessionStartedAt: null,
         elapsedMs: 0,
         hasUninsertedChanges: false,
+        ended: false,
         segments: [],
       };
     }
@@ -154,6 +155,7 @@
         sessionStartedAt,
         elapsedMs,
         hasUninsertedChanges,
+        ended: Boolean(rawPayload.ended),
         segments: cleaned,
       };
     }
@@ -166,6 +168,7 @@
         sessionStartedAt: null,
         elapsedMs: 0,
         hasUninsertedChanges: false,
+        ended: false,
         segments: [],
       };
     }
@@ -187,6 +190,7 @@
       sessionStartedAt: baseIso,
       elapsedMs: 0,
       hasUninsertedChanges: segments.length > 0,
+      ended: false,
       segments,
     };
   }
@@ -254,8 +258,16 @@
       hasUninsertedChanges() {
         return state.hasUninsertedChanges && state.segments.length > 0;
       },
+      isEnded() {
+        return Boolean(state.ended);
+      },
+      markEnded() {
+        state.ended = true;
+        interim = null;
+      },
       beginRun(nowIso) {
         ensureSessionStarted(nowIso);
+        state.ended = false;
         runBaseIndex = state.segments.length;
         runSlotMeta = new Map();
         interim = null;
@@ -263,6 +275,7 @@
       onResult(results, currentElapsedSec, nowIso) {
         const timestampIso = nowIso || new Date().toISOString();
         ensureSessionStarted(timestampIso);
+        state.ended = false;
         const elapsedSec = Math.max(0, Math.floor(Number(currentElapsedSec) || 0));
         if (elapsedSec * 1000 > state.elapsedMs) {
           state.elapsedMs = elapsedSec * 1000;
@@ -373,11 +386,31 @@
       markInserted() {
         this.markSegmentsInserted(null);
       },
+      setInterim(text, offsetSec, nowIso) {
+        const trimmed = String(text || "").trim();
+        if (!trimmed) {
+          interim = null;
+          return null;
+        }
+        const timestampIso = nowIso || new Date().toISOString();
+        ensureSessionStarted(timestampIso);
+        state.ended = false;
+        const sec = Math.max(0, Math.floor(Number(offsetSec) || 0));
+        if (sec * 1000 > state.elapsedMs) state.elapsedMs = sec * 1000;
+        interim = { offsetSec: interim ? interim.offsetSec : sec, text: trimmed };
+        return { ...interim };
+      },
+      commitLiveFinal(text, offsetSec, nowIso) {
+        const anchorSec = interim ? interim.offsetSec : offsetSec;
+        interim = null;
+        return this.addCommittedSegment(text, anchorSec, nowIso);
+      },
       addCommittedSegment(text, offsetSec, nowIso) {
         const raw = String(text || "").trim();
         if (!raw) return [];
         const timestampIso = nowIso || new Date().toISOString();
         ensureSessionStarted(timestampIso);
+        state.ended = false;
         const sec = Math.max(0, Math.floor(Number(offsetSec) || 0));
         if (sec * 1000 > state.elapsedMs) state.elapsedMs = sec * 1000;
         const lines = raw.split(/\r?\n+/).map((line) => line.trim()).filter(Boolean);
@@ -402,6 +435,7 @@
         state.sessionStartedAt = null;
         state.elapsedMs = 0;
         state.hasUninsertedChanges = false;
+        state.ended = false;
         state.segments = [];
         runBaseIndex = 0;
         runSlotMeta = new Map();
@@ -416,6 +450,7 @@
           sessionStartedAt: state.sessionStartedAt,
           elapsedMs: state.elapsedMs,
           hasUninsertedChanges: state.hasUninsertedChanges,
+          ended: Boolean(state.ended),
           segments: state.segments.map((seg) => ({ ...seg })),
           savedAt,
         };
@@ -442,6 +477,15 @@
     return output;
   }
 
+  function writePcm16ToView(view, byteOffset, float32Samples) {
+    let offset = byteOffset;
+    for (let i = 0; i < float32Samples.length; i++) {
+      const s = Math.max(-1, Math.min(1, float32Samples[i]));
+      view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+      offset += 2;
+    }
+  }
+
   function encodeWavFromPcm16(float32Samples, sampleRate = 16000) {
     const len = float32Samples.length;
     const buffer = new ArrayBuffer(44 + len * 2);
@@ -462,14 +506,36 @@
     view.setUint16(34, 16, true);
     writeString(36, "data");
     view.setUint32(40, len * 2, true);
-
-    let offset = 44;
-    for (let i = 0; i < len; i++) {
-      const s = Math.max(-1, Math.min(1, float32Samples[i]));
-      view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
-      offset += 2;
-    }
+    writePcm16ToView(view, 44, float32Samples);
     return buffer;
+  }
+
+  function uint8ToBase64(bytes) {
+    if (typeof global.btoa === "function") {
+      let binary = "";
+      const chunkSize = 0x8000;
+      for (let i = 0; i < bytes.length; i += chunkSize) {
+        binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
+      }
+      return global.btoa(binary);
+    }
+    if (typeof Buffer !== "undefined") {
+      return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
+    }
+    throw new Error("Encodage base64 indisponible");
+  }
+
+  function float32ToPcm16Base64(float32Samples, inputSampleRate = 16000) {
+    const resampled = downsampleTo16k(float32Samples || new Float32Array(0), inputSampleRate);
+    const rms = computePcmRms(resampled);
+    const buffer = new ArrayBuffer(resampled.length * 2);
+    const view = new DataView(buffer);
+    writePcm16ToView(view, 0, resampled);
+    return {
+      base64: uint8ToBase64(new Uint8Array(buffer)),
+      rms,
+      sampleCount: resampled.length,
+    };
   }
 
   function computePcmRms(float32Samples) {
@@ -526,6 +592,99 @@
     });
   }
 
+  function tokenizeNormalizedForLive(str) {
+    const tokens = [];
+    const re = /[\p{L}\p{N}]+/gu;
+    let m;
+    while ((m = re.exec(str)) !== null) {
+      const norm = normalizeForSearch(m[0]);
+      if (norm) tokens.push({ norm, end: m.index + m[0].length });
+    }
+    return tokens;
+  }
+
+  /**
+   * Extrait uniquement le nouveau texte (delta) lorsque Gemini Live renvoie une
+   * transcription cumulée depuis le début de la session WebSocket.
+   */
+  function extractLiveDelta(committedPrefix, incomingText) {
+    const incoming = String(incomingText || "").trim();
+    if (!incoming) return { delta: "", matchedPrefix: false };
+    const committed = String(committedPrefix || "").trim();
+    if (!committed) return { delta: incoming, matchedPrefix: false };
+
+    if (incoming === committed) {
+      return { delta: "", matchedPrefix: true };
+    }
+    if (incoming.startsWith(committed)) {
+      const nextCh = incoming.charAt(committed.length);
+      if (!nextCh || /[\s.,;:!?…)\]»"']/.test(nextCh) || /[\s.,;:!?…]$/.test(committed)) {
+        const tail = incoming.slice(committed.length).replace(/^[\s.,;:!?…]+/, "").trim();
+        return { delta: tail, matchedPrefix: true };
+      }
+    }
+    if (committed.startsWith(incoming)) {
+      const nextCommittedCh = committed.charAt(incoming.length);
+      if (!nextCommittedCh || /[\s.,;:!?…)\]»"']/.test(nextCommittedCh)) {
+        return { delta: "", matchedPrefix: true };
+      }
+    }
+
+    // Tolère les légères retouches du mode "smart" (ponctuation, casse, accents, 1-2 mots).
+    const cTokens = tokenizeNormalizedForLive(committed);
+    const iTokens = tokenizeNormalizedForLive(incoming);
+    if (!cTokens.length || !iTokens.length) {
+      return { delta: incoming, matchedPrefix: false };
+    }
+
+    let ci = 0;
+    let ii = 0;
+    let matched = 0;
+    let lastMatchedEnd = 0;
+    let firstMatchIIndex = -1;
+
+    while (ci < cTokens.length && ii < iTokens.length) {
+      if (cTokens[ci].norm === iTokens[ii].norm) {
+        if (firstMatchIIndex === -1) firstMatchIIndex = ii;
+        lastMatchedEnd = iTokens[ii].end;
+        ci++;
+        ii++;
+        matched++;
+        continue;
+      }
+      let bestStep = null;
+      for (let dist = 1; dist <= 4 && !bestStep; dist++) {
+        for (let dc = 0; dc <= 2; dc++) {
+          const di = dist - dc;
+          if (di < 0 || di > 2) continue;
+          if (ci + dc < cTokens.length && ii + di < iTokens.length &&
+              cTokens[ci + dc].norm === iTokens[ii + di].norm) {
+            bestStep = [dc, di];
+            break;
+          }
+        }
+      }
+      if (!bestStep) break;
+      ci += bestStep[0];
+      ii += bestStep[1];
+      if (firstMatchIIndex === -1) firstMatchIIndex = ii;
+      lastMatchedEnd = iTokens[ii].end;
+      ci++;
+      ii++;
+      matched++;
+    }
+
+    const reachedCommittedEnd = ci >= cTokens.length || (cTokens.length >= 4 && ci >= cTokens.length - 1);
+    const strongRatio = matched >= 1 && matched >= Math.ceil(cTokens.length * 0.7);
+    const startsAtBeginning = firstMatchIIndex >= 0 && firstMatchIIndex <= 2;
+    if (reachedCommittedEnd && strongRatio && startsAtBeginning) {
+      const tail = incoming.slice(lastMatchedEnd).replace(/^[\s.,;:!?…]+/, "").trim();
+      return { delta: tail, matchedPrefix: true };
+    }
+
+    return { delta: incoming, matchedPrefix: false };
+  }
+
   global.EM_DICTATION = {
     formatDuration,
     formatClockTime,
@@ -537,9 +696,11 @@
     createSessionStore,
     downsampleTo16k,
     encodeWavFromPcm16,
+    float32ToPcm16Base64,
     computePcmRms,
     prepareAudioChunk,
     blobToWavBlob,
     blobToBase64,
+    extractLiveDelta,
   };
 })(window);

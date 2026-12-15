@@ -38,6 +38,7 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
 | `EV-09` | Architecture multi-semestres et gestion des cycles / années (S7 → S8…) | `À l'étude` | `P1` | `js/db.js`, `js/common.js`, `js/app-dashboard.js`, `outils/serveur.py`, `outils/importer_cours.py` |
 | `EV-10` | Plateforme modulaire multi-niveaux et multi-établissements (profils configurables) | `À l'étude` | `P1` | `js/common.js`, `js/edt-import.js`, `js/data-subjects.js`, `js/ai-*.js`, `outils/` |
 | `EV-11` | Version hébergeable avec base de données et authentification (multi-utilisateurs / HTTPS) | `À l'étude` | `P2` | `js/db.js`, backend API / BDD, authentification, déploiement HTTPS |
+| `EV-12` | Dictée vocale en streaming temps réel via Gemini Live API (`WebSocket`) | `Livré` | `P1` | `js/ai-gemini.js`, `js/dictation-transcript.js`, `js/app-cours.js`, `cours.html`, `assistant.html`, `js/app-assistant.js` |
 
 ---
 
@@ -139,6 +140,16 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
 
 > [!NOTE]
 > Ces trois chantiers forment une progression naturelle : **`EV-09`** (multi-semestres et cycles) → **`EV-10`** (modularité multi-niveaux et multi-établissements) → **`EV-11`** (hébergement, base de données et authentification).
+
+### `EV-12` — Dictée vocale en streaming temps réel via Gemini Live API (`WebSocket`)
+- **Statut** : `Livré` · **Priorité** : `P1`
+- **Contexte / besoin** : `EV-06` découpe l’audio en tranches WAV de 15–30 s envoyées à `:generateContent` (plafonné par le quota RPD), alors que les modèles Live (`gemini-transcribe-live-1` / `gemini-3.5-transcribe-live`) offrent un RPM/RPD illimité et une transcription en direct sans coupure entre tranches.
+- **Objectif** : Proposer un moteur **⚡ Gemini Live (streaming)** en temps réel via WebSocket `v1beta` (`BidiGenerateContent`) avec affichage progressif des hypothèses intermédiaires (`interimInputTranscription`), validation par phrase horodatée (`inputTranscription`), Hybrid VAD (`audioStreamEnd` sur silence) et renouvellement automatique de session.
+- **Pistes techniques** :
+  - Encodage PCM 16 kHz mono continu (`float32ToPcm16Base64`) + `setInterim` / `commitLiveFinal` dans `js/dictation-transcript.js`.
+  - Connecteur WebSocket `openLiveTranscribeSession` dans `js/ai-gemini.js` avec bascule vers `gemini-3.5-transcribe-live` si nécessaire et décodage `string` / `Blob` / `ArrayBuffer`.
+  - Intégration dans `cours.html` / `js/app-cours.js` et réglages (`gemini_live_model`, `gemini_live_mode`) dans `assistant.html` / `js/app-assistant.js`.
+- **Critères de validation** : Tests unitaires dans `tests/critical.test.js` (`float32ToPcm16Base64`, `setInterim`/`commitLiveFinal`, construction/parsing des messages `BidiGenerateContent`, et simulation `WebSocket` avec `Blob`) + essai micro en direct sur un cours.
 
 ---
 

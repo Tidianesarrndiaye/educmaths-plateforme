@@ -1326,5 +1326,172 @@ const providerCtx = loadScript('js/ai-providers.js', {
     /limite de tokens/i
   );
 
+  // Gemini Live Transcribe : PCM 16 kHz streaming + store interim/final + client WebSocket
+  const dictLiveCtx = loadScript('js/dictation-transcript.js').window.EM_DICTATION;
+  const src48k = new Float32Array(480);
+  for (let i = 0; i < src48k.length; i++) src48k[i] = i % 2 === 0 ? 0.25 : -0.25;
+  const pcmPacket = dictLiveCtx.float32ToPcm16Base64(src48k, 48000);
+  assert.equal(pcmPacket.sampleCount, 160);
+  assert.ok(pcmPacket.rms > 0.05);
+  assert.equal(Buffer.from(pcmPacket.base64, 'base64').length, 320);
+
+  const liveStreamStore = dictLiveCtx.createSessionStore(null);
+  const firstInterim = liveStreamStore.setInterim('Voici une phrase', 14, '2026-12-15T08:35:00.000Z');
+  assert.equal(firstInterim.offsetSec, 14);
+  const updatedInterim = liveStreamStore.setInterim('Voici une phrase complète', 17, '2026-12-15T08:35:03.000Z');
+  assert.equal(updatedInterim.offsetSec, 14);
+  const committedLive = liveStreamStore.commitLiveFinal('Voici une phrase complète.', 18, '2026-12-15T08:35:04.000Z');
+  assert.equal(committedLive.length, 1);
+  assert.equal(committedLive[0].offsetSec, 14);
+  assert.equal(liveStreamStore.getInterim(), null);
+
+  const cloneJson = (v) => JSON.parse(JSON.stringify(v));
+  const liveGeminiCtx = loadScript('js/ai-gemini.js', {
+    EM_DB: {
+      getSetting: async (key, fallback = null) => (key === 'gemini_api_key' ? 'AIza-live-test' : fallback),
+    },
+  }).window.EM_GEMINI;
+
+  assert.deepStrictEqual(
+    cloneJson(liveGeminiCtx.buildLiveTranscribeSetupMessage({ model: 'gemini-transcribe-live-1', mode: 'verbatim' })),
+    {
+      setup: {
+        model: 'models/gemini-transcribe-live-1',
+        generationConfig: { responseModalities: ['TEXT'] },
+        inputAudioTranscription: { mode: 'verbatim' },
+      },
+    }
+  );
+  assert.deepStrictEqual(
+    cloneJson(liveGeminiCtx.buildLiveAudioChunkMessage('AAAA', 16000)),
+    { realtimeInput: { audio: { data: 'AAAA', mimeType: 'audio/pcm;rate=16000' } } }
+  );
+  assert.deepStrictEqual(
+    cloneJson(liveGeminiCtx.buildLiveAudioStreamEndMessage()),
+    { realtimeInput: { audioStreamEnd: true } }
+  );
+  assert.deepStrictEqual(cloneJson(liveGeminiCtx.parseLiveTranscribeMessage({ setupComplete: {} })), { type: 'setupComplete' });
+  assert.deepStrictEqual(
+    cloneJson(liveGeminiCtx.parseLiveTranscribeMessage(JSON.stringify({
+      serverContent: { interimInputTranscription: { text: 'bonjour' }, inputTranscription: { text: 'Bonjour.' }, turnComplete: true },
+    }))),
+    { type: 'content', interimText: 'bonjour', finalText: 'Bonjour.', modelText: '', turnComplete: true }
+  );
+  assert.deepStrictEqual(
+    cloneJson(liveGeminiCtx.parseLiveTranscribeMessage({
+      serverContent: { modelTurn: { parts: [{ thought: true, text: 'x' }, { text: 'fallback' }] }, turnComplete: false },
+    })),
+    { type: 'content', interimText: '', finalText: '', modelText: 'fallback', turnComplete: false }
+  );
+  assert.deepStrictEqual(
+    cloneJson(liveGeminiCtx.parseLiveTranscribeMessage({ goAway: { timeLeft: '45s' } })),
+    { type: 'goAway', timeLeft: '45s' }
+  );
+
+  const liveEvents = [];
+  let createdWs = null;
+  class FakeWebSocket {
+    constructor(url) {
+      this.url = url;
+      this.readyState = 0;
+      this.sent = [];
+      createdWs = this;
+    }
+    send(msg) { this.sent.push(JSON.parse(msg)); }
+    close(code = 1000, reason = '') {
+      this.readyState = 3;
+      this.onclose?.({ code, reason });
+    }
+  }
+  const liveSessionCtrl = await liveGeminiCtx.openLiveTranscribeSession({
+    WebSocketImpl: FakeWebSocket,
+    onSetupComplete: (info) => liveEvents.push({ type: 'setup', info }),
+    onInterim: (text) => liveEvents.push({ type: 'interim', text }),
+    onFinal: (text, parsed) => liveEvents.push({ type: 'final', text, turnComplete: parsed.turnComplete }),
+    onGoAway: (info) => liveEvents.push({ type: 'goAway', info }),
+    onError: (err) => liveEvents.push({ type: 'error', msg: err.message }),
+    onClose: (info) => liveEvents.push({ type: 'close', info }),
+  });
+  assert.ok(createdWs.url.includes('v1beta.GenerativeService.BidiGenerateContent?key=AIza-live-test'));
+  assert.equal(liveSessionCtrl.isReady(), false);
+  // Paquet envoyé avant setupComplete -> mis en file puis vidé après setupComplete
+  liveSessionCtrl.sendPcmBase64('PREBUF==', 16000);
+  createdWs.readyState = 1;
+  createdWs.onopen();
+  assert.equal(createdWs.sent[0].setup.model, 'models/gemini-transcribe-live-1');
+  await createdWs.onmessage({ data: JSON.stringify({ setupComplete: {} }) });
+  assert.equal(liveSessionCtrl.isReady(), true);
+  assert.equal(createdWs.sent[1].realtimeInput.audio.data, 'PREBUF==');
+  await createdWs.onmessage({ data: { text: async () => JSON.stringify({ serverContent: { interimInputTranscription: { text: 'intégrale de' } } }) } });
+  await createdWs.onmessage({ data: JSON.stringify({ serverContent: { inputTranscription: { text: 'Intégrale de Riemann.' }, turnComplete: true } }) });
+  await createdWs.onmessage({ data: JSON.stringify({ goAway: { timeLeft: '30s' } }) });
+  assert.equal(liveSessionCtrl.sendAudioStreamEnd(), true);
+  assert.equal(createdWs.sent.at(-1).realtimeInput.audioStreamEnd, true);
+  liveSessionCtrl.close();
+  assert.equal(liveEvents.some((e) => e.type === 'setup'), true);
+  assert.equal(liveEvents.some((e) => e.type === 'interim' && e.text === 'intégrale de'), true);
+  assert.equal(liveEvents.some((e) => e.type === 'final' && e.text === 'Intégrale de Riemann.' && e.turnComplete), true);
+  assert.equal(liveEvents.some((e) => e.type === 'goAway' && e.info.timeLeft === '30s'), true);
+
+  // Déduplication du flux cumulatif Gemini Live (extractLiveDelta)
+  const ev1 = 'Bismillah, testons ce modèle qui semble être vraiment très bon.';
+  const ev2 = `${ev1} Ah oui, et en plus c'est live, vite fait. Waw, vraiment, si le prof utilise ça, vraiment, on ne peut pas avoir mieux.`;
+  const ev3 = `${ev2} Mais regarde, il fait tout très correctement et waw.`;
+  assert.deepStrictEqual(cloneJson(dictLiveCtx.extractLiveDelta('', ev1)), { delta: ev1, matchedPrefix: false });
+  assert.deepStrictEqual(
+    cloneJson(dictLiveCtx.extractLiveDelta(ev1, ev2)),
+    { delta: "Ah oui, et en plus c'est live, vite fait. Waw, vraiment, si le prof utilise ça, vraiment, on ne peut pas avoir mieux.", matchedPrefix: true }
+  );
+  assert.deepStrictEqual(
+    cloneJson(dictLiveCtx.extractLiveDelta(ev2, ev3)),
+    { delta: 'Mais regarde, il fait tout très correctement et waw.', matchedPrefix: true }
+  );
+  // Retouche smart (casse/ponctuation) sur le préfixe validé
+  assert.deepStrictEqual(
+    cloneJson(dictLiveCtx.extractLiveDelta('Bismillah testons ce modele tres bon.', 'Bismillah, testons ce modèle très bon ! Suite du cours.')),
+    { delta: 'Suite du cours.', matchedPrefix: true }
+  );
+  // Événement identique ou plus court -> delta vide
+  assert.deepStrictEqual(cloneJson(dictLiveCtx.extractLiveDelta(ev1, ev1)), { delta: '', matchedPrefix: true });
+  assert.deepStrictEqual(cloneJson(dictLiveCtx.extractLiveDelta(ev1, 'Bismillah, testons ce modèle')), { delta: '', matchedPrefix: true });
+  // Flux non-cumulatif (delta uniquement) -> texte conservé intégralement
+  assert.deepStrictEqual(
+    cloneJson(dictLiveCtx.extractLiveDelta(ev1, 'Maintenant passons au théorème suivant.')),
+    { delta: 'Maintenant passons au théorème suivant.', matchedPrefix: false }
+  );
+
+  // Clôture de session ("⏹ Arrêter") : état ended persistant et réinitialisable
+  const stopStore = dictLiveCtx.createSessionStore(null);
+  assert.equal(stopStore.isEnded(), false);
+  stopStore.addCommittedSegment('Premier théorème.', 5, '2026-12-15T09:05:00.000Z');
+  stopStore.markEnded();
+  assert.equal(stopStore.isEnded(), true);
+  assert.equal(stopStore.getSegments().length, 1);
+  const restoredEnded = dictLiveCtx.createSessionStore(cloneJson(stopStore.toPersistedObject()));
+  assert.equal(restoredEnded.isEnded(), true);
+  assert.equal(restoredEnded.getSegments().length, 1);
+  restoredEnded.clear();
+  assert.equal(restoredEnded.isEnded(), false);
+  assert.equal(restoredEnded.getSegments().length, 0);
+
+  // Rétrogradation Gemini Live (classification des coupures WebSocket + sélection du secours)
+  assert.equal(liveGeminiCtx.classifyLiveCloseReason(1008, 'Resource exhausted: 429 rate limit'), 'quota');
+  assert.equal(liveGeminiCtx.classifyLiveCloseReason(1008, 'Session closed due to client inactivity.'), 'inactivity');
+  assert.equal(liveGeminiCtx.classifyLiveCloseReason(1011, '503 High demand overloaded'), 'overloaded');
+  assert.equal(liveGeminiCtx.classifyLiveCloseReason(1008, 'Model not found'), 'unavailable');
+  assert.equal(liveGeminiCtx.classifyLiveCloseReason(1006, ''), 'transient');
+  assert.equal(
+    liveGeminiCtx.pickNextLiveFallbackModel('gemini-transcribe-live-1', []),
+    'gemini-3.5-transcribe-live'
+  );
+  assert.equal(
+    liveGeminiCtx.pickNextLiveFallbackModel('gemini-3.5-transcribe-live', ['gemini-transcribe-live-1']),
+    null
+  );
+  assert.equal(
+    liveGeminiCtx.pickNextLiveFallbackModel('gemini-3.5-transcribe-live', []),
+    'gemini-transcribe-live-1'
+  );
+
   console.log('critical tests passed');
 })();

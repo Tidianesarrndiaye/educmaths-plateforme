@@ -680,6 +680,7 @@ function initTranscription() {
   const collapseBtn = document.getElementById("transcript-collapse-btn");
   const bodyEl = document.getElementById("transcript-body");
   const toggleBtn = document.getElementById("record-toggle-btn");
+  const stopBtn = document.getElementById("record-stop-btn");
   const clearBtn = document.getElementById("clear-transcript-btn");
   const timerBadge = document.getElementById("record-timer-badge");
   const sessionMetaEl = document.getElementById("transcript-session-meta");
@@ -714,13 +715,21 @@ function initTranscription() {
   const canRecordMedia = Boolean(
     navigator.mediaDevices && navigator.mediaDevices.getUserMedia && typeof MediaRecorder !== "undefined"
   );
+  const canStreamLive = Boolean(
+    navigator.mediaDevices &&
+    navigator.mediaDevices.getUserMedia &&
+    (window.AudioContext || window.webkitAudioContext) &&
+    typeof WebSocket !== "undefined"
+  );
   const AI_AUDIO_MIN_MS = 15000;
   const AI_AUDIO_MAX_MS = 30000;
   const AI_AUDIO_FALLBACK_MS = 25000;
   const AI_SILENCE_HOLD_MS = 350;
   const AI_SILENCE_RMS_THRESHOLD = 0.012;
   const AI_CHUNK_SILENT_RMS_THRESHOLD = 0.005;
-  const ENGINE_LABELS = { browser: "Navigateur", gemini: "Gemini Audio", nvidia: "NVIDIA NIM" };
+  const LIVE_SILENCE_END_HOLD_MS = 900;
+  const LIVE_FLUSH_DEBOUNCE_MS = 1400;
+  const ENGINE_LABELS = { browser: "Navigateur", "gemini-live": "Gemini Live", gemini: "Gemini Audio", nvidia: "NVIDIA NIM" };
 
   let aiStream = null;
   let aiRecorder = null;
@@ -731,9 +740,28 @@ function initTranscription() {
   let aiAnalyserData = null;
   let aiPendingCount = 0;
   let aiTranscribeChain = Promise.resolve();
+  let liveSession = null;
+  let liveStream = null;
+  let liveAudioContext = null;
+  let liveSource = null;
+  let liveProcessor = null;
+  let liveZeroGain = null;
+  let liveTurnBuffer = "";
+  let liveInterimChunk = "";
+  let liveCommittedPrefix = "";
+  let liveLastRawFinal = "";
+  let liveStreamCumulative = false;
+  let liveFlushTimer = null;
+  let liveReconnectTimer = null;
+  let liveReconnectAttempts = 0;
+  const liveTriedModels = new Set();
+  let liveSilenceSinceMs = 0;
+  let liveHasSpokenSinceStreamEnd = false;
+  let liveStreamEndSent = false;
   let recordingEngineMode = "browser";
   let speechRecognizerRunning = false;
   let stopFallbackTimer = null;
+  let pendingEndSessionAfterStop = false;
 
   try {
     const savedEngine = localStorage.getItem("em_dictation_engine");
@@ -749,10 +777,22 @@ function initTranscription() {
   } catch (_) { /* ignore */ }
 
   const selectedEngine = () => (engineSelect ? engineSelect.value : "browser");
-  const isSelectedEngineSupported = () => (selectedEngine() === "browser" ? Boolean(SR) : canRecordMedia);
-  const unsupportedEngineMessage = () => (selectedEngine() === "browser"
-    ? "⚠️ Dictée navigateur non supportée ici (utilise Chrome/Edge ou choisis Gemini Audio / NVIDIA NIM)."
-    : "⚠️ Capture microphone (MediaRecorder) non supportée par ce navigateur.");
+  const isSelectedEngineSupported = () => {
+    const eng = selectedEngine();
+    if (eng === "browser") return Boolean(SR);
+    if (eng === "gemini-live") return canStreamLive;
+    return canRecordMedia;
+  };
+  const unsupportedEngineMessage = () => {
+    const eng = selectedEngine();
+    if (eng === "browser") {
+      return "⚠️ Dictée navigateur non supportée ici (utilise Chrome/Edge ou choisis Gemini Live / Gemini Audio / NVIDIA NIM).";
+    }
+    if (eng === "gemini-live") {
+      return "⚠️ Streaming temps réel (AudioContext / WebSocket / micro) non supporté par ce navigateur.";
+    }
+    return "⚠️ Capture microphone (MediaRecorder) non supportée par ce navigateur.";
+  };
 
   const currentElapsedMs = () => {
     if (!isRecording) return sessionStore.getElapsedMs();
@@ -777,6 +817,32 @@ function initTranscription() {
     if (liveTimeEl) liveTimeEl.textContent = EM_DICTATION.formatDuration(secs);
     if (sessionMetaEl) {
       sessionMetaEl.textContent = EM_DICTATION.formatSessionHeader(sessionStore.getSessionStartedAt());
+    }
+  };
+
+  const updateRecordButtonsUi = () => {
+    const hasSegments = sessionStore.getSegments().length > 0;
+    const isEnded = sessionStore.isEnded();
+    if (isRecording) {
+      if (toggleBtn) {
+        toggleBtn.disabled = false;
+        toggleBtn.textContent = "⏸ Mettre en pause";
+      }
+      if (stopBtn) stopBtn.style.display = "";
+      return;
+    }
+    if (toggleBtn) {
+      toggleBtn.disabled = !isSelectedEngineSupported();
+      if (hasSegments && isEnded) {
+        toggleBtn.textContent = "🎙 Nouvelle dictée";
+      } else if (hasSegments) {
+        toggleBtn.textContent = "🎙 Reprendre";
+      } else {
+        toggleBtn.textContent = "🎙 Démarrer la dictée";
+      }
+    }
+    if (stopBtn) {
+      stopBtn.style.display = hasSegments && !isEnded ? "" : "none";
     }
   };
 
@@ -836,9 +902,11 @@ function initTranscription() {
         } else if (isRecording && isAiActive) {
           liveBarEl.classList.add("is-idle");
           if (liveTimeEl) liveTimeEl.textContent = EM_DICTATION.formatDuration(currentElapsedSec());
-          liveTextEl.textContent = aiPendingCount > 0
-            ? `🎙 Enregistrement · transcription (${engineLabel}) en cours…`
-            : `🎙 Enregistrement audio (${engineLabel}) — coupe auto sur silence (15–30 s)…`;
+          liveTextEl.textContent = recordingEngineMode === "gemini-live"
+            ? "🎙 Streaming temps réel (Gemini Live) — à l'écoute…"
+            : (aiPendingCount > 0
+              ? `🎙 Enregistrement · transcription (${engineLabel}) en cours…`
+              : `🎙 Enregistrement audio (${engineLabel}) — coupe auto sur silence (15–30 s)…`);
         } else {
           liveBarEl.classList.add("is-idle");
           if (liveTimeEl) liveTimeEl.textContent = EM_DICTATION.formatDuration(currentElapsedSec());
@@ -852,6 +920,7 @@ function initTranscription() {
     }
 
     updateTimerUi();
+    updateRecordButtonsUi();
 
     if (!listEl) return;
     // Pendant une édition inline active, ne pas réécrire la liste sur onresult/onend
@@ -1055,19 +1124,40 @@ function initTranscription() {
     });
   }
 
+  const resetTranscriptSession = () => {
+    clearInterval(timerInterval);
+    timerInterval = null;
+    sessionGeneration++;
+    sessionStore.clear();
+    selectedSegmentIds.clear();
+    editingSegmentId = null;
+    baseElapsedMs = 0;
+    clearPersistedTranscriptDraft();
+    statusEl.textContent = "";
+    renderTranscriptSegments();
+  };
+
   if (clearBtn) {
     clearBtn.addEventListener("click", () => {
       if (sessionStore.getSegments().length && !confirm("Effacer toute la transcription de cette session ?")) return;
+      pendingEndSessionAfterStop = false;
       stopRecordingIfActive();
-      clearInterval(timerInterval);
-      timerInterval = null;
-      sessionGeneration++;
-      sessionStore.clear();
-      selectedSegmentIds.clear();
-      editingSegmentId = null;
-      baseElapsedMs = 0;
-      clearPersistedTranscriptDraft();
-      statusEl.textContent = "";
+      resetTranscriptSession();
+    });
+  }
+
+  if (stopBtn) {
+    stopBtn.addEventListener("click", () => {
+      if (isRecording) {
+        pendingEndSessionAfterStop = true;
+        activeStopRecordingHandler();
+        return;
+      }
+      if (!sessionStore.getSegments().length || sessionStore.isEnded()) return;
+      sessionStore.markEnded();
+      statusEl.textContent = "✓ Dictée terminée — insère tes passages ou démarre une nouvelle dictée.";
+      statusEl.classList.remove("recording");
+      persistTranscriptSession(sessionStore);
       renderTranscriptSegments();
     });
   }
@@ -1159,9 +1249,16 @@ function initTranscription() {
     if (langSelect) langSelect.disabled = false;
     if (engineSelect) engineSelect.disabled = false;
     const hasSegments = sessionStore.getSegments().length > 0;
-    if (toggleBtn) {
-      toggleBtn.disabled = !isSelectedEngineSupported();
-      toggleBtn.textContent = hasSegments ? "🎙 Reprendre" : "🎙 Démarrer la dictée";
+    if (pendingEndSessionAfterStop) {
+      pendingEndSessionAfterStop = false;
+      if (hasSegments) {
+        sessionStore.markEnded();
+        statusEl.textContent = "✓ Dictée terminée — insère tes passages ou démarre une nouvelle dictée.";
+      } else {
+        sessionStore.clear();
+        clearPersistedTranscriptDraft();
+        statusEl.textContent = "";
+      }
     }
     statusEl.classList.remove("recording");
     if (!statusEl.textContent.startsWith("⚠️") && !statusEl.textContent.startsWith("✓")) {
@@ -1388,6 +1485,343 @@ function initTranscription() {
     startAiChunkCycle(activeRunCourseKey, generation, engine, lang);
   };
 
+  const appendLiveText = (current, chunk) => {
+    const piece = String(chunk || "").trim();
+    if (!piece) return current;
+    if (!current) return piece;
+    if (piece.startsWith(current) && piece.length >= current.length) return piece;
+    const needsSpace = !/[\s'’(-]$/.test(current) && !/^[,.;:!?%)\]]/.test(piece);
+    return needsSpace ? `${current} ${piece}` : `${current}${piece}`;
+  };
+
+  const releaseLiveMedia = () => {
+    clearTimeout(liveFlushTimer);
+    liveFlushTimer = null;
+    clearTimeout(liveReconnectTimer);
+    liveReconnectTimer = null;
+    if (liveSession) {
+      const s = liveSession;
+      liveSession = null;
+      try { s.close(); } catch (_) { /* ignore */ }
+    }
+    if (liveProcessor) {
+      try { liveProcessor.onaudioprocess = null; liveProcessor.disconnect(); } catch (_) { /* ignore */ }
+      liveProcessor = null;
+    }
+    if (liveSource) {
+      try { liveSource.disconnect(); } catch (_) { /* ignore */ }
+      liveSource = null;
+    }
+    if (liveZeroGain) {
+      try { liveZeroGain.disconnect(); } catch (_) { /* ignore */ }
+      liveZeroGain = null;
+    }
+    if (liveAudioContext) {
+      try { liveAudioContext.close(); } catch (_) { /* ignore */ }
+      liveAudioContext = null;
+    }
+    if (liveStream) {
+      try { liveStream.getTracks().forEach((track) => track.stop()); } catch (_) { /* ignore */ }
+      liveStream = null;
+    }
+    liveTurnBuffer = "";
+    liveInterimChunk = "";
+    liveCommittedPrefix = "";
+    liveLastRawFinal = "";
+    liveStreamCumulative = false;
+    liveTriedModels.clear();
+    liveSilenceSinceMs = 0;
+    liveHasSpokenSinceStreamEnd = false;
+    liveStreamEndSent = false;
+  };
+
+  const commitLiveBuffer = (courseKey, generation) => {
+    clearTimeout(liveFlushTimer);
+    liveFlushTimer = null;
+    liveInterimChunk = "";
+    if (liveLastRawFinal) {
+      liveCommittedPrefix = liveLastRawFinal;
+    }
+    const textToCommit = liveTurnBuffer.trim();
+    liveTurnBuffer = "";
+    if (generation !== sessionGeneration || `${SUBJECT.slug}::${COURSE.id}` !== courseKey) return;
+    if (!textToCommit) {
+      sessionStore.setInterim("", currentElapsedSec(), new Date().toISOString());
+      renderTranscriptSegments({ preserveInlineEdit: true });
+      return;
+    }
+    sessionStore.commitLiveFinal(textToCommit, currentElapsedSec(), new Date().toISOString());
+    persistTranscriptSession(sessionStore);
+    renderTranscriptSegments({ preserveInlineEdit: true });
+  };
+
+  const openGeminiLiveWs = async ({ courseKey, generation, modelOverride = null }) => {
+    if (!recordingShouldContinue || generation !== sessionGeneration) return;
+    if (liveSession) {
+      const prev = liveSession;
+      liveSession = null;
+      try { prev.close(); } catch (_) { /* ignore */ }
+    }
+    liveCommittedPrefix = "";
+    liveLastRawFinal = "";
+    liveStreamCumulative = false;
+    const autoFallback = await EM_GEMINI.geminiAutoFallbackEnabled();
+    let sessionRef = null;
+    let lastWsError = null;
+    const scheduleLiveReconnect = (nextModel, delayMs) => {
+      liveReconnectTimer = setTimeout(() => {
+        openGeminiLiveWs({ courseKey, generation, modelOverride: nextModel }).catch((err) => {
+          recordingShouldContinue = false;
+          releaseLiveMedia();
+          statusEl.textContent = `⚠️ ${err.message}`;
+          finishRecordingUi();
+        });
+      }, delayMs);
+    };
+    const session = await EM_GEMINI.openLiveTranscribeSession({
+      model: modelOverride || undefined,
+      onSetupComplete: ({ model }) => {
+        if (sessionRef !== liveSession || !recordingShouldContinue) return;
+        liveReconnectAttempts = 0;
+        statusEl.textContent = `Enregistrement en direct (Gemini Live · ${model})…`;
+      },
+      onInterim: (text) => {
+        if (sessionRef !== liveSession || !isRecording || generation !== sessionGeneration || `${SUBJECT.slug}::${COURSE.id}` !== courseKey) return;
+        const rawInterim = String(text || "").trim();
+        const { delta, matchedPrefix } = EM_DICTATION.extractLiveDelta(liveCommittedPrefix, rawInterim);
+        liveInterimChunk = delta;
+        const combined = matchedPrefix ? delta : appendLiveText(liveTurnBuffer, delta);
+        sessionStore.setInterim(combined, currentElapsedSec(), new Date().toISOString());
+        renderTranscriptSegments({ preserveInlineEdit: true });
+      },
+      onFinal: (chunk, parsed) => {
+        if (sessionRef !== liveSession || generation !== sessionGeneration || `${SUBJECT.slug}::${COURSE.id}` !== courseKey) return;
+        liveReconnectAttempts = 0;
+        if (chunk && chunk.trim()) {
+          const fromCommitted = EM_DICTATION.extractLiveDelta(liveCommittedPrefix, chunk);
+          const fromLastRaw = liveLastRawFinal
+            ? EM_DICTATION.extractLiveDelta(liveLastRawFinal, chunk)
+            : { delta: chunk, matchedPrefix: false };
+          if (fromCommitted.matchedPrefix || fromLastRaw.matchedPrefix) {
+            liveStreamCumulative = true;
+          }
+          liveLastRawFinal = chunk.trim();
+          liveTurnBuffer = liveStreamCumulative
+            ? fromCommitted.delta
+            : appendLiveText(liveTurnBuffer, fromCommitted.delta);
+          liveInterimChunk = "";
+        }
+        const trimmed = liveTurnBuffer.trim();
+        if (parsed.turnComplete || (trimmed.length >= 25 && /[.!?…]$/.test(trimmed))) {
+          commitLiveBuffer(courseKey, generation);
+          return;
+        }
+        if (trimmed) {
+          sessionStore.setInterim(trimmed, currentElapsedSec(), new Date().toISOString());
+          renderTranscriptSegments({ preserveInlineEdit: true });
+          clearTimeout(liveFlushTimer);
+          liveFlushTimer = setTimeout(() => commitLiveBuffer(courseKey, generation), LIVE_FLUSH_DEBOUNCE_MS);
+        }
+      },
+      onGoAway: () => {
+        if (sessionRef !== liveSession || !recordingShouldContinue) return;
+        commitLiveBuffer(courseKey, generation);
+        const s = liveSession;
+        liveSession = null;
+        try { s?.close(); } catch (_) { /* ignore */ }
+        liveReconnectAttempts = 0;
+        statusEl.textContent = "🔄 Renouvellement de la session Gemini Live…";
+        scheduleLiveReconnect(session.getModel(), 150);
+      },
+      onError: (err) => {
+        lastWsError = err;
+      },
+      onClose: ({ code, reason, wasSetupComplete, closedByClient }) => {
+        if (sessionRef !== liveSession) return;
+        liveSession = null;
+        if (closedByClient || !recordingShouldContinue) return;
+        commitLiveBuffer(courseKey, generation);
+
+        const currentModel = session.getModel();
+        const kind = EM_GEMINI.classifyLiveCloseReason(code, reason);
+        const nextModel = autoFallback
+          ? EM_GEMINI.pickNextLiveFallbackModel(currentModel, [...liveTriedModels])
+          : null;
+
+        // Bascule immédiate si : échec avant setup, quota/429, modèle indisponible, ou 503 après 1 retry.
+        const shouldSwitchImmediately = Boolean(nextModel) && (
+          !wasSetupComplete ||
+          kind === "quota" ||
+          kind === "unavailable" ||
+          (kind === "overloaded" && liveReconnectAttempts >= 1)
+        );
+        if (shouldSwitchImmediately) {
+          liveTriedModels.add(currentModel);
+          liveReconnectAttempts = 0;
+          EM_COMMON.toast(`⚠️ ${currentModel} indisponible (${kind}) → bascule sur ${nextModel}`, 4000);
+          statusEl.textContent = `🔄 Bascule Gemini Live vers ${nextModel}…`;
+          scheduleLiveReconnect(nextModel, 150);
+          return;
+        }
+
+        const maxSameModelRetries = kind === "overloaded" ? 1 : 3;
+        if (wasSetupComplete && kind !== "quota" && kind !== "unavailable" && liveReconnectAttempts < maxSameModelRetries) {
+          liveReconnectAttempts++;
+          statusEl.textContent = "🔄 Reconnexion Gemini Live…";
+          scheduleLiveReconnect(currentModel, kind === "overloaded" ? 900 : 400);
+          return;
+        }
+
+        if (nextModel) {
+          liveTriedModels.add(currentModel);
+          liveReconnectAttempts = 0;
+          EM_COMMON.toast(`⚠️ ${currentModel} instable → bascule sur ${nextModel}`, 4000);
+          statusEl.textContent = `🔄 Bascule Gemini Live vers ${nextModel}…`;
+          scheduleLiveReconnect(nextModel, 150);
+          return;
+        }
+
+        recordingShouldContinue = false;
+        releaseLiveMedia();
+        const errMsg = lastWsError ? lastWsError.message : "Session Gemini Live interrompue.";
+        statusEl.textContent = `⚠️ ${errMsg}`;
+        EM_COMMON.toast(errMsg, 5000);
+        finishRecordingUi();
+      },
+    });
+    sessionRef = session;
+    liveSession = session;
+  };
+
+  const stopGeminiLiveRecording = () => {
+    recordingShouldContinue = false;
+    clearTimeout(liveReconnectTimer);
+    liveReconnectTimer = null;
+    clearTimeout(liveFlushTimer);
+    liveFlushTimer = null;
+    if (liveProcessor) {
+      try { liveProcessor.onaudioprocess = null; } catch (_) { /* ignore */ }
+    }
+    try { liveSession?.sendAudioStreamEnd(); } catch (_) { /* ignore */ }
+    const courseKey = activeRunCourseKey;
+    const generation = sessionGeneration;
+    clearTimeout(stopFallbackTimer);
+    stopFallbackTimer = setTimeout(() => {
+      if (recordingEngineMode === "gemini-live") {
+        commitLiveBuffer(courseKey, generation);
+        sessionStore.flushInterimOnEnd(currentElapsedSec(), new Date().toISOString());
+        releaseLiveMedia();
+        finishRecordingUi();
+      }
+    }, 300);
+  };
+
+  const startGeminiLiveRecording = async () => {
+    if (!(await EM_GEMINI.geminiApiKey())) {
+      EM_COMMON.toast("⚠️ Configure d'abord ta clé API Gemini dans Assistant IA → Réglages.", 5000);
+      return;
+    }
+    if (typeof EM_GEMINI.openLiveTranscribeSession !== "function") {
+      statusEl.textContent = "⚠️ Module Gemini Live indisponible (rafraîchis la page).";
+      return;
+    }
+    setCollapsed(false);
+    editingSegmentId = null;
+    recordingEngineMode = "gemini-live";
+    activeRunCourseKey = `${SUBJECT.slug}::${COURSE.id}`;
+    const courseKey = activeRunCourseKey;
+    const generation = sessionGeneration;
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+    } catch (err) {
+      statusEl.textContent = `⚠️ Accès micro refusé : ${err.message}`;
+      return;
+    }
+
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) {
+      try { stream.getTracks().forEach((t) => t.stop()); } catch (_) { /* ignore */ }
+      statusEl.textContent = unsupportedEngineMessage();
+      return;
+    }
+
+    liveStream = stream;
+    liveTurnBuffer = "";
+    liveInterimChunk = "";
+    liveReconnectAttempts = 0;
+    liveTriedModels.clear();
+    liveSilenceSinceMs = 0;
+    liveHasSpokenSinceStreamEnd = false;
+    liveStreamEndSent = false;
+
+    try {
+      liveAudioContext = new AudioCtx();
+      if (liveAudioContext.state === "suspended") {
+        await liveAudioContext.resume();
+      }
+      liveSource = liveAudioContext.createMediaStreamSource(stream);
+      liveProcessor = liveAudioContext.createScriptProcessor(4096, 1, 1);
+      liveZeroGain = liveAudioContext.createGain();
+      liveZeroGain.gain.value = 0;
+      liveSource.connect(liveProcessor);
+      liveProcessor.connect(liveZeroGain);
+      liveZeroGain.connect(liveAudioContext.destination);
+
+      liveProcessor.onaudioprocess = (ev) => {
+        if (!recordingShouldContinue || !liveSession) return;
+        const input = ev.inputBuffer?.getChannelData(0);
+        if (!input || !input.length) return;
+        const { base64, rms } = EM_DICTATION.float32ToPcm16Base64(input, liveAudioContext.sampleRate);
+        liveSession.sendPcmBase64(base64, 16000);
+
+        if (rms >= AI_SILENCE_RMS_THRESHOLD) {
+          liveHasSpokenSinceStreamEnd = true;
+          liveSilenceSinceMs = 0;
+          liveStreamEndSent = false;
+        } else if (liveHasSpokenSinceStreamEnd && !liveStreamEndSent) {
+          if (!liveSilenceSinceMs) {
+            liveSilenceSinceMs = Date.now();
+          } else if (Date.now() - liveSilenceSinceMs >= LIVE_SILENCE_END_HOLD_MS) {
+            liveSession.sendAudioStreamEnd();
+            liveStreamEndSent = true;
+            liveHasSpokenSinceStreamEnd = false;
+          }
+        }
+      };
+    } catch (err) {
+      releaseLiveMedia();
+      statusEl.textContent = `⚠️ AudioContext impossible : ${err.message}`;
+      return;
+    }
+
+    runStartedAtMs = Date.now();
+    baseElapsedMs = sessionStore.getElapsedMs();
+    recordingShouldContinue = true;
+    isRecording = true;
+    if (langSelect) langSelect.disabled = true;
+    if (engineSelect) engineSelect.disabled = true;
+    toggleBtn.textContent = "⏸ Mettre en pause";
+    statusEl.textContent = "Connexion à Gemini Live…";
+    statusEl.classList.add("recording");
+    clearInterval(timerInterval);
+    timerInterval = setInterval(updateTimerUi, 500);
+    updateTimerUi();
+    renderTranscriptSegments();
+
+    try {
+      await openGeminiLiveWs({ courseKey, generation });
+    } catch (err) {
+      recordingShouldContinue = false;
+      releaseLiveMedia();
+      statusEl.textContent = `⚠️ ${err.message}`;
+      EM_COMMON.toast(err.message, 5000);
+      finishRecordingUi();
+    }
+  };
+
   activeStopRecordingHandler = () => {
     if (!isRecording) return;
     if (recordingEngineMode === "browser") {
@@ -1409,6 +1843,9 @@ function initTranscription() {
         sessionStore.flushInterimOnEnd(currentElapsedSec(), new Date().toISOString());
         finishRecordingUi();
       }
+    } else if (recordingEngineMode === "gemini-live") {
+      statusEl.textContent = "Finalisation du streaming…";
+      stopGeminiLiveRecording();
     } else {
       statusEl.textContent = "Finalisation de l'audio…";
       stopAiAudioRecording();
@@ -1416,6 +1853,7 @@ function initTranscription() {
   };
 
   const applyRestoredSessionState = () => {
+    pendingEndSessionAfterStop = false;
     sessionGeneration++;
     sessionStore = EM_DICTATION.createSessionStore(readPersistedTranscriptDraft());
     selectedSegmentIds.clear();
@@ -1429,16 +1867,16 @@ function initTranscription() {
     if (statusEl) {
       statusEl.classList.remove("recording");
       if (hasRestored) {
-        statusEl.textContent = sessionStore.hasUninsertedChanges()
-          ? `📝 Session restaurée (${sessionStore.getSegments().length} passage(s) non encore inséré(s)).`
-          : `📝 Dernière transcription conservée (${sessionStore.getSegments().length} passage(s)).`;
+        if (sessionStore.isEnded()) {
+          statusEl.textContent = `✓ Dernière dictée terminée (${sessionStore.getSegments().length} passage(s)).`;
+        } else {
+          statusEl.textContent = sessionStore.hasUninsertedChanges()
+            ? `📝 Session restaurée (${sessionStore.getSegments().length} passage(s) non encore inséré(s)).`
+            : `📝 Dernière transcription conservée (${sessionStore.getSegments().length} passage(s)).`;
+        }
       } else {
         statusEl.textContent = !isSelectedEngineSupported() ? unsupportedEngineMessage() : "";
       }
-    }
-    if (toggleBtn) {
-      toggleBtn.disabled = !isSelectedEngineSupported();
-      toggleBtn.textContent = hasRestored ? "🎙 Reprendre" : "🎙 Démarrer la dictée";
     }
     renderTranscriptSegments();
     updateTranscriptTargetSelectLabel();
@@ -1451,10 +1889,13 @@ function initTranscription() {
         sessionStore.flushInterimOnEnd(currentElapsedSec(), new Date().toISOString());
         try { speechRecognizer?.stop(); } catch (_) { /* déjà arrêté */ }
         finishRecordingUi();
+      } else if (recordingEngineMode === "gemini-live") {
+        stopGeminiLiveRecording();
       } else {
         stopAiAudioRecording();
       }
     } else {
+      releaseLiveMedia();
       persistTranscriptSession(sessionStore);
     }
     activeRunCourseKey = null;
@@ -1466,6 +1907,7 @@ function initTranscription() {
 
   const destroy = () => {
     onBeforeCourseLeave();
+    releaseLiveMedia();
     activeStopRecordingHandler = null;
     clearTimeout(stopFallbackTimer);
     stopFallbackTimer = null;
@@ -1571,7 +2013,21 @@ function initTranscription() {
 
   toggleBtn.addEventListener("click", () => {
     if (!isRecording) {
+      if (sessionStore.isEnded() && sessionStore.getSegments().length > 0) {
+        if (
+          sessionStore.hasUninsertedChanges() &&
+          !confirm("La dictée terminée contient des passages non encore insérés. Démarrer une nouvelle session et effacer l'ancienne ?")
+        ) {
+          return;
+        }
+        resetTranscriptSession();
+      }
+      pendingEndSessionAfterStop = false;
       const engine = selectedEngine();
+      if (engine === "gemini-live") {
+        startGeminiLiveRecording();
+        return;
+      }
       if (engine !== "browser") {
         startAiAudioRecording(engine);
         return;

@@ -11,6 +11,7 @@ Ce registre recense les fonctionnalités ajoutées, les améliorations d’ergon
 
 | Date | Version / Cycle | Évolution | Type | Fichiers clés |
 |---|---|---|---|---|
+| 2026-12-15 | `3.3.0` | Dictée temps réel Gemini Live (`WebSocket`), bouton Arrêter / Nouvelle dictée et rétrogradation Live (`EV-12`) | Fonctionnalité | `cours.html`, `assistant.html`, `js/ai-gemini.js`, `js/dictation-transcript.js`, `js/app-cours.js`, `js/app-assistant.js`, `tests/critical.test.js` |
 | 2026-12-15 | `3.2.0` | Persistance des résumés sur disque (`resumes/`) & garde anti-réponse vide Gemini | Fonctionnalité | `outils/serveur.py`, `js/db.js`, `js/app-cours.js`, `js/ai-gemini.js`, `tests/critical.test.js`, `tests/test_serveur_logging.py` |
 | 2026-12-14 | `3.2.0` | Correctif superposition topbar / défilement (`view-transition-name`) | Correctif | `css/style.css` |
 | 2026-12-14 | `3.2.0` | Transcription audio IA multi-fournisseurs (Gemini Audio & NVIDIA Riva gRPC) (`EV-06`) | Fonctionnalité | `cours.html`, `assistant.html`, `js/dictation-transcript.js`, `js/ai-gemini.js`, `js/ai-nvidia.js`, `js/app-cours.js`, `js/app-assistant.js`, `outils/serveur.py`, `pyproject.toml`, `requirements.txt`, `tests/critical.test.js`, `tests/test_serveur_logging.py` |
@@ -34,6 +35,25 @@ Ce registre recense les fonctionnalités ajoutées, les améliorations d’ergon
 ---
 
 ## Journal détaillé
+
+### Version 3.3.0 (`2026-12-15`)
+
+#### 1. Dictée vocale en streaming temps réel via Gemini Live API (`EV-12`)
+- **Date & référence** : `2026-12-15` · `3.3.0`
+- **Contexte** : `EV-06` découpait l’audio en tranches WAV de 15–30 s soumises aux quotas journaliers RPD de `:generateContent`. Les modèles Gemini Live (`gemini-transcribe-live-1`, `gemini-3.5-transcribe-live`) disposent d’un RPM/RPD illimité et transcrivent en flux continu sans coupure entre tranches.
+- **Solution mise en place** :
+  - Ajout de l’encodage PCM 16 kHz mono base64 (`float32ToPcm16Base64`), de l’état intermédiaire (`setInterim`, `commitLiveFinal`) et du dédupliqueur de flux cumulatif (`extractLiveDelta`) dans `js/dictation-transcript.js` afin d’éviter toute répétition d’un segment à l’autre.
+  - Ajout du client WebSocket `openLiveTranscribeSession()` (`v1beta` `BidiGenerateContent`) dans `js/ai-gemini.js`, gérant le tampon avant `setupComplete`, les messages `string`/`Blob`/`ArrayBuffer`, les événements `interimInputTranscription`/`inputTranscription`/`goAway`, et la rétrogradation automatique `classifyLiveCloseReason()` + `pickNextLiveFallbackModel()` (bascule immédiate sur `429`/indisponibilité, 1 retry avant bascule sur `503`, reconnexion sur `goAway`).
+  - Ajout du moteur **`⚡ Gemini Live (streaming)`** dans `cours.html` / `js/app-cours.js` avec capture `AudioContext` + Hybrid VAD (`audioStreamEnd` sur silence) et réglages `gemini_live_model` / `gemini_live_mode` (`smart` ou `verbatim`) dans `assistant.html` / `js/app-assistant.js`.
+
+#### 2. Clôture explicite de session dictée (`⏹ Arrêter` / `🎙 Nouvelle dictée`)
+- **Date & référence** : `2026-12-15` · `3.3.0`
+- **Contexte** : Mettre en pause conservait indéfiniment la session en cours ; passer à une nouvelle prise de notes nécessitait de supprimer manuellement la transcription.
+- **Solution mise en place** :
+  - Ajout de l’état persistant `ended` (`isEnded()`, `markEnded()`) dans `js/dictation-transcript.js`, du bouton **`⏹ Arrêter`** dans `cours.html`, et du basculement vers **`🎙 Nouvelle dictée`** dans `js/app-cours.js` (les passages terminés restent consultables/insérables avant de démarrer la session suivante, avec confirmation s’il reste du texte non inséré).
+- **Vérification / Garde-fous** : Couvert par `tests/critical.test.js` (`float32ToPcm16Base64`, `extractLiveDelta`, `isEnded`/`markEnded`, protocole `BidiGenerateContent`, simulation WebSocket avec `Blob`, `classifyLiveCloseReason` et `pickNextLiveFallbackModel`) et `python -m unittest discover -s tests -p "test_*.py"`.
+
+---
 
 ### Version 3.2.0 (`2026-12-15`)
 

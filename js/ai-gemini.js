@@ -15,6 +15,17 @@
 const GEMINI_DEFAULT_MODEL = "gemini-flash-lite-latest";
 const GEMINI_DEFAULT_AUDIO_MODEL = "gemini-3.1-flash-lite";
 const GEMINI_DEFAULT_HEAVY_MODEL = "gemini-3.6-flash";
+const GEMINI_DEFAULT_LIVE_MODEL = "gemini-transcribe-live-1";
+const GEMINI_LIVE_FALLBACK_MODEL = "gemini-3.5-transcribe-live";
+const GEMINI_LIVE_FALLBACK_CHAIN = [
+  "gemini-transcribe-live-1",
+  "gemini-3.5-transcribe-live",
+];
+const GEMINI_LIVE_WS_URL = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
+const GEMINI_LIVE_MODELS = [
+  { id: "gemini-transcribe-live-1", label: "gemini-transcribe-live-1 (50K TPM, illimité/j — recommandé)" },
+  { id: "gemini-3.5-transcribe-live", label: "gemini-3.5-transcribe-live (20K TPM, illimité/j)" },
+];
 const GEMINI_FALLBACK_CHAIN = [
   "gemini-3.5-flash-lite",
   "gemini-3.1-flash-lite",
@@ -255,6 +266,266 @@ async function transcribeAudio({ base64, mimeType = "audio/wav", language = "fr-
   return { text: (res.text || "").trim(), raw: res.raw };
 }
 
+function buildLiveTranscribeSetupMessage({ model = GEMINI_DEFAULT_LIVE_MODEL, mode = "smart" } = {}) {
+  const cleanModel = String(model || GEMINI_DEFAULT_LIVE_MODEL).trim() || GEMINI_DEFAULT_LIVE_MODEL;
+  const normalizedModel = cleanModel.startsWith("models/") ? cleanModel : `models/${cleanModel}`;
+  const cleanMode = mode === "verbatim" ? "verbatim" : "smart";
+  return {
+    setup: {
+      model: normalizedModel,
+      generationConfig: {
+        responseModalities: ["TEXT"],
+      },
+      inputAudioTranscription: {
+        mode: cleanMode,
+      },
+    },
+  };
+}
+
+function buildLiveAudioChunkMessage(pcmBase64, sampleRate = 16000) {
+  return {
+    realtimeInput: {
+      audio: {
+        data: String(pcmBase64 || ""),
+        mimeType: `audio/pcm;rate=${Number(sampleRate) || 16000}`,
+      },
+    },
+  };
+}
+
+function buildLiveAudioStreamEndMessage() {
+  return {
+    realtimeInput: {
+      audioStreamEnd: true,
+    },
+  };
+}
+
+function parseLiveTranscribeMessage(payload) {
+  let obj = payload;
+  if (typeof payload === "string") {
+    const trimmed = payload.trim();
+    if (!trimmed) return null;
+    try {
+      obj = JSON.parse(trimmed);
+    } catch (_) {
+      return null;
+    }
+  }
+  if (!obj || typeof obj !== "object") return null;
+
+  if (obj.setupComplete !== undefined) {
+    return { type: "setupComplete" };
+  }
+  if (obj.goAway) {
+    return { type: "goAway", timeLeft: String(obj.goAway.timeLeft || "") };
+  }
+  if (obj.serverContent) {
+    const sc = obj.serverContent;
+    const interimText = String(sc.interimInputTranscription?.text || "");
+    const finalText = String(sc.inputTranscription?.text || "");
+    let modelText = "";
+    if (!interimText && !finalText && Array.isArray(sc.modelTurn?.parts)) {
+      modelText = sc.modelTurn.parts
+        .filter((p) => p && p.text && !p.thought)
+        .map((p) => p.text)
+        .join("");
+    }
+    return {
+      type: "content",
+      interimText,
+      finalText,
+      modelText,
+      turnComplete: Boolean(sc.turnComplete),
+    };
+  }
+  return null;
+}
+
+async function decodeLiveWsPayload(raw) {
+  if (typeof raw === "string") return raw;
+  if (raw && typeof raw.text === "function") return await raw.text();
+  if (raw instanceof ArrayBuffer || ArrayBuffer.isView(raw)) {
+    return new TextDecoder().decode(raw);
+  }
+  return "";
+}
+
+function classifyLiveCloseReason(code, reason = "") {
+  const numCode = Number(code) || 0;
+  const msg = String(reason || "");
+  if (/quota|rate.?limit|resource.?exhausted|429|too many/i.test(msg)) {
+    return "quota";
+  }
+  if (numCode === 1008 && /inactivity/i.test(msg)) {
+    return "inactivity";
+  }
+  if (numCode === 1011 || numCode === 1013 || /503|overloaded|high demand|unavailable|internal/i.test(msg)) {
+    return "overloaded";
+  }
+  if (numCode === 1007 || numCode === 1008 || /not found|unsupported|invalid/i.test(msg)) {
+    return "unavailable";
+  }
+  return "transient";
+}
+
+function pickNextLiveFallbackModel(currentModel, triedModels = []) {
+  const tried = new Set([...(Array.isArray(triedModels) ? triedModels : []), currentModel].filter(Boolean));
+  for (const candidate of GEMINI_LIVE_FALLBACK_CHAIN) {
+    if (!tried.has(candidate)) return candidate;
+  }
+  return null;
+}
+
+/**
+ * Ouvre une session WebSocket bidirectionnelle Gemini Live Transcribe (v1beta BidiGenerateContent).
+ */
+async function openLiveTranscribeSession(options = {}) {
+  const {
+    model,
+    mode,
+    onSetupComplete,
+    onInterim,
+    onFinal,
+    onGoAway,
+    onError,
+    onClose,
+    WebSocketImpl,
+  } = options;
+
+  const apiKey = await geminiApiKey();
+  if (!apiKey) {
+    throw new Error("Aucune clé API Gemini configurée. Va dans 'Assistant IA' → Réglages pour l'ajouter.");
+  }
+  const resolvedModel = String(
+    model || (await EM_DB.getSetting("gemini_live_model", GEMINI_DEFAULT_LIVE_MODEL)) || GEMINI_DEFAULT_LIVE_MODEL
+  ).trim();
+  const resolvedMode = String(
+    mode || (await EM_DB.getSetting("gemini_live_mode", "smart")) || "smart"
+  ).trim();
+
+  const WS = WebSocketImpl || (typeof globalThis !== "undefined" ? globalThis.WebSocket : undefined);
+  if (typeof WS !== "function") {
+    throw new Error("WebSocket non supporté par cet environnement.");
+  }
+
+  const wsUrl = `${GEMINI_LIVE_WS_URL}?key=${encodeURIComponent(apiKey)}`;
+  const ws = new WS(wsUrl);
+  let ready = false;
+  let wasSetupComplete = false;
+  let closed = false;
+  let closedByClient = false;
+  let errorNotified = false;
+  const pendingChunks = [];
+
+  const emitError = (err) => {
+    if (errorNotified || closedByClient) return;
+    errorNotified = true;
+    onError?.(err instanceof Error ? err : new Error(String(err || "Erreur WebSocket Gemini Live")));
+  };
+
+  ws.onopen = () => {
+    if (closed) return;
+    try {
+      ws.send(JSON.stringify(buildLiveTranscribeSetupMessage({ model: resolvedModel, mode: resolvedMode })));
+    } catch (err) {
+      emitError(err);
+    }
+  };
+
+  ws.onmessage = async (ev) => {
+    if (closed) return;
+    let rawText = "";
+    try {
+      rawText = await decodeLiveWsPayload(ev?.data);
+    } catch (_) {
+      return;
+    }
+    const parsed = parseLiveTranscribeMessage(rawText);
+    if (!parsed) return;
+
+    if (parsed.type === "setupComplete") {
+      ready = true;
+      wasSetupComplete = true;
+      while (pendingChunks.length && !closed && ws.readyState === 1) {
+        try {
+          ws.send(pendingChunks.shift());
+        } catch (_) {
+          break;
+        }
+      }
+      onSetupComplete?.({ model: resolvedModel });
+      return;
+    }
+
+    if (parsed.type === "goAway") {
+      onGoAway?.({ timeLeft: parsed.timeLeft });
+      return;
+    }
+
+    if (parsed.type === "content") {
+      if (parsed.interimText) onInterim?.(parsed.interimText, parsed);
+      const finalChunk = parsed.finalText || parsed.modelText;
+      if (finalChunk || parsed.turnComplete) {
+        onFinal?.(finalChunk, parsed);
+      }
+    }
+  };
+
+  ws.onerror = () => {
+    emitError(new Error(`Erreur de connexion WebSocket Gemini Live (${resolvedModel}).`));
+  };
+
+  ws.onclose = (ev) => {
+    const code = ev?.code ?? 1000;
+    const reason = String(ev?.reason || "");
+    ready = false;
+    closed = true;
+    if (!closedByClient && (!wasSetupComplete || (code !== 1000 && code !== 1005))) {
+      emitError(new Error(`Session Gemini Live fermée (${code}${reason ? " : " + reason : ""}).`));
+    }
+    onClose?.({ code, reason, wasSetupComplete, closedByClient });
+  };
+
+  return {
+    sendPcmBase64(base64, sampleRate = 16000) {
+      if (closed || !base64) return false;
+      const payload = JSON.stringify(buildLiveAudioChunkMessage(base64, sampleRate));
+      if (!ready || ws.readyState !== 1) {
+        if (pendingChunks.length >= 12) pendingChunks.shift();
+        pendingChunks.push(payload);
+        return false;
+      }
+      try {
+        ws.send(payload);
+        return true;
+      } catch (_) {
+        return false;
+      }
+    },
+    sendAudioStreamEnd() {
+      if (closed || !ready || ws.readyState !== 1) return false;
+      try {
+        ws.send(JSON.stringify(buildLiveAudioStreamEndMessage()));
+        return true;
+      } catch (_) {
+        return false;
+      }
+    },
+    close() {
+      if (closed) return;
+      closedByClient = true;
+      closed = true;
+      ready = false;
+      pendingChunks.length = 0;
+      try { ws.close(1000, "client close"); } catch (_) { /* ignore */ }
+    },
+    isReady: () => ready && !closed,
+    getModel: () => resolvedModel,
+  };
+}
+
 window.EM_GEMINI = {
   callGemini,
   transcribeAudio,
@@ -265,7 +536,18 @@ window.EM_GEMINI = {
   DEFAULT_MODEL: GEMINI_DEFAULT_MODEL,
   DEFAULT_AUDIO_MODEL: GEMINI_DEFAULT_AUDIO_MODEL,
   DEFAULT_HEAVY_MODEL: GEMINI_DEFAULT_HEAVY_MODEL,
+  DEFAULT_LIVE_MODEL: GEMINI_DEFAULT_LIVE_MODEL,
+  LIVE_FALLBACK_MODEL: GEMINI_LIVE_FALLBACK_MODEL,
+  LIVE_FALLBACK_CHAIN: GEMINI_LIVE_FALLBACK_CHAIN,
+  LIVE_MODELS: GEMINI_LIVE_MODELS,
   FALLBACK_CHAIN: GEMINI_FALLBACK_CHAIN,
   AVAILABLE_MODELS: GEMINI_AVAILABLE_MODELS,
+  buildLiveTranscribeSetupMessage,
+  buildLiveAudioChunkMessage,
+  buildLiveAudioStreamEndMessage,
+  parseLiveTranscribeMessage,
+  classifyLiveCloseReason,
+  pickNextLiveFallbackModel,
+  openLiveTranscribeSession,
   friendlyFallbackMessage: (err) => geminiFriendlyMessage(0, err && err.message ? err.message : err),
 };

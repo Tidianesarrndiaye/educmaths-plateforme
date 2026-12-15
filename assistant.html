@@ -88,6 +88,23 @@
           <input type="text" id="s-gemini-heavy-model" list="gemini-model-options" placeholder="Ex. gemini-3.6-flash ou vide = principal" />
         </div>
       </div>
+      <div class="grid cols-2" style="margin-top:10px;" data-provider-fields="gemini">
+        <div class="field">
+          <label class="field-label">Modèle Gemini Live (dictée streaming WebSocket)</label>
+          <input type="text" id="s-gemini-live-model" list="gemini-live-model-options" placeholder="gemini-transcribe-live-1" />
+          <datalist id="gemini-live-model-options">
+            <option value="gemini-transcribe-live-1">gemini-transcribe-live-1 (50K TPM, illimité/j — recommandé)</option>
+            <option value="gemini-3.5-transcribe-live">gemini-3.5-transcribe-live (20K TPM, illimité/j)</option>
+          </datalist>
+        </div>
+        <div class="field">
+          <label class="field-label">Mode Gemini Live</label>
+          <select id="s-gemini-live-mode">
+            <option value="smart">Intelligent (ponctué &amp; nettoyé)</option>
+            <option value="verbatim">Mot à mot exact (verbatim)</option>
+          </select>
+        </div>
+      </div>
       <div class="field" style="margin-top:6px;" data-provider-fields="gemini">
         <label class="ctx-check">
           <input type="checkbox" id="s-gemini-auto-fallback" />
