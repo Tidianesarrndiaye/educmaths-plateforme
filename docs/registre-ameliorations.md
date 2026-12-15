@@ -11,6 +11,7 @@ Ce registre recense les fonctionnalités ajoutées, les améliorations d’ergon
 
 | Date | Version / Cycle | Évolution | Type | Fichiers clés |
 |---|---|---|---|---|
+| 2026-12-15 | `3.3.2` | Fiabilisation dictée (capture micro sans coupure AEC/NS, bloc global Gemini Live, VAD 600 ms et `onResult` monotone) | Correctif | `js/ai-gemini.js`, `js/app-cours.js`, `js/dictation-transcript.js`, `tests/critical.test.js` |
 | 2026-12-15 | `3.3.0` | Dictée temps réel Gemini Live (`WebSocket`), bouton Arrêter / Nouvelle dictée et rétrogradation Live (`EV-12`) | Fonctionnalité | `cours.html`, `assistant.html`, `js/ai-gemini.js`, `js/dictation-transcript.js`, `js/app-cours.js`, `js/app-assistant.js`, `tests/critical.test.js` |
 | 2026-12-15 | `3.2.0` | Persistance des résumés sur disque (`resumes/`) & garde anti-réponse vide Gemini | Fonctionnalité | `outils/serveur.py`, `js/db.js`, `js/app-cours.js`, `js/ai-gemini.js`, `tests/critical.test.js`, `tests/test_serveur_logging.py` |
 | 2026-12-14 | `3.2.0` | Correctif superposition topbar / défilement (`view-transition-name`) | Correctif | `css/style.css` |
@@ -35,6 +36,19 @@ Ce registre recense les fonctionnalités ajoutées, les améliorations d’ergon
 ---
 
 ## Journal détaillé
+
+### Version 3.3.2 (`2026-12-15`)
+
+#### 1. Fiabilisation de la dictée temps réel et navigateur (anti-coupures & bloc global auto-corrigé)
+- **Date & référence** : `2026-12-15` · `3.3.2` (`c0de0d8`, `39a9471`)
+- **Contexte** : Des coupures audio (~10 s) et des disparitions de segments déjà dictés pouvaient survenir lorsque le navigateur réinitialisait `e.results` sans passer par `onstart`, lorsque l’annulation d’écho/bruit (`echoCancellation`/`noiseSuppression`) coupait une voix de cours ou pendant les reconnexions WebSocket Gemini Live ; par ailleurs, le découpage forcé de Gemini Live pouvait laisser échapper des répétitions sur les retouches du mode `smart`.
+- **Solution mise en place** :
+  - **Dictée navigateur monotone (`js/dictation-transcript.js`)** : suivi des emplacements finalisés (`finalizedSlots`) dans `onResult` afin de ne jamais effacer un passage déjà acquis même si `e.results` se compacte ou rebascule un slot en provisoire ; relance micro étendue à 10 essais (`150 ms`) dans `js/app-cours.js`.
+  - **Capture audio IA continue (`js/app-cours.js`)** : désactivation de `echoCancellation` et `noiseSuppression` (`autoGainControl: true`) pour Gemini Live et Gemini Audio / NVIDIA NIM, suppression de l’envoi prématuré de `audioStreamEnd` sur silence, et tampon circulaire client `liveAudioBacklog` (180 trames ≈ 15 s) rejoué dès `onSetupComplete`.
+  - **Gemini Live en bloc global unique (`js/ai-gemini.js`, `js/dictation-transcript.js`, `js/app-cours.js`)** : configuration VAD officielle (`START_SENSITIVITY_HIGH`, `END_SENSITIVITY_HIGH`, `prefixPaddingMs: 300`, `silenceDurationMs: 600` avec repli auto sur code `1007`), file sérialisée `ws.onmessage` pour l’ordre des `Blob`, suppression des doublons `modelTurn` après `inputTranscription`, et fusion temps réel (`mergeLiveTranscriptText` + `upsertLiveSegment`) préservant les auto-corrections sur place (même plus courtes ou sur phrase brève).
+- **Vérification / Garde-fous** : Tests unitaires ajoutés dans `tests/critical.test.js` (`onResult` monotone, `mergeLiveTranscriptText` / `upsertLiveSegment`, tampon 30 paquets, file ordonnée `Blob`, VAD setup message, `echoCancellation: false` / `noiseSuppression: false`) et suite Python complète (`21` tests OK).
+
+---
 
 ### Version 3.3.0 (`2026-12-15`)
 

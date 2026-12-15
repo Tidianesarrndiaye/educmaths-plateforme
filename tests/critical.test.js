@@ -1359,6 +1359,25 @@ const providerCtx = loadScript('js/ai-providers.js', {
         model: 'models/gemini-transcribe-live-1',
         generationConfig: { responseModalities: ['TEXT'] },
         inputAudioTranscription: { mode: 'verbatim' },
+        realtimeInputConfig: {
+          automaticActivityDetection: {
+            disabled: false,
+            startOfSpeechSensitivity: 'START_SENSITIVITY_HIGH',
+            endOfSpeechSensitivity: 'END_SENSITIVITY_HIGH',
+            prefixPaddingMs: 300,
+            silenceDurationMs: 600,
+          },
+        },
+      },
+    }
+  );
+  assert.deepStrictEqual(
+    cloneJson(liveGeminiCtx.buildLiveTranscribeSetupMessage({ model: 'gemini-transcribe-live-1', mode: 'smart', includeVadConfig: false })),
+    {
+      setup: {
+        model: 'models/gemini-transcribe-live-1',
+        generationConfig: { responseModalities: ['TEXT'] },
+        inputAudioTranscription: { mode: 'smart' },
       },
     }
   );
@@ -1516,6 +1535,162 @@ const providerCtx = loadScript('js/ai-providers.js', {
     const assistantSrc = fs.readFileSync('js/app-assistant.js', 'utf8');
     assert.match(assistantSrc, /await EM_DB\.setSettings\(entries\)/);
     assert.doesNotMatch(assistantSrc, /for \(const m of all\) await EM_DB\.DB\.delete\("chat"/);
+  }
+
+  // Protection contre l'effacement de segments sur onResult (SpeechRecognition monotone)
+  {
+    const srItem = (transcript, isFinal) => Object.assign([{ transcript }], { isFinal });
+    const monoStore = dictLiveCtx.createSessionStore(null);
+    monoStore.beginRun('2026-12-15T14:45:00.000Z');
+    monoStore.onResult([srItem('Première phrase validée.', true)], 4, '2026-12-15T14:45:04.000Z');
+    assert.deepStrictEqual(Array.from(monoStore.getSegments().map((s) => s.text)), ['Première phrase validée.']);
+    // Cas 1 : le navigateur rebascule le slot 0 en provisoire (isFinal: false)
+    monoStore.onResult([srItem('Nouveau vocal instantané', false)], 8, '2026-12-15T14:45:08.000Z');
+    assert.deepStrictEqual(Array.from(monoStore.getSegments().map((s) => s.text)), ['Première phrase validée.']);
+    assert.equal(monoStore.getInterim().text, 'Nouveau vocal instantané');
+    // Cas 2 : le navigateur raccourcit ou réinitialise e.results avant finalisation du nouveau vocal
+    monoStore.onResult([srItem('Nouveau vocal instantané terminé.', true)], 11, '2026-12-15T14:45:11.000Z');
+    assert.deepStrictEqual(
+      Array.from(monoStore.getSegments().map((s) => s.text)),
+      ['Première phrase validée.', 'Nouveau vocal instantané terminé.']
+    );
+  }
+
+  // Ancrage par suffixe extractLiveDelta quand le mode smart reformule plusieurs mots en amont
+  assert.deepStrictEqual(
+    cloneJson(dictLiveCtx.extractLiveDelta(
+      'Donc on commence par poser le système matriciel et calculer son déterminant exact.',
+      'Nous allons donc poser dabord ce système matriciel et calculer son déterminant exact. Ensuite on diagonalise la matrice.'
+    )),
+    { delta: 'Ensuite on diagonalise la matrice.', matchedPrefix: true }
+  );
+
+  // Tampon WebSocket pré-setupComplete >= 30 trames (évite les trous audio au démarrage)
+  {
+    let bufWs = null;
+    class BufferedWs {
+      constructor(url) { this.url = url; this.readyState = 0; this.sent = []; bufWs = this; }
+      send(msg) { this.sent.push(JSON.parse(msg)); }
+      close(code = 1000, reason = '') { this.readyState = 3; this.onclose?.({ code, reason }); }
+    }
+    const ctrl = await liveGeminiCtx.openLiveTranscribeSession({ WebSocketImpl: BufferedWs });
+    for (let i = 0; i < 30; i++) {
+      ctrl.sendPcmBase64(`PKT${i}==`, 16000);
+    }
+    bufWs.readyState = 1;
+    bufWs.onopen();
+    await bufWs.onmessage({ data: JSON.stringify({ setupComplete: {} }) });
+    // 1 setup + 30 paquets PCM envoyés sans perte
+    assert.equal(bufWs.sent.length, 31);
+    assert.equal(bufWs.sent[1].realtimeInput.audio.data, 'PKT0==');
+    assert.equal(bufWs.sent[30].realtimeInput.audio.data, 'PKT29==');
+    ctrl.close();
+  }
+
+  // Bloc global unique Gemini Live (mergeLiveTranscriptText + upsertLiveSegment + anti-modelTurn)
+  {
+    const g1 = 'Bismillah testons ce modèle très performant pour le cours d analyse numérique.';
+    const g2 = 'Bismillah, testons ce modèle très performant pour le cours d’analyse numérique. Ensuite on étudie la convergence.';
+    assert.deepStrictEqual(
+      cloneJson(dictLiveCtx.mergeLiveTranscriptText(g1, g2)),
+      { text: g2, mode: 'replace' }
+    );
+    // Recouvrement lexical > 60 % même si le début a été fortement reformulé
+    assert.deepStrictEqual(
+      cloneJson(dictLiveCtx.mergeLiveTranscriptText(
+        'Aujourd hui nous allons etudier les equations differentielles lineaires du second ordre.',
+        'Aujourd’hui on va étudier ces équations différentielles linéaires d ordre deux. Et voici le théorème.'
+      )),
+      {
+        text: 'Aujourd’hui on va étudier ces équations différentielles linéaires d ordre deux. Et voici le théorème.',
+        mode: 'replace',
+      }
+    );
+    // Auto-correction sur place ("3" -> "des proies", correction plus courte, phrase courte)
+    assert.deepStrictEqual(
+      cloneJson(dictLiveCtx.mergeLiveTranscriptText('Il y a 3 dans la forêt', 'Il y a des proies dans la forêt')),
+      { text: 'Il y a des proies dans la forêt', mode: 'replace' }
+    );
+    assert.deepStrictEqual(
+      cloneJson(dictLiveCtx.mergeLiveTranscriptText('Il y a trois quatre dans la forêt', 'Il y a proies dans la forêt')),
+      { text: 'Il y a proies dans la forêt', mode: 'replace' }
+    );
+    assert.deepStrictEqual(
+      cloneJson(dictLiveCtx.mergeLiveTranscriptText('Les 3', 'Les proies')),
+      { text: 'Les proies', mode: 'replace' }
+    );
+    // Trame plus courte obsolète conservée intacte
+    assert.deepStrictEqual(
+      cloneJson(dictLiveCtx.mergeLiveTranscriptText(g2, g1)),
+      { text: g2, mode: 'keep' }
+    );
+    // Flux purement incrémental sans recouvrement -> concaténation propre
+    assert.deepStrictEqual(
+      cloneJson(dictLiveCtx.mergeLiveTranscriptText('Première partie.', 'Deuxième partie.')),
+      { text: 'Première partie. Deuxième partie.', mode: 'append' }
+    );
+
+    const globalStore = dictLiveCtx.createSessionStore(null);
+    const s1 = globalStore.upsertLiveSegment(null, g1, 3, '2026-12-15T14:50:00.000Z');
+    const s2 = globalStore.upsertLiveSegment(s1.id, g2, 19, '2026-12-15T14:50:19.000Z');
+    assert.equal(s2.id, s1.id);
+    assert.equal(globalStore.getSegments().length, 1);
+    assert.equal(globalStore.getSegments()[0].offsetSec, 3);
+    assert.equal(globalStore.getSegments()[0].text, g2);
+
+    // Une session ayant déjà émis inputTranscription ignore modelTurn en double
+    let dedupWs = null;
+    const seenFinals = [];
+    class DedupWs {
+      constructor(url) { this.url = url; this.readyState = 1; dedupWs = this; }
+      send() {}
+      close() { this.readyState = 3; }
+    }
+    const dedupCtrl = await liveGeminiCtx.openLiveTranscribeSession({
+      WebSocketImpl: DedupWs,
+      onFinal: (t) => { if (t) seenFinals.push(t); },
+    });
+    dedupWs.onopen();
+    await dedupWs.onmessage({ data: JSON.stringify({ setupComplete: {} }) });
+    await dedupWs.onmessage({ data: JSON.stringify({ serverContent: { inputTranscription: { text: 'Phrase officielle.' }, turnComplete: false } }) });
+    await dedupWs.onmessage({ data: JSON.stringify({ serverContent: { modelTurn: { parts: [{ text: 'Phrase officielle.' }] }, turnComplete: true } }) });
+    assert.deepStrictEqual(seenFinals, ['Phrase officielle.']);
+    dedupCtrl.close();
+
+    // Traitement strictement ordonné des trames Blob asynchrones (1 lente puis 2 rapide)
+    let orderWs = null;
+    const orderedEvents = [];
+    class OrderedWs {
+      constructor(url) { this.url = url; this.readyState = 1; orderWs = this; }
+      send() {}
+      close() { this.readyState = 3; }
+    }
+    const orderCtrl = await liveGeminiCtx.openLiveTranscribeSession({
+      WebSocketImpl: OrderedWs,
+      onFinal: (t) => { if (t) orderedEvents.push(t); },
+    });
+    orderWs.onopen();
+    await orderWs.onmessage({ data: JSON.stringify({ setupComplete: {} }) });
+    const p1 = orderWs.onmessage({
+      data: {
+        text: () => new Promise((resolve) => setTimeout(
+          () => resolve(JSON.stringify({ serverContent: { inputTranscription: { text: '1-premier' } } })),
+          20
+        )),
+      },
+    });
+    const p2 = orderWs.onmessage({
+      data: {
+        text: async () => JSON.stringify({ serverContent: { inputTranscription: { text: '2-second' } } }),
+      },
+    });
+    await Promise.all([p1, p2]);
+    assert.deepStrictEqual(orderedEvents, ['1-premier', '2-second']);
+    orderCtrl.close();
+
+    // Capture micro : echoCancellation et noiseSuppression désactivés pour ne pas couper les cours
+    const appCoursSrc = fs.readFileSync('js/app-cours.js', 'utf8');
+    assert.match(appCoursSrc, /echoCancellation:\s*false,\s*noiseSuppression:\s*false,\s*autoGainControl:\s*true/);
   }
 
   console.log('critical tests passed');
