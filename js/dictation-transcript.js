@@ -224,6 +224,7 @@
     let seqCounter = state.segments.length + 1;
     let runBaseIndex = state.segments.length;
     let runSlotMeta = new Map();
+    let finalizedSlots = new Map();
     const deletedIds = new Set();
     const editedTexts = new Map();
     const insertedIds = new Set(state.segments.filter((s) => s.inserted).map((s) => s.id));
@@ -270,6 +271,7 @@
         state.ended = false;
         runBaseIndex = state.segments.length;
         runSlotMeta = new Map();
+        finalizedSlots = new Map();
         interim = null;
       },
       onResult(results, currentElapsedSec, nowIso) {
@@ -281,12 +283,33 @@
           state.elapsedMs = elapsedSec * 1000;
         }
 
-        const runFinalSegments = [];
+        const len = results && typeof results.length === "number" ? results.length : 0;
+
+        // Ne jamais effacer un segment déjà finalisé si le navigateur compacte,
+        // réinitialise ou déclasse e.results sans passer par onstart.
+        if (finalizedSlots.size > 0) {
+          let maxSlot = -1;
+          let resetDetected = false;
+          for (const slotIdx of finalizedSlots.keys()) {
+            if (slotIdx > maxSlot) maxSlot = slotIdx;
+            const prevEntry = slotIdx < len ? results[slotIdx] : null;
+            const prevText = String((prevEntry && prevEntry[0] && prevEntry[0].transcript) || "").trim();
+            if (!prevEntry || !prevEntry.isFinal || !prevText) {
+              resetDetected = true;
+              break;
+            }
+          }
+          if (resetDetected || len <= maxSlot) {
+            runBaseIndex = state.segments.length;
+            runSlotMeta = new Map();
+            finalizedSlots = new Map();
+          }
+        }
+
         let interimText = "";
         let interimOffset = elapsedSec;
         let hasInterim = false;
 
-        const len = results && typeof results.length === "number" ? results.length : 0;
         for (let i = 0; i < len; i++) {
           const entry = results[i];
           const alt = entry && entry[0];
@@ -304,13 +327,28 @@
           if (deletedIds.has(meta.id)) continue;
 
           if (entry.isFinal) {
-            runFinalSegments.push({
-              id: meta.id,
-              offsetSec: meta.offsetSec,
-              createdAt: meta.createdAt,
-              text: editedTexts.has(meta.id) ? editedTexts.get(meta.id) : text,
-              inserted: insertedIds.has(meta.id),
-            });
+            const finalText = editedTexts.has(meta.id) ? editedTexts.get(meta.id) : text;
+            const isInserted = insertedIds.has(meta.id);
+            const existingIdx = state.segments.findIndex((seg) => seg.id === meta.id);
+            if (existingIdx !== -1) {
+              if (state.segments[existingIdx].text !== finalText) {
+                state.segments[existingIdx] = {
+                  ...state.segments[existingIdx],
+                  text: finalText,
+                  inserted: isInserted,
+                };
+              }
+            } else {
+              state.segments.push({
+                id: meta.id,
+                offsetSec: meta.offsetSec,
+                createdAt: meta.createdAt,
+                text: finalText,
+                inserted: isInserted,
+              });
+              if (!isInserted) state.hasUninsertedChanges = true;
+            }
+            finalizedSlots.set(i, meta.id);
           } else {
             if (!hasInterim) {
               interimOffset = meta.offsetSec;
@@ -320,13 +358,6 @@
           }
         }
 
-        const prefix = state.segments.slice(0, runBaseIndex);
-        const prevRunJson = JSON.stringify(state.segments.slice(runBaseIndex));
-        const nextRunJson = JSON.stringify(runFinalSegments);
-        if (prevRunJson !== nextRunJson) {
-          state.segments = prefix.concat(runFinalSegments);
-          if (runFinalSegments.some((s) => !s.inserted)) state.hasUninsertedChanges = true;
-        }
         interim = interimText ? { offsetSec: interimOffset, text: interimText } : null;
       },
       flushInterimOnEnd(currentElapsedSec, nowIso) {
@@ -345,6 +376,7 @@
         interim = null;
         runBaseIndex = state.segments.length;
         runSlotMeta = new Map();
+        finalizedSlots = new Map();
       },
       updateSegmentText(id, newText) {
         const trimmed = String(newText || "").trim();
@@ -405,6 +437,43 @@
         interim = null;
         return this.addCommittedSegment(text, anchorSec, nowIso);
       },
+      upsertLiveSegment(segmentId, text, offsetSec, nowIso) {
+        const cleanText = String(text || "").trim();
+        if (!cleanText) return null;
+        const timestampIso = nowIso || new Date().toISOString();
+        ensureSessionStarted(timestampIso);
+        state.ended = false;
+        const sec = Math.max(0, Math.floor(Number(offsetSec) || 0));
+        if (sec * 1000 > state.elapsedMs) state.elapsedMs = sec * 1000;
+
+        const existingIdx = segmentId
+          ? state.segments.findIndex((seg) => seg.id === segmentId)
+          : -1;
+        if (existingIdx !== -1) {
+          const existing = state.segments[existingIdx];
+          if (!editedTexts.has(existing.id) && existing.text !== cleanText) {
+            existing.text = cleanText;
+            existing.inserted = false;
+            insertedIds.delete(existing.id);
+            state.hasUninsertedChanges = true;
+          }
+          return { ...existing };
+        }
+
+        const seg = {
+          id: makeSegmentId(seqCounter++),
+          offsetSec: sec,
+          createdAt: timestampIso,
+          text: cleanText,
+          inserted: false,
+        };
+        state.segments.push(seg);
+        state.hasUninsertedChanges = true;
+        runBaseIndex = state.segments.length;
+        runSlotMeta = new Map();
+        finalizedSlots = new Map();
+        return { ...seg };
+      },
       addCommittedSegment(text, offsetSec, nowIso) {
         const raw = String(text || "").trim();
         if (!raw) return [];
@@ -429,6 +498,7 @@
         if (added.length) state.hasUninsertedChanges = true;
         runBaseIndex = state.segments.length;
         runSlotMeta = new Map();
+        finalizedSlots = new Map();
         return added;
       },
       clear() {
@@ -439,6 +509,7 @@
         state.segments = [];
         runBaseIndex = 0;
         runSlotMeta = new Map();
+        finalizedSlots = new Map();
         deletedIds.clear();
         editedTexts.clear();
         insertedIds.clear();
@@ -682,7 +753,95 @@
       return { delta: tail, matchedPrefix: true };
     }
 
+    // Repli par ancrage sur le suffixe du préfixe validé (utile sur de longues
+    // sessions si le mode "smart" reformule plusieurs mots consécutifs en amont).
+    if (cTokens.length >= 2 && iTokens.length >= cTokens.length - 2) {
+      const anchorLen = Math.min(4, cTokens.length);
+      const tailAnchor = cTokens.slice(cTokens.length - anchorLen).map((t) => t.norm);
+      const winStart = Math.max(0, cTokens.length - anchorLen - 12);
+      const winEnd = cTokens.length < 4
+        ? Math.min(iTokens.length - anchorLen, 3)
+        : Math.min(iTokens.length - anchorLen, cTokens.length + 12);
+      for (let start = winEnd; start >= winStart; start--) {
+        let ok = true;
+        for (let k = 0; k < anchorLen; k++) {
+          if (iTokens[start + k].norm !== tailAnchor[k]) {
+            ok = false;
+            break;
+          }
+        }
+        if (ok) {
+          const cutPos = iTokens[start + anchorLen - 1].end;
+          const tail = incoming.slice(cutPos).replace(/^[\s.,;:!?…]+/, "").trim();
+          return { delta: tail, matchedPrefix: true };
+        }
+      }
+    }
+
     return { delta: incoming, matchedPrefix: false };
+  }
+
+  /**
+   * Fusionne un bloc global Gemini Live sans jamais dupliquer le préfixe cumulatif
+   * ni perdre du texte lorsqu'un événement arrive reformulé en mode smart.
+   */
+  function mergeLiveTranscriptText(prevText, incomingText) {
+    const prev = String(prevText || "").trim();
+    const incoming = String(incomingText || "").trim();
+    if (!incoming) return { text: prev, mode: "keep" };
+    if (!prev) return { text: incoming, mode: "replace" };
+    if (incoming === prev) return { text: prev, mode: "keep" };
+
+    // Trame cumulative antérieure ayant réellement perdu la fin déjà acquise
+    const reverseMatch = extractLiveDelta(incoming, prev);
+    if (reverseMatch.matchedPrefix && reverseMatch.delta.length > 0) {
+      return { text: prev, mode: "keep" };
+    }
+
+    const { matchedPrefix } = extractLiveDelta(prev, incoming);
+    if (matchedPrefix) {
+      return { text: incoming, mode: "replace" };
+    }
+
+    const cTokens = tokenizeNormalizedForLive(prev);
+    const iTokens = tokenizeNormalizedForLive(incoming);
+    let commonPrefix = 0;
+    while (commonPrefix < cTokens.length && commonPrefix < iTokens.length &&
+           cTokens[commonPrefix].norm === iTokens[commonPrefix].norm) {
+      commonPrefix++;
+    }
+    let commonSuffix = 0;
+    while (commonSuffix < (cTokens.length - commonPrefix) &&
+           commonSuffix < (iTokens.length - commonPrefix) &&
+           cTokens[cTokens.length - 1 - commonSuffix].norm === iTokens[iTokens.length - 1 - commonSuffix].norm) {
+      commonSuffix++;
+    }
+
+    // Auto-correction en fin de phrase courte ("Les 3" -> "Les proies")
+    if (cTokens.length >= 2 && cTokens.length <= 3 && iTokens.length >= cTokens.length &&
+        commonPrefix >= cTokens.length - 1) {
+      return { text: incoming, mode: "replace" };
+    }
+
+    // Auto-correction sur place conservant début et fin ("Il y a 3 dans la forêt" -> "Il y a des proies dans la forêt")
+    if (commonPrefix >= 2 && commonSuffix >= 2) {
+      return { text: incoming, mode: "replace" };
+    }
+
+    const prevWords = new Set(cTokens.map((t) => t.norm).filter((w) => w.length >= 3));
+    const incomingWords = new Set(iTokens.map((t) => t.norm).filter((w) => w.length >= 3));
+    if (prevWords.size >= 4 && incomingWords.size >= 4) {
+      let overlap = 0;
+      for (const w of prevWords) {
+        if (incomingWords.has(w)) overlap++;
+      }
+      if (overlap / prevWords.size >= 0.6 && incoming.length >= prev.length * 0.7) {
+        return { text: incoming, mode: "replace" };
+      }
+    }
+
+    const needsSpace = !/[\s'’(-]$/.test(prev) && !/^[,.;:!?%)\]]/.test(incoming);
+    return { text: needsSpace ? `${prev} ${incoming}` : `${prev}${incoming}`, mode: "append" };
   }
 
   global.EM_DICTATION = {
@@ -702,5 +861,6 @@
     blobToWavBlob,
     blobToBase64,
     extractLiveDelta,
+    mergeLiveTranscriptText,
   };
 })(window);

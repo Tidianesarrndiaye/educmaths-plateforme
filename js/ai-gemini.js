@@ -266,21 +266,37 @@ async function transcribeAudio({ base64, mimeType = "audio/wav", language = "fr-
   return { text: (res.text || "").trim(), raw: res.raw };
 }
 
-function buildLiveTranscribeSetupMessage({ model = GEMINI_DEFAULT_LIVE_MODEL, mode = "smart" } = {}) {
+function buildLiveTranscribeSetupMessage({
+  model = GEMINI_DEFAULT_LIVE_MODEL,
+  mode = "smart",
+  includeVadConfig = true,
+  vadConfig = null,
+} = {}) {
   const cleanModel = String(model || GEMINI_DEFAULT_LIVE_MODEL).trim() || GEMINI_DEFAULT_LIVE_MODEL;
   const normalizedModel = cleanModel.startsWith("models/") ? cleanModel : `models/${cleanModel}`;
   const cleanMode = mode === "verbatim" ? "verbatim" : "smart";
-  return {
-    setup: {
-      model: normalizedModel,
-      generationConfig: {
-        responseModalities: ["TEXT"],
-      },
-      inputAudioTranscription: {
-        mode: cleanMode,
-      },
+  const setup = {
+    model: normalizedModel,
+    generationConfig: {
+      responseModalities: ["TEXT"],
+    },
+    inputAudioTranscription: {
+      mode: cleanMode,
     },
   };
+  if (includeVadConfig) {
+    setup.realtimeInputConfig = {
+      automaticActivityDetection: {
+        disabled: false,
+        startOfSpeechSensitivity: "START_SENSITIVITY_HIGH",
+        endOfSpeechSensitivity: "END_SENSITIVITY_LOW",
+        prefixPaddingMs: 300,
+        silenceDurationMs: 1200,
+        ...(vadConfig && typeof vadConfig === "object" ? vadConfig : {}),
+      },
+    };
+  }
+  return { setup };
 }
 
 function buildLiveAudioChunkMessage(pcmBase64, sampleRate = 16000) {
@@ -385,6 +401,8 @@ async function openLiveTranscribeSession(options = {}) {
   const {
     model,
     mode,
+    includeVadConfig = true,
+    vadConfig = null,
     onSetupComplete,
     onInterim,
     onFinal,
@@ -417,6 +435,7 @@ async function openLiveTranscribeSession(options = {}) {
   let closed = false;
   let closedByClient = false;
   let errorNotified = false;
+  let seenInputTranscription = false;
   const pendingChunks = [];
 
   const emitError = (err) => {
@@ -428,7 +447,12 @@ async function openLiveTranscribeSession(options = {}) {
   ws.onopen = () => {
     if (closed) return;
     try {
-      ws.send(JSON.stringify(buildLiveTranscribeSetupMessage({ model: resolvedModel, mode: resolvedMode })));
+      ws.send(JSON.stringify(buildLiveTranscribeSetupMessage({
+        model: resolvedModel,
+        mode: resolvedMode,
+        includeVadConfig,
+        vadConfig,
+      })));
     } catch (err) {
       emitError(err);
     }
@@ -465,8 +489,11 @@ async function openLiveTranscribeSession(options = {}) {
     }
 
     if (parsed.type === "content") {
+      if (parsed.interimText || parsed.finalText) {
+        seenInputTranscription = true;
+      }
       if (parsed.interimText) onInterim?.(parsed.interimText, parsed);
-      const finalChunk = parsed.finalText || parsed.modelText;
+      const finalChunk = parsed.finalText || (!seenInputTranscription ? parsed.modelText : "");
       if (finalChunk || parsed.turnComplete) {
         onFinal?.(finalChunk, parsed);
       }
@@ -493,7 +520,7 @@ async function openLiveTranscribeSession(options = {}) {
       if (closed || !base64) return false;
       const payload = JSON.stringify(buildLiveAudioChunkMessage(base64, sampleRate));
       if (!ready || ws.readyState !== 1) {
-        if (pendingChunks.length >= 12) pendingChunks.shift();
+        if (pendingChunks.length >= 180) pendingChunks.shift();
         pendingChunks.push(payload);
         return false;
       }

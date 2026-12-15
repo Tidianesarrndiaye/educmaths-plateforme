@@ -727,8 +727,7 @@ function initTranscription() {
   const AI_SILENCE_HOLD_MS = 350;
   const AI_SILENCE_RMS_THRESHOLD = 0.012;
   const AI_CHUNK_SILENT_RMS_THRESHOLD = 0.005;
-  const LIVE_SILENCE_END_HOLD_MS = 900;
-  const LIVE_FLUSH_DEBOUNCE_MS = 1400;
+  const LIVE_AUDIO_BACKLOG_MAX = 180;
   const ENGINE_LABELS = { browser: "Navigateur", "gemini-live": "Gemini Live", gemini: "Gemini Audio", nvidia: "NVIDIA NIM" };
 
   let aiStream = null;
@@ -746,18 +745,15 @@ function initTranscription() {
   let liveSource = null;
   let liveProcessor = null;
   let liveZeroGain = null;
-  let liveTurnBuffer = "";
+  let liveSegmentId = null;
+  let liveSegmentOffsetSec = 0;
+  let liveCommittedBaseText = "";
+  let liveWsText = "";
   let liveInterimChunk = "";
-  let liveCommittedPrefix = "";
-  let liveLastRawFinal = "";
-  let liveStreamCumulative = false;
-  let liveFlushTimer = null;
   let liveReconnectTimer = null;
   let liveReconnectAttempts = 0;
   const liveTriedModels = new Set();
-  let liveSilenceSinceMs = 0;
-  let liveHasSpokenSinceStreamEnd = false;
-  let liveStreamEndSent = false;
+  const liveAudioBacklog = [];
   let recordingEngineMode = "browser";
   let speechRecognizerRunning = false;
   let stopFallbackTimer = null;
@@ -1129,6 +1125,11 @@ function initTranscription() {
     timerInterval = null;
     sessionGeneration++;
     sessionStore.clear();
+    liveSegmentId = null;
+    liveSegmentOffsetSec = 0;
+    liveCommittedBaseText = "";
+    liveWsText = "";
+    liveInterimChunk = "";
     selectedSegmentIds.clear();
     editingSegmentId = null;
     baseElapsedMs = 0;
@@ -1495,8 +1496,6 @@ function initTranscription() {
   };
 
   const releaseLiveMedia = () => {
-    clearTimeout(liveFlushTimer);
-    liveFlushTimer = null;
     clearTimeout(liveReconnectTimer);
     liveReconnectTimer = null;
     if (liveSession) {
@@ -1524,53 +1523,65 @@ function initTranscription() {
       try { liveStream.getTracks().forEach((track) => track.stop()); } catch (_) { /* ignore */ }
       liveStream = null;
     }
-    liveTurnBuffer = "";
+    liveWsText = "";
     liveInterimChunk = "";
-    liveCommittedPrefix = "";
-    liveLastRawFinal = "";
-    liveStreamCumulative = false;
     liveTriedModels.clear();
-    liveSilenceSinceMs = 0;
-    liveHasSpokenSinceStreamEnd = false;
-    liveStreamEndSent = false;
+    liveAudioBacklog.length = 0;
   };
 
-  const commitLiveBuffer = (courseKey, generation) => {
-    clearTimeout(liveFlushTimer);
-    liveFlushTimer = null;
-    liveInterimChunk = "";
-    if (liveLastRawFinal) {
-      liveCommittedPrefix = liveLastRawFinal;
+  const flushLiveAudioBacklog = (session) => {
+    if (!session || !session.isReady()) return;
+    while (liveAudioBacklog.length && session.isReady()) {
+      const pkt = liveAudioBacklog.shift();
+      if (!session.sendPcmBase64(pkt.base64, pkt.sampleRate)) {
+        liveAudioBacklog.unshift(pkt);
+        break;
+      }
     }
-    const textToCommit = liveTurnBuffer.trim();
-    liveTurnBuffer = "";
+  };
+
+  const syncGlobalLiveSegment = (courseKey, generation) => {
     if (generation !== sessionGeneration || `${SUBJECT.slug}::${COURSE.id}` !== courseKey) return;
-    if (!textToCommit) {
-      sessionStore.setInterim("", currentElapsedSec(), new Date().toISOString());
-      renderTranscriptSegments({ preserveInlineEdit: true });
-      return;
-    }
-    sessionStore.commitLiveFinal(textToCommit, currentElapsedSec(), new Date().toISOString());
+    const fullText = appendLiveText(liveCommittedBaseText, liveWsText);
+    if (!fullText) return;
+    const seg = sessionStore.upsertLiveSegment(
+      liveSegmentId,
+      fullText,
+      liveSegmentOffsetSec,
+      new Date().toISOString()
+    );
+    if (seg) liveSegmentId = seg.id;
     persistTranscriptSession(sessionStore);
     renderTranscriptSegments({ preserveInlineEdit: true });
   };
 
-  const openGeminiLiveWs = async ({ courseKey, generation, modelOverride = null }) => {
+  const freezeCurrentLiveWsText = () => {
+    if (liveWsText && liveWsText.trim()) {
+      liveCommittedBaseText = appendLiveText(liveCommittedBaseText, liveWsText);
+      liveWsText = "";
+    }
+  };
+
+  const openGeminiLiveWs = async ({ courseKey, generation, modelOverride = null, includeVadConfig = true }) => {
     if (!recordingShouldContinue || generation !== sessionGeneration) return;
     if (liveSession) {
       const prev = liveSession;
       liveSession = null;
       try { prev.close(); } catch (_) { /* ignore */ }
     }
-    liveCommittedPrefix = "";
-    liveLastRawFinal = "";
-    liveStreamCumulative = false;
+    liveWsText = "";
+    liveInterimChunk = "";
     const autoFallback = await EM_GEMINI.geminiAutoFallbackEnabled();
     let sessionRef = null;
     let lastWsError = null;
-    const scheduleLiveReconnect = (nextModel, delayMs) => {
+    const scheduleLiveReconnect = (nextModel, delayMs, nextIncludeVad = includeVadConfig) => {
       liveReconnectTimer = setTimeout(() => {
-        openGeminiLiveWs({ courseKey, generation, modelOverride: nextModel }).catch((err) => {
+        openGeminiLiveWs({
+          courseKey,
+          generation,
+          modelOverride: nextModel,
+          includeVadConfig: nextIncludeVad,
+        }).catch((err) => {
           recordingShouldContinue = false;
           releaseLiveMedia();
           statusEl.textContent = `⚠️ ${err.message}`;
@@ -1580,52 +1591,35 @@ function initTranscription() {
     };
     const session = await EM_GEMINI.openLiveTranscribeSession({
       model: modelOverride || undefined,
+      includeVadConfig,
       onSetupComplete: ({ model }) => {
         if (sessionRef !== liveSession || !recordingShouldContinue) return;
         liveReconnectAttempts = 0;
+        flushLiveAudioBacklog(session);
         statusEl.textContent = `Enregistrement en direct (Gemini Live · ${model})…`;
       },
       onInterim: (text) => {
         if (sessionRef !== liveSession || !isRecording || generation !== sessionGeneration || `${SUBJECT.slug}::${COURSE.id}` !== courseKey) return;
         const rawInterim = String(text || "").trim();
-        const { delta, matchedPrefix } = EM_DICTATION.extractLiveDelta(liveCommittedPrefix, rawInterim);
+        const { delta } = EM_DICTATION.extractLiveDelta(liveWsText, rawInterim);
         liveInterimChunk = delta;
-        const combined = matchedPrefix ? delta : appendLiveText(liveTurnBuffer, delta);
-        sessionStore.setInterim(combined, currentElapsedSec(), new Date().toISOString());
+        sessionStore.setInterim(delta, currentElapsedSec(), new Date().toISOString());
         renderTranscriptSegments({ preserveInlineEdit: true });
       },
-      onFinal: (chunk, parsed) => {
+      onFinal: (chunk) => {
         if (sessionRef !== liveSession || generation !== sessionGeneration || `${SUBJECT.slug}::${COURSE.id}` !== courseKey) return;
         liveReconnectAttempts = 0;
         if (chunk && chunk.trim()) {
-          const fromCommitted = EM_DICTATION.extractLiveDelta(liveCommittedPrefix, chunk);
-          const fromLastRaw = liveLastRawFinal
-            ? EM_DICTATION.extractLiveDelta(liveLastRawFinal, chunk)
-            : { delta: chunk, matchedPrefix: false };
-          if (fromCommitted.matchedPrefix || fromLastRaw.matchedPrefix) {
-            liveStreamCumulative = true;
-          }
-          liveLastRawFinal = chunk.trim();
-          liveTurnBuffer = liveStreamCumulative
-            ? fromCommitted.delta
-            : appendLiveText(liveTurnBuffer, fromCommitted.delta);
+          liveWsText = EM_DICTATION.mergeLiveTranscriptText(liveWsText, chunk).text;
           liveInterimChunk = "";
-        }
-        const trimmed = liveTurnBuffer.trim();
-        if (parsed.turnComplete || (trimmed.length >= 25 && /[.!?…]$/.test(trimmed))) {
-          commitLiveBuffer(courseKey, generation);
-          return;
-        }
-        if (trimmed) {
-          sessionStore.setInterim(trimmed, currentElapsedSec(), new Date().toISOString());
-          renderTranscriptSegments({ preserveInlineEdit: true });
-          clearTimeout(liveFlushTimer);
-          liveFlushTimer = setTimeout(() => commitLiveBuffer(courseKey, generation), LIVE_FLUSH_DEBOUNCE_MS);
+          sessionStore.setInterim("", currentElapsedSec(), new Date().toISOString());
+          syncGlobalLiveSegment(courseKey, generation);
         }
       },
       onGoAway: () => {
         if (sessionRef !== liveSession || !recordingShouldContinue) return;
-        commitLiveBuffer(courseKey, generation);
+        freezeCurrentLiveWsText();
+        syncGlobalLiveSegment(courseKey, generation);
         const s = liveSession;
         liveSession = null;
         try { s?.close(); } catch (_) { /* ignore */ }
@@ -1640,9 +1634,14 @@ function initTranscription() {
         if (sessionRef !== liveSession) return;
         liveSession = null;
         if (closedByClient || !recordingShouldContinue) return;
-        commitLiveBuffer(courseKey, generation);
+        freezeCurrentLiveWsText();
+        syncGlobalLiveSegment(courseKey, generation);
 
         const currentModel = session.getModel();
+        if (!wasSetupComplete && includeVadConfig && Number(code) === 1007) {
+          scheduleLiveReconnect(currentModel, 100, false);
+          return;
+        }
         const kind = EM_GEMINI.classifyLiveCloseReason(code, reason);
         const nextModel = autoFallback
           ? EM_GEMINI.pickNextLiveFallbackModel(currentModel, [...liveTriedModels])
@@ -1697,8 +1696,6 @@ function initTranscription() {
     recordingShouldContinue = false;
     clearTimeout(liveReconnectTimer);
     liveReconnectTimer = null;
-    clearTimeout(liveFlushTimer);
-    liveFlushTimer = null;
     if (liveProcessor) {
       try { liveProcessor.onaudioprocess = null; } catch (_) { /* ignore */ }
     }
@@ -1708,8 +1705,13 @@ function initTranscription() {
     clearTimeout(stopFallbackTimer);
     stopFallbackTimer = setTimeout(() => {
       if (recordingEngineMode === "gemini-live") {
-        commitLiveBuffer(courseKey, generation);
-        sessionStore.flushInterimOnEnd(currentElapsedSec(), new Date().toISOString());
+        if (liveInterimChunk && liveInterimChunk.trim()) {
+          liveWsText = EM_DICTATION.mergeLiveTranscriptText(liveWsText, liveInterimChunk).text;
+          liveInterimChunk = "";
+        }
+        freezeCurrentLiveWsText();
+        syncGlobalLiveSegment(courseKey, generation);
+        sessionStore.setInterim("", currentElapsedSec(), new Date().toISOString());
         releaseLiveMedia();
         finishRecordingUi();
       }
@@ -1749,13 +1751,22 @@ function initTranscription() {
     }
 
     liveStream = stream;
-    liveTurnBuffer = "";
+    const existingSegs = sessionStore.getSegments();
+    if (!sessionStore.isEnded() && existingSegs.length > 0) {
+      const lastSeg = existingSegs[existingSegs.length - 1];
+      liveSegmentId = lastSeg.id;
+      liveSegmentOffsetSec = lastSeg.offsetSec;
+      liveCommittedBaseText = lastSeg.text;
+    } else {
+      liveSegmentId = null;
+      liveSegmentOffsetSec = currentElapsedSec();
+      liveCommittedBaseText = "";
+    }
+    liveWsText = "";
     liveInterimChunk = "";
     liveReconnectAttempts = 0;
     liveTriedModels.clear();
-    liveSilenceSinceMs = 0;
-    liveHasSpokenSinceStreamEnd = false;
-    liveStreamEndSent = false;
+    liveAudioBacklog.length = 0;
 
     try {
       liveAudioContext = new AudioCtx();
@@ -1771,24 +1782,18 @@ function initTranscription() {
       liveZeroGain.connect(liveAudioContext.destination);
 
       liveProcessor.onaudioprocess = (ev) => {
-        if (!recordingShouldContinue || !liveSession) return;
+        if (!recordingShouldContinue) return;
         const input = ev.inputBuffer?.getChannelData(0);
         if (!input || !input.length) return;
-        const { base64, rms } = EM_DICTATION.float32ToPcm16Base64(input, liveAudioContext.sampleRate);
-        liveSession.sendPcmBase64(base64, 16000);
-
-        if (rms >= AI_SILENCE_RMS_THRESHOLD) {
-          liveHasSpokenSinceStreamEnd = true;
-          liveSilenceSinceMs = 0;
-          liveStreamEndSent = false;
-        } else if (liveHasSpokenSinceStreamEnd && !liveStreamEndSent) {
-          if (!liveSilenceSinceMs) {
-            liveSilenceSinceMs = Date.now();
-          } else if (Date.now() - liveSilenceSinceMs >= LIVE_SILENCE_END_HOLD_MS) {
-            liveSession.sendAudioStreamEnd();
-            liveStreamEndSent = true;
-            liveHasSpokenSinceStreamEnd = false;
+        const { base64 } = EM_DICTATION.float32ToPcm16Base64(input, liveAudioContext.sampleRate);
+        if (liveSession && liveSession.isReady()) {
+          flushLiveAudioBacklog(liveSession);
+          liveSession.sendPcmBase64(base64, 16000);
+        } else {
+          if (liveAudioBacklog.length >= LIVE_AUDIO_BACKLOG_MAX) {
+            liveAudioBacklog.shift();
           }
+          liveAudioBacklog.push({ base64, sampleRate: 16000 });
         }
       };
     } catch (err) {
@@ -1856,6 +1861,11 @@ function initTranscription() {
     pendingEndSessionAfterStop = false;
     sessionGeneration++;
     sessionStore = EM_DICTATION.createSessionStore(readPersistedTranscriptDraft());
+    liveSegmentId = null;
+    liveSegmentOffsetSec = 0;
+    liveCommittedBaseText = "";
+    liveWsText = "";
+    liveInterimChunk = "";
     selectedSegmentIds.clear();
     editingSegmentId = null;
     searchQuery = "";
@@ -1995,13 +2005,13 @@ function initTranscription() {
               speechRecognizer.start();
             } catch (_) {
               speechRecognizerRunning = false;
-              if (retriesLeft > 0) { setTimeout(() => restart(retriesLeft - 1), 100); return; }
+              if (retriesLeft > 0) { setTimeout(() => restart(retriesLeft - 1), 150); return; }
               recordingShouldContinue = false;
               statusEl.textContent = "⚠️ Le micro n'a pas pu être relancé : clique sur « Reprendre ».";
               finishRecordingUi();
             }
           };
-          if (sessionMs < 1000) setTimeout(() => restart(5), 300); else restart(5);
+          if (sessionMs < 1000) setTimeout(() => restart(10), 300); else restart(10);
           return;
         }
         recordingShouldContinue = false;
