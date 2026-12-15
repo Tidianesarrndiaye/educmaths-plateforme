@@ -69,6 +69,7 @@
               <div class="yt-transcript-controls">
                 <select id="record-engine-select" class="btn sm ghost" title="Moteur de transcription" aria-label="Moteur de transcription">
                   <option value="browser">🌐 Navigateur</option>
+                  <option value="gemini-live">⚡ Gemini Live (streaming)</option>
                   <option value="gemini">✨ Gemini Audio</option>
                   <option value="nvidia">🟢 NVIDIA NIM</option>
                 </select>
@@ -78,6 +79,7 @@
                   <option value="ar-SA">🇸🇦 AR</option>
                 </select>
                 <button type="button" class="btn sm" id="record-toggle-btn">🎙 Démarrer la dictée</button>
+                <button type="button" class="btn sm danger" id="record-stop-btn" title="Terminer cette session de dictée" style="display:none;">⏹ Arrêter</button>
                 <button type="button" class="btn sm ghost yt-transcript-clear-btn" id="clear-transcript-btn" title="Effacer la transcription" aria-label="Effacer la transcription" style="display:none;">🗑</button>
               </div>
             </div>

@@ -35,6 +35,14 @@ async function loadSettings() {
   if (geminiAutoFallback) {
     geminiAutoFallback.checked = (await EM_DB.getSetting("gemini_auto_fallback", true)) !== false;
   }
+  const geminiLiveModelInput = document.getElementById("s-gemini-live-model");
+  if (geminiLiveModelInput) {
+    geminiLiveModelInput.value = await EM_DB.getSetting("gemini_live_model", EM_GEMINI.DEFAULT_LIVE_MODEL || "gemini-transcribe-live-1");
+  }
+  const geminiLiveModeSelect = document.getElementById("s-gemini-live-mode");
+  if (geminiLiveModeSelect) {
+    geminiLiveModeSelect.value = await EM_DB.getSetting("gemini_live_mode", "smart");
+  }
   document.getElementById("s-mistral-apikey").value = await EM_MISTRAL.mistralApiKey();
   document.getElementById("s-mistral-model").value = await EM_DB.getSetting("mistral_model", EM_MISTRAL.DEFAULT_MODEL);
   document.getElementById("s-nvidia-apikey").value = await EM_NVIDIA.nvidiaApiKey();
@@ -64,6 +72,14 @@ async function saveSettings() {
   const geminiAutoFallback = document.getElementById("s-gemini-auto-fallback");
   if (geminiAutoFallback) {
     await EM_DB.setSetting("gemini_auto_fallback", Boolean(geminiAutoFallback.checked));
+  }
+  const geminiLiveModelInput = document.getElementById("s-gemini-live-model");
+  if (geminiLiveModelInput) {
+    await EM_DB.setSetting("gemini_live_model", geminiLiveModelInput.value.trim() || EM_GEMINI.DEFAULT_LIVE_MODEL || "gemini-transcribe-live-1");
+  }
+  const geminiLiveModeSelect = document.getElementById("s-gemini-live-mode");
+  if (geminiLiveModeSelect) {
+    await EM_DB.setSetting("gemini_live_mode", geminiLiveModeSelect.value || "smart");
   }
   await EM_DB.setSetting("mistral_api_key", document.getElementById("s-mistral-apikey").value.trim());
   await EM_DB.setSetting("mistral_model", document.getElementById("s-mistral-model").value.trim() || EM_MISTRAL.DEFAULT_MODEL);
