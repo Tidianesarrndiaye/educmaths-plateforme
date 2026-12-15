@@ -260,6 +260,95 @@ class TestServeurLogging(unittest.TestCase):
             with open(c4_path, "r", encoding="utf-8") as f:
                 self.assertEqual(f.read(), "## Cours 4\nRésumé persisté sur disque.")
 
+    def test_atomic_write_json_retries_on_transient_permission_error(self):
+        import json
+
+        target = os.path.join(self.temp_dir.name, "state.json")
+        real_replace = os.replace
+        attempts = {"count": 0}
+
+        def flaky_replace(src, dst):
+            attempts["count"] += 1
+            if attempts["count"] < 3:
+                raise PermissionError(13, "Accès refusé", src, 5, dst)
+            return real_replace(src, dst)
+
+        with mock.patch("serveur.os.replace", side_effect=flaky_replace), \
+             mock.patch("serveur.time.sleep", return_value=None):
+            serveur._atomic_write_json(target, {"_app": "educmaths", "ok": True}, retries=5, base_delay=0.001)
+
+        self.assertEqual(attempts["count"], 3)
+        with open(target, "r", encoding="utf-8") as f:
+            self.assertEqual(json.load(f), {"_app": "educmaths", "ok": True})
+        leftover_tmps = [name for name in os.listdir(self.temp_dir.name) if name.endswith(".tmp")]
+        self.assertEqual(leftover_tmps, [])
+
+    def test_post_and_get_state_concurrent_requests(self):
+        import json
+        import threading
+
+        tmp_root = self.temp_dir.name
+        data_dir = os.path.join(tmp_root, "data")
+        state_path = os.path.join(data_dir, "state.json")
+        os.makedirs(data_dir, exist_ok=True)
+        with open(state_path, "w", encoding="utf-8") as f:
+            json.dump({"_app": "educmaths", "stores": {"subjects": []}}, f)
+
+        errors = []
+        with mock.patch.object(serveur, "REPO_ROOT", tmp_root), \
+             mock.patch.object(serveur, "DATA_DIR", data_dir), \
+             mock.patch.object(serveur, "STATE_PATH", state_path):
+
+            def writer(idx):
+                for i in range(6):
+                    payload = json.dumps({
+                        "_app": "educmaths",
+                        "seq": f"{idx}-{i}",
+                        "stores": {"subjects": []},
+                    }).encode("utf-8")
+                    h = serveur.Handler.__new__(serveur.Handler)
+                    h.client_address = ("127.0.0.1", 0)
+                    h.headers = {"Content-Length": str(len(payload))}
+                    h.rfile = io.BytesIO(payload)
+                    h.wfile = io.BytesIO()
+                    status_box = {}
+                    h.send_response = lambda code, *a: status_box.setdefault("code", code)
+                    h.send_header = lambda *a: None
+                    h.end_headers = lambda: None
+                    h._send_json = lambda code, obj: status_box.update(code=code, obj=obj)
+                    serveur.Handler._handle_post_state(h)
+                    if status_box.get("code") != 204:
+                        errors.append(("post", status_box))
+
+            def reader():
+                for _ in range(10):
+                    h = serveur.Handler.__new__(serveur.Handler)
+                    h.client_address = ("127.0.0.1", 0)
+                    h.wfile = io.BytesIO()
+                    h.send_response = lambda *a: None
+                    h.send_header = lambda *a: None
+                    h.end_headers = lambda: None
+                    serveur.Handler._handle_get_state(h)
+                    try:
+                        parsed = json.loads(h.wfile.getvalue().decode("utf-8"))
+                        if parsed.get("_app") != "educmaths":
+                            errors.append(("get-invalid", parsed))
+                    except Exception as exc:
+                        errors.append(("get-exc", str(exc)))
+
+            threads = [
+                threading.Thread(target=writer, args=(1,)),
+                threading.Thread(target=writer, args=(2,)),
+                threading.Thread(target=reader),
+                threading.Thread(target=reader),
+            ]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+
+        self.assertEqual(errors, [])
+
 
 if __name__ == "__main__":
     unittest.main()
