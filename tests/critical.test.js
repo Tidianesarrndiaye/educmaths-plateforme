@@ -1693,5 +1693,104 @@ const providerCtx = loadScript('js/ai-providers.js', {
     assert.match(appCoursSrc, /echoCancellation:\s*false,\s*noiseSuppression:\s*false,\s*autoGainControl:\s*true/);
   }
 
+  // NVIDIA ASR : reprise sur 502 (réveil worker NVCF) et bascule auto vers nvidia/canary-1b-asr
+  {
+    const nvidiaAsrCalls = [];
+    let nextNvidiaResponses = [];
+    const nvidiaFallbackCtx = loadScript('js/ai-nvidia.js', {
+      setTimeout: (fn) => { fn(); return 0; },
+      EM_COMMON: { toast() {} },
+      EM_DB: {
+        getSetting: async (key, fallback = null) => (key === 'nvidia_api_key' ? 'nvapi-fb' : fallback),
+        setSetting: async () => {},
+      },
+      fetch: async (_url, opts) => {
+        const body = JSON.parse(opts.body);
+        nvidiaAsrCalls.push(body.model);
+        const next = nextNvidiaResponses.length ? nextNvidiaResponses.shift() : { status: 200, text: `ok:${body.model}` };
+        if (next.status !== 200) {
+          return {
+            ok: false,
+            status: next.status,
+            text: async () => JSON.stringify({ error: { message: next.detail || `Err ${next.status}` } }),
+          };
+        }
+        return { ok: true, json: async () => ({ text: next.text }) };
+      },
+    }).window.EM_NVIDIA;
+
+    // 1) 502 ("failed to establish link to worker") -> 1 retry réussi sur openai/whisper-large-v3
+    nvidiaAsrCalls.length = 0;
+    nextNvidiaResponses = [
+      { status: 502, detail: 'reason:"failed to establish link to worker"' },
+      { status: 200, text: 'reprise OK' },
+    ];
+    const retryOk = await nvidiaFallbackCtx.transcribeAudio({ base64: 'UklGRg==', language: 'fr-FR' });
+    assert.equal(retryOk.text, 'reprise OK');
+    assert.deepStrictEqual(nvidiaAsrCalls, ['openai/whisper-large-v3', 'openai/whisper-large-v3']);
+
+    // 2) Double 502 sur openai/whisper-large-v3 -> bascule auto sur nvidia/canary-1b-asr
+    nvidiaAsrCalls.length = 0;
+    nextNvidiaResponses = [
+      { status: 502, detail: 'failed to establish link to worker' },
+      { status: 502, detail: 'failed to establish link to worker' },
+      { status: 200, text: 'via canary' },
+    ];
+    const fallbackOk = await nvidiaFallbackCtx.transcribeAudio({ base64: 'UklGRg==', language: 'fr-FR' });
+    assert.equal(fallbackOk.text, 'via canary');
+    assert.deepStrictEqual(nvidiaAsrCalls, ['openai/whisper-large-v3', 'openai/whisper-large-v3', 'nvidia/canary-1b-asr']);
+
+    // 3) 429 sur openai/whisper-large-v3 -> bascule immédiate sur nvidia/canary-1b-asr sans retry
+    nvidiaAsrCalls.length = 0;
+    nextNvidiaResponses = [
+      { status: 429, detail: 'rate limit' },
+      { status: 200, text: 'canary direct' },
+    ];
+    const after429 = await nvidiaFallbackCtx.transcribeAudio({ base64: 'UklGRg==', language: 'fr-FR' });
+    assert.equal(after429.text, 'canary direct');
+    assert.deepStrictEqual(nvidiaAsrCalls, ['openai/whisper-large-v3', 'nvidia/canary-1b-asr']);
+
+    // 4) 401 / 501 -> échec immédiat sans retry ni bascule
+    nvidiaAsrCalls.length = 0;
+    nextNvidiaResponses = [{ status: 401, detail: 'invalid key' }];
+    await assert.rejects(() => nvidiaFallbackCtx.transcribeAudio({ base64: 'UklGRg==' }), /clé API NVIDIA/i);
+    assert.deepStrictEqual(nvidiaAsrCalls, ['openai/whisper-large-v3']);
+
+    nvidiaAsrCalls.length = 0;
+    nextNvidiaResponses = [{ status: 501, detail: 'nvidia-riva-client absent' }];
+    await assert.rejects(() => nvidiaFallbackCtx.transcribeAudio({ base64: 'UklGRg==' }), /nvidia-riva-client/);
+    assert.deepStrictEqual(nvidiaAsrCalls, ['openai/whisper-large-v3']);
+  }
+
+  // Mise en forme IA directement sur n'importe quelle note active (cours.html + js/app-cours.js)
+  {
+    const coursHtml = fs.readFileSync('cours.html', 'utf8');
+    const noteEditorSection = coursHtml.slice(
+      coursHtml.indexOf('id="note-editor"'),
+      coursHtml.indexOf('class="course-side-col"'),
+    );
+    assert.match(noteEditorSection, /id="format-note-btn"/);
+    assert.match(noteEditorSection, /id="undo-format-note-btn"/);
+
+    const appCoursSrc = fs.readFileSync('js/app-cours.js', 'utf8');
+    assert.match(appCoursSrc, /sourceType\s*=\s*"transcript"/);
+    assert.match(appCoursSrc, /excludeNoteName\s*=\s*currentNoteName/);
+    assert.match(appCoursSrc, /sourceType:\s*"note"/);
+    assert.match(appCoursSrc, /clearNoteFormatUndoFn/);
+    assert.match(appCoursSrc, /getElementById\("format-note-btn"\)/);
+    assert.match(appCoursSrc, /getElementById\("undo-format-note-btn"\)/);
+    assert.match(appCoursSrc, /\(mise en forme IA\)/);
+
+    // Vérifie le comportement réel de hasTimestampMarkers() extrait de app-cours.js
+    const tsFnMatch = appCoursSrc.match(/function hasTimestampMarkers\(text\)\s*\{[\s\S]*?\n\}/);
+    assert.ok(tsFnMatch, 'hasTimestampMarkers doit exister dans js/app-cours.js');
+    const tsSandbox = {};
+    vm.runInNewContext(`${tsFnMatch[0]}; this.hasTimestampMarkers = hasTimestampMarkers;`, tsSandbox);
+    assert.strictEqual(tsSandbox.hasTimestampMarkers('- **[0:12]** Introduction'), true);
+    assert.strictEqual(tsSandbox.hasTimestampMarkers('[1:02:05] Théorème'), true);
+    assert.strictEqual(tsSandbox.hasTimestampMarkers('Note écrite sans horodatage ni crochet [42]'), false);
+    assert.strictEqual(tsSandbox.hasTimestampMarkers(''), false);
+  }
+
   console.log('critical tests passed');
 })();

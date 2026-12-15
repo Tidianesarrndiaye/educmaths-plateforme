@@ -17,6 +17,10 @@
 
 const NVIDIA_DEFAULT_MODEL = "nvidia/nemotron-3-super-120b-a12b";
 const NVIDIA_DEFAULT_ASR_MODEL = "openai/whisper-large-v3";
+const NVIDIA_ASR_FALLBACK_CHAIN = [
+  "openai/whisper-large-v3",
+  "nvidia/canary-1b-asr",
+];
 const NVIDIA_PROXY_URL = "/api/nvidia";
 const NVIDIA_AUDIO_PROXY_URL = "/api/nvidia/audio";
 
@@ -63,7 +67,7 @@ async function buildNvidiaHttpError(res) {
   try { const j = JSON.parse(rawDetail); detail = j.error?.message || j.detail || j.message || rawDetail; } catch (_) {}
   const err = new Error(nvidiaFriendlyMessage(res.status, detail) + " Détail : " + detail);
   err.status = res.status;
-  err.isRetryable = res.status === 429 || res.status >= 500;
+  err.isRetryable = res.status === 429 || (res.status >= 500 && res.status !== 501);
   return err;
 }
 
@@ -121,17 +125,7 @@ async function callNvidia({ system, messages, maxTokens = 2048 }) {
   return { text, raw: data, truncated: data.choices?.[0]?.finish_reason === "length" };
 }
 
-/**
- * Transcrit un extrait audio (WAV en base64) via NVIDIA Riva gRPC relayé par /api/nvidia/audio.
- */
-async function transcribeAudio({ base64, language = "fr-FR" }) {
-  if (!base64) return { text: "", raw: null };
-  const apiKey = await nvidiaApiKey();
-  if (!apiKey) {
-    throw new Error("Aucune clé API NVIDIA configurée. Va dans 'Assistant IA' → Réglages pour l'ajouter.");
-  }
-  const model = await nvidiaAsrModel();
-
+async function requestNvidiaAudioOnce(apiKey, model, base64, language) {
   let res;
   try {
     res = await fetch(NVIDIA_AUDIO_PROXY_URL, {
@@ -154,7 +148,61 @@ async function transcribeAudio({ base64, language = "fr-FR" }) {
   }
 
   const data = await res.json();
-  return { text: String(data.text || "").trim(), raw: data };
+  return { text: String(data.text || "").trim(), raw: data, model };
+}
+
+/**
+ * Transcrit un extrait audio (WAV en base64) via NVIDIA Riva gRPC relayé par /api/nvidia/audio,
+ * avec reprise rapide sur erreur serveur (502/503) et bascule automatique vers nvidia/canary-1b-asr.
+ */
+async function transcribeAudio({ base64, language = "fr-FR" }) {
+  if (!base64) return { text: "", raw: null };
+  const apiKey = await nvidiaApiKey();
+  if (!apiKey) {
+    throw new Error("Aucune clé API NVIDIA configurée. Va dans 'Assistant IA' → Réglages pour l'ajouter.");
+  }
+  const primaryModel = (await nvidiaAsrModel()) || NVIDIA_DEFAULT_ASR_MODEL;
+
+  try {
+    return await requestNvidiaAudioOnce(apiKey, primaryModel, base64, language);
+  } catch (firstErr) {
+    if (!firstErr.isRetryable || firstErr.status === 0) {
+      throw firstErr;
+    }
+
+    let lastErr = firstErr;
+    // Sur 502/503 (ex. réveil worker NVCF / "failed to establish link to worker"), 1 nouvelle tentative.
+    if (firstErr.status >= 500 && firstErr.status !== 501) {
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      try {
+        return await requestNvidiaAudioOnce(apiKey, primaryModel, base64, language);
+      } catch (retryErr) {
+        lastErr = retryErr;
+        if (!retryErr.isRetryable || retryErr.status === 0) {
+          throw retryErr;
+        }
+      }
+    }
+
+    const tried = new Set([primaryModel]);
+    for (const fallbackModel of NVIDIA_ASR_FALLBACK_CHAIN) {
+      if (tried.has(fallbackModel)) continue;
+      tried.add(fallbackModel);
+      try {
+        const result = await requestNvidiaAudioOnce(apiKey, fallbackModel, base64, language);
+        if (typeof window !== "undefined" && typeof window.EM_COMMON?.toast === "function") {
+          window.EM_COMMON.toast(`⚠️ ${primaryModel} indisponible (${lastErr.status}) → transcription via ${fallbackModel}`, 4000);
+        }
+        return result;
+      } catch (fbErr) {
+        lastErr = fbErr;
+        if ((!fbErr.isRetryable && fbErr.status !== 404) || fbErr.status === 0) {
+          throw fbErr;
+        }
+      }
+    }
+    throw lastErr;
+  }
 }
 
 window.EM_NVIDIA = {
@@ -165,5 +213,6 @@ window.EM_NVIDIA = {
   nvidiaAsrModel,
   DEFAULT_MODEL: NVIDIA_DEFAULT_MODEL,
   DEFAULT_ASR_MODEL: NVIDIA_DEFAULT_ASR_MODEL,
+  ASR_FALLBACK_CHAIN: NVIDIA_ASR_FALLBACK_CHAIN,
   friendlyFallbackMessage: (err) => nvidiaFriendlyMessage(0, err && err.message ? err.message : err),
 };
