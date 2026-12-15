@@ -59,7 +59,7 @@
 </div>
 
 <!-- Modale ajout / édition de cours -->
-<div id="course-modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,.4); align-items:center; justify-content:center; z-index:100;">
+<div id="course-modal" data-page-modal style="display:none; position:fixed; inset:0; background:rgba(0,0,0,.4); align-items:center; justify-content:center; z-index:100;">
   <div class="card" style="width:420px; max-width:92vw;">
     <h3 style="margin-bottom:14px;">Nouveau cours</h3>
     <div class="field">
@@ -78,7 +78,7 @@
 </div>
 
 <!-- Modale édition matière -->
-<div id="subject-modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,.4); align-items:center; justify-content:center; z-index:100;">
+<div id="subject-modal" data-page-modal style="display:none; position:fixed; inset:0; background:rgba(0,0,0,.4); align-items:center; justify-content:center; z-index:100;">
   <div class="card" style="width:420px; max-width:92vw;">
     <h3 style="margin-bottom:14px;">Modifier la matière</h3>
     <div class="field">
@@ -108,7 +108,7 @@
 </div>
 
 <!-- Modale retrait d'un cours connecté depuis un dossier local -->
-<div id="remove-doc-modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,.4); align-items:center; justify-content:center; z-index:100;">
+<div id="remove-doc-modal" data-page-modal style="display:none; position:fixed; inset:0; background:rgba(0,0,0,.4); align-items:center; justify-content:center; z-index:100;">
   <div class="card" style="width:460px; max-width:92vw;">
     <h3 style="margin-bottom:6px;">Retirer « <span id="remove-doc-title"></span> »</h3>
     <p class="desc" style="margin-bottom:16px;">
@@ -150,6 +150,7 @@
 <script src="vendor/katex/katex.min.js"></script>
 <script src="vendor/katex/auto-render.min.js"></script>
 <script src="js/common.js"></script>
+<script src="js/router.js"></script>
 <script src="js/app-matiere.js"></script>
 <script src="js/context-chat.js"></script>
 </body>

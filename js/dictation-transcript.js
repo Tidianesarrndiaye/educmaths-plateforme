@@ -141,13 +141,14 @@
           offsetSec,
           createdAt,
           text,
+          inserted: Boolean(item.inserted),
         });
       }
       const sessionStartedAt = rawPayload.sessionStartedAt && !isNaN(Date.parse(rawPayload.sessionStartedAt))
         ? new Date(rawPayload.sessionStartedAt).toISOString()
         : (cleaned[0] ? cleaned[0].createdAt : null);
       const elapsedMs = Math.max(0, Number(rawPayload.elapsedMs) || 0);
-      const hasUninsertedChanges = cleaned.length > 0 && rawPayload.hasUninsertedChanges !== false;
+      const hasUninsertedChanges = cleaned.some((seg) => !seg.inserted) && rawPayload.hasUninsertedChanges !== false;
       return {
         version: 2,
         sessionStartedAt,
@@ -179,6 +180,7 @@
       offsetSec: 0,
       createdAt: baseIso,
       text: part,
+      inserted: false,
     }));
     return {
       version: 2,
@@ -191,13 +193,17 @@
 
   function buildExportText(segments, options = {}) {
     const list = Array.isArray(segments) ? segments : [];
-    const { selectedIds = null, includeTimestamps = false } = options;
+    const { selectedIds = null, includeTimestamps = false, onlyUninserted = false } = options;
     let chosen = list;
     if (selectedIds) {
       const idSet = selectedIds instanceof Set ? selectedIds : new Set(selectedIds);
       if (idSet.size > 0) {
         chosen = list.filter((seg) => idSet.has(seg.id));
+      } else if (onlyUninserted) {
+        chosen = list.filter((seg) => !seg.inserted);
       }
+    } else if (onlyUninserted) {
+      chosen = list.filter((seg) => !seg.inserted);
     }
     const clean = chosen.filter((seg) => seg && String(seg.text || "").trim());
     if (!clean.length) return "";
@@ -215,6 +221,8 @@
     let runBaseIndex = state.segments.length;
     let runSlotMeta = new Map();
     const deletedIds = new Set();
+    const editedTexts = new Map();
+    const insertedIds = new Set(state.segments.filter((s) => s.inserted).map((s) => s.id));
     let interim = null;
 
     const ensureSessionStarted = (nowIso) => {
@@ -226,6 +234,9 @@
     return {
       getSegments() {
         return state.segments.slice();
+      },
+      getUninsertedSegments() {
+        return state.segments.filter((seg) => !seg.inserted);
       },
       getInterim() {
         return interim ? { ...interim } : null;
@@ -284,7 +295,8 @@
               id: meta.id,
               offsetSec: meta.offsetSec,
               createdAt: meta.createdAt,
-              text,
+              text: editedTexts.has(meta.id) ? editedTexts.get(meta.id) : text,
+              inserted: insertedIds.has(meta.id),
             });
           } else {
             if (!hasInterim) {
@@ -300,7 +312,7 @@
         const nextRunJson = JSON.stringify(runFinalSegments);
         if (prevRunJson !== nextRunJson) {
           state.segments = prefix.concat(runFinalSegments);
-          if (runFinalSegments.length > 0) state.hasUninsertedChanges = true;
+          if (runFinalSegments.some((s) => !s.inserted)) state.hasUninsertedChanges = true;
         }
         interim = interimText ? { offsetSec: interimOffset, text: interimText } : null;
       },
@@ -313,6 +325,7 @@
             offsetSec: Math.max(0, Math.floor(Number(interim.offsetSec ?? currentElapsedSec) || 0)),
             createdAt: timestampIso,
             text: interim.text.trim(),
+            inserted: false,
           });
           state.hasUninsertedChanges = true;
         }
@@ -327,6 +340,9 @@
         if (!seg) return false;
         if (seg.text !== trimmed) {
           seg.text = trimmed;
+          seg.inserted = false;
+          editedTexts.set(id, trimmed);
+          insertedIds.delete(id);
           state.hasUninsertedChanges = true;
         }
         return true;
@@ -336,14 +352,51 @@
         if (idx === -1) return false;
         state.segments.splice(idx, 1);
         deletedIds.add(id);
+        editedTexts.delete(id);
+        insertedIds.delete(id);
         if (idx < runBaseIndex) {
           runBaseIndex = Math.max(0, runBaseIndex - 1);
         }
-        state.hasUninsertedChanges = state.segments.length > 0 ? state.hasUninsertedChanges : false;
+        state.hasUninsertedChanges = state.segments.some((seg) => !seg.inserted);
         return true;
       },
+      markSegmentsInserted(ids = null) {
+        const idSet = ids == null ? null : (ids instanceof Set ? ids : new Set(ids));
+        for (const seg of state.segments) {
+          if (idSet === null || idSet.has(seg.id)) {
+            seg.inserted = true;
+            insertedIds.add(seg.id);
+          }
+        }
+        state.hasUninsertedChanges = state.segments.some((seg) => !seg.inserted);
+      },
       markInserted() {
-        state.hasUninsertedChanges = false;
+        this.markSegmentsInserted(null);
+      },
+      addCommittedSegment(text, offsetSec, nowIso) {
+        const raw = String(text || "").trim();
+        if (!raw) return [];
+        const timestampIso = nowIso || new Date().toISOString();
+        ensureSessionStarted(timestampIso);
+        const sec = Math.max(0, Math.floor(Number(offsetSec) || 0));
+        if (sec * 1000 > state.elapsedMs) state.elapsedMs = sec * 1000;
+        const lines = raw.split(/\r?\n+/).map((line) => line.trim()).filter(Boolean);
+        const added = [];
+        for (const line of lines) {
+          const seg = {
+            id: makeSegmentId(seqCounter++),
+            offsetSec: sec,
+            createdAt: timestampIso,
+            text: line,
+            inserted: false,
+          };
+          state.segments.push(seg);
+          added.push(seg);
+        }
+        if (added.length) state.hasUninsertedChanges = true;
+        runBaseIndex = state.segments.length;
+        runSlotMeta = new Map();
+        return added;
       },
       clear() {
         state.sessionStartedAt = null;
@@ -353,6 +406,8 @@
         runBaseIndex = 0;
         runSlotMeta = new Map();
         deletedIds.clear();
+        editedTexts.clear();
+        insertedIds.clear();
         interim = null;
       },
       toPersistedObject(savedAt = Date.now()) {
@@ -368,6 +423,109 @@
     };
   }
 
+  function downsampleTo16k(float32Samples, inputSampleRate) {
+    const targetRate = 16000;
+    if (!inputSampleRate || inputSampleRate === targetRate) {
+      return float32Samples instanceof Float32Array ? float32Samples : new Float32Array(float32Samples);
+    }
+    const ratio = inputSampleRate / targetRate;
+    const outLength = Math.max(1, Math.round(float32Samples.length / ratio));
+    const output = new Float32Array(outLength);
+    for (let i = 0; i < outLength; i++) {
+      const pos = i * ratio;
+      const idx = Math.floor(pos);
+      const frac = pos - idx;
+      const s0 = float32Samples[idx] || 0;
+      const s1 = idx + 1 < float32Samples.length ? float32Samples[idx + 1] : s0;
+      output[i] = s0 + (s1 - s0) * frac;
+    }
+    return output;
+  }
+
+  function encodeWavFromPcm16(float32Samples, sampleRate = 16000) {
+    const len = float32Samples.length;
+    const buffer = new ArrayBuffer(44 + len * 2);
+    const view = new DataView(buffer);
+    const writeString = (offset, str) => {
+      for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+    };
+    writeString(0, "RIFF");
+    view.setUint32(4, 36 + len * 2, true);
+    writeString(8, "WAVE");
+    writeString(12, "fmt ");
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true); // PCM
+    view.setUint16(22, 1, true); // Mono
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, sampleRate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeString(36, "data");
+    view.setUint32(40, len * 2, true);
+
+    let offset = 44;
+    for (let i = 0; i < len; i++) {
+      const s = Math.max(-1, Math.min(1, float32Samples[i]));
+      view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+      offset += 2;
+    }
+    return buffer;
+  }
+
+  function computePcmRms(float32Samples) {
+    if (!float32Samples || !float32Samples.length) return 0;
+    let sumSq = 0;
+    for (let i = 0; i < float32Samples.length; i++) {
+      const v = float32Samples[i];
+      sumSq += v * v;
+    }
+    return Math.sqrt(sumSq / float32Samples.length);
+  }
+
+  async function prepareAudioChunk(blob) {
+    if (!blob) return { wavBlob: null, rms: null };
+    const AudioCtx = global.AudioContext || global.webkitAudioContext;
+    if (!AudioCtx) return { wavBlob: blob, rms: null };
+    const ctx = new AudioCtx();
+    try {
+      const arrayBuffer = await blob.arrayBuffer();
+      const decoded = await ctx.decodeAudioData(arrayBuffer);
+      const channels = decoded.numberOfChannels || 1;
+      const frames = decoded.length;
+      const mono = new Float32Array(frames);
+      for (let c = 0; c < channels; c++) {
+        const ch = decoded.getChannelData(c);
+        for (let i = 0; i < frames; i++) mono[i] += ch[i] / channels;
+      }
+      const resampled = downsampleTo16k(mono, decoded.sampleRate);
+      const rms = computePcmRms(resampled);
+      const wavBuffer = encodeWavFromPcm16(resampled, 16000);
+      return { wavBlob: new Blob([wavBuffer], { type: "audio/wav" }), rms };
+    } catch (_) {
+      return { wavBlob: blob, rms: null };
+    } finally {
+      try { await ctx.close(); } catch (_) { /* ignore */ }
+    }
+  }
+
+  async function blobToWavBlob(blob) {
+    const { wavBlob } = await prepareAudioChunk(blob);
+    return wavBlob;
+  }
+
+  function blobToBase64(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = String(reader.result || "");
+        const idx = result.indexOf(",");
+        resolve(idx >= 0 ? result.slice(idx + 1) : result);
+      };
+      reader.onerror = () => reject(reader.error || new Error("Lecture audio impossible"));
+      reader.readAsDataURL(blob);
+    });
+  }
+
   global.EM_DICTATION = {
     formatDuration,
     formatClockTime,
@@ -377,5 +535,11 @@
     migrateDraftPayload,
     buildExportText,
     createSessionStore,
+    downsampleTo16k,
+    encodeWavFromPcm16,
+    computePcmRms,
+    prepareAudioChunk,
+    blobToWavBlob,
+    blobToBase64,
   };
 })(window);

@@ -2,14 +2,23 @@
    EducMaths — logique de la page Matière (liste des cours)
    ============================================================ */
 
+(function () {
 function qs(name) {
   return new URLSearchParams(location.search).get(name);
 }
 
-let CURRENT_SLUG = qs("slug");
+let CURRENT_SLUG = null;
 let CURRENT_SUBJECT = null;
 let SIDEBAR = null;
 let NAVIGATION_SEQ = 0;
+
+function redirectHome({ reloadSidebarSubjects = false } = {}) {
+  if (window.EM_ROUTER) {
+    EM_ROUTER.navigate("index.html", { historyMode: "replace", reloadSidebarSubjects });
+  } else {
+    location.href = "index.html";
+  }
+}
 
 function getActiveTab() {
   return document.querySelector(".section-tabs button.active")?.dataset.tab || "cours";
@@ -341,7 +350,7 @@ async function deleteSubject() {
       console.warn("Suppression du dossier local impossible :", error);
     }
   }
-  location.href = "index.html";
+  redirectHome({ reloadSidebarSubjects: true });
 }
 
 async function refreshAll({ syncSidebar = true, reloadSidebarSubjects = true, seq = ++NAVIGATION_SEQ } = {}) {
@@ -356,7 +365,7 @@ async function refreshAll({ syncSidebar = true, reloadSidebarSubjects = true, se
   }
   const stat = await EM_STATS.computeSubjectStats(CURRENT_SLUG);
   if (seq !== NAVIGATION_SEQ) return;
-  if (!stat) { location.href = "index.html"; return; }
+  if (!stat) { redirectHome(); return; }
   CURRENT_SUBJECT = stat.subject;
   document.title = `EducMaths — ${CURRENT_SUBJECT.shortName || CURRENT_SUBJECT.name}`;
   await renderSubjectHeader(stat);
@@ -404,9 +413,12 @@ async function navigateToSubject(targetSlug, { tab = "cours", historyMode = "pus
   document.dispatchEvent(new CustomEvent("em:subjectchange", { detail: { slug: CURRENT_SLUG } }));
 }
 
-(async function init() {
-  if (!CURRENT_SLUG) { location.href = "index.html"; return; }
-  SIDEBAR = EM_COMMON.renderSidebar("matiere", {
+async function mount({ reloadSidebarSubjects = false } = {}) {
+  CURRENT_SLUG = qs("slug");
+  if (!CURRENT_SLUG) { redirectHome(); return; }
+  const seq = ++NAVIGATION_SEQ;
+  SIDEBAR = EM_COMMON.ensureSidebar("matiere", {
+    reloadSubjects: reloadSidebarSubjects,
     onSectionSelect: (section) => {
       EM_COMMON.activateTab(section, { updateUrl: true });
     },
@@ -415,14 +427,8 @@ async function navigateToSubject(targetSlug, { tab = "cours", historyMode = "pus
     },
   });
   EM_COMMON.initTabs();
-  await refreshAll();
-
-  window.addEventListener("popstate", () => {
-    const slug = qs("slug");
-    if (!slug) { location.reload(); return; }
-    const tab = qs("tab") || "cours";
-    navigateToSubject(slug, { tab, historyMode: "none" });
-  });
+  await refreshAll({ syncSidebar: true, reloadSidebarSubjects, seq });
+  if (seq !== NAVIGATION_SEQ) return;
 
   document.getElementById("remove-doc-once-btn").addEventListener("click", () => removeDocConfirmed(false));
   document.getElementById("remove-doc-exclude-btn").addEventListener("click", () => removeDocConfirmed(true));
@@ -436,4 +442,33 @@ async function navigateToSubject(targetSlug, { tab = "cours", historyMode = "pus
   document.getElementById("cancel-subject-btn").addEventListener("click", closeSubjectModal);
   document.getElementById("save-subject-btn").addEventListener("click", saveSubjectEdits);
   document.getElementById("delete-subject-btn").addEventListener("click", deleteSubject);
+}
+
+async function onSamePageNavigate(url, { historyMode = "push" } = {}) {
+  const slug = url.searchParams.get("slug");
+  if (!slug) { redirectHome(); return; }
+  const tab = url.searchParams.get("tab") || "cours";
+  await navigateToSubject(slug, { tab, historyMode });
+}
+
+function unmount() {
+  NAVIGATION_SEQ++;
+  closeCourseModal();
+  closeSubjectModal();
+  closeRemoveDocModal();
+  CURRENT_SUBJECT = null;
+  SIDEBAR = null;
+}
+
+if (window.EM_ROUTER) {
+  EM_ROUTER.registerPage("matiere.html", { mount, unmount, onSamePageNavigate });
+} else {
+  mount();
+  window.addEventListener("popstate", () => {
+    const slug = qs("slug");
+    if (!slug) { location.reload(); return; }
+    const tab = qs("tab") || "cours";
+    navigateToSubject(slug, { tab, historyMode: "none" });
+  });
+}
 })();

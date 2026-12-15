@@ -11,6 +11,10 @@ Ce registre recense les fonctionnalités ajoutées, les améliorations d’ergon
 
 | Date | Version / Cycle | Évolution | Type | Fichiers clés |
 |---|---|---|---|---|
+| 2026-12-15 | `3.2.0` | Persistance des résumés sur disque (`resumes/`) & garde anti-réponse vide Gemini | Fonctionnalité | `outils/serveur.py`, `js/db.js`, `js/app-cours.js`, `js/ai-gemini.js`, `tests/critical.test.js`, `tests/test_serveur_logging.py` |
+| 2026-12-14 | `3.2.0` | Correctif superposition topbar / défilement (`view-transition-name`) | Correctif | `css/style.css` |
+| 2026-12-14 | `3.2.0` | Transcription audio IA multi-fournisseurs (Gemini Audio & NVIDIA Riva gRPC) (`EV-06`) | Fonctionnalité | `cours.html`, `assistant.html`, `js/dictation-transcript.js`, `js/ai-gemini.js`, `js/ai-nvidia.js`, `js/app-cours.js`, `js/app-assistant.js`, `outils/serveur.py`, `pyproject.toml`, `requirements.txt`, `tests/critical.test.js`, `tests/test_serveur_logging.py` |
+| 2026-12-14 | `3.2.0` | Navigation fluide inter-pages sans rechargement (`EV-01`) | Fonctionnalité | `js/router.js`, `js/common.js`, `js/app-*.js`, `js/context-chat.js`, `js/editor-enhanced.js`, `css/style.css`, pages HTML, `tests/critical.test.js` |
 | 2026-12-14 | `3.1.7` (`086aa47`) | Verrouillage du serveur local sur `127.0.0.1` uniquement (suppression de l’exposition réseau) | Sécurité | `outils/serveur.py`, `tests/test_serveur_logging.py`, `docs/maintenance.md`, `README.md`, `docs/evolution.md` |
 | 2026-12-14 | `3.1.7` (`b61ed91`) | Navigation latérale sans rechargement sur Matière et Cours | Fonctionnalité | `js/common.js`, `js/app-matiere.js`, `js/app-cours.js`, `js/context-chat.js`, `tests/critical.test.js` |
 | 2026-12-14 | `3.1.7` (`27b0f94`) | Retrait du suivi Git de `js/data-library.js` | Maintenance | `.gitignore` |
@@ -30,6 +34,44 @@ Ce registre recense les fonctionnalités ajoutées, les améliorations d’ergon
 ---
 
 ## Journal détaillé
+
+### Version 3.2.0 (`2026-12-15`)
+
+#### 1. Navigation fluide inter-pages sans rechargement (`EV-01`)
+- **Date & référence** : `2026-12-14` · `developpement`
+- **Contexte** : La navigation intra-page sans rechargement existait déjà pour les sections/matières sur `matiere.html` et les chapitres sur `cours.html`, mais passer entre les vues principales (`index.html` ↔ `matiere.html` ↔ `cours.html` ↔ `planning.html` ↔ `assistant.html` ↔ `matiere-nouvelle.html`) déclenchait encore un rechargement complet, réinitialisant la barre latérale et l’assistant flottant.
+- **Solution mise en place** :
+  - Ajout du routeur client léger `js/router.js` (`window.EM_ROUTER`) : interception déléguée des clics primaires simples sur les liens internes (hors `Ctrl`/molette, `_blank`, `download`, `data-no-spa`, `lecteur.html`, liens externes et protocole `file://`), récupération et mise en cache des gabarits HTML (`<main>` et modales `[data-page-modal]`), chargement paresseux unique des scripts manquants, gestion centralisée de l’historique (`pushState` / `replaceState` / `popstate`), transition visuelle via `document.startViewTransition()` (et `@view-transition` CSS en repli) dans le respect de `prefers-reduced-motion`, et routage du focus vers `<main>` pour l’accessibilité.
+  - Persistance de la barre latérale via `EM_COMMON.ensureSidebar()` et `setRoute()` dans `js/common.js` : le DOM de `#sidebar-mount`, le champ de recherche de matières et les positions de défilement sont conservés entre pages, avec bascule propre du panneau matière et réinitialisation du favicon dynamique (`EM_COMMON.resetFavicon()`).
+  - Refactorisation des contrôleurs de pages (`app-dashboard.js`, `app-matiere.js`, `app-cours.js`, `app-planning.js`, `app-assistant.js`, extraction de `app-matiere-nouvelle.js`) en IIFE avec cycle de vie `mount` / `unmount` / `beforeLeave` / `onSamePageNavigate`, nettoyage complet des écouteurs (`beforeunload`), minuteurs et éditeur CodeMirror (`EnhancedMathEditor.destroy()`).
+  - Synchronisation de l’assistant flottant (`js/context-chat.js`) sur l’événement `em:pagechange` : masquage automatique sur `assistant.html`, conservation de l’état et rafraîchissement du contexte/observateur `#week-range` sur les autres vues.
+- **Vérification / Garde-fous** : Tests unitaires ajoutés dans `tests/critical.test.js` (`EM_COMMON.ensureSidebar`, `EM_ROUTER.canInterceptLink`, cycle de vie `beforeLeave`/`unmount`/`mount`/`onSamePageNavigate`, `popstate`, clics modifiés, protocole `file://`) et exécution complète de `node tests/critical.test.js` et `python -m unittest`.
+
+#### 2. Transcription audio IA multi-fournisseurs (`EV-06`)
+- **Date & référence** : `2026-12-14` · `developpement`
+- **Contexte** : La reconnaissance vocale native du navigateur (`Web Speech API`) varie selon le moteur (Chrome vs Edge, absente sous Firefox) et déforme souvent les expressions mathématiques dictées à voix haute. Par ailleurs, l’édition inline pendant l’enregistrement et la réinsertion après reprise nécessitaient d’éviter les écrasements et doublons, et le bandeau live devait rester sous la liste sans perturber le défilement.
+- **Solution mise en place** :
+  - Ajout d’un sélecteur de moteur dans `cours.html` (`#record-engine-select` : *Navigateur*, *Gemini Audio*, *NVIDIA NIM*), mémorisé en `localStorage`.
+  - Capture micro par tranches `MediaRecorder` autonomes avec détection de silence (`AnalyserNode`, coupe entre phrases de 15 à 30 s) et saut automatique des tranches silencieuses (`computePcmRms` / `prepareAudioChunk`) dans `js/app-cours.js` et `js/dictation-transcript.js` (`downsampleTo16k`, `encodeWavFromPcm16`, `blobToWavBlob`, `blobToBase64`, `addCommittedSegment`).
+  - Ajout de `EM_GEMINI.transcribeAudio` dans `js/ai-gemini.js` (via `inlineData` audio base64), spécialisation des modèles Gemini par tâche (`gemini_model`, `gemini_audio_model`, `gemini_heavy_model` pour résumés/QCM/TD), bascule automatique sur `503`/`429` (`FALLBACK_CHAIN`), bouton rapide `⚡ Modèle conseillé` dans le chat (`js/app-assistant.js`) et ajout de `EM_NVIDIA.transcribeAudio` dans `js/ai-nvidia.js` (relais JSON vers `POST /api/nvidia/audio` dans `outils/serveur.py`, qui appelle **NVIDIA Riva gRPC** sur `grpc.nvcf.nvidia.com:443` via `nvidia-riva-client`), avec réglage du modèle ASR ou `function-id` NVCF (`openai/whisper-large-v3`, `nvidia/canary-1b-asr`, `nvidia/parakeet-ctc-1.1b-asr`) dans `assistant.html` / `js/app-assistant.js`.
+  - Placement du bandeau live sous la liste, conservation de la position de scroll quand l’utilisateur remonte dans l’historique, préservation des corrections inline en cours de dictée et suivi incrémental (`inserted`) évitant les doublons lors des insertions successives.
+- **Vérification / Garde-fous** : Tests unitaires ajoutés dans `tests/critical.test.js` (`encodeWavFromPcm16`, `computePcmRms`, `addCommittedSegment`, `EM_GEMINI.transcribeAudio`, routage/bascule `503`/`429`, `EM_NVIDIA.transcribeAudio`, préservation d’édition et `onlyUninserted`) et dans `tests/test_serveur_logging.py` (`resolve_nvidia_asr_function_id` et `_handle_nvidia_audio_proxy` avec `riva.client` mocké).
+
+#### 3. Correctif d’empilement de la barre supérieure au défilement (`css/style.css`)
+- **Date & référence** : `2026-12-14` · `developpement`
+- **Contexte** : L’attribution de `view-transition-name: app-sidebar` directement sur `#sidebar-mount` créait un contexte d’empilement sur le conteneur parent de `.app-topbar`, rendant son `z-index: 80` inopérant face à `.main` lors du défilement vertical.
+- **Solution mise en place** : Déplacement de `view-transition-name: app-sidebar` sur `.navigation-panels` et ajout de `position: relative; z-index: 1;` sur `.main`.
+
+#### 4. Persistance des résumés sur disque (`resumes/`) et protection contre les réponses vides Gemini
+- **Date & référence** : `2026-12-15` · `3.2.0`
+- **Contexte** : Les notes de cours étaient déjà enregistrées en `.md` dans `S7-2026-2027/<Matière>/notes/`, alors que les résumés n’existaient que dans IndexedDB / `data/state.json`. De plus, un modèle de raisonnement Gemini (`gemini-4-hydrogen`) pouvait consommer le budget de tokens dans sa réflexion interne (`thought: true`) et renvoyer un texte utile vide sans lever d’erreur.
+- **Solution mise en place** :
+  - Ajout de `resolve_course_resume_location()`, `sync_resumes_to_disk()`, `GET /api/resumes/read` et `POST /api/resumes/save` dans `outils/serveur.py` : chaque résumé non vide est persisté dans `S7-2026-2027/<Matière>/resumes/<Titre du cours>.md`, et les résumés déjà présents dans `data/state.json` sont matérialisés au démarrage sans écraser les fichiers existants.
+  - Exposition de `EM_DB.readCourseResume` / `EM_DB.saveCourseResume` (`js/db.js`) et synchronisation bidirectionnelle dans `initResumeTab()` (`js/app-cours.js`), avec passage à `maxTokens: 4096` lors de la génération IA et refus d’écrasement si la réponse est vide.
+  - Filtrage des parts `thought: true` et rejet explicite des réponses textuelles vides dans `requestGeminiOnce()` (`js/ai-gemini.js`).
+- **Vérification / Garde-fous** : Tests unitaires `test_resume_disk_endpoints_and_backfill` dans `tests/test_serveur_logging.py` et test Gemini `thought`/`MAX_TOKENS` dans `tests/critical.test.js`.
+
+---
 
 ### Version 3.1.7 (`2026-12-14`, tag `v3.1.7`)
 
