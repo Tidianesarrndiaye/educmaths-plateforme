@@ -51,6 +51,14 @@ async function loadSettings() {
   if (nvidiaAsrInput) {
     nvidiaAsrInput.value = await EM_DB.getSetting("nvidia_asr_model", EM_NVIDIA.DEFAULT_ASR_MODEL || "openai/whisper-large-v3");
   }
+  const groqKeyInput = document.getElementById("s-groq-apikey");
+  if (groqKeyInput && window.EM_GROQ) {
+    groqKeyInput.value = await EM_GROQ.groqApiKey();
+  }
+  const groqModelInput = document.getElementById("s-groq-model");
+  if (groqModelInput && window.EM_GROQ) {
+    groqModelInput.value = await EM_DB.getSetting("groq_model", EM_GROQ.DEFAULT_MODEL);
+  }
   updateProviderFieldsVisibility();
   document.getElementById("s-semester-start").value = await EM_DATE.getSemesterStart();
   document.getElementById("s-td-count").value = await EM_DB.getSetting("default_td_slots", 3);
@@ -77,6 +85,8 @@ async function saveSettings() {
       mistral_model: document.getElementById("s-mistral-model").value.trim() || EM_MISTRAL.DEFAULT_MODEL,
       nvidia_api_key: document.getElementById("s-nvidia-apikey").value.trim(),
       nvidia_model: document.getElementById("s-nvidia-model").value.trim() || EM_NVIDIA.DEFAULT_MODEL,
+      groq_api_key: document.getElementById("s-groq-apikey")?.value.trim() || "",
+      groq_model: document.getElementById("s-groq-model")?.value.trim() || (window.EM_GROQ ? EM_GROQ.DEFAULT_MODEL : "meta-llama/llama-4-scout-17b-16e-instruct"),
       semestre_start: document.getElementById("s-semester-start").value.trim() || EM_DATE.DEFAULT_SEMESTER_START,
       default_td_slots: Number(document.getElementById("s-td-count").value) || 3,
     };
@@ -122,8 +132,8 @@ async function saveSettings() {
 // n'a aucun effet, IndexedDB garde la priorité indéfiniment (voir mistralApiKey() et équivalents
 // dans js/ai-*.js). Ce bouton "↻" permet de forcer la resynchronisation depuis ce fichier après
 // l'avoir édité, sans avoir à recopier la clé à la main dans les réglages.
-const RELOAD_KEY_SETTING = { claude: "claude_api_key", gemini: "gemini_api_key", mistral: "mistral_api_key", nvidia: "nvidia_api_key" };
-const RELOAD_KEY_INPUT = { claude: "s-apikey", gemini: "s-gemini-apikey", mistral: "s-mistral-apikey", nvidia: "s-nvidia-apikey" };
+const RELOAD_KEY_SETTING = { claude: "claude_api_key", gemini: "gemini_api_key", mistral: "mistral_api_key", nvidia: "nvidia_api_key", groq: "groq_api_key" };
+const RELOAD_KEY_INPUT = { claude: "s-apikey", gemini: "s-gemini-apikey", mistral: "s-mistral-apikey", nvidia: "s-nvidia-apikey", groq: "s-groq-apikey" };
 async function reloadKeyFromConfig(provider) {
   const value = window.EM_DEFAULT_KEYS?.[provider] || "";
   if (!value) {
@@ -580,8 +590,8 @@ async function mount() {
 
   // ouvrir les réglages automatiquement si le fournisseur choisi n'a pas de clé API définie
   const provider = await EM_AI.getAIProvider();
-  const keyGetter = { claude: EM_CLAUDE.claudeApiKey, gemini: EM_GEMINI.geminiApiKey, mistral: EM_MISTRAL.mistralApiKey, nvidia: EM_NVIDIA.nvidiaApiKey }[provider];
-  const key = await keyGetter();
+  const keyGetter = { claude: EM_CLAUDE.claudeApiKey, gemini: EM_GEMINI.geminiApiKey, mistral: EM_MISTRAL.mistralApiKey, nvidia: EM_NVIDIA.nvidiaApiKey, groq: window.EM_GROQ?.groqApiKey }[provider];
+  const key = keyGetter ? await keyGetter() : "";
   if (seq === MOUNT_SEQ && !key) {
     const card = document.getElementById("settings-card");
     if (card) card.style.display = "block";
