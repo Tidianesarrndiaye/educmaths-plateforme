@@ -45,6 +45,7 @@ import urllib.request
 import wave
 
 import importer_cours  # outils/importer_cours.py (même dossier que ce script)
+import rag_index  # outils/rag_index.py (index RAG local SQLite FTS5 + embeddings)
 
 # Quand la sortie standard n'est pas un vrai terminal (redirigée vers un fichier, lancée
 # depuis certains launchers...), Python retombe sur l'encodage de la console Windows
@@ -62,6 +63,7 @@ PORT = 8743
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 DATA_DIR = os.path.join(REPO_ROOT, "data")
 STATE_PATH = os.path.join(DATA_DIR, "state.json")
+RAG_DB_PATH = os.path.join(DATA_DIR, "rag_index.sqlite")
 LOG_PATH = os.path.join(DATA_DIR, "serveur.log")
 LIBRARY_DIR_NAME = "S7-2026-2027"
 LIBRARY_PREFIX = LIBRARY_DIR_NAME + "/"
@@ -233,6 +235,23 @@ def synchroniser_bibliotheque():
     for f in result["added"]:
         logger.info(f"Bibliothèque : nouveau fichier connecté — {f['label']} ({f['subject']}) : {f['file']}")
     return result
+
+
+def start_background_rag_sync(force=False):
+    """Lance une synchronisation incrémentale de l'index RAG en arrière-plan."""
+    def _worker():
+        try:
+            res = rag_index.sync_rag_index(REPO_ROOT, RAG_DB_PATH, force=force, log=logger.debug)
+            logger.info(
+                f"Index RAG synchronisé : {res['indexed']} mis à jour, {res['skipped']} inchangé(s), "
+                f"{res['removed']} retiré(s) (total {res['totalFiles']} fichiers)"
+            )
+        except Exception as exc:
+            logger.warning(f"Synchronisation de l'index RAG impossible : {exc}")
+
+    t = threading.Thread(target=_worker, name="educmaths-rag-sync", daemon=True)
+    t.start()
+    return t
 
 
 def load_state():
@@ -408,6 +427,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if parsed.path == "/api/resumes/read":
             self._handle_read_resume(urllib.parse.parse_qs(parsed.query))
             return
+        if parsed.path == "/api/rag/status":
+            self._handle_rag_status()
+            return
         super().do_GET()
 
     def do_POST(self):
@@ -441,6 +463,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return
         if parsed.path == "/api/groq/audio":
             self._handle_groq_audio_proxy()
+            return
+        if parsed.path == "/api/rag/search":
+            self._handle_rag_search()
+            return
+        if parsed.path == "/api/rag/reindex":
+            self._handle_rag_reindex()
             return
         self.send_error(404, "Not found")
 
@@ -650,6 +678,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self._send_json(500, {"ok": False, "error": str(exc) or type(exc).__name__})
             return
         logger.info(f"{self.address_string()} - Import de la bibliothèque : {len(result['added'])} nouveau(x) fichier(s) sur {result['files']}")
+        start_background_rag_sync(force=False)
         self._send_json(200, {"ok": True, **result})
 
     def _handle_get_state(self):
@@ -846,10 +875,18 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             new_path = os.path.join(dir_path, desired_name)
             os.rename(old_path, new_path)
             logger.info(f"{self.address_string()} - Note renommée : {old_name} -> {desired_name}")
+            try:
+                rag_index.remove_single_file(REPO_ROOT, RAG_DB_PATH, old_path)
+            except Exception:
+                pass
 
         final_path = os.path.join(dir_path, desired_name)
         with open(final_path, "w", encoding="utf-8") as f:
             f.write(text)
+        try:
+            rag_index.index_single_file(REPO_ROOT, RAG_DB_PATH, final_path)
+        except Exception:
+            pass
 
         stat = os.stat(final_path)
         logger.info(f"{self.address_string()} - Note enregistrée : {desired_name} ({stat.st_size} octets)")
@@ -872,6 +909,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if os.path.isfile(full):
             os.remove(full)
             logger.info(f"{self.address_string()} - Note supprimée : {name}")
+            try:
+                rag_index.remove_single_file(REPO_ROOT, RAG_DB_PATH, full)
+            except Exception:
+                pass
         self.send_response(204)
         self.end_headers()
 
@@ -911,11 +952,19 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if os.path.isfile(full):
                 os.remove(full)
                 logger.info(f"{self.address_string()} - Résumé supprimé : {filename}")
+                try:
+                    rag_index.remove_single_file(REPO_ROOT, RAG_DB_PATH, full)
+                except Exception:
+                    pass
             self._send_json(200, {"name": filename, "updatedAt": None, "size": 0, "deleted": True})
             return
         os.makedirs(resumes_dir, exist_ok=True)
         with open(full, "w", encoding="utf-8") as f:
             f.write(text)
+        try:
+            rag_index.index_single_file(REPO_ROOT, RAG_DB_PATH, full)
+        except Exception:
+            pass
         stat = os.stat(full)
         logger.info(f"{self.address_string()} - Résumé enregistré : {filename} ({stat.st_size} octets)")
         self._send_json(200, {
@@ -924,6 +973,82 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             "size": stat.st_size,
             "deleted": False,
         })
+
+    # ---- Index RAG local (SQLite FTS5 BM25 + embeddings Gemini optionnels) ----
+
+    def _handle_rag_status(self):
+        try:
+            status = rag_index.get_rag_status(RAG_DB_PATH)
+            self._send_json(200, status)
+        except Exception as exc:
+            logger.error(f"{self.address_string()} - [_handle_rag_status] Erreur : {exc}")
+            self._send_json(500, {"ok": False, "error": str(exc)})
+
+    def _handle_rag_search(self):
+        try:
+            body = self._read_json_body()
+            query = str(body.get("query") or "").strip()
+            scope = str(body.get("scope") or "all").strip()
+            slug = body.get("slug") or None
+            top_k = int(body.get("topK") or 8)
+            use_embeddings = body.get("useEmbeddings", True) is not False
+            embedding_provider = str(body.get("embeddingProvider") or "auto").strip().lower()
+        except Exception as exc:
+            logger.warning(f"{self.address_string()} - [_handle_rag_search] Corps invalide : {exc}")
+            self.send_error(400, f"Corps invalide : {exc}")
+            return
+
+        # Clé Gemini transmise ponctuellement en en-tête, jamais journalisée ni persistée
+        api_key = (self.headers.get("X-Gemini-Api-Key") or "").strip() or None
+        try:
+            result = rag_index.search_rag(
+                RAG_DB_PATH,
+                query=query,
+                scope=scope,
+                slug=slug,
+                top_k=top_k,
+                api_key=api_key,
+                use_embeddings=use_embeddings,
+                embedding_provider=embedding_provider,
+            )
+            self._send_json(200, result)
+        except Exception as exc:
+            logger.error(f"{self.address_string()} - [_handle_rag_search] Erreur : {exc}")
+            self._send_json(500, {"ok": False, "error": str(exc)})
+
+    def _handle_rag_reindex(self):
+        try:
+            body = self._read_json_body()
+            force = bool(body.get("force", False))
+            embed = bool(body.get("embed", False))
+            embedding_provider = str(body.get("embeddingProvider") or "gemini").strip().lower()
+            max_chunks = body.get("maxChunks")
+            if max_chunks is not None:
+                max_chunks = max(1, int(max_chunks))
+        except Exception as exc:
+            logger.warning(f"{self.address_string()} - [_handle_rag_reindex] Corps invalide : {exc}")
+            self.send_error(400, f"Corps invalide : {exc}")
+            return
+
+        api_key = (self.headers.get("X-Gemini-Api-Key") or "").strip() or None
+        try:
+            sync_res = rag_index.sync_rag_index(REPO_ROOT, RAG_DB_PATH, force=force, log=logger.debug)
+            embed_res = None
+            if embed:
+                embed_res = rag_index.compute_missing_embeddings(
+                    RAG_DB_PATH,
+                    api_key=api_key,
+                    max_chunks=max_chunks,
+                    log=logger.warning,
+                    provider=embedding_provider,
+                )
+            status = rag_index.get_rag_status(RAG_DB_PATH)
+            self._send_json(200, {"ok": True, "sync": sync_res, "embeddings": embed_res, "status": status})
+        except ValueError as exc:
+            self._send_json(400, {"ok": False, "error": str(exc)})
+        except Exception as exc:
+            logger.error(f"{self.address_string()} - [_handle_rag_reindex] Erreur : {exc}", exc_info=True)
+            self._send_json(500, {"ok": False, "error": str(exc)})
 
 
 class ThreadingHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
@@ -1087,6 +1212,9 @@ def main():
             logger.info(f"Résumés matérialisés sur disque : {synced_resumes} fichier(s)")
     except Exception as exc:
         logger.warning(f"Synchronisation des résumés sur disque impossible au démarrage : {exc}")
+
+    # Indexation RAG incrémentale en arrière-plan (ne bloque pas le démarrage HTTP)
+    start_background_rag_sync(force=False)
 
     server = ThreadingHTTPServer((HOST, args.port), Handler)
     logger.info(f"EducMaths — serveur démarré sur http://localhost:{args.port}/ (écoute {HOST}:{args.port} uniquement)")

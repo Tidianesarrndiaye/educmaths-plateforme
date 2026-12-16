@@ -47,6 +47,17 @@ Ouvre **✦ Assistant IA** depuis une matière, un cours ou le planning. Sur la 
 - Changer de matière ou de chapitre sur place depuis la barre latérale met automatiquement à jour le contexte et le brouillon du panneau.
 - Le micro dicte la question en français, anglais ou arabe quand le navigateur prend en charge la reconnaissance vocale. Relis le texte puis envoie-le.
 
+## Recherche dans les cours (RAG hybride local)
+
+Lorsque le serveur local (`python outils/serveur.py`) est lancé, EducMaths maintient un index local `data/rag_index.sqlite` couvrant les PDF (cours, TD, corrections, compléments), les notes `.md` et les résumés `.md` de `S7-2026-2027/`.
+
+- **Portées disponibles** dans l’assistant flottant et dans `assistant.html` :
+  - **Page / cours actuel** : conserve l’envoi complet du chapitre courant (PDF + notes + résumé).
+  - **Cette matière (RAG)** : recherche les extraits les plus pertinents dans tous les documents de la matière.
+  - **Tout le S7 (RAG)** : recherche transversale dans l’ensemble des matières du semestre.
+- **Mode hybride** : la recherche fonctionne immédiatement hors-ligne en lexical **BM25 (SQLite FTS5, insensible aux accents)**. Dans **Réglages → Index RAG**, tu peux aussi cliquer sur **✨ Calculer les embeddings Gemini** (`gemini-embedding-001`, mis en cache sur disque) pour activer la fusion hybride BM25 + sémantique (RRF). Sans clé Gemini ou en cas de quota atteint, la recherche bascule automatiquement sur BM25.
+- **Sources citées** : les extraits utilisés apparaissent sous la réponse dans un bandeau pliable **📚 Sources utilisées** avec liens directs vers les fichiers.
+
 ## Sauvegarder la conversation et les réglages
 
 Les réglages, clés et historiques enregistrés dans IndexedDB peuvent être synchronisés dans `data/state.json` et inclus dans un export. Garde ces fichiers privés. Pour restaurer le profil avec ses notes et ses documents, suis le [guide des sauvegardes](maintenance.md).

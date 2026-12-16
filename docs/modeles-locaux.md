@@ -2,7 +2,39 @@
 
 Ce guide rassemble les étapes pour essayer des modèles sur son propre ordinateur, sans payer l’inférence cloud. Les poids du modèle sont téléchargés sur le PC, puis le calcul s’effectue localement. Un modèle local ne s’entraîne pas automatiquement sur les conversations : pour lui fournir les cours, on peut joindre des documents ou utiliser une fonction de recherche dans les documents (RAG).
 
-> **EducMaths :** l’intégration Ollama Cloud temporaire a été retirée; les fournisseurs IA d’origine restent en place. L’assistant n’est pas connecté à Ollama local ni à LM Studio. Ce guide explique comment les installer et les essayer séparément; le branchement de l’application à un serveur local demanderait une modification distincte.
+> **EducMaths :** le moteur RAG local (`outils/rag_index.py`) sait désormais utiliser **Ollama local** (`nomic-embed-text`, ~274 Mo) pour calculer les embeddings de tes cours hors-ligne et sans quota. Pour la génération de réponses (chat, résumés, QCM), les fournisseurs configurés dans Réglages restent utilisés.
+
+## Embeddings RAG locaux avec Ollama (`nomic-embed-text`)
+
+EducMaths se connecte automatiquement à `http://127.0.0.1:11434/api/embed` si Ollama est lancé et que le modèle `nomic-embed-text` est présent.
+
+### Installer et activer
+```powershell
+winget install --id Ollama.Ollama -e --accept-package-agreements --accept-source-agreements
+ollama pull nomic-embed-text
+```
+
+### Vérifier
+```powershell
+ollama --version
+ollama list
+Invoke-RestMethod http://127.0.0.1:11434/api/tags
+```
+
+### Supprimer le modèle ou désinstaller Ollama
+```powershell
+# Retirer uniquement le modèle d'embedding (libère ~274 Mo) :
+ollama rm nomic-embed-text
+
+# Désinstaller complètement Ollama :
+winget uninstall --id Ollama.Ollama -e
+```
+
+### Réactiver / restaurer
+```powershell
+winget install --id Ollama.Ollama -e --accept-package-agreements --accept-source-agreements
+ollama pull nomic-embed-text
+```
 
 ## Choisir un modèle pour commencer
 

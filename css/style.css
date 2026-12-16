@@ -1572,3 +1572,26 @@ hr.sep { border: none; border-top: 1px solid var(--border); margin: 20px 0; }
 .context-chat-voice button:disabled { opacity: .5; cursor: not-allowed; }
 #context-chat-voice-status { flex-basis: 100%; color: var(--muted); font-size: 11px; }
 #context-chat-voice-status:empty { display: none; }
+
+/* Sélecteur de portée RAG et sources citées */
+.context-chat-scope-bar {
+  display: flex; align-items: center; gap: 6px; padding: 4px 14px 2px; font-size: 11.5px; color: var(--muted);
+}
+.context-chat-scope-label { flex-shrink: 0; font-weight: 500; }
+.context-chat-scope-select {
+  flex: 1; min-width: 0; padding: 3px 8px; border: 1px solid var(--border); border-radius: 7px;
+  background: var(--surface-2); color: var(--text); font: inherit; font-size: 11.5px; cursor: pointer;
+}
+.rag-sources {
+  margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--border); font-size: 11.5px; color: var(--muted);
+}
+.rag-sources summary { cursor: pointer; font-weight: 600; user-select: none; color: var(--text); opacity: .85; }
+.rag-sources summary:hover { opacity: 1; }
+.rag-sources-list { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+.rag-source-chip {
+  display: inline-flex; align-items: center; max-width: 100%; padding: 3px 8px; border-radius: 6px;
+  background: var(--surface-2); border: 1px solid var(--border); color: var(--text);
+  font-size: 11px; line-height: 1.3; text-decoration: none;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+a.rag-source-chip:hover { border-color: var(--primary); color: var(--primary); }

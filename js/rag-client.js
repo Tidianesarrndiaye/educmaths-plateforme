@@ -1,0 +1,165 @@
+/* ============================================================
+   EducMaths — client RAG local (SQLite FTS5 BM25 + embeddings Gemini)
+   Communique avec /api/rag/* sur outils/serveur.py.
+   ============================================================ */
+
+(function () {
+  async function getOptionalGeminiKey() {
+    try {
+      if (window.EM_GEMINI && typeof window.EM_GEMINI.geminiApiKey === "function") {
+        const key = await window.EM_GEMINI.geminiApiKey();
+        return String(key || "").trim();
+      }
+    } catch (_) { /* ignore */ }
+    return "";
+  }
+
+  async function getStatus() {
+    const res = await fetch("/api/rag/status", { cache: "no-store" });
+    if (!res.ok) throw new Error(`Statut RAG indisponible (HTTP ${res.status})`);
+    return res.json();
+  }
+
+  async function search({ query, scope = "all", slug = null, topK = 8, useEmbeddings = true, embeddingProvider = "auto" } = {}) {
+    const headers = { "Content-Type": "application/json" };
+    if (useEmbeddings && embeddingProvider !== "ollama") {
+      const apiKey = await getOptionalGeminiKey();
+      if (apiKey) headers["X-Gemini-Api-Key"] = apiKey;
+    }
+    const res = await fetch("/api/rag/search", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ query, scope, slug, topK, useEmbeddings, embeddingProvider }),
+    });
+    if (!res.ok) {
+      let detail = `HTTP ${res.status}`;
+      try {
+        const errData = await res.json();
+        if (errData?.error) detail = errData.error;
+      } catch (_) {}
+      throw new Error(`Recherche RAG impossible (${detail})`);
+    }
+    return res.json();
+  }
+
+  async function reindex({ force = false, embed = false, maxChunks = null, embeddingProvider = "gemini" } = {}) {
+    const headers = { "Content-Type": "application/json" };
+    if (embed && embeddingProvider === "gemini") {
+      const apiKey = await getOptionalGeminiKey();
+      if (!apiKey) throw new Error("Configure d’abord une clé API Gemini dans les Réglages pour calculer les embeddings Gemini.");
+      headers["X-Gemini-Api-Key"] = apiKey;
+    }
+    const res = await fetch("/api/rag/reindex", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ force, embed, maxChunks, embeddingProvider }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data?.error || `Réindexation RAG impossible (HTTP ${res.status})`);
+    }
+    return data;
+  }
+
+  const KIND_LABELS = {
+    cours: "Cours",
+    td: "TD/TP",
+    correction: "Correction",
+    complement: "Complément",
+    note: "Note",
+    resume: "Résumé",
+  };
+
+  function buildRagContextBlock(results, scopeLabel = "S7", mode = "bm25") {
+    const items = Array.isArray(results) ? results : [];
+    if (!items.length) {
+      return {
+        type: "text",
+        text: `Recherche RAG (${scopeLabel}) : aucun passage correspondant n'a été trouvé dans les documents indexés. Indique clairement si l'information manque dans les cours.`,
+      };
+    }
+    const modeLabel = mode === "hybrid" ? "hybride BM25 + sémantique" : "lexicale BM25";
+    const lines = [
+      `Extraits pertinents retrouvés par recherche RAG (${modeLabel}, périmètre : ${scopeLabel}).`,
+      "Appuie-toi sur ces extraits et cite les sources pertinentes entre crochets sous la forme [Source 1], [Source 2], etc. :",
+      "",
+    ];
+    items.forEach((item, index) => {
+      const kind = KIND_LABELS[item.docKind] || "Document";
+      const header = `[Source ${index + 1}] ${item.sourceLabel || item.title} (${kind})`;
+      lines.push(header);
+      lines.push(item.text || "");
+      lines.push("");
+    });
+    return { type: "text", text: lines.join("\n").trim() };
+  }
+
+  function compactSources(results) {
+    const items = Array.isArray(results) ? results : [];
+    return items.map((item, idx) => ({
+      index: idx + 1,
+      sourceLabel: item.sourceLabel || item.title || "Source",
+      relPath: item.relPath || "",
+      subjectSlug: item.subjectSlug || "",
+      docKind: item.docKind || "cours",
+      page: item.page || null,
+      heading: item.heading || "",
+    }));
+  }
+
+  function buildSourceHref(src) {
+    if (!src || !src.relPath) return null;
+    const rel = String(src.relPath);
+    if (rel.toLowerCase().endsWith(".pdf")) {
+      const pageSuffix = src.page ? `#page=${encodeURIComponent(src.page)}` : "";
+      return `${encodeURI(rel)}${pageSuffix}`;
+    }
+    if (src.subjectSlug) {
+      return `matiere.html?slug=${encodeURIComponent(src.subjectSlug)}`;
+    }
+    return null;
+  }
+
+  function renderSourcesElement(sources, mode = null) {
+    const list = Array.isArray(sources) ? sources : [];
+    if (!list.length) return null;
+    const details = document.createElement("details");
+    details.className = "rag-sources";
+    const summary = document.createElement("summary");
+    const modeTag = mode === "hybrid" ? " · hybride" : mode === "bm25" ? " · BM25" : "";
+    summary.textContent = `📚 Sources utilisées (${list.length}${modeTag})`;
+    details.appendChild(summary);
+
+    const ul = document.createElement("div");
+    ul.className = "rag-sources-list";
+    for (const src of list) {
+      const href = buildSourceHref(src);
+      const chip = document.createElement(href ? "a" : "span");
+      chip.className = "rag-source-chip";
+      if (href) {
+        chip.href = href;
+        if (href.toLowerCase().includes(".pdf")) {
+          chip.target = "_blank";
+          chip.rel = "noopener";
+          chip.setAttribute("data-no-spa", "true");
+        }
+      }
+      const kind = KIND_LABELS[src.docKind] || "Doc";
+      chip.textContent = `[${src.index || "•"}] ${src.sourceLabel} · ${kind}`;
+      chip.title = src.relPath || src.sourceLabel;
+      ul.appendChild(chip);
+    }
+    details.appendChild(ul);
+    return details;
+  }
+
+  window.EM_RAG = {
+    getStatus,
+    search,
+    reindex,
+    buildRagContextBlock,
+    compactSources,
+    buildSourceHref,
+    renderSourcesElement,
+  };
+})();

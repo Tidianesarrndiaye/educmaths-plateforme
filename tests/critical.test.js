@@ -1960,5 +1960,53 @@ const providerCtx = loadScript('js/ai-providers.js', {
     assert.equal(fileCalls, 1);
   }
 
+  // Client RAG local (js/rag-client.js) et câblage des portées dans les deux assistants
+  {
+    const ragWin = loadScript('js/rag-client.js', {
+      EM_GEMINI: { geminiApiKey: async () => 'AIza-rag-test' },
+      fetch: async (url, opts) => {
+        if (url === '/api/rag/search') {
+          const body = JSON.parse(opts.body);
+          assert.equal(opts.headers['X-Gemini-Api-Key'], 'AIza-rag-test');
+          assert.equal(body.scope, 'subject');
+          assert.equal(body.slug, 'edp');
+          return {
+            ok: true,
+            json: async () => ({
+              mode: 'hybrid',
+              results: [{
+                sourceLabel: 'EDP — TD1_Sobolev (p. 2)',
+                relPath: 'S7-2026-2027/EDP/TD1_Sobolev.pdf',
+                subjectSlug: 'edp',
+                docKind: 'td',
+                page: 2,
+                text: 'Inégalité de Poincaré.',
+              }],
+            }),
+          };
+        }
+        return { ok: true, json: async () => ({ ready: true, indexedFiles: 10, totalChunks: 50, embeddedChunks: 50 }) };
+      },
+    }).window;
+
+    const ragRes = await ragWin.EM_RAG.search({ query: 'Poincaré', scope: 'subject', slug: 'edp', topK: 5 });
+    assert.equal(ragRes.mode, 'hybrid');
+    assert.equal(ragRes.results.length, 1);
+    const block = ragWin.EM_RAG.buildRagContextBlock(ragRes.results, 'EDP', ragRes.mode);
+    assert.equal(block.type, 'text');
+    assert.match(block.text, /\[Source 1\] EDP — TD1_Sobolev \(p\. 2\)/);
+    assert.match(block.text, /Inégalité de Poincaré/);
+    const compact = ragWin.EM_RAG.compactSources(ragRes.results);
+    assert.equal(compact[0].index, 1);
+    assert.equal(ragWin.EM_RAG.buildSourceHref(compact[0]), 'S7-2026-2027/EDP/TD1_Sobolev.pdf#page=2');
+
+    const ctxChatSrc = fs.readFileSync('js/context-chat.js', 'utf8');
+    assert.match(ctxChatSrc, /context-chat-rag-scope/);
+    assert.match(ctxChatSrc, /window\.EM_RAG\.search/);
+    const appAsstSrc = fs.readFileSync('js/app-assistant.js', 'utf8');
+    assert.match(appAsstSrc, /ctx-rag-scope/);
+    assert.match(appAsstSrc, /rag-embed-btn/);
+  }
+
   console.log('critical tests passed');
 })();
