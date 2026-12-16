@@ -123,6 +123,7 @@ _SAFE_SEGMENT_RE = re.compile(r"^[^\\/\x00]+$")
 
 
 NVIDIA_ENDPOINT = "https://integrate.api.nvidia.com/v1/chat/completions"
+GROQ_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions"
 NVIDIA_RIVA_URI = "grpc.nvcf.nvidia.com:443"
 NVIDIA_ASR_FUNCTION_IDS = {
     "openai/whisper-large-v3": "b702f636-f60c-4a3d-a6f4-f3568c13bd7d",
@@ -434,10 +435,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if parsed.path == "/api/nvidia/audio":
             self._handle_nvidia_audio_proxy()
             return
+        if parsed.path == "/api/groq":
+            self._handle_groq_proxy()
+            return
         self.send_error(404, "Not found")
 
-    def _relay_nvidia_request(self, target_url, content_type, timeout=180, context_label="_handle_nvidia_proxy"):
-        """Relaie une requête POST vers NVIDIA NIM sans journaliser Authorization."""
+    def _relay_api_request(self, target_url, content_type, timeout=180, context_label="_relay_api_request", provider_label="API"):
+        """Relaie une requête POST JSON vers une API externe sans journaliser Authorization."""
         length = int(self.headers.get("Content-Length", 0))
         raw = self.rfile.read(length) if length else b""
         req = urllib.request.Request(
@@ -447,6 +451,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             headers={
                 "Content-Type": content_type,
                 "Accept": "application/json",
+                "User-Agent": "EducMaths/1.0",
                 "Authorization": self.headers.get("Authorization", ""),
             },
         )
@@ -456,8 +461,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         except urllib.error.HTTPError as exc:
             status, payload = exc.code, exc.read()
         except Exception as exc:
-            logger.warning(f"{self.address_string()} - [{context_label}] NVIDIA injoignable : {exc}")
-            self._send_json(502, {"error": {"message": f"NVIDIA injoignable : {exc}"}})
+            logger.warning(f"{self.address_string()} - [{context_label}] {provider_label} injoignable : {exc}")
+            self._send_json(502, {"error": {"message": f"{provider_label} injoignable : {exc}"}})
             return
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -466,11 +471,32 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
+    def _relay_nvidia_request(self, target_url, content_type, timeout=180, context_label="_handle_nvidia_proxy"):
+        """Relaie une requête POST vers NVIDIA NIM sans journaliser Authorization."""
+        self._relay_api_request(
+            target_url,
+            content_type,
+            timeout=timeout,
+            context_label=context_label,
+            provider_label="NVIDIA",
+        )
+
     def _handle_nvidia_proxy(self):
         """Relaie un appel chat/completions vers NVIDIA NIM : l'API NVIDIA n'envoie pas
         d'en-têtes CORS, le navigateur ne peut donc pas l'appeler directement. La clé
         (en-tête Authorization) est transmise telle quelle et n'est jamais journalisée."""
         self._relay_nvidia_request(NVIDIA_ENDPOINT, "application/json", timeout=180, context_label="_handle_nvidia_proxy")
+
+    def _handle_groq_proxy(self):
+        """Relaie un appel chat/completions vers Groq (api.groq.com) afin d'éviter les blocages
+        CORS côté navigateur. La clé Authorization est transmise telle quelle sans être journalisée."""
+        self._relay_api_request(
+            GROQ_ENDPOINT,
+            "application/json",
+            timeout=180,
+            context_label="_handle_groq_proxy",
+            provider_label="Groq",
+        )
 
     def _handle_nvidia_audio_proxy(self):
         """Transcrit un extrait audio WAV via NVIDIA Riva gRPC (grpc.nvcf.nvidia.com:443)."""

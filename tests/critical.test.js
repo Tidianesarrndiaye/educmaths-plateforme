@@ -234,11 +234,33 @@ const mistralCtx = loadScript('js/ai-mistral.js', { EM_DB: fakeDb, fetch: async 
 assert.strictEqual(typeof mistralCtx.EM_MISTRAL.callMistral, 'function');
 assert.match(mistralCtx.EM_MISTRAL.friendlyFallbackMessage('network offline'), /joignable|réessaie|connexion/i);
 
+const groqFetchCalls = [];
+const groqFakeDb = {
+  _settings: { groq_api_key: 'gsk_test_key' },
+  getSetting(key, fallback = null) { return key in this._settings ? this._settings[key] : fallback; },
+  setSetting(key, value) { this._settings[key] = value; },
+};
+const groqCtx = loadScript('js/ai-groq.js', {
+  EM_DB: groqFakeDb,
+  fetch: async (url, init) => {
+    groqFetchCalls.push({ url, init });
+    return {
+      ok: true,
+      json: async () => ({ choices: [{ message: { content: 'ok-groq' }, finish_reason: 'stop' }] }),
+    };
+  },
+}).window;
+assert.strictEqual(typeof groqCtx.EM_GROQ.callGroq, 'function');
+assert.strictEqual(groqCtx.EM_GROQ.DEFAULT_MODEL, 'meta-llama/llama-4-scout-17b-16e-instruct');
+assert.match(groqCtx.EM_GROQ.friendlyFallbackMessage('network offline'), /joignable|réessaie|connexion/i);
+
 const providerCtx = loadScript('js/ai-providers.js', {
   EM_DB: fakeDb,
   EM_CLAUDE: { callClaude: async () => ({ text: 'claude' }) },
   EM_GEMINI: { callGemini: async () => ({ text: 'gemini' }) },
   EM_MISTRAL: { callMistral: async () => ({ text: 'mistral' }) },
+  EM_NVIDIA: { callNvidia: async () => ({ text: 'nvidia' }) },
+  EM_GROQ: { callGroq: async () => ({ text: 'groq' }) },
 }).window;
 (async () => {
   // Une seule correction IA si nécessaire ; pas de relance sur erreur réseau,
@@ -286,6 +308,28 @@ const providerCtx = loadScript('js/ai-providers.js', {
   assert.strictEqual((await providerCtx.EM_AI.callAI({ messages: [] })).text, 'gemini');
   await providerCtx.EM_AI.setAIProvider('mistral');
   assert.strictEqual((await providerCtx.EM_AI.callAI({ messages: [] })).text, 'mistral');
+  await providerCtx.EM_AI.setAIProvider('groq');
+  assert.strictEqual((await providerCtx.EM_AI.callAI({ messages: [] })).text, 'groq');
+  const groqRes = await groqCtx.EM_GROQ.callGroq({
+    system: 'Sys',
+    messages: [{
+      role: 'user',
+      content: [
+        { type: 'text', text: 'Analyse' },
+        { type: 'image', source: { media_type: 'image/png', data: 'QUJD' } },
+        { type: 'document', source: { media_type: 'application/pdf', data: 'UERGAQ==' } },
+      ],
+    }],
+    maxTokens: 512,
+  });
+  assert.strictEqual(groqRes.text, 'ok-groq');
+  assert.strictEqual(groqFetchCalls.length, 1);
+  assert.strictEqual(groqFetchCalls[0].url, '/api/groq');
+  assert.strictEqual(groqFetchCalls[0].init.headers.authorization, 'Bearer gsk_test_key');
+  const groqBody = JSON.parse(groqFetchCalls[0].init.body);
+  assert.strictEqual(groqBody.model, 'meta-llama/llama-4-scout-17b-16e-instruct');
+  assert.strictEqual(groqBody.messages[1].content[1].type, 'image_url');
+  assert.match(groqBody.messages[1].content[2].text, /PDF ne sont pas pris en charge par Groq/i);
 
   // Import EDT : les séances CM déjà datées sont recalées sur le nouvel EDT, sans rien créer ni supprimer,
   // et le cours optionnel "CR1-Applications de la physique statique aux SHS" n'est pas pris pour la matière.

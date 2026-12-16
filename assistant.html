@@ -30,6 +30,7 @@
           <option value="gemini">Gemini (Google)</option>
           <option value="mistral">Mistral</option>
           <option value="nvidia">NVIDIA NIM</option>
+          <option value="groq">Groq (Meta Llama)</option>
         </select>
       </div>
 
@@ -150,8 +151,11 @@
             <option value="nvidia/nemotron-3-super-120b-a12b">nvidia/nemotron-3-super-120b-a12b (texte, recommandé)</option>
             <option value="nvidia/nemotron-3-nano-omni-30b-a3b-reasoning">nvidia/nemotron-3-nano-omni-30b-a3b-reasoning</option>
             <option value="nvidia/nemotron-3.5-super-vl-120b-a12b">nvidia/nemotron-3.5-super-vl-120b-a12b (vision — lit les images)</option>
+            <option value="meta/llama-4-maverick-17b-128e-instruct">meta/llama-4-maverick-17b-128e-instruct (Meta Llama 4 — vision &amp; texte)</option>
+            <option value="meta/llama-4-scout-17b-16e-instruct">meta/llama-4-scout-17b-16e-instruct (Meta Llama 4 rapide — vision &amp; texte)</option>
             <option value="meta/llama-3.3-70b-instruct">meta/llama-3.3-70b-instruct</option>
             <option value="meta/llama-3.2-90b-vision-instruct">meta/llama-3.2-90b-vision-instruct (vision — lit les images)</option>
+            <option value="meta/llama-3.1-405b-instruct">meta/llama-3.1-405b-instruct (Meta Llama 3.1 405B)</option>
             <option value="qwen/qwen2.5-coder-32b-instruct">qwen/qwen2.5-coder-32b-instruct</option>
             <option value="moonshotai/kimi-k3">moonshotai/kimi-k3</option>
             <option value="mistralai/mistral-large-2-instruct">mistralai/mistral-large-2-instruct</option>
@@ -173,6 +177,33 @@
       <p style="font-size:12px; color:var(--muted); line-height:1.5; margin-top:10px;" data-provider-fields="nvidia">
         ⚠️ NVIDIA NIM passe par le serveur local : lance le site avec <code>python outils/serveur.py</code>.
         Les photos de TD exigent un modèle « vision » ; les PDF ne sont pas lus.
+      </p>
+
+      <div class="grid cols-2" style="margin-top:14px;" data-provider-fields="groq">
+        <div class="field">
+          <label class="field-label">Clé API Groq (console.groq.com)</label>
+          <div style="display:flex; gap:6px;">
+            <input type="password" id="s-groq-apikey" placeholder="gsk_..." style="flex:1;" />
+            <button type="button" class="btn sm" data-reload-key="groq" title="Recharger la clé depuis js/config.local.js">↻</button>
+          </div>
+        </div>
+        <div class="field">
+          <label class="field-label">Modèle</label>
+          <input type="text" id="s-groq-model" list="groq-model-options" placeholder="meta-llama/llama-4-scout-17b-16e-instruct" />
+          <datalist id="groq-model-options">
+            <option value="meta-llama/llama-4-scout-17b-16e-instruct">meta-llama/llama-4-scout-17b-16e-instruct (Meta Llama 4 rapide — vision &amp; texte)</option>
+            <option value="meta-llama/llama-4-maverick-17b-128e-instruct">meta-llama/llama-4-maverick-17b-128e-instruct (Meta Llama 4 puissant — vision &amp; texte)</option>
+            <option value="llama-3.3-70b-versatile">llama-3.3-70b-versatile (Meta Llama 3.3 70B — texte)</option>
+            <option value="llama-3.1-8b-instant">llama-3.1-8b-instant (Meta Llama 3.1 8B — ultra-rapide)</option>
+            <option value="openai/gpt-oss-120b">openai/gpt-oss-120b (OpenAI OSS 120B — raisonnement avancé, 200K tok/j)</option>
+            <option value="openai/gpt-oss-20b">openai/gpt-oss-20b (OpenAI OSS 20B — rapide, 200K tok/j)</option>
+            <option value="qwen/qwen3.8-27b">qwen/qwen3.8-27b (Qwen 3.8 27B — vision &amp; raisonnement, 200K tok/j)</option>
+          </datalist>
+        </div>
+      </div>
+      <p style="font-size:12px; color:var(--muted); line-height:1.5; margin-top:10px;" data-provider-fields="groq">
+        ⚠️ Groq (<code>api.groq.com</code>) passe par le serveur local : lance le site avec <code>python outils/serveur.py</code>.
+        Les modèles Llama 4 lisent les photos de TD ; les PDF ne sont pas pris en charge.
       </p>
 
 
@@ -263,6 +294,7 @@
 <script src="js/ai-gemini.js"></script>
 <script src="js/ai-mistral.js"></script>
 <script src="js/ai-nvidia.js"></script>
+<script src="js/ai-groq.js"></script>
 <script src="js/ai-providers.js"></script>
 <script src="js/stats.js"></script>
 <script src="vendor/katex/katex.min.js"></script>

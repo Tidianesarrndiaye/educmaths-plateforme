@@ -349,6 +349,50 @@ class TestServeurLogging(unittest.TestCase):
 
         self.assertEqual(errors, [])
 
+    def test_groq_proxy_relays_to_groq_endpoint(self):
+        import json
+
+        self.assertEqual(serveur.GROQ_ENDPOINT, "https://api.groq.com/openai/v1/chat/completions")
+        payload = json.dumps({"model": "meta-llama/llama-4-scout-17b-16e-instruct", "messages": []}).encode("utf-8")
+        response_bytes = json.dumps({"choices": [{"message": {"content": "bonjour"}}]}).encode("utf-8")
+
+        fake_resp = mock.MagicMock()
+        fake_resp.status = 200
+        fake_resp.read.return_value = response_bytes
+        fake_resp.__enter__.return_value = fake_resp
+        fake_resp.__exit__.return_value = False
+
+        captured = {}
+
+        def fake_urlopen(req, timeout=None):
+            captured["url"] = req.full_url
+            captured["auth"] = req.get_header("Authorization")
+            captured["ua"] = req.get_header("User-agent")
+            captured["data"] = req.data
+            return fake_resp
+
+        h = serveur.Handler.__new__(serveur.Handler)
+        h.client_address = ("127.0.0.1", 0)
+        h.headers = {
+            "Content-Length": str(len(payload)),
+            "Authorization": "Bearer gsk_secret_token",
+        }
+        h.rfile = io.BytesIO(payload)
+        h.wfile = io.BytesIO()
+        status_box = {}
+        h.send_response = lambda code, *a: status_box.setdefault("code", code)
+        h.send_header = lambda *a: None
+        h.end_headers = lambda: None
+
+        with mock.patch.object(serveur.urllib.request, "urlopen", side_effect=fake_urlopen):
+            serveur.Handler._handle_groq_proxy(h)
+
+        self.assertEqual(status_box.get("code"), 200)
+        self.assertEqual(captured["url"], serveur.GROQ_ENDPOINT)
+        self.assertEqual(captured["auth"], "Bearer gsk_secret_token")
+        self.assertTrue(captured["ua"])
+        self.assertEqual(h.wfile.getvalue(), response_bytes)
+
 
 if __name__ == "__main__":
     unittest.main()
