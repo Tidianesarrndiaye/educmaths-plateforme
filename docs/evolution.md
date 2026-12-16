@@ -39,6 +39,8 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
 | `EV-10` | Plateforme modulaire multi-niveaux et multi-établissements (profils configurables) | `À l'étude` | `P1` | `js/common.js`, `js/edt-import.js`, `js/data-subjects.js`, `js/ai-*.js`, `outils/` |
 | `EV-11` | Version hébergeable avec base de données et authentification (multi-utilisateurs / HTTPS) | `À l'étude` | `P2` | `js/db.js`, backend API / BDD, authentification, déploiement HTTPS |
 | `EV-12` | Dictée vocale en streaming temps réel via Gemini Live API (`WebSocket`) | `Livré` | `P1` | `js/ai-gemini.js`, `js/dictation-transcript.js`, `js/app-cours.js`, `cours.html`, `assistant.html`, `js/app-assistant.js` |
+| `EV-13` | RAG hybride local (SQLite FTS5 BM25 + embeddings Ollama / Gemini) | `Livré` | `P1` | `outils/rag_index.py`, `outils/serveur.py`, `js/rag-client.js`, `js/context-chat.js`, `js/app-assistant.js`, `assistant.html` |
+| `EV-14` | Routeur IA local & modèles spécialisés par tâche (Ollama → LLM experts) | `À l'étude` | `P2` | `outils/serveur.py`, `js/ai-providers.js`, `js/context-chat.js`, `js/app-assistant.js`, `assistant.html` |
 
 ---
 
@@ -150,6 +152,25 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
   - Connecteur WebSocket `openLiveTranscribeSession` dans `js/ai-gemini.js` avec bascule vers `gemini-3.5-transcribe-live` si nécessaire et décodage `string` / `Blob` / `ArrayBuffer`.
   - Intégration dans `cours.html` / `js/app-cours.js` et réglages (`gemini_live_model`, `gemini_live_mode`) dans `assistant.html` / `js/app-assistant.js`.
 - **Critères de validation** : Tests unitaires dans `tests/critical.test.js` (`float32ToPcm16Base64`, `setInterim`/`commitLiveFinal`, construction/parsing des messages `BidiGenerateContent`, et simulation `WebSocket` avec `Blob`) + essai micro en direct sur un cours.
+
+### `EV-13` — RAG hybride local (SQLite FTS5 BM25 + embeddings Ollama / Gemini)
+- **Statut** : `Livré` · **Priorité** : `P1`
+- **Contexte / besoin** : L’envoi direct d’un PDF entier ne couvre qu’un seul chapitre à la fois, consomme beaucoup de tokens et ne permet pas de rechercher transversalement dans l’ensemble d’une matière ou du semestre (cours, TD, corrections, notes `.md`, résumés `.md`).
+- **Objectif** : Indexer localement et incrémentalement `S7-2026-2027/` dans `data/rag_index.sqlite`, combiner recherche lexicale BM25 (FTS5 sans accents) et embeddings locaux Ollama (`nomic-embed-text`) ou Gemini (`gemini-embedding-001`) via Reciprocal Rank Fusion (RRF), et afficher les sources cliquables dans l’assistant flottant et dans `assistant.html`.
+- **Pistes techniques** :
+  - Moteur autonome `outils/rag_index.py` (extraction PDF `pymupdf`/`pypdf`, découpage Markdown par titres, garde de couverture ≥ 50 %, plafond de diversité par document, reprise incrémentale).
+  - Endpoints `/api/rag/status`, `/api/rag/search`, `/api/rag/reindex` dans `outils/serveur.py` + client `js/rag-client.js` et sélecteur de portée (`Cours actuel` / `Cette matière` / `Tout le S7`).
+- **Critères de validation** : Tests unitaires Python (`tests/test_rag_index.py`) et JS (`tests/critical.test.js`), et vectorisation complète vérifiée en local sur `main` via Ollama `nomic-embed-text`.
+
+### `EV-14` — Routeur IA local & modèles spécialisés par tâche (Ollama → LLM experts)
+- **Statut** : `À l'étude` · **Priorité** : `P2`
+- **Contexte / besoin** : Toutes les requêtes (définition rapide, reformulation, démonstration mathématique complexe, correction de TD, synthèse multi-chapitres) passent aujourd’hui par le même modèle principal ou nécessitent un choix manuel dans les réglages, ce qui consomme inutilement les quotas des grands modèles pour des tâches simples.
+- **Objectif** : Intercaler une couche légère de **routage intelligent en local** (via un petit modèle Ollama) capable d’analyser la demande avant d’appeler les grands LLM cloud, afin de choisir automatiquement le bon niveau de modèle (*rapide* vs *expert*), décider s’il faut interroger le RAG (et reformuler la requête de recherche), et déléguer certaines sous-tâches à de petits modèles locaux spécialisés (ex. lecture vocale / TTS locale, classification, reformulation rapide).
+- **Pistes techniques** :
+  - Endpoint local optionnel (ex. `/api/router/classify` dans `outils/serveur.py` appelant un petit modèle Ollama en sortie JSON structurée, avec timeout court et repli transparent si Ollama est arrêté).
+  - Règles de routage configurables dans `js/ai-providers.js` et `assistant.html` : mappage `simple` → modèle rapide (`flash-lite` / Groq), `expert` (démonstration, TD, synthèse) → modèle lourd (`gemini_heavy_model` / Claude / GPT-OSS 120B), + option de réécriture de requête RAG avant `/api/rag/search`.
+  - Architecture extensible par « couches » pour brancher ultérieurement d’autres spécialistes locaux (TTS/lecteur vocal, réviseur de flashcards) sans alourdir le cœur applicatif.
+- **Critères de validation** : Temps de décision local < 500 ms (ou bypass immédiat si Ollama indisponible), transparence dans l’interface (badge discret indiquant le modèle/mode choisi), zéro blocage hors-ligne et tests unitaires Python/JS dédiés.
 
 ---
 
