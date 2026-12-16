@@ -913,6 +913,22 @@ async function deleteCourseNote(slug, courseId, name) {
   });
   if (!res.ok) throw new Error("Échec de la suppression de la note");
 }
+async function uploadCourseNoteImage(slug, courseId, file) {
+  const dataBase64 = await fileToBase64(file);
+  const res = await fetch("/api/notes/upload-image", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      slug,
+      course: courseId,
+      filename: file.name || "image.png",
+      mime: file.type || "image/png",
+      dataBase64,
+    }),
+  });
+  if (!res.ok) throw new Error("Échec de l'envoi de l'image (serveur local indisponible ?)");
+  return res.json();
+}
 
 /* ---------- Résumés sur disque : S7-2026-2027/<Matière>/resumes/<Titre>.md ---------- */
 async function readCourseResume(slug, courseId) {
@@ -939,6 +955,6 @@ window.EM_DB = {
   ensureLibrarySynced, syncLibrary, getSubjectLibrary, resolveSubjectSlug, resolveCourseId, removeLibraryCourse, deleteCourseData, deleteSubjectData, removeTdStatementLink, excludeLibraryFile,
   putViewerTransfer, getViewerTransfer, deleteViewerTransfer,
   getLatestTest, saveTest,
-  listCourseNotes, readCourseNote, saveCourseNote, deleteCourseNote,
+  listCourseNotes, readCourseNote, saveCourseNote, deleteCourseNote, uploadCourseNoteImage,
   readCourseResume, saveCourseResume,
 };

@@ -460,6 +460,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if parsed.path == "/api/notes/delete":
             self._handle_delete_note()
             return
+        if parsed.path == "/api/notes/upload-image":
+            self._handle_upload_note_image()
+            return
         if parsed.path == "/api/resumes/save":
             self._handle_save_resume()
             return
@@ -929,6 +932,52 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 pass
         self.send_response(204)
         self.end_headers()
+
+    def _handle_upload_note_image(self):
+        """Enregistre une image jointe à une note dans S7-2026-2027/<Matière>/notes/assets/."""
+        allowed_exts = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
+        mime_to_ext = {
+            "image/png": ".png",
+            "image/jpeg": ".jpg",
+            "image/jpg": ".jpg",
+            "image/gif": ".gif",
+            "image/webp": ".webp",
+        }
+        try:
+            body = self._read_json_body()
+            dir_path, _course_title = self._course_from(body)
+            data_b64 = body.get("dataBase64") or ""
+            if not data_b64:
+                raise ValueError("dataBase64 manquant")
+            raw_bytes = base64.b64decode(data_b64)
+            if len(raw_bytes) > 15 * 1024 * 1024:
+                raise ValueError("Image trop volumineuse (> 15 Mo)")
+            mime = str(body.get("mime") or "").lower().strip()
+            raw_name = str(body.get("filename") or "image.png").strip()
+            base_part, ext_part = os.path.splitext(os.path.basename(raw_name))
+            ext = ext_part.lower() if ext_part.lower() in allowed_exts else mime_to_ext.get(mime, ".png")
+            safe_base = _slugify_note_title(base_part) or "image"
+            safe_base = safe_base[:80]
+        except Exception as exc:
+            logger.warning(f"{self.address_string()} - [_handle_upload_note_image] Requête invalide : {exc}")
+            self.send_error(400, f"Image invalide : {exc}")
+            return
+
+        assets_dir = os.path.join(dir_path, "assets")
+        os.makedirs(assets_dir, exist_ok=True)
+        candidate = f"{safe_base}{ext}"
+        idx = 2
+        while os.path.exists(os.path.join(assets_dir, candidate)):
+            candidate = f"{safe_base} ({idx}){ext}"
+            idx += 1
+
+        final_path = os.path.join(assets_dir, candidate)
+        with open(final_path, "wb") as f:
+            f.write(raw_bytes)
+
+        rel_url = os.path.relpath(final_path, REPO_ROOT).replace("\\", "/")
+        logger.info(f"{self.address_string()} - Image de note enregistrée : {rel_url} ({len(raw_bytes)} octets)")
+        self._send_json(200, {"ok": True, "url": rel_url, "name": candidate, "size": len(raw_bytes)})
 
     def _handle_read_resume(self, query):
         try:

@@ -22,7 +22,7 @@ Dans **Pièces jointes**, ajoute une copie de ton document, puis utilise **Lire*
 
 1. Dans l’onglet **Cours**, déplie le lecteur **🎙 Transcription** au-dessus de la note, sélectionne **français**, **anglais** ou **arabe** dans un navigateur compatible (Chrome ou Edge), puis clique sur **🎙 Démarrer la dictée** et autorise le microphone.
 2. Chaque phrase reconnue est horodatée façon YouTube dans la liste des passages. Tu peux **mettre en pause / reprendre**, rechercher un mot en direct, double-cliquer (ou cliquer sur **✏️**) pour corriger un passage, ou cocher uniquement certains passages.
-3. Choisis la destination (**Note active** ou **＋ Nouvelle note**) et si tu souhaites conserver les **Horodatages**, puis clique sur **➕ Insérer tel quel** (texte brut) ou **✨ Mettre en forme IA** (structuration Markdown/LaTeX inspirée d’au plus trois notes récentes de la matière).
+3. Choisis la destination (**Note active** ou **＋ Nouvelle note**) et si tu souhaites conserver les **Horodatages**, puis clique sur **➕ Insérer tel quel** (texte brut) ou **✨ Mettre en forme IA** (structuration Markdown/LaTeX via le modèle *Résumés, QCM, TD & Mise en forme*, inspirée d’au plus trois notes récentes de la matière).
 4. Si la mise en forme échoue ou que la réponse est tronquée, la transcription reste conservée ci-dessous pour réessayer sur une sélection plus courte ou insérer le texte brut.
 
 La session de dictée horodatée est mémorisée par matière et par cours dans le navigateur (`localStorage`). Si la page est rechargée, reviens au même cours dans le même navigateur pour la retrouver. Pour mettre en forme un passage **déjà tapé**, enregistre-le, colle-le dans l’assistant et copie sa réponse dans une nouvelle note. [Configuration de l’IA](assistant-ia.md)
@@ -38,7 +38,8 @@ Dans le tableau, utilise **Ctrl** sous Windows/Linux et **Cmd** sur macOS pour l
 | Gras / Italique | Ctrl+B / Ctrl+I | Entoure la sélection de marqueurs Markdown. |
 | H1 / H2 / H3 | Ctrl+1 / 2 / 3 | Applique le niveau aux lignes sélectionnées. Appuyer de nouveau sur le même niveau retire le titre. |
 | Listes | Boutons **• List** et **1. List** | Ajoute une puce ou numérote les lignes sélectionnées. Entrée continue la liste. Entrée sur un élément vide en sort. |
-| Lien / Image | Boutons de la barre | Insère un lien avec son libellé ou une image avec son texte alternatif. Coller une URL sur une sélection transforme celle-ci en lien. Une image collée est incorporée dans le Markdown. |
+| Lien / Image | Boutons **🔗** et **📷** | Insère un lien ou enregistre une image locale (sélection de fichier ou `Ctrl+V`) dans `notes/assets/` de la matière. Dans l’aperçu, un clic sur l’image ou sur un lien local `S7-2026-2027/…` l’ouvre dans un nouvel onglet via `lecteur.html`. |
+| Tableau | Bouton **▦ Tableau** | Demande le nombre de lignes et de colonnes et insère un tableau Markdown navigable cellule par cellule avec `Tab` / `Maj+Tab`. |
 | Formule en ligne / bloc | Ctrl+M / Ctrl+Maj+M | Insère les délimiteurs LaTeX. Taper trois signes dollar successifs ouvre aussi un bloc. |
 | Matrix | Bouton **Matrix** | Demande les dimensions et crée une matrice. Tab passe à la cellule suivante, Maj+Tab revient à la précédente. |
 | Focus | Ctrl+Maj+F | Met la ligne active en évidence et atténue les autres. |

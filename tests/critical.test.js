@@ -2008,5 +2008,27 @@ const providerCtx = loadScript('js/ai-providers.js', {
     assert.match(appAsstSrc, /rag-embed-btn/);
   }
 
+  // Assistant complet (micro + pièces jointes), tableaux Markdown et images locales cliquables dans les notes
+  {
+    const commonWin = loadScript('js/common.js').window;
+    const imgHtml = commonWin.EM_COMMON.renderMarkdown('![Exo 1](S7-2026-2027/EDP/notes/assets/exo%201.png)');
+    assert.match(imgHtml, /lecteur\.html\?src=S7-2026-2027%2FEDP%2Fnotes%2Fassets%2Fexo%201\.png&kind=image/);
+    assert.match(imgHtml, /<img class="md-inline-img" src="S7-2026-2027\/EDP\/notes\/assets\/exo%201\.png"/);
+    const linkHtml = commonWin.EM_COMMON.renderMarkdown('[Sujet TD1](S7-2026-2027/EDP/TD1.pdf)');
+    assert.match(linkHtml, /lecteur\.html\?src=S7-2026-2027%2FEDP%2FTD1\.pdf&kind=pdf/);
+    const badHtml = commonWin.EM_COMMON.renderMarkdown('![Bad](../secret.png)');
+    assert.doesNotMatch(badHtml, /<img/);
+
+    const asstHtml = fs.readFileSync('assistant.html', 'utf8');
+    assert.match(asstHtml, /id="assistant-mic-btn"/);
+    assert.match(asstHtml, /id="assistant-attach-btn"/);
+    assert.match(asstHtml, /<script src="js\/context-chat\.js"><\/script>\s*<script src="js\/app-assistant\.js"><\/script>/);
+
+    const editorSrc = fs.readFileSync('js/editor-enhanced.js', 'utf8');
+    assert.match(editorSrc, /data-cmd="table"/);
+    assert.match(editorSrc, /insertTable\(view\)/);
+    assert.match(editorSrc, /uploadAndInsertImage\(view, file\)/);
+  }
+
   console.log('critical tests passed');
 })();

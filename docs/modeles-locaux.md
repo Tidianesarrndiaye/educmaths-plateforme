@@ -36,6 +36,17 @@ winget install --id Ollama.Ollama -e --accept-package-agreements --accept-source
 ollama pull nomic-embed-text
 ```
 
+### Automatisation PowerShell (`$PROFILE`) et `EducMaths.bat`
+Les fonctions `ollama-start` (avec option `-EnsureModel`) et `ollama-stop` dans `$PROFILE` (`Documents\PowerShell\Microsoft.PowerShell_profile.ps1`) démarrent Ollama automatiquement avec `server` / `edumathserver` / `edumathsdevserver`, et `EducMaths.bat` (Bureau) démarre puis arrête EducMaths et Ollama ensemble :
+- **Vérifier** :
+  ```powershell
+  Get-Command ollama-start, ollama-stop
+  ollama-start -EnsureModel
+  Get-NetTCPConnection -LocalPort 11434 -State Listen
+  ```
+- **Désactiver temporairement** : exécuter `ollama-stop`, ou retirer la ligne `ollama-start | Out-Null` dans `function server` de `$PROFILE` et les lignes `ollama-start`/`ollama-stop` dans `Desktop\EducMaths.bat`.
+- **Réactiver** : remettre `ollama-start | Out-Null` dans `function server` et `ollama-start -EnsureModel` / `ollama-stop` dans `Desktop\EducMaths.bat`.
+
 ## Choisir un modèle pour commencer
 
 Les tailles ci-dessous sont celles des variantes publiées par Ollama et indiquent surtout l’espace de téléchargement. La mémoire nécessaire pendant l’exécution est supérieure : le contexte, le système et le cache du modèle en utilisent aussi. Les variantes et tailles peuvent changer.

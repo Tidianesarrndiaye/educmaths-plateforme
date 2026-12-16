@@ -94,7 +94,7 @@
           <input type="text" id="s-gemini-audio-model" list="gemini-model-options" placeholder="gemini-3.1-flash-lite" />
         </div>
         <div class="field">
-          <label class="field-label">Modèle Résumés, QCM &amp; TD (optionnel)</label>
+          <label class="field-label">Modèle Résumés, QCM, TD &amp; Mise en forme (optionnel)</label>
           <input type="text" id="s-gemini-heavy-model" list="gemini-model-options" placeholder="Ex. gemini-3.6-flash ou vide = principal" />
         </div>
       </div>
@@ -286,10 +286,26 @@
           </div>
           <div class="ai-suggestion-list" id="ai-suggestion-list" hidden></div>
         </div>
-        <div class="chat-input-row">
-          <textarea id="chat-input" placeholder="Ex. Peux-tu m'expliquer la méthode des éléments finis appliquée à la bifurcation de structures minces ?"></textarea>
-          <button class="btn primary" id="send-btn">Envoyer</button>
+        <div class="assistant-composer">
+          <div id="assistant-pending-attachments" class="chat-attachments-bar" hidden></div>
+          <textarea id="chat-input" rows="2" placeholder="Pose ta question de cours… (Ctrl+V pour coller une image)"></textarea>
+          <div class="assistant-composer-bar">
+            <div class="assistant-composer-left">
+              <button type="button" class="composer-icon-btn" id="assistant-attach-btn" aria-label="Joindre une image ou un PDF" title="Joindre une image ou un PDF">＋</button>
+              <input type="file" id="assistant-attach-input" accept="image/*,.pdf" multiple style="display:none;" />
+              <select id="assistant-dict-lang" class="composer-lang-select" aria-label="Langue de la dictée" title="Langue de la dictée">
+                <option value="fr-FR">FR</option>
+                <option value="en-US">EN</option>
+                <option value="ar-SA">AR</option>
+              </select>
+            </div>
+            <div class="assistant-composer-right">
+              <button type="button" class="composer-icon-btn" id="assistant-mic-btn" aria-label="Activer la dictée vocale" title="Dicter (navigateur)" aria-pressed="false">🎙</button>
+              <button type="button" class="composer-send-btn" id="send-btn" aria-label="Envoyer" title="Envoyer (Entrée)">➔</button>
+            </div>
+          </div>
         </div>
+        <div id="assistant-voice-status" class="assistant-voice-status" role="status"></div>
       </div>
       <div class="card ctx-card">
         <div class="ctx-card-head">
@@ -342,7 +358,7 @@
 <script src="js/common.js"></script>
 <script src="js/router.js"></script>
 <script src="js/rag-client.js"></script>
-<script src="js/app-assistant.js"></script>
 <script src="js/context-chat.js"></script>
+<script src="js/app-assistant.js"></script>
 </body>
 </html>

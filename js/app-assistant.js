@@ -174,6 +174,56 @@ async function populateCourseSelect() {
 }
 
 let isSendingChat = false;
+let pendingChatAttachments = [];
+let assistantDictation = null;
+
+function renderPendingChatAttachments() {
+  const bar = document.getElementById("assistant-pending-attachments");
+  if (!bar) return;
+  if (!pendingChatAttachments.length) {
+    bar.hidden = true;
+    bar.innerHTML = "";
+    return;
+  }
+  bar.hidden = false;
+  bar.innerHTML = pendingChatAttachments
+    .map((att, idx) => {
+      if (att.mime.startsWith("image/")) {
+        return `<span class="chat-att-card" title="${EM_COMMON.escapeHtml(att.name)}"><img src="data:${EM_COMMON.escapeHtml(att.mime)};base64,${att.data}" alt="${EM_COMMON.escapeHtml(att.name)}" class="chat-att-thumb-sq" /><button type="button" class="chat-att-rm-badge" data-att-rm="${idx}" aria-label="Retirer">×</button></span>`;
+      }
+      return `<span class="chat-att-chip"><span class="chat-att-icon">📄</span><span class="chat-att-name">${EM_COMMON.escapeHtml(att.name)}</span><button type="button" class="chat-att-rm" data-att-rm="${idx}" aria-label="Retirer">×</button></span>`;
+    })
+    .join("");
+  bar.querySelectorAll("[data-att-rm]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      pendingChatAttachments.splice(Number(btn.dataset.attRm), 1);
+      renderPendingChatAttachments();
+    });
+  });
+}
+
+async function addChatAttachmentFiles(files) {
+  for (const file of files || []) {
+    if (!file) continue;
+    const isImg = file.type && file.type.startsWith("image/");
+    const isPdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name || "");
+    if (!isImg && !isPdf) {
+      EM_COMMON.toast(`Format non pris en charge : ${file.name} (images ou PDF uniquement).`);
+      continue;
+    }
+    if (file.size > 15 * 1024 * 1024) {
+      EM_COMMON.toast(`Fichier trop volumineux (> 15 Mo) : ${file.name}`);
+      continue;
+    }
+    const base64 = await EM_DB.fileToBase64(file);
+    pendingChatAttachments.push({
+      name: file.name || (isImg ? `image-${Date.now()}.png` : "document.pdf"),
+      mime: file.type || (isPdf ? "application/pdf" : "image/png"),
+      data: base64,
+    });
+  }
+  renderPendingChatAttachments();
+}
 
 async function renderChatHistory() {
   const win = document.getElementById("chat-window");
@@ -202,7 +252,14 @@ async function renderChatHistory() {
         `;
       }
       if (m.role === "user") {
-        return `<div class="msg user">${EM_COMMON.escapeHtml(m.text)}</div>`;
+        const attsHtml = Array.isArray(m.attachments) && m.attachments.length
+          ? `<div class="msg-user-atts">${m.attachments.map((att) =>
+              att.mime && att.mime.startsWith("image/") && att.data
+                ? `<img class="msg-user-img" src="data:${EM_COMMON.escapeHtml(att.mime)};base64,${att.data}" alt="${EM_COMMON.escapeHtml(att.name || "Image")}" />`
+                : `<span class="chat-att-chip">📄 ${EM_COMMON.escapeHtml(att.name || "PDF")}</span>`
+            ).join("")}</div>`
+          : "";
+        return `<div class="msg user">${attsHtml}${EM_COMMON.escapeHtml(m.text)}</div>`;
       }
       return `
         <div class="msg bot">
@@ -375,22 +432,44 @@ async function buildContextBlocks(userQuery = "", ragMetaOut = null) {
  * @param {string} userText - Le texte de la question / du prompt utilisateur.
  * @param {number|null} [failedMsgId] - ID du message d'échec s'il s'agit d'une relance (bouton Réessayer).
  */
-async function executeChatTurn(userText, failedMsgId = null) {
+async function executeChatTurn(userText, failedMsgId = null, attachedItems = null) {
   if (isSendingChat) return;
+  if (assistantDictation?.isActive?.()) {
+    const vStatus = document.getElementById("assistant-voice-status");
+    if (vStatus) vStatus.textContent = "Arrête la dictée avant d’envoyer ta question.";
+    return;
+  }
   isSendingChat = true;
 
   const input = document.getElementById("chat-input");
   const sendBtn = document.getElementById("send-btn");
+  const micBtn = document.getElementById("assistant-mic-btn");
+  const attachBtn = document.getElementById("assistant-attach-btn");
   input.disabled = true;
   sendBtn.disabled = true;
+  if (micBtn) micBtn.disabled = true;
+  if (attachBtn) attachBtn.disabled = true;
+
+  const currentAttachments = Array.isArray(attachedItems) ? attachedItems : pendingChatAttachments.slice();
 
   if (failedMsgId) {
     try {
       await EM_DB.DB.delete("chat", failedMsgId);
     } catch (_) {}
   } else {
-    await EM_DB.DB.add("chat", { role: "user", text: userText, date: new Date().toISOString() }, { awaitServerSync: false });
+    const userEntry = { role: "user", text: userText, date: new Date().toISOString() };
+    if (currentAttachments.length) {
+      userEntry.attachments = currentAttachments.map((a) => ({
+        name: a.name,
+        mime: a.mime,
+        data: a.mime.startsWith("image/") && a.data.length <= 2_500_000 ? a.data : undefined,
+      }));
+    }
+    await EM_DB.DB.add("chat", userEntry, { awaitServerSync: false });
     input.value = "";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    pendingChatAttachments = [];
+    renderPendingChatAttachments();
   }
   await renderChatHistory();
 
@@ -416,7 +495,15 @@ async function executeChatTurn(userText, failedMsgId = null) {
       const last = messages[messages.length - 1];
       last.content = [{ type: "text", text: last.content, cache_control: { type: "ephemeral" } }];
     }
-    messages.push({ role: "user", content: ctxBlocks.length ? [...ctxBlocks, { type: "text", text: userText }] : userText });
+    const attachmentBlocks = currentAttachments.map((att) => ({
+      type: att.mime === "application/pdf" ? "document" : "image",
+      source: { type: "base64", media_type: att.mime, data: att.data },
+    }));
+    const userContentBlocks = [...ctxBlocks, ...attachmentBlocks];
+    messages.push({
+      role: "user",
+      content: userContentBlocks.length ? [...userContentBlocks, { type: "text", text: userText }] : userText,
+    });
 
     const subjects = await EM_DB.getAllSubjects();
     const subjectList = subjects.map((s) => s.name).join(", ");
@@ -463,6 +550,8 @@ async function executeChatTurn(userText, failedMsgId = null) {
     isSendingChat = false;
     input.disabled = false;
     sendBtn.disabled = false;
+    if (micBtn) micBtn.disabled = false;
+    if (attachBtn) attachBtn.disabled = false;
     input.focus();
   }
 }
@@ -470,8 +559,8 @@ async function executeChatTurn(userText, failedMsgId = null) {
 async function sendMessage() {
   const input = document.getElementById("chat-input");
   const text = input.value.trim();
-  if (!text || isSendingChat) return;
-  await executeChatTurn(text);
+  if ((!text && !pendingChatAttachments.length) || isSendingChat) return;
+  await executeChatTurn(text || "Analyse la pièce jointe ci-dessus.");
 }
 
 const FULL_ASSISTANT_SUGGESTIONS_KEY = "ai_suggestions::assistant-full";
@@ -569,11 +658,37 @@ async function mount() {
     regenerateAssistantSuggestions(document.getElementById("settings-suggestions-status"));
   });
 
-  document.getElementById("toggle-settings-btn").addEventListener("click", () => {
+  const isSettingsView = () => new URLSearchParams(location.search).get("tab") === "reglages";
+  const applyAssistantTabView = () => {
+    const settingsMode = isSettingsView();
     const card = document.getElementById("settings-card");
-    const opening = card.style.display === "none";
-    card.style.display = opening ? "block" : "none";
-    if (opening) refreshRagStatus();
+    const chatLayout = document.querySelector(".two-col");
+    const h1 = document.querySelector(".page-header h1");
+    const desc = document.querySelector(".page-header .desc");
+    const toggleBtn = document.getElementById("toggle-settings-btn");
+    if (card) card.style.display = settingsMode ? "block" : "none";
+    if (chatLayout) chatLayout.style.display = settingsMode ? "none" : "";
+    if (h1) h1.textContent = settingsMode ? "Réglages" : "Assistant IA";
+    if (desc) {
+      desc.textContent = settingsMode
+        ? "Fournisseurs IA, modèles, index RAG, semestre et sauvegardes."
+        : "Pose tes questions de cours, demande des explications de notions, ajuste tes réglages.";
+    }
+    if (toggleBtn) toggleBtn.textContent = settingsMode ? "💬 Retour au chat" : "⚙️ Réglages";
+    document.title = settingsMode ? "EducMaths — Réglages" : "EducMaths — Assistant IA";
+    EM_COMMON.ensureSidebar(settingsMode ? "settings" : "assistant");
+    if (settingsMode) refreshRagStatus();
+  };
+  applyAssistantTabViewFn = applyAssistantTabView;
+
+  document.getElementById("toggle-settings-btn").addEventListener("click", () => {
+    const nextUrl = isSettingsView() ? "assistant.html" : "assistant.html?tab=reglages";
+    if (window.EM_ROUTER) {
+      window.EM_ROUTER.navigate(nextUrl, { historyMode: "push" });
+    } else {
+      history.pushState({}, "", nextUrl);
+      applyAssistantTabView();
+    }
   });
 
   async function refreshRagStatus() {
@@ -672,9 +787,43 @@ async function mount() {
     btn.addEventListener("click", () => reloadKeyFromConfig(btn.dataset.reloadKey));
   });
   document.getElementById("send-btn").addEventListener("click", sendMessage);
-  document.getElementById("chat-input").addEventListener("keydown", (e) => {
+  const chatInput = document.getElementById("chat-input");
+  const resizeChatInput = () => {
+    const maxHeight = 104; // ~4 lignes visibles avant défilement interne
+    chatInput.style.height = "auto";
+    const next = Math.min(chatInput.scrollHeight, maxHeight);
+    chatInput.style.height = `${Math.max(next, 44)}px`;
+    chatInput.style.overflowY = chatInput.scrollHeight > maxHeight ? "auto" : "hidden";
+  };
+  resizeChatInput();
+  chatInput.addEventListener("input", resizeChatInput);
+  chatInput.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMessage(); }
   });
+  chatInput.addEventListener("paste", async (e) => {
+    const items = [...(e.clipboardData?.items || [])];
+    const imageFiles = items.filter((it) => it.kind === "file" && it.type.startsWith("image/")).map((it) => it.getAsFile()).filter(Boolean);
+    if (imageFiles.length) {
+      e.preventDefault();
+      await addChatAttachmentFiles(imageFiles);
+    }
+  });
+  const attachBtn = document.getElementById("assistant-attach-btn");
+  const attachInput = document.getElementById("assistant-attach-input");
+  attachBtn?.addEventListener("click", () => attachInput?.click());
+  attachInput?.addEventListener("change", async (e) => {
+    if (e.target.files?.length) await addChatAttachmentFiles([...e.target.files]);
+    e.target.value = "";
+  });
+  pendingChatAttachments = [];
+  renderPendingChatAttachments();
+
+  const micBtn = document.getElementById("assistant-mic-btn");
+  const langSel = document.getElementById("assistant-dict-lang");
+  const voiceStatus = document.getElementById("assistant-voice-status");
+  if (micBtn && langSel && voiceStatus && window.EM_CONTEXT_CHAT?.createDictation) {
+    assistantDictation = window.EM_CONTEXT_CHAT.createDictation(chatInput, micBtn, langSel, voiceStatus);
+  }
   document.getElementById("export-data-btn").addEventListener("click", async () => {
     const dump = await EM_DB.exportAllData();
     const blob = new Blob([JSON.stringify(dump, null, 1)], { type: "application/json" });
@@ -722,18 +871,33 @@ async function mount() {
   const provider = await EM_AI.getAIProvider();
   const keyGetter = { claude: EM_CLAUDE.claudeApiKey, gemini: EM_GEMINI.geminiApiKey, mistral: EM_MISTRAL.mistralApiKey, nvidia: EM_NVIDIA.nvidiaApiKey, groq: window.EM_GROQ?.groqApiKey }[provider];
   const key = keyGetter ? await keyGetter() : "";
-  if (seq === MOUNT_SEQ && !key) {
-    const card = document.getElementById("settings-card");
-    if (card) card.style.display = "block";
+  if (seq === MOUNT_SEQ) {
+    applyAssistantTabView();
+    if (!key && !isSettingsView()) {
+      const card = document.getElementById("settings-card");
+      if (card) card.style.display = "block";
+    }
   }
+}
+
+let applyAssistantTabViewFn = null;
+
+function onSamePageNavigate(url, { historyMode = "push" } = {}) {
+  if (historyMode === "push") history.pushState({ page: "assistant.html", url: url.href }, "", url);
+  else if (historyMode === "replace") history.replaceState({ page: "assistant.html", url: url.href }, "", url);
+  applyAssistantTabViewFn?.();
 }
 
 function unmount() {
   MOUNT_SEQ++;
+  applyAssistantTabViewFn = null;
+  assistantDictation?.stop?.();
+  assistantDictation = null;
+  pendingChatAttachments = [];
 }
 
 if (window.EM_ROUTER) {
-  EM_ROUTER.registerPage("assistant.html", { mount, unmount });
+  EM_ROUTER.registerPage("assistant.html", { mount, unmount, onSamePageNavigate });
 } else {
   mount();
 }
