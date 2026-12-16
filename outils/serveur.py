@@ -61,10 +61,21 @@ for _stream in (sys.stdout, sys.stderr):
 HOST = "127.0.0.1"
 PORT = 8743
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+_DEFAULT_REPO_ROOT = REPO_ROOT
 DATA_DIR = os.path.join(REPO_ROOT, "data")
 STATE_PATH = os.path.join(DATA_DIR, "state.json")
 RAG_DB_PATH = os.path.join(DATA_DIR, "rag_index.sqlite")
+_DEFAULT_RAG_DB_PATH = RAG_DB_PATH
 LOG_PATH = os.path.join(DATA_DIR, "serveur.log")
+
+
+def _get_rag_db_path():
+    """Résout le chemin de rag_index.sqlite en restant isolé si REPO_ROOT est patché (tests)."""
+    if RAG_DB_PATH != _DEFAULT_RAG_DB_PATH:
+        return RAG_DB_PATH
+    if REPO_ROOT != _DEFAULT_REPO_ROOT:
+        return os.path.join(REPO_ROOT, "data", "rag_index.sqlite")
+    return RAG_DB_PATH
 LIBRARY_DIR_NAME = "S7-2026-2027"
 LIBRARY_PREFIX = LIBRARY_DIR_NAME + "/"
 
@@ -239,9 +250,12 @@ def synchroniser_bibliotheque():
 
 def start_background_rag_sync(force=False):
     """Lance une synchronisation incrémentale de l'index RAG en arrière-plan."""
+    repo_root = REPO_ROOT
+    db_path = _get_rag_db_path()
+
     def _worker():
         try:
-            res = rag_index.sync_rag_index(REPO_ROOT, RAG_DB_PATH, force=force, log=logger.debug)
+            res = rag_index.sync_rag_index(repo_root, db_path, force=force, log=logger.debug)
             logger.info(
                 f"Index RAG synchronisé : {res['indexed']} mis à jour, {res['skipped']} inchangé(s), "
                 f"{res['removed']} retiré(s) (total {res['totalFiles']} fichiers)"
@@ -876,7 +890,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             os.rename(old_path, new_path)
             logger.info(f"{self.address_string()} - Note renommée : {old_name} -> {desired_name}")
             try:
-                rag_index.remove_single_file(REPO_ROOT, RAG_DB_PATH, old_path)
+                rag_index.remove_single_file(REPO_ROOT, _get_rag_db_path(), old_path)
             except Exception:
                 pass
 
@@ -884,7 +898,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         with open(final_path, "w", encoding="utf-8") as f:
             f.write(text)
         try:
-            rag_index.index_single_file(REPO_ROOT, RAG_DB_PATH, final_path)
+            rag_index.index_single_file(REPO_ROOT, _get_rag_db_path(), final_path)
         except Exception:
             pass
 
@@ -910,7 +924,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             os.remove(full)
             logger.info(f"{self.address_string()} - Note supprimée : {name}")
             try:
-                rag_index.remove_single_file(REPO_ROOT, RAG_DB_PATH, full)
+                rag_index.remove_single_file(REPO_ROOT, _get_rag_db_path(), full)
             except Exception:
                 pass
         self.send_response(204)
@@ -953,7 +967,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 os.remove(full)
                 logger.info(f"{self.address_string()} - Résumé supprimé : {filename}")
                 try:
-                    rag_index.remove_single_file(REPO_ROOT, RAG_DB_PATH, full)
+                    rag_index.remove_single_file(REPO_ROOT, _get_rag_db_path(), full)
                 except Exception:
                     pass
             self._send_json(200, {"name": filename, "updatedAt": None, "size": 0, "deleted": True})
@@ -962,7 +976,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         with open(full, "w", encoding="utf-8") as f:
             f.write(text)
         try:
-            rag_index.index_single_file(REPO_ROOT, RAG_DB_PATH, full)
+            rag_index.index_single_file(REPO_ROOT, _get_rag_db_path(), full)
         except Exception:
             pass
         stat = os.stat(full)
@@ -978,7 +992,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def _handle_rag_status(self):
         try:
-            status = rag_index.get_rag_status(RAG_DB_PATH)
+            status = rag_index.get_rag_status(_get_rag_db_path())
             self._send_json(200, status)
         except Exception as exc:
             logger.error(f"{self.address_string()} - [_handle_rag_status] Erreur : {exc}")
@@ -1002,7 +1016,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         api_key = (self.headers.get("X-Gemini-Api-Key") or "").strip() or None
         try:
             result = rag_index.search_rag(
-                RAG_DB_PATH,
+                _get_rag_db_path(),
                 query=query,
                 scope=scope,
                 slug=slug,
@@ -1031,18 +1045,19 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return
 
         api_key = (self.headers.get("X-Gemini-Api-Key") or "").strip() or None
+        db_path = _get_rag_db_path()
         try:
-            sync_res = rag_index.sync_rag_index(REPO_ROOT, RAG_DB_PATH, force=force, log=logger.debug)
+            sync_res = rag_index.sync_rag_index(REPO_ROOT, db_path, force=force, log=logger.debug)
             embed_res = None
             if embed:
                 embed_res = rag_index.compute_missing_embeddings(
-                    RAG_DB_PATH,
+                    db_path,
                     api_key=api_key,
                     max_chunks=max_chunks,
                     log=logger.warning,
                     provider=embedding_provider,
                 )
-            status = rag_index.get_rag_status(RAG_DB_PATH)
+            status = rag_index.get_rag_status(db_path)
             self._send_json(200, {"ok": True, "sync": sync_res, "embeddings": embed_res, "status": status})
         except ValueError as exc:
             self._send_json(400, {"ok": False, "error": str(exc)})
