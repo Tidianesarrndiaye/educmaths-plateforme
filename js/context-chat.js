@@ -131,15 +131,17 @@
     return { isActive: () => active || stopping, stop };
   }
 
-  async function context() {
+  async function context({ includeBlocks = true } = {}) {
     const page = location.pathname.split("/").pop();
     const params = new URLSearchParams(location.search);
     if (page === "planning.html") {
-      const weeks = await EM_DB.getScheduleWeeks();
       const index = Number(document.getElementById("week-select")?.value || 0);
-      const week = weeks[index];
       const tdGroup = document.getElementById("my-group-select")?.value || "";
       const langGroup = document.getElementById("my-lang-group-select")?.value || "";
+      if (!includeBlocks) {
+        return { key: `planning::${index}::${tdGroup}::${langGroup}`, label: `Emploi du temps · semaine ${index + 1}`, blocks: null };
+      }
+      const weeks = await EM_DB.getScheduleWeeks();
       const text = await buildScheduleContextForChat({ weeks, tdGroup, langGroup });
       return { key: `planning::${index}::${tdGroup}::${langGroup}`, label: `Emploi du temps · semaine ${index + 1}`, blocks: [{ type: "text", text }] };
     }
@@ -152,6 +154,11 @@
       const courseId = rawCourseId && (EM_DB.resolveCourseId?.(slug, rawCourseId) || rawCourseId);
       const course = courseId && (subject.courses || []).find((item) => item.id === courseId);
       if (courseId && !course) throw new Error("Cours introuvable. Recharge la page.");
+      const key = course ? `cours::${slug}::${courseId}` : `matiere::${slug}`;
+      const label = course ? `${subject.shortName || subject.name} · ${course.title}` : subject.name;
+      if (!includeBlocks) {
+        return { key, label, blocks: null };
+      }
       let text = `Matière consultée : ${subject.name}.`;
       if (!course) text += `\nChapitres : ${(subject.courses || []).map((item) => item.title).join(", ") || "aucun renseigné"}.`;
       const blocks = [{ type: "text", text: course ? `${text}\nChapitre consulté : ${course.title}.` : text }];
@@ -178,7 +185,10 @@
       }
       const scheduleWeeks = await EM_DB.getScheduleWeeks();
       blocks.push({ type: "text", text: await buildScheduleContextForChat({ weeks: scheduleWeeks }) });
-      return { key: course ? `cours::${slug}::${courseId}` : `matiere::${slug}`, label: course ? `${subject.shortName || subject.name} · ${course.title}` : subject.name, blocks };
+      return { key, label, blocks };
+    }
+    if (!includeBlocks) {
+      return { key: "general", label: "Contexte général", blocks: null };
     }
     const scheduleWeeks = await EM_DB.getScheduleWeeks();
     return { key: "general", label: "Contexte général", blocks: [{ type: "text", text: await buildScheduleContextForChat({ weeks: scheduleWeeks }) }] };
@@ -630,18 +640,19 @@
     const button = document.getElementById("context-chat-regenerate");
     if (button) button.disabled = true;
     try {
-      const settingKey = `context_ai_suggestions::${ctx.key}`;
+      const fullCtx = Array.isArray(ctx.blocks) ? ctx : await context({ includeBlocks: true });
+      const settingKey = `context_ai_suggestions::${fullCtx.key}`;
       const existing = await EM_DB.getSetting(settingKey, []);
       const recentHistory = (currentSession ? currentSession.messages : [])
         .filter((item) => item.role === "user")
         .slice(-10)
         .map((item) => ({ text: item.text }));
       const suggestions = await EM_AI.generateSuggestions({
-        blocks: ctx.blocks,
+        blocks: fullCtx.blocks,
         history: recentHistory,
         existing: Array.isArray(existing) ? existing : [],
         count: 5,
-        cacheKey: `suggestions::${ctx.key}`,
+        cacheKey: `suggestions::${fullCtx.key}`,
       });
       if (suggestions.length) {
         await EM_DB.setSetting(settingKey, suggestions);
@@ -756,7 +767,7 @@
       mic.disabled = micWasDisabled;
       input.disabled = false;
       if (!document.getElementById("context-chat-panel").hidden) {
-        try { await selectContext(await context(), true); } catch (_) { /* L'erreur sera affichée au prochain envoi. */ }
+        try { await selectContext(await context({ includeBlocks: false }), true); } catch (_) { /* L'erreur sera affichée au prochain envoi. */ }
         input.focus();
       }
     }
@@ -768,9 +779,9 @@
   }
 
   function init() {
-    if (document.querySelector(".context-chat-root")) return;
+    if (document.querySelector(".context-chat-root, .context-chat")) return;
     const root = document.createElement("div");
-    root.className = "context-chat";
+    root.className = "context-chat context-chat-root";
     root.innerHTML = `<button type="button" class="context-chat-launcher" aria-expanded="false" aria-controls="context-chat-panel">✦ <span>Assistant IA</span></button>
       <section class="context-chat-panel" id="context-chat-panel" aria-label="Assistant IA contextuel" hidden>
         <header class="context-chat-header">
@@ -931,7 +942,7 @@
       root.classList.add("is-open");
       launcher.setAttribute("aria-expanded", "true");
       resizeInput();
-      try { await selectContext(await context(), true); } catch (err) { document.getElementById("context-chat-status").textContent = err.message; }
+      try { await selectContext(await context({ includeBlocks: false }), true); } catch (err) { document.getElementById("context-chat-status").textContent = err.message; }
       document.getElementById("context-chat-input").focus();
     });
     root.querySelector(".context-chat-close").addEventListener("click", close);
@@ -956,7 +967,7 @@
       if (weekRange) {
         weekRangeObserver = new MutationObserver(async () => {
           if (panel.hidden || busy) return;
-          try { await selectContext(await context()); } catch (_) { /* L'erreur sera affichée au prochain envoi. */ }
+          try { await selectContext(await context({ includeBlocks: false })); } catch (_) { /* L'erreur sera affichée au prochain envoi. */ }
         });
         weekRangeObserver.observe(weekRange, { childList: true, characterData: true, subtree: true });
       }
@@ -982,7 +993,7 @@
         resizeInput();
       } catch (_) { /* ignore */ }
       if (panel.hidden || busy) return;
-      try { await selectContext(await context()); } catch (_) { /* L'erreur sera affichée au prochain envoi. */ }
+      try { await selectContext(await context({ includeBlocks: false })); } catch (_) { /* L'erreur sera affichée au prochain envoi. */ }
     };
     document.addEventListener("em:subjectchange", refreshOnContextNavigation);
     document.addEventListener("em:coursechange", refreshOnContextNavigation);

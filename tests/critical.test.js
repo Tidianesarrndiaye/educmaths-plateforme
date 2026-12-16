@@ -1836,5 +1836,41 @@ const providerCtx = loadScript('js/ai-providers.js', {
     assert.strictEqual(tsSandbox.hasTimestampMarkers(''), false);
   }
 
+  // Assistant flottant : pas de double montage après navigation SPA + contexte léger à l'ouverture
+  {
+    const routerSrc = fs.readFileSync('js/router.js', 'utf8');
+    assert.match(routerSrc, /async function ensureScriptsLoaded\(scriptSrcs\)\s*\{\s*indexExistingScripts\(\);/);
+    const chatSrc = fs.readFileSync('js/context-chat.js', 'utf8');
+    assert.match(chatSrc, /root\.className = "context-chat context-chat-root";/);
+    assert.match(chatSrc, /if \(document\.querySelector\("\.context-chat-root, \.context-chat"\)\) return;/);
+
+    let notesCalls = 0;
+    let fileCalls = 0;
+    const lightCtxWin = loadScript('js/context-chat.js', {
+      document: { readyState: 'loading', addEventListener() {} },
+      location: { pathname: '/cours.html', search: '?slug=info&id=cm3' },
+      EM_DB: {
+        getSubject: async () => ({ slug: 'info', name: 'Théorie de l’information', shortName: 'Info', courses: [{ id: 'cm3', title: 'CM 3 et 4', libraryFile: 'S7-2026-2027/Info/cm3.pdf', libraryKind: 'pdf' }] }),
+        getProgress: async () => ({ resume: { text: 'R' }, content: { text: 'C', attachments: [] } }),
+        listCourseNotes: async () => { notesCalls++; return []; },
+        getScheduleWeeks: async () => [],
+      },
+      EM_COMMON: {
+        fetchLibraryFileBlock: async () => { fileCalls++; return { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: 'AA==' } }; },
+      },
+      EM_DATE: { buildFullScheduleContext: async () => 'EDT' },
+    }).window;
+    const light = await lightCtxWin.EM_CONTEXT_CHAT.context({ includeBlocks: false });
+    assert.equal(light.key, 'cours::info::cm3');
+    assert.equal(light.label, 'Info · CM 3 et 4');
+    assert.equal(light.blocks, null);
+    assert.equal(notesCalls, 0);
+    assert.equal(fileCalls, 0);
+    const full = await lightCtxWin.EM_CONTEXT_CHAT.context();
+    assert.equal(Array.isArray(full.blocks), true);
+    assert.equal(notesCalls, 1);
+    assert.equal(fileCalls, 1);
+  }
+
   console.log('critical tests passed');
 })();
