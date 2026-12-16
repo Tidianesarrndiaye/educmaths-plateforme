@@ -120,6 +120,7 @@
   }
 
   async function ensureScriptsLoaded(scriptSrcs) {
+    indexExistingScripts();
     for (const src of scriptSrcs) {
       await loadScriptOnce(src);
     }
