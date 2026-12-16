@@ -251,7 +251,9 @@ const groqCtx = loadScript('js/ai-groq.js', {
   },
 }).window;
 assert.strictEqual(typeof groqCtx.EM_GROQ.callGroq, 'function');
-assert.strictEqual(groqCtx.EM_GROQ.DEFAULT_MODEL, 'meta-llama/llama-4-scout-17b-16e-instruct');
+assert.strictEqual(typeof groqCtx.EM_GROQ.transcribeAudio, 'function');
+assert.strictEqual(groqCtx.EM_GROQ.DEFAULT_MODEL, 'openai/gpt-oss-120b');
+assert.strictEqual(groqCtx.EM_GROQ.DEFAULT_ASR_MODEL, 'whisper-large-v3-turbo');
 assert.match(groqCtx.EM_GROQ.friendlyFallbackMessage('network offline'), /joignable|réessaie|connexion/i);
 
 const providerCtx = loadScript('js/ai-providers.js', {
@@ -327,9 +329,95 @@ const providerCtx = loadScript('js/ai-providers.js', {
   assert.strictEqual(groqFetchCalls[0].url, '/api/groq');
   assert.strictEqual(groqFetchCalls[0].init.headers.authorization, 'Bearer gsk_test_key');
   const groqBody = JSON.parse(groqFetchCalls[0].init.body);
-  assert.strictEqual(groqBody.model, 'meta-llama/llama-4-scout-17b-16e-instruct');
+  assert.strictEqual(groqBody.model, 'openai/gpt-oss-120b');
   assert.strictEqual(groqBody.messages[1].content[1].type, 'image_url');
   assert.match(groqBody.messages[1].content[2].text, /PDF ne sont pas pris en charge par Groq/i);
+
+  // Bascule intra-Groq chat (429 sur gpt-oss-120b → qwen/qwen3.8-27b) et audio (turbo 429 → whisper-large-v3)
+  const groqFbModels = [];
+  const groqFbCtx = loadScript('js/ai-groq.js', {
+    EM_DB: groqFakeDb,
+    fetch: async (url, init) => {
+      const payload = JSON.parse(init.body);
+      groqFbModels.push({ url, model: payload.model });
+      if (url === '/api/groq' && payload.model === 'openai/gpt-oss-120b') {
+        return { ok: false, status: 429, text: async () => '{"error":{"message":"rate limit"}}' };
+      }
+      if (url === '/api/groq/audio' && payload.model === 'whisper-large-v3-turbo') {
+        return { ok: false, status: 429, text: async () => '{"error":{"message":"rate limit"}}' };
+      }
+      if (url === '/api/groq/audio') {
+        return { ok: true, json: async () => ({ text: 'transcription groq v3' }) };
+      }
+      return { ok: true, json: async () => ({ choices: [{ message: { content: 'fallback-qwen' }, finish_reason: 'stop' }] }) };
+    },
+  }).window.EM_GROQ;
+  const groqFbChat = await groqFbCtx.callGroq({ messages: [{ role: 'user', content: 'Salut' }] });
+  assert.strictEqual(groqFbChat.text, 'fallback-qwen');
+  assert.strictEqual(groqFbChat.model, 'qwen/qwen3.8-27b');
+  const groqFbAudio = await groqFbCtx.transcribeAudio({ base64: 'UklGRg==', language: 'fr-FR' });
+  assert.strictEqual(groqFbAudio.text, 'transcription groq v3');
+  assert.strictEqual(groqFbAudio.model, 'whisper-large-v3');
+
+  // Chaîne de secours inter-IA globale (texte, PDF et audio)
+  const chainDb = {
+    _settings: { ai_provider: 'gemini', ai_auto_fallback: true },
+    getSetting(key, fallback = null) { return key in this._settings ? this._settings[key] : fallback; },
+    setSetting(key, value) { this._settings[key] = value; },
+  };
+  const chainCalls = [];
+  const chainCtx = loadScript('js/ai-providers.js', {
+    EM_DB: chainDb,
+    EM_GEMINI: {
+      geminiApiKey: async () => 'AIza_key',
+      callGemini: async () => { chainCalls.push('gemini'); const e = new Error('Quota 429'); e.status = 429; throw e; },
+      transcribeAudio: async () => { chainCalls.push('audio:gemini'); const e = new Error('503'); e.status = 503; throw e; },
+    },
+    EM_GROQ: {
+      groqApiKey: async () => 'gsk_key',
+      callGroq: async () => { chainCalls.push('groq'); return { text: 'ok-from-groq' }; },
+      transcribeAudio: async () => { chainCalls.push('audio:groq'); return { text: 'dictée groq' }; },
+    },
+    EM_MISTRAL: {
+      mistralApiKey: async () => 'mistral_key',
+      callMistral: async () => { chainCalls.push('mistral'); return { text: 'ok-pdf-mistral' }; },
+    },
+    EM_NVIDIA: {
+      nvidiaApiKey: async () => '',
+      callNvidia: async () => { chainCalls.push('nvidia'); return { text: 'nvidia' }; },
+      transcribeAudio: async () => { chainCalls.push('audio:nvidia'); return { text: 'dictée nvidia' }; },
+    },
+    EM_CLAUDE: {
+      claudeApiKey: async () => '',
+      callClaude: async () => { chainCalls.push('claude'); return { text: 'claude' }; },
+    },
+  }).window.EM_AI;
+
+  // Texte standard : Gemini (429) → Groq (succès)
+  const crossText = await chainCtx.callAI({ messages: [{ role: 'user', content: 'Explique Stokes' }] });
+  assert.strictEqual(crossText.text, 'ok-from-groq');
+  assert.strictEqual(crossText.provider, 'groq');
+  assert.strictEqual(crossText.fallbackFrom, 'gemini');
+
+  // Document PDF : Gemini (429) → Mistral (prioritaire car supporte les PDF)
+  chainCalls.length = 0;
+  const crossPdf = await chainCtx.callAI({
+    messages: [{ role: 'user', content: [{ type: 'document', source: { media_type: 'application/pdf', data: 'UERGAQ==' } }] }],
+  });
+  assert.strictEqual(crossPdf.text, 'ok-pdf-mistral');
+  assert.strictEqual(crossPdf.provider, 'mistral');
+  assert.deepStrictEqual(chainCalls, ['gemini', 'mistral']);
+
+  // Audio : Gemini Audio (503) → Groq Whisper (succès)
+  chainCalls.length = 0;
+  const crossAudio = await chainCtx.transcribeAudioWithFallback({ engine: 'gemini', base64: 'UklGRg==', language: 'fr-FR' });
+  assert.strictEqual(crossAudio.text, 'dictée groq');
+  assert.strictEqual(crossAudio.engine, 'groq');
+  assert.strictEqual(crossAudio.fallbackFrom, 'gemini');
+
+  // Si ai_auto_fallback est désactivé, aucune bascule inter-IA ne doit avoir lieu
+  await chainCtx.setAutoFallbackEnabled(false);
+  await assert.rejects(() => chainCtx.callAI({ messages: [{ role: 'user', content: 'Test' }] }), /429/);
 
   // Import EDT : les séances CM déjà datées sont recalées sur le nouvel EDT, sans rien créer ni supprimer,
   // et le cours optionnel "CR1-Applications de la physique statique aux SHS" n'est pas pris pour la matière.

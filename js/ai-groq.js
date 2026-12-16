@@ -1,23 +1,35 @@
 /*
 ============================================================
-   EducMaths — client Groq (API compatible OpenAI — Meta Llama, etc.)
+   EducMaths — client Groq (API compatible OpenAI + Whisper Audio)
 
    ⚠️ Ta clé API (console.groq.com, "gsk_...") est stockée UNIQUEMENT dans la
    base locale de ton navigateur (IndexedDB). Elle n'est envoyée qu'à Groq
    (api.groq.com) quand TU déclenches une action.
 
    Les requêtes passent par le serveur local (`python outils/serveur.py`,
-   route /api/groq) qui les relaie sans souci CORS. Sans ce serveur, ce
-   fournisseur ne fonctionne pas.
+   routes /api/groq et /api/groq/audio) qui les relaie sans souci CORS. Sans
+   ce serveur, ce fournisseur ne fonctionne pas.
 
-   Images : les modèles multimodaux (ex. Llama 4 Scout / Maverick) lisent les
+   Images : seuls les modèles multimodaux (ex. qwen/qwen3.8-27b) lisent les
    images. Les PDF ne sont pas acceptés par l'API : un bloc PDF est remplacé
    par une note textuelle.
 ============================================================
 */
 
-const GROQ_DEFAULT_MODEL = "meta-llama/llama-4-scout-17b-16e-instruct";
+const GROQ_DEFAULT_MODEL = "openai/gpt-oss-120b";
+const GROQ_MODEL_FALLBACK_CHAIN = [
+  "openai/gpt-oss-120b",
+  "qwen/qwen3.8-27b",
+  "openai/gpt-oss-20b",
+  "allam-2-7b",
+];
+const GROQ_DEFAULT_ASR_MODEL = "whisper-large-v3-turbo";
+const GROQ_ASR_FALLBACK_CHAIN = [
+  "whisper-large-v3-turbo",
+  "whisper-large-v3",
+];
 const GROQ_PROXY_URL = "/api/groq";
+const GROQ_AUDIO_PROXY_URL = "/api/groq/audio";
 
 function groqFriendlyMessage(status, detail) {
   const msg = String(detail || "");
@@ -51,6 +63,28 @@ async function groqModel() {
   return EM_DB.getSetting("groq_model", GROQ_DEFAULT_MODEL);
 }
 
+async function groqAsrModel() {
+  return EM_DB.getSetting("groq_asr_model", GROQ_DEFAULT_ASR_MODEL);
+}
+
+async function buildGroqHttpError(res) {
+  let rawDetail = "";
+  try {
+    rawDetail = await res.text();
+  } catch (_) {
+    rawDetail = res.statusText || "Réponse d'erreur illisible";
+  }
+  let detail = rawDetail;
+  try {
+    const j = JSON.parse(rawDetail);
+    detail = j.error?.message || j.detail || j.message || rawDetail;
+  } catch (_) {}
+  const err = new Error(groqFriendlyMessage(res.status, detail) + " Détail : " + detail);
+  err.status = res.status;
+  err.isRetryable = res.status === 429 || (res.status >= 500 && res.status !== 501);
+  return err;
+}
+
 /* Traduit un bloc de contenu (text/image/document en base64, même format que pour
    Claude) vers une "content part" compatible OpenAI pour Groq. */
 function blockToGroqPart(block) {
@@ -71,26 +105,7 @@ function blockToGroqPart(block) {
   return { type: "text", text: JSON.stringify(block) };
 }
 
-/**
- * Appelle Groq (api.groq.com/openai/v1/chat/completions) via le serveur local,
- * avec la même signature que callClaude. `cacheKey` est accepté pour compatibilité et ignoré.
- */
-async function callGroq({ system, messages, maxTokens = 2048 }) {
-  const apiKey = await groqApiKey();
-  if (!apiKey) {
-    throw new Error("Aucune clé API Groq configurée. Va dans 'Assistant IA' → Réglages pour l'ajouter.");
-  }
-  const model = await groqModel();
-
-  const outMessages = [];
-  if (system) outMessages.push({ role: "system", content: system });
-  for (const m of messages) {
-    outMessages.push({
-      role: m.role,
-      content: Array.isArray(m.content) ? m.content.map(blockToGroqPart) : m.content,
-    });
-  }
-
+async function requestGroqChatOnce(apiKey, model, outMessages, maxTokens) {
   let res;
   try {
     res = await fetch(GROQ_PROXY_URL, {
@@ -106,33 +121,156 @@ async function callGroq({ system, messages, maxTokens = 2048 }) {
   }
 
   if (!res.ok) {
-    let rawDetail = "";
-    try {
-      rawDetail = await res.text();
-    } catch (_) {
-      rawDetail = res.statusText || "Réponse d'erreur illisible";
-    }
-    let detail = rawDetail;
-    try {
-      const j = JSON.parse(rawDetail);
-      detail = j.error?.message || j.detail || j.message || rawDetail;
-    } catch (_) {}
-    const err = new Error(groqFriendlyMessage(res.status, detail) + " Détail : " + detail);
-    err.status = res.status;
-    err.isRetryable = res.status === 429 || (res.status >= 500 && res.status !== 501);
-    throw err;
+    throw await buildGroqHttpError(res);
   }
 
   const data = await res.json();
   const content = data.choices?.[0]?.message?.content ?? "";
   const text = Array.isArray(content) ? content.map((p) => p.text || "").join("\n") : content;
-  return { text, raw: data, truncated: data.choices?.[0]?.finish_reason === "length" };
+  return { text, raw: data, model, truncated: data.choices?.[0]?.finish_reason === "length" };
+}
+
+/**
+ * Appelle Groq (api.groq.com/openai/v1/chat/completions) via le serveur local,
+ * avec bascule automatique sur la chaîne de modèles Groq en cas de 429 / 5xx / 404.
+ */
+async function callGroq({ system, messages, maxTokens = 2048 }) {
+  const apiKey = await groqApiKey();
+  if (!apiKey) {
+    throw new Error("Aucune clé API Groq configurée. Va dans 'Assistant IA' → Réglages pour l'ajouter.");
+  }
+  const primaryModel = (await groqModel()) || GROQ_DEFAULT_MODEL;
+
+  const outMessages = [];
+  if (system) outMessages.push({ role: "system", content: system });
+  for (const m of messages) {
+    outMessages.push({
+      role: m.role,
+      content: Array.isArray(m.content) ? m.content.map(blockToGroqPart) : m.content,
+    });
+  }
+
+  try {
+    return await requestGroqChatOnce(apiKey, primaryModel, outMessages, maxTokens);
+  } catch (firstErr) {
+    const canFallbackModel = firstErr.isRetryable || firstErr.status === 404;
+    if (!canFallbackModel || firstErr.status === 0) {
+      throw firstErr;
+    }
+    let lastErr = firstErr;
+    const tried = new Set([primaryModel]);
+    for (const fallbackModel of GROQ_MODEL_FALLBACK_CHAIN) {
+      if (tried.has(fallbackModel)) continue;
+      tried.add(fallbackModel);
+      try {
+        const result = await requestGroqChatOnce(apiKey, fallbackModel, outMessages, maxTokens);
+        if (typeof window !== "undefined" && typeof window.EM_COMMON?.toast === "function") {
+          window.EM_COMMON.toast(`⚠️ Groq ${primaryModel} indisponible (${lastErr.status}) → bascule sur ${fallbackModel}`, 4000);
+        }
+        return result;
+      } catch (fbErr) {
+        lastErr = fbErr;
+        if ((!fbErr.isRetryable && fbErr.status !== 404) || fbErr.status === 0) {
+          throw fbErr;
+        }
+      }
+    }
+    throw lastErr;
+  }
+}
+
+async function requestGroqAudioOnce(apiKey, model, base64, language, prompt) {
+  let res;
+  try {
+    res = await fetch(GROQ_AUDIO_PROXY_URL, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "authorization": `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({ audioBase64: base64, model, language, prompt }),
+    });
+  } catch (networkErr) {
+    const err = new Error(groqFriendlyMessage(0, networkErr.message) + " Détail : " + networkErr.message);
+    err.status = 0;
+    err.isRetryable = true;
+    throw err;
+  }
+
+  if (!res.ok) {
+    throw await buildGroqHttpError(res);
+  }
+
+  const data = await res.json();
+  return { text: String(data.text || "").trim(), raw: data, model };
+}
+
+/**
+ * Transcrit un extrait audio (WAV en base64) via Groq Whisper (/api/groq/audio),
+ * avec reprise rapide sur 5xx et bascule automatique whisper-large-v3-turbo → whisper-large-v3.
+ */
+async function transcribeAudio({ base64, language = "fr-FR", subjectName = "", courseTitle = "" }) {
+  if (!base64) return { text: "", raw: null };
+  const apiKey = await groqApiKey();
+  if (!apiKey) {
+    throw new Error("Aucune clé API Groq configurée. Va dans 'Assistant IA' → Réglages pour l'ajouter.");
+  }
+  const primaryModel = (await groqAsrModel()) || GROQ_DEFAULT_ASR_MODEL;
+  const promptParts = [];
+  if (subjectName) promptParts.push(`Matière : ${subjectName}.`);
+  if (courseTitle) promptParts.push(`Cours : ${courseTitle}.`);
+  const prompt = promptParts.join(" ");
+
+  try {
+    return await requestGroqAudioOnce(apiKey, primaryModel, base64, language, prompt);
+  } catch (firstErr) {
+    if ((!firstErr.isRetryable && firstErr.status !== 404) || firstErr.status === 0) {
+      throw firstErr;
+    }
+
+    let lastErr = firstErr;
+    if (firstErr.status >= 500 && firstErr.status !== 501) {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      try {
+        return await requestGroqAudioOnce(apiKey, primaryModel, base64, language, prompt);
+      } catch (retryErr) {
+        lastErr = retryErr;
+        if ((!retryErr.isRetryable && retryErr.status !== 404) || retryErr.status === 0) {
+          throw retryErr;
+        }
+      }
+    }
+
+    const tried = new Set([primaryModel]);
+    for (const fallbackModel of GROQ_ASR_FALLBACK_CHAIN) {
+      if (tried.has(fallbackModel)) continue;
+      tried.add(fallbackModel);
+      try {
+        const result = await requestGroqAudioOnce(apiKey, fallbackModel, base64, language, prompt);
+        if (typeof window !== "undefined" && typeof window.EM_COMMON?.toast === "function") {
+          window.EM_COMMON.toast(`⚠️ Groq ${primaryModel} indisponible (${lastErr.status}) → transcription via ${fallbackModel}`, 4000);
+        }
+        return result;
+      } catch (fbErr) {
+        lastErr = fbErr;
+        if ((!fbErr.isRetryable && fbErr.status !== 404) || fbErr.status === 0) {
+          throw fbErr;
+        }
+      }
+    }
+    throw lastErr;
+  }
 }
 
 window.EM_GROQ = {
   callGroq,
+  transcribeAudio,
   groqApiKey,
   groqModel,
+  groqAsrModel,
   DEFAULT_MODEL: GROQ_DEFAULT_MODEL,
+  MODEL_FALLBACK_CHAIN: GROQ_MODEL_FALLBACK_CHAIN,
+  DEFAULT_ASR_MODEL: GROQ_DEFAULT_ASR_MODEL,
+  ASR_FALLBACK_CHAIN: GROQ_ASR_FALLBACK_CHAIN,
   friendlyFallbackMessage: (err) => groqFriendlyMessage(err?.status || 0, err && err.message ? err.message : err),
 };

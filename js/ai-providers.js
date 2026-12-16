@@ -1,23 +1,77 @@
 /* ============================================================
-   EducMaths — sélecteur de fournisseur IA (Claude / Gemini / Mistral / NVIDIA / Groq)
+   EducMaths — sélecteur de fournisseur IA & chaîne de secours globale
+   (Claude / Gemini / Mistral / NVIDIA NIM / Groq)
 
-   Chaque fournisseur (js/claude-api.js, js/ai-gemini.js, js/ai-mistral.js, js/ai-nvidia.js, js/ai-groq.js)
-   expose une fonction call*() avec la même signature :
-   ({ system, messages, maxTokens }) -> { text, raw }, où `messages` utilise
-   toujours le même format de blocs de contenu (text/image/document en base64) —
-   c'est ce fichier qui choisit lequel appeler, et chaque module traduit ce
-   format commun vers celui de son API. Changer de fournisseur dans les
-   Réglages ne nécessite donc aucun changement ailleurs dans le site.
+   Chaque fournisseur (js/claude-api.js, js/ai-gemini.js, js/ai-mistral.js,
+   js/ai-nvidia.js, js/ai-groq.js) expose une fonction call*() avec la même
+   signature : ({ system, messages, maxTokens }) -> { text, raw }.
+
+   Chaîne de régression / bascule automatique inter-IA (`ai_auto_fallback`) :
+   - Texte / résumés / QCM / chat : commence par le fournisseur sélectionné
+     (qui applique déjà sa propre régression de modèles), puis bascule
+     automatiquement vers les autres fournisseurs configurés (avec clé API)
+     dans l'ordre optimal :
+       • Standard : Gemini → Groq → NVIDIA NIM → Mistral → Claude
+       • Avec PDF : Gemini → Mistral → Claude → Groq → NVIDIA NIM
+   - Audio / dictée par tranches :
+       Groq Whisper (2h/j gratuit) → Gemini Audio → NVIDIA Riva
    ============================================================ */
 
 const AI_PROVIDERS = {
-  claude: { label: "Claude (Anthropic)", call: (opts) => EM_CLAUDE.callClaude(opts) },
-  gemini: { label: "Gemini (Google)", call: (opts) => EM_GEMINI.callGemini(opts) },
-  mistral: { label: "Mistral", call: (opts) => EM_MISTRAL.callMistral(opts) },
-  nvidia: { label: "NVIDIA NIM", call: (opts) => EM_NVIDIA.callNvidia(opts) },
-  groq: { label: "Groq (Meta Llama)", call: (opts) => EM_GROQ.callGroq(opts) },
+  claude: {
+    label: "Claude (Anthropic)",
+    supportsPdf: true,
+    hasKey: async () => (typeof window.EM_CLAUDE?.claudeApiKey === "function" ? Boolean(await window.EM_CLAUDE.claudeApiKey()) : false),
+    call: (opts) => EM_CLAUDE.callClaude(opts),
+  },
+  gemini: {
+    label: "Gemini (Google)",
+    supportsPdf: true,
+    hasKey: async () => (typeof window.EM_GEMINI?.geminiApiKey === "function" ? Boolean(await window.EM_GEMINI.geminiApiKey()) : false),
+    call: (opts) => EM_GEMINI.callGemini(opts),
+  },
+  mistral: {
+    label: "Mistral",
+    supportsPdf: true,
+    hasKey: async () => (typeof window.EM_MISTRAL?.mistralApiKey === "function" ? Boolean(await window.EM_MISTRAL.mistralApiKey()) : false),
+    call: (opts) => EM_MISTRAL.callMistral(opts),
+  },
+  nvidia: {
+    label: "NVIDIA NIM",
+    supportsPdf: false,
+    hasKey: async () => (typeof window.EM_NVIDIA?.nvidiaApiKey === "function" ? Boolean(await window.EM_NVIDIA.nvidiaApiKey()) : false),
+    call: (opts) => EM_NVIDIA.callNvidia(opts),
+  },
+  groq: {
+    label: "Groq",
+    supportsPdf: false,
+    hasKey: async () => (typeof window.EM_GROQ?.groqApiKey === "function" ? Boolean(await window.EM_GROQ.groqApiKey()) : false),
+    call: (opts) => EM_GROQ.callGroq(opts),
+  },
 };
+
 const DEFAULT_AI_PROVIDER = "gemini";
+const AI_FALLBACK_ORDER = ["gemini", "groq", "nvidia", "mistral", "claude"];
+const AI_PDF_FALLBACK_ORDER = ["gemini", "mistral", "claude", "groq", "nvidia"];
+const AUDIO_FALLBACK_ORDER = ["groq", "gemini", "nvidia"];
+
+const AUDIO_ENGINES = {
+  groq: {
+    label: "Groq Whisper",
+    hasKey: async () => (typeof window.EM_GROQ?.groqApiKey === "function" ? Boolean(await window.EM_GROQ.groqApiKey()) : false),
+    transcribe: (opts) => EM_GROQ.transcribeAudio(opts),
+  },
+  gemini: {
+    label: "Gemini Audio",
+    hasKey: async () => (typeof window.EM_GEMINI?.geminiApiKey === "function" ? Boolean(await window.EM_GEMINI.geminiApiKey()) : false),
+    transcribe: (opts) => EM_GEMINI.transcribeAudio(opts),
+  },
+  nvidia: {
+    label: "NVIDIA NIM",
+    hasKey: async () => (typeof window.EM_NVIDIA?.nvidiaApiKey === "function" ? Boolean(await window.EM_NVIDIA.nvidiaApiKey()) : false),
+    transcribe: (opts) => EM_NVIDIA.transcribeAudio(opts),
+  },
+};
 
 async function getAIProvider() {
   return EM_DB.getSetting("ai_provider", DEFAULT_AI_PROVIDER);
@@ -25,11 +79,157 @@ async function getAIProvider() {
 async function setAIProvider(id) {
   return EM_DB.setSetting("ai_provider", id);
 }
+async function getAutoFallbackEnabled() {
+  return (await EM_DB.getSetting("ai_auto_fallback", true)) !== false;
+}
+async function setAutoFallbackEnabled(enabled) {
+  return EM_DB.setSetting("ai_auto_fallback", Boolean(enabled));
+}
+
+function messagesHavePdf(messages) {
+  if (!Array.isArray(messages)) return false;
+  return messages.some(
+    (m) => Array.isArray(m?.content) && m.content.some((block) => block && block.type === "document")
+  );
+}
+
+function isRecoverableProviderError(err) {
+  if (!err) return false;
+  const status = Number(err.status);
+  if (err.isRetryable) return true;
+  if (status === 0 || status === 401 || status === 403 || status === 404 || status === 429 || status >= 500) {
+    return true;
+  }
+  const msg = String(err.message || err);
+  return /quota|rate|limit|exhaust|overloaded|503|429|injoignable|network|fetch|épuisé|indisponible|aucune clé|non installé|introuvable/i.test(msg);
+}
+
+function notifyFallback(message) {
+  if (typeof window !== "undefined" && typeof window.EM_COMMON?.toast === "function") {
+    window.EM_COMMON.toast(message, 4500);
+  }
+}
 
 async function callAI(opts) {
-  const providerId = await getAIProvider();
-  const provider = AI_PROVIDERS[providerId] || AI_PROVIDERS[DEFAULT_AI_PROVIDER];
-  return provider.call(opts);
+  const requestedId = await getAIProvider();
+  const primaryId = AI_PROVIDERS[requestedId] ? requestedId : DEFAULT_AI_PROVIDER;
+  const primary = AI_PROVIDERS[primaryId];
+
+  try {
+    const res = await primary.call(opts);
+    return res && typeof res === "object" ? { ...res, provider: primaryId } : res;
+  } catch (firstErr) {
+    const autoFallback = await getAutoFallbackEnabled();
+    if (!autoFallback || !isRecoverableProviderError(firstErr)) {
+      throw firstErr;
+    }
+
+    const baseOrder = messagesHavePdf(opts?.messages) ? AI_PDF_FALLBACK_ORDER : AI_FALLBACK_ORDER;
+    const candidates = baseOrder.filter((id) => id !== primaryId && AI_PROVIDERS[id]);
+    let lastErr = firstErr;
+    let triedAnyFallback = false;
+
+    for (const candidateId of candidates) {
+      const candidate = AI_PROVIDERS[candidateId];
+      let configured = false;
+      try {
+        configured = await candidate.hasKey();
+      } catch (_) {
+        configured = false;
+      }
+      if (!configured) continue;
+
+      triedAnyFallback = true;
+      try {
+        const res = await candidate.call(opts);
+        notifyFallback(`⚠️ ${primary.label} indisponible → bascule automatique sur ${candidate.label}`);
+        return res && typeof res === "object"
+          ? { ...res, provider: candidateId, fallbackFrom: primaryId }
+          : res;
+      } catch (fbErr) {
+        lastErr = fbErr;
+        if (!isRecoverableProviderError(fbErr)) {
+          throw fbErr;
+        }
+      }
+    }
+
+    throw triedAnyFallback ? lastErr : firstErr;
+  }
+}
+
+/**
+ * Retourne le meilleur moteur audio IA configuré (avec clé API), en respectant
+ * AUDIO_FALLBACK_ORDER (Groq Whisper → Gemini Audio → NVIDIA NIM).
+ */
+async function pickAvailableAudioEngine(exclude = []) {
+  const excluded = new Set(exclude || []);
+  for (const id of AUDIO_FALLBACK_ORDER) {
+    if (excluded.has(id)) continue;
+    const engine = AUDIO_ENGINES[id];
+    if (!engine) continue;
+    try {
+      if (await engine.hasKey()) return id;
+    } catch (_) { /* ignore */ }
+  }
+  return null;
+}
+
+/**
+ * Transcrit un extrait audio en commençant par `engine`, puis en basculant
+ * automatiquement sur les autres moteurs audio IA configurés si `ai_auto_fallback`
+ * est activé (chaîne : Groq Whisper → Gemini Audio → NVIDIA NIM).
+ */
+async function transcribeAudioWithFallback({
+  engine = "groq",
+  base64,
+  mimeType = "audio/wav",
+  language = "fr-FR",
+  subjectName = "",
+  courseTitle = "",
+}) {
+  const primaryId = AUDIO_ENGINES[engine] ? engine : AUDIO_FALLBACK_ORDER[0];
+  const primary = AUDIO_ENGINES[primaryId];
+  const payload = { base64, mimeType, language, subjectName, courseTitle };
+
+  try {
+    const res = await primary.transcribe(payload);
+    return { ...res, engine: primaryId, fallbackFrom: null };
+  } catch (firstErr) {
+    const autoFallback = await getAutoFallbackEnabled();
+    if (!autoFallback || !isRecoverableProviderError(firstErr)) {
+      throw firstErr;
+    }
+
+    const candidates = AUDIO_FALLBACK_ORDER.filter((id) => id !== primaryId && AUDIO_ENGINES[id]);
+    let lastErr = firstErr;
+    let triedAnyFallback = false;
+
+    for (const candidateId of candidates) {
+      const candidate = AUDIO_ENGINES[candidateId];
+      let configured = false;
+      try {
+        configured = await candidate.hasKey();
+      } catch (_) {
+        configured = false;
+      }
+      if (!configured) continue;
+
+      triedAnyFallback = true;
+      try {
+        const res = await candidate.transcribe(payload);
+        notifyFallback(`⚠️ ${primary.label} indisponible → dictée basculée sur ${candidate.label}`);
+        return { ...res, engine: candidateId, fallbackFrom: primaryId };
+      } catch (fbErr) {
+        lastErr = fbErr;
+        if (!isRecoverableProviderError(fbErr)) {
+          throw fbErr;
+        }
+      }
+    }
+
+    throw triedAnyFallback ? lastErr : firstErr;
+  }
 }
 
 async function generateSuggestions({ blocks = [], history = [], existing = [], count = 5, cacheKey = "ai-suggestions" } = {}) {
@@ -60,4 +260,19 @@ Le tableau ne doit contenir aucune explication ni aucun bloc Markdown.`;
   }
 }
 
-window.EM_AI = { callAI, generateSuggestions, getAIProvider, setAIProvider, PROVIDERS: AI_PROVIDERS, DEFAULT_PROVIDER: DEFAULT_AI_PROVIDER };
+window.EM_AI = {
+  callAI,
+  transcribeAudioWithFallback,
+  pickAvailableAudioEngine,
+  generateSuggestions,
+  getAIProvider,
+  setAIProvider,
+  getAutoFallbackEnabled,
+  setAutoFallbackEnabled,
+  PROVIDERS: AI_PROVIDERS,
+  AUDIO_ENGINES,
+  DEFAULT_PROVIDER: DEFAULT_AI_PROVIDER,
+  FALLBACK_ORDER: AI_FALLBACK_ORDER,
+  PDF_FALLBACK_ORDER: AI_PDF_FALLBACK_ORDER,
+  AUDIO_FALLBACK_ORDER,
+};

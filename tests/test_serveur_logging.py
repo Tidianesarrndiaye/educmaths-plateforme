@@ -393,6 +393,60 @@ class TestServeurLogging(unittest.TestCase):
         self.assertTrue(captured["ua"])
         self.assertEqual(h.wfile.getvalue(), response_bytes)
 
+    def test_groq_audio_proxy_relays_multipart_to_whisper(self):
+        import base64
+        import json
+
+        self.assertEqual(serveur.GROQ_AUDIO_ENDPOINT, "https://api.groq.com/openai/v1/audio/transcriptions")
+        audio_raw = b"RIFF....WAVEfmt "
+        payload = json.dumps({
+            "audioBase64": base64.b64encode(audio_raw).decode("ascii"),
+            "model": "whisper-large-v3-turbo",
+            "language": "fr-FR",
+            "prompt": "Matière : Analyse numérique.",
+        }).encode("utf-8")
+        response_bytes = json.dumps({"text": "théorème de Lax-Milgram"}).encode("utf-8")
+
+        fake_resp = mock.MagicMock()
+        fake_resp.status = 200
+        fake_resp.read.return_value = response_bytes
+        fake_resp.__enter__.return_value = fake_resp
+        fake_resp.__exit__.return_value = False
+
+        captured = {}
+
+        def fake_urlopen(req, timeout=None):
+            captured["url"] = req.full_url
+            captured["auth"] = req.get_header("Authorization")
+            captured["ct"] = req.get_header("Content-type")
+            captured["data"] = req.data
+            return fake_resp
+
+        h = serveur.Handler.__new__(serveur.Handler)
+        h.client_address = ("127.0.0.1", 0)
+        h.headers = {
+            "Content-Length": str(len(payload)),
+            "Authorization": "Bearer gsk_audio_token",
+        }
+        h.rfile = io.BytesIO(payload)
+        h.wfile = io.BytesIO()
+        status_box = {}
+        h.send_response = lambda code, *a: status_box.setdefault("code", code)
+        h.send_header = lambda *a: None
+        h.end_headers = lambda: None
+
+        with mock.patch.object(serveur.urllib.request, "urlopen", side_effect=fake_urlopen):
+            serveur.Handler._handle_groq_audio_proxy(h)
+
+        self.assertEqual(status_box.get("code"), 200)
+        self.assertEqual(captured["url"], serveur.GROQ_AUDIO_ENDPOINT)
+        self.assertEqual(captured["auth"], "Bearer gsk_audio_token")
+        self.assertIn("multipart/form-data; boundary=", captured["ct"])
+        self.assertIn(b'name="model"\r\n\r\nwhisper-large-v3-turbo', captured["data"])
+        self.assertIn(b'name="language"\r\n\r\nfr', captured["data"])
+        self.assertIn(audio_raw, captured["data"])
+        self.assertEqual(h.wfile.getvalue(), response_bytes)
+
 
 if __name__ == "__main__":
     unittest.main()
