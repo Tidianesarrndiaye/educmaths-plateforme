@@ -135,6 +135,7 @@
         placeholder: options.placeholder || "Commencez à écrire...",
         onChange: options.onChange || (() => {}),
         onSave: options.onSave || (() => {}),
+        onUploadImage: options.onUploadImage || null,
         initialContent: options.initialContent || "",
         readOnly: options.readOnly || false,
       };
@@ -162,7 +163,9 @@
             <button type="button" class="editor-btn" title="Liste à puces" data-cmd="bulletList">• List</button>
             <button type="button" class="editor-btn" title="Liste numérotée" data-cmd="numberList">1. List</button>
             <button type="button" class="editor-btn" title="Lien" data-cmd="link">🔗</button>
-            <button type="button" class="editor-btn" title="Image" data-cmd="image">📷</button>
+            <button type="button" class="editor-btn" title="Image (fichier local ou URL)" data-cmd="image">📷</button>
+            <input type="file" class="editor-image-file-input" accept="image/*" style="display:none;" />
+            <button type="button" class="editor-btn" title="Tableau Markdown (navigation avec Tab)" data-cmd="table">▦ Tableau</button>
             <button type="button" class="editor-btn" title="Formule mathématique (Ctrl+M)" data-cmd="math">$...$</button>
             <button type="button" class="editor-btn" title="Formule en bloc (Ctrl+Shift+M)" data-cmd="mathBlock">$$...$$</button>
             <button type="button" class="editor-btn" title="Matrice (les cellules se remplissent avec Tab)" data-cmd="matrix">Matrix</button>
@@ -175,6 +178,7 @@
         </div>
       `;
       this.toolbar = this.container.querySelector(".editor-toolbar");
+      this.imageFileInput = this.container.querySelector(".editor-image-file-input");
       this.tocContainer = this.container.querySelector(".editor-toc");
       this.editorHost = this.container.querySelector(".enhanced-editor");
       this.statusBar = this.container.querySelector(".editor-status");
@@ -231,6 +235,13 @@
       this.toolbar.querySelectorAll(".editor-btn").forEach((btn) => {
         btn.addEventListener("click", () => this.executeCommand(btn.dataset.cmd));
       });
+      this.imageFileInput?.addEventListener("change", async (e) => {
+        const file = e.target.files?.[0];
+        e.target.value = "";
+        if (!file) return;
+        await this.uploadAndInsertImage(this.view, file);
+        this.view.focus();
+      });
     }
 
     executeCommand(cmdName) {
@@ -245,6 +256,7 @@
         case "numberList": this.numberLines(view); break;
         case "link": this.insertLink(view); break;
         case "image": this.insertImage(view); break;
+        case "table": this.insertTable(view); break;
         case "math": this.wrapSelection(view, "$", "$"); break;
         case "mathBlock": this.insertMathBlock(view); break;
         case "matrix": this.insertMatrix(view); break;
@@ -379,7 +391,55 @@
       view.dispatch(state.replaceSelection(`[${linkText}](${url})`));
     }
 
+    insertTable(view) {
+      const rows = parseInt(prompt("Nombre de lignes de données :", "2"), 10);
+      if (!rows) return;
+      const cols = parseInt(prompt("Nombre de colonnes :", "3"), 10);
+      if (!cols || isNaN(rows) || isNaN(cols) || rows < 1 || cols < 1 || rows > 30 || cols > 15) {
+        alert("Veuillez entrer des nombres valides (lignes 1–30, colonnes 1–15).");
+        return;
+      }
+      let fieldNum = 1;
+      const header = "| " + Array.from({ length: cols }, (_, c) => `\${${fieldNum++}:Col ${c + 1}}`).join(" | ") + " |";
+      const sep = "| " + Array.from({ length: cols }, () => "---").join(" | ") + " |";
+      const bodyRows = [];
+      for (let r = 0; r < rows; r++) {
+        bodyRows.push("| " + Array.from({ length: cols }, () => `\${${fieldNum++}}`).join(" | ") + " |");
+      }
+      const { state } = view;
+      const range = state.selection.main;
+      const lineBefore = state.doc.lineAt(range.from);
+      const leadingNl = lineBefore.text.trim() ? "\n\n" : "";
+      const template = `${leadingNl}${header}\n${sep}\n${bodyRows.join("\n")}\n\${0}`;
+      AC.snippet(template)(view, null, range.from, range.to);
+    }
+
+    async uploadAndInsertImage(view, file) {
+      if (typeof this.options.onUploadImage === "function") {
+        this.statusBar.textContent = "Enregistrement de l'image…";
+        try {
+          const uploaded = await this.options.onUploadImage(file);
+          const safeUrl = encodeURI(uploaded.url);
+          const alt = (file.name || "image").replace(/\.[^.]+$/, "");
+          view.dispatch(view.state.replaceSelection(`![${alt}](${safeUrl})`));
+          this.statusBar.textContent = `Image ajoutée : ${uploaded.name}`;
+          return;
+        } catch (err) {
+          this.statusBar.textContent = `⚠️ ${err?.message || "Impossible d'enregistrer l'image."}`;
+          return;
+        }
+      }
+      const url = prompt("URL de l'image :", "https://");
+      if (!url) return;
+      const alt = prompt("Texte alternatif (optionnel) :", "") || "";
+      view.dispatch(view.state.replaceSelection(`![${alt}](${url})`));
+    }
+
     insertImage(view) {
+      if (typeof this.options.onUploadImage === "function" && this.imageFileInput) {
+        this.imageFileInput.click();
+        return;
+      }
       const url = prompt("URL de l'image :", "https://");
       if (!url) return;
       const alt = prompt("Texte alternatif (optionnel) :", "") || "";
@@ -487,11 +547,15 @@
       const imageFile = Array.from(files).find((f) => f.type.startsWith("image/"));
       if (imageFile) {
         event.preventDefault();
-        const reader = new FileReader();
-        reader.onload = (ev) => {
-          view.dispatch(view.state.replaceSelection(`![${imageFile.name}](${ev.target.result})`));
-        };
-        reader.readAsDataURL(imageFile);
+        if (typeof this.options.onUploadImage === "function") {
+          this.uploadAndInsertImage(view, imageFile);
+        } else {
+          const reader = new FileReader();
+          reader.onload = (ev) => {
+            view.dispatch(view.state.replaceSelection(`![${imageFile.name}](${ev.target.result})`));
+          };
+          reader.readAsDataURL(imageFile);
+        }
         return true;
       }
       return false;

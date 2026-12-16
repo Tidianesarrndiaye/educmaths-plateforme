@@ -6,7 +6,7 @@ Dans le menu latéral, clique sur le **＋** à côté de **Matières**. Le **No
 
 ![En-tête d’une matière](images/matiere_header.png)
 
-Clique sur **＋ Ajouter un cours**, renseigne le titre et éventuellement la date au format `AAAA-MM-JJ`, puis clique sur **Ajouter**. Ouvre le cours dans la liste pour prendre des notes. Un support PDF et une date sont facultatifs.
+Clique sur **＋ Ajouter un cours** (ou sur le **＋** à côté de **Chapitres** dans la barre latérale de la matière, accessible même depuis un cours déjà ouvert), renseigne le titre et éventuellement la date au format `AAAA-MM-JJ`, puis clique sur **Ajouter**. Ouvre le cours dans la liste pour prendre des notes. Un support PDF et une date sont facultatifs.
 
 ![Formulaire d’ajout de cours](images/matiere_modal_ajout.png)
 

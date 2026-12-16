@@ -261,6 +261,27 @@ class TestServeurLogging(unittest.TestCase):
             with open(c4_path, "r", encoding="utf-8") as f:
                 self.assertEqual(f.read(), "## Cours 4\nRésumé persisté sur disque.")
 
+            # 5) POST /api/notes/upload-image -> enregistre dans S7-2026-2027/ACSP/notes/assets/
+            img_payload = json.dumps({
+                "slug": "acsp-test",
+                "course": "c4",
+                "filename": "Exercice 1.png",
+                "mime": "image/png",
+                "dataBase64": "iVBORw0KGgo=",
+            }).encode("utf-8")
+            h_img = serveur.Handler.__new__(serveur.Handler)
+            h_img.client_address = ("127.0.0.1", 0)
+            h_img.path = "/api/notes/upload-image"
+            h_img.headers = {"Content-Length": str(len(img_payload))}
+            h_img.rfile = io.BytesIO(img_payload)
+            sent_img = {}
+            h_img._send_json = lambda status, obj: sent_img.update(status=status, obj=obj)
+            serveur.Handler.do_POST(h_img)
+            self.assertEqual(sent_img["status"], 200)
+            self.assertTrue(sent_img["obj"]["ok"])
+            self.assertEqual(sent_img["obj"]["url"], "S7-2026-2027/ACSP/notes/assets/Exercice 1.png")
+            self.assertTrue(os.path.isfile(os.path.join(tmp_root, "S7-2026-2027", "ACSP", "notes", "assets", "Exercice 1.png")))
+
     def test_atomic_write_json_retries_on_transient_permission_error(self):
         import json
 

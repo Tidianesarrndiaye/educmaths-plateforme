@@ -350,6 +350,7 @@ function initContentTab() {
 
   noteEditor = new EnhancedMathEditor(document.getElementById("note-editor-surface"), {
     placeholder: "Commencez à écrire vos notes...",
+    onUploadImage: (file) => EM_DB.uploadCourseNoteImage(SUBJECT.slug, COURSE.id, file),
     onChange: (content) => {
       const textEl = document.getElementById("note-text");
       if (textEl.value === content) return;
@@ -747,6 +748,7 @@ async function formatTranscriptWithAI(
         ],
       }],
       maxTokens: 4000,
+      task: "heavy",
     });
     if (result.truncated) {
       const error = new Error(

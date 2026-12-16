@@ -1,6 +1,6 @@
 # Assistant IA
 
-Ouvre **Assistant IA** dans la barre du haut pour configurer ton fournisseur, discuter ou gérer une sauvegarde. Le bouton flottant **✦ Assistant IA** permet aussi de poser une question en gardant le cours à l’écran.
+Ouvre **Assistant IA** dans la barre du haut pour discuter avec ton assistant, ou clique sur l’onglet **⚙️ Réglages** (`assistant.html?tab=reglages`) pour configurer tes fournisseurs, l’index RAG et tes sauvegardes. Le bouton flottant **✦ Assistant IA** permet aussi de poser une question en gardant le cours à l’écran.
 
 ## Régler le fournisseur
 
@@ -23,7 +23,7 @@ Les réglages incluent aussi la date de rentrée et le nombre de TD par défaut 
 
 ![Conversation et réponses](images/assistant_chat.png)
 
-**Entrée** envoie et **Maj+Entrée** ajoute une ligne. Une suggestion remplit le champ de saisie, ce qui permet de la modifier avant l’envoi. **Affiner** demande de nouvelles suggestions en tenant compte des questions récentes. L’application peut aussi en générer après une réponse. Ces générations utilisent le fournisseur configuré.
+**Entrée** envoie et **Maj+Entrée** ajoute une ligne. Le compositeur unifié permet aussi de **dicter au micro** (`🎙` + sélecteur `FR`/`EN`/`AR`, dictée navigateur) et de **joindre des images ou PDF** (`＋` ou `Ctrl+V` directement dans la zone de saisie). Une suggestion remplit le champ de saisie, ce qui permet de la modifier avant l’envoi. **Affiner** demande de nouvelles suggestions en tenant compte des questions récentes. L’application peut aussi en générer après une réponse. Ces générations utilisent le fournisseur configuré.
 
 Le bouton **Copier la réponse** copie le Markdown. Pour mettre en forme des notes tapées, colle ton brouillon, demande par exemple « Regroupe ces idées par intervention, garde les noms et les chiffres », puis copie la réponse dans une nouvelle note. En cas d’erreur, **Réessayer ce prompt** relance la question. Jusqu’à 15 messages précédents de la conversation, hors erreurs, accompagnent la nouvelle demande.
 

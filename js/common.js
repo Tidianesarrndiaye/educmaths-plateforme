@@ -5,6 +5,7 @@
 const NAV_ITEMS = [
   { id: "assistant", href: "assistant.html", icon: "💬", label: "Assistant IA" },
   { id: "planning", href: "planning.html", icon: "🗓️", label: "Emploi du temps" },
+  { id: "settings", href: "assistant.html?tab=reglages", icon: "⚙️", label: "Réglages" },
 ];
 
 function firstUnusedColor(palette, usedColors) {
@@ -18,13 +19,78 @@ function isPlainPrimaryClick(event) {
   return !event.defaultPrevented && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
 }
 
+function openQuickAddCourseModal(slug, onCreated) {
+  let backdrop = document.getElementById("quick-add-course-modal");
+  if (!backdrop) {
+    backdrop = document.createElement("div");
+    backdrop.id = "quick-add-course-modal";
+    backdrop.className = "modal-backdrop";
+    backdrop.style.display = "none";
+    backdrop.innerHTML = `
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="quick-course-modal-title">
+        <h3 id="quick-course-modal-title">Ajouter un cours</h3>
+        <div class="field" style="margin-top:12px;">
+          <label class="field-label" for="quick-course-title">Titre du cours</label>
+          <input type="text" id="quick-course-title" placeholder="Ex. CM 5 — Codage de Huffman" />
+        </div>
+        <div class="field">
+          <label class="field-label" for="quick-course-date">Date (optionnel)</label>
+          <input type="date" id="quick-course-date" />
+        </div>
+        <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:16px;">
+          <button type="button" class="btn sm ghost" id="quick-course-cancel">Annuler</button>
+          <button type="button" class="btn sm primary" id="quick-course-save">Ajouter</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(backdrop);
+    backdrop.addEventListener("click", (e) => { if (e.target === backdrop) backdrop.style.display = "none"; });
+    backdrop.querySelector("#quick-course-cancel").addEventListener("click", () => { backdrop.style.display = "none"; });
+  }
+  const titleInput = backdrop.querySelector("#quick-course-title");
+  const dateInput = backdrop.querySelector("#quick-course-date");
+  const saveBtn = backdrop.querySelector("#quick-course-save");
+  titleInput.value = "";
+  dateInput.value = typeof window.EM_DATE?.todayLocalIso === "function" ? window.EM_DATE.todayLocalIso() : "";
+  backdrop.style.display = "flex";
+  titleInput.focus();
+
+  const submit = async () => {
+    const title = titleInput.value.trim();
+    if (!title) { titleInput.focus(); return; }
+    saveBtn.disabled = true;
+    try {
+      const subject = await EM_DB.getSubject(slug);
+      if (!subject) throw new Error("Matière introuvable.");
+      const id = slugify(title) + "-" + Date.now().toString(36).slice(-4);
+      const newCourse = { id, title, type: "cours", date: dateInput.value.trim() || null };
+      subject.courses = Array.isArray(subject.courses) ? subject.courses : [];
+      subject.courses.push(newCourse);
+      await EM_DB.saveSubject(subject);
+      backdrop.style.display = "none";
+      toast("Cours ajouté ✅");
+      if (typeof onCreated === "function") await onCreated(newCourse);
+    } catch (err) {
+      toast(`⚠️ ${err?.message || "Impossible d'ajouter le cours."}`);
+    } finally {
+      saveBtn.disabled = false;
+    }
+  };
+  saveBtn.onclick = submit;
+  titleInput.onkeydown = (e) => {
+    if (e.key === "Enter") { e.preventDefault(); submit(); }
+    if (e.key === "Escape") backdrop.style.display = "none";
+  };
+}
+
 function renderSidebar(activeId, options = {}) {
   const mount = document.getElementById("sidebar-mount");
   if (!mount) return null;
   if (mount.cleanupNavigation) mount.cleanupNavigation();
+  const params = new URLSearchParams(location.search);
+  const effectiveActiveId = activeId === "assistant" && params.get("tab") === "reglages" ? "settings" : activeId;
   const collapsed = activeId === "matiere" || localStorage.getItem("em_sidebar_collapsed") === "1";
   const mobile = window.matchMedia("(max-width: 980px)");
-  const params = new URLSearchParams(location.search);
   let currentSlug = activeId === "matiere" ? params.get("slug") : null;
   let currentCourseId = params.get("id");
   let activeTab = params.get("tab") || "cours";
@@ -43,7 +109,7 @@ function renderSidebar(activeId, options = {}) {
         <div><div class="name">EducMaths</div><div class="sub">S7 · ECC Casablanca</div></div>
       </a>
       <nav class="topbar-links" aria-label="Outils">
-        ${NAV_ITEMS.map((item) => `<a class="topbar-link ${item.id === activeId ? "active" : ""}" href="${item.href}" ${item.id === activeId ? 'aria-current="page"' : ""}><span aria-hidden="true">${item.icon}</span><span>${item.label}</span></a>`).join("")}
+        ${NAV_ITEMS.map((item) => `<a class="topbar-link ${item.id === effectiveActiveId ? "active" : ""}" data-nav-id="${item.id}" href="${item.href}" ${item.id === effectiveActiveId ? 'aria-current="page"' : ""}><span aria-hidden="true">${item.icon}</span><span>${item.label}</span></a>`).join("")}
       </nav>
     </header>
     <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
@@ -207,7 +273,7 @@ function renderSidebar(activeId, options = {}) {
     ];
     subjectPanel.innerHTML = `<div class="subject-panel-heading"><span class="eyebrow">Ma matière</span><h2>${escapeHtml(subject.shortName || subject.name)}</h2>${subject.prof ? `<p>${escapeHtml(subject.prof)}</p>` : ""}</div>
       <nav class="subject-sections" id="subject-sections" aria-label="Sections de ${escapeHtml(subject.shortName || subject.name)}">${sections.map((section) => `<a class="section-link" data-subject-section="${section.id}" href="matiere.html?slug=${encodeURIComponent(subject.slug)}&tab=${section.id}"><span class="section-icon" aria-hidden="true">${section.icon}</span><span>${section.label}</span><span class="section-count">${section.count}</span></a>`).join("")}</nav>
-      <div class="subject-course-heading">Chapitres</div><nav class="subject-courses" aria-label="Cours de la matière">${courses.map((course) => `<a class="course-link ${course.id === currentCourseId ? "active" : ""}" data-course-id="${escapeHtml(course.id)}" data-course-slug="${escapeHtml(subject.slug)}" href="cours.html?slug=${encodeURIComponent(subject.slug)}&id=${encodeURIComponent(course.id)}" title="${escapeHtml(course.title)}" ${course.id === currentCourseId ? 'aria-current="page"' : ""}>${escapeHtml(course.title)}</a>`).join("") || '<p class="navigation-empty">Aucun cours pour le moment.</p>'}</nav>`;
+      <div class="subject-course-heading"><span>Chapitres</span><button type="button" class="add-course-link" data-add-course-slug="${escapeHtml(subject.slug)}" aria-label="Ajouter un cours" title="Ajouter un cours">＋</button></div><nav class="subject-courses" aria-label="Cours de la matière">${courses.map((course) => `<a class="course-link ${course.id === currentCourseId ? "active" : ""}" data-course-id="${escapeHtml(course.id)}" data-course-slug="${escapeHtml(subject.slug)}" href="cours.html?slug=${encodeURIComponent(subject.slug)}&id=${encodeURIComponent(course.id)}" title="${escapeHtml(course.title)}" ${course.id === currentCourseId ? 'aria-current="page"' : ""}>${escapeHtml(course.title)}</a>`).join("") || '<p class="navigation-empty">Aucun cours pour le moment.</p>'}</nav>`;
     subjectPanel.hidden = false;
     mount.classList.add("has-subject-panel");
     const isSubjectCollapsed = localStorage.getItem("em_subject_panel_collapsed") === "1";
@@ -243,6 +309,22 @@ function renderSidebar(activeId, options = {}) {
   if (subjectPanel) {
     subjectPanel.addEventListener("click", (event) => {
       if (!isPlainPrimaryClick(event)) return;
+      const addCourseBtn = event.target?.closest?.("button.add-course-link[data-add-course-slug]");
+      if (addCourseBtn && addCourseBtn.dataset?.addCourseSlug) {
+        event.preventDefault();
+        if (mobile.matches) closeMobileSidebar();
+        const targetSlug = addCourseBtn.dataset.addCourseSlug;
+        openQuickAddCourseModal(targetSlug, async (newCourse) => {
+          await loadAndRender({ reloadSubjects: true });
+          const targetUrl = `cours.html?slug=${encodeURIComponent(targetSlug)}&id=${encodeURIComponent(newCourse.id)}`;
+          if (window.EM_ROUTER) {
+            await window.EM_ROUTER.navigate(targetUrl, { historyMode: "push" });
+          } else {
+            location.href = targetUrl;
+          }
+        });
+        return;
+      }
       if (typeof callbacks.onSectionSelect === "function") {
         const sectionLink = event.target?.closest?.("a.section-link[data-subject-section]");
         if (sectionLink) {
@@ -271,9 +353,12 @@ function renderSidebar(activeId, options = {}) {
   };
 
   const updateActiveNavLinks = (nextActiveId) => {
+    const resolvedId = nextActiveId === "assistant" && new URLSearchParams(location.search).get("tab") === "reglages"
+      ? "settings"
+      : nextActiveId;
     mount.querySelectorAll(".topbar-link").forEach((link) => {
-      const item = NAV_ITEMS.find((entry) => entry.href === link.getAttribute("href"));
-      const isActive = Boolean(item && item.id === nextActiveId);
+      const navId = link.dataset.navId || NAV_ITEMS.find((entry) => entry.href === link.getAttribute("href"))?.id;
+      const isActive = Boolean(navId && navId === resolvedId);
       link.classList.toggle("active", isActive);
       if (isActive) link.setAttribute("aria-current", "page");
       else link.removeAttribute("aria-current");
@@ -506,6 +591,25 @@ const MD_BARE_LATEX_RE = new RegExp(
     "pm", "mp", "times", "div", "cdot", "forall", "exists", "in", "notin", "subset", "subseteq", "cup", "cap", "emptyset",
   ].join("|") + ")(?![A-Za-z]))(?:[_^](?:\\{[^{}]*\\}|[A-Za-z0-9]))*", "g");
 
+function isSafeLibraryPath(url) {
+  if (typeof url !== "string") return false;
+  let decoded = url;
+  try { decoded = decodeURI(url); } catch (_) { return false; }
+  return /^S7-2026-2027\/[^?#]+$/.test(decoded) && !decoded.includes("..") && !decoded.includes("\\");
+}
+
+function libraryViewerHref(url, fallbackKind = "image", label = "") {
+  let decoded = url;
+  try { decoded = decodeURI(url); } catch (_) {}
+  const ext = (decoded.split(".").pop() || "").toLowerCase();
+  const kind = ext === "pdf" ? "pdf"
+    : ["png", "jpg", "jpeg", "gif", "webp"].includes(ext) ? "image"
+    : ["md", "txt"].includes(ext) ? "text"
+    : fallbackKind;
+  const name = label || decoded.split("/").pop() || "Document";
+  return `lecteur.html?src=${encodeURIComponent(decoded)}&kind=${encodeURIComponent(kind)}&name=${encodeURIComponent(name)}`;
+}
+
 function inlineMd(text) {
   // Segments protégés (maths, code) remplacés par un repère le temps des conversions.
   const kept = [];
@@ -516,7 +620,27 @@ function inlineMd(text) {
     .replace(/\*\*\*(.+?)\*\*\*/g, "<strong><em>$1</em></strong>")
     .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
     .replace(MD_ITALIC_RE, "<em>$1</em>")
+    .replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (match, alt, url) => {
+      if (isSafeLibraryPath(url)) {
+        const viewerHref = libraryViewerHref(url, "image", alt);
+        return keep(
+          `<a class="md-image-link" href="${viewerHref}" target="_blank" rel="noopener noreferrer" data-no-spa="true" title="Ouvrir l’image dans le lecteur">` +
+          `<img class="md-inline-img" src="${url}" alt="${alt}" loading="lazy" /></a>`
+        );
+      }
+      if (/^https?:\/\//i.test(url)) {
+        return keep(
+          `<a class="md-image-link" href="${url}" target="_blank" rel="noopener noreferrer">` +
+          `<img class="md-inline-img" src="${url}" alt="${alt}" loading="lazy" /></a>`
+        );
+      }
+      return match;
+    })
     .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (match, label, url) => {
+      if (isSafeLibraryPath(url)) {
+        const viewerHref = libraryViewerHref(url, "other", label);
+        return keep(`<a href="${viewerHref}" target="_blank" rel="noopener noreferrer" data-no-spa="true">${label}</a>`);
+      }
       if (!/^(?:https?:\/\/|mailto:)/i.test(url)) return match;
       return `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`;
     })
