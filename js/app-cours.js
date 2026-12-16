@@ -879,7 +879,7 @@ function initTranscription() {
   const AI_SILENCE_RMS_THRESHOLD = 0.012;
   const AI_CHUNK_SILENT_RMS_THRESHOLD = 0.005;
   const LIVE_AUDIO_BACKLOG_MAX = 180;
-  const ENGINE_LABELS = { browser: "Navigateur", "gemini-live": "Gemini Live", gemini: "Gemini Audio", nvidia: "NVIDIA NIM" };
+  const ENGINE_LABELS = { browser: "Navigateur", "gemini-live": "Gemini Live", groq: "Groq Whisper", gemini: "Gemini Audio", nvidia: "NVIDIA NIM" };
 
   let aiStream = null;
   let aiRecorder = null;
@@ -1451,8 +1451,31 @@ function initTranscription() {
         // Saute les tranches purement silencieuses pour économiser tokens et requêtes RPD.
         if (rms !== null && rms < AI_CHUNK_SILENT_RMS_THRESHOLD) return;
         const base64 = await EM_DICTATION.blobToBase64(wavBlob);
+        const activeEngine = (recordingEngineMode && recordingEngineMode !== "browser" && recordingEngineMode !== "gemini-live")
+          ? recordingEngineMode
+          : engine;
         let result;
-        if (engine === "gemini") {
+        if (window.EM_AI && typeof EM_AI.transcribeAudioWithFallback === "function") {
+          result = await EM_AI.transcribeAudioWithFallback({
+            engine: activeEngine,
+            base64,
+            mimeType: wavBlob.type || "audio/wav",
+            language: lang,
+            subjectName: SUBJECT ? SUBJECT.name : "",
+            courseTitle: COURSE ? COURSE.title : "",
+          });
+          if (result && result.engine && result.engine !== recordingEngineMode && isRecording) {
+            recordingEngineMode = result.engine;
+            if (statusEl) statusEl.textContent = `Enregistrement (${ENGINE_LABELS[result.engine] || result.engine})…`;
+          }
+        } else if (activeEngine === "groq" && window.EM_GROQ) {
+          result = await EM_GROQ.transcribeAudio({
+            base64,
+            language: lang,
+            subjectName: SUBJECT ? SUBJECT.name : "",
+            courseTitle: COURSE ? COURSE.title : "",
+          });
+        } else if (activeEngine === "gemini") {
           result = await EM_GEMINI.transcribeAudio({
             base64,
             mimeType: wavBlob.type || "audio/wav",
@@ -1586,14 +1609,27 @@ function initTranscription() {
 
   const startAiAudioRecording = async (engine) => {
     const lang = langSelect ? langSelect.value : "fr-FR";
-    if (engine === "gemini" && !(await EM_GEMINI.geminiApiKey())) {
-      EM_COMMON.toast("⚠️ Configure d'abord ta clé API Gemini dans Assistant IA → Réglages.", 5000);
-      return;
+    let targetEngine = engine;
+    const hasEngineKey = async (id) => {
+      if (id === "gemini") return Boolean(await EM_GEMINI.geminiApiKey());
+      if (id === "nvidia") return Boolean(await EM_NVIDIA.nvidiaApiKey());
+      if (id === "groq") return Boolean(window.EM_GROQ && (await EM_GROQ.groqApiKey()));
+      return false;
+    };
+    if (!(await hasEngineKey(targetEngine))) {
+      const canFallback = window.EM_AI && typeof EM_AI.getAutoFallbackEnabled === "function" && (await EM_AI.getAutoFallbackEnabled());
+      const altEngine = canFallback && typeof EM_AI.pickAvailableAudioEngine === "function"
+        ? await EM_AI.pickAvailableAudioEngine([targetEngine])
+        : null;
+      if (altEngine) {
+        EM_COMMON.toast(`⚠️ Clé ${ENGINE_LABELS[targetEngine] || targetEngine} absente → dictée sur ${ENGINE_LABELS[altEngine] || altEngine}`, 4500);
+        targetEngine = altEngine;
+      } else {
+        EM_COMMON.toast(`⚠️ Configure d'abord ta clé API ${ENGINE_LABELS[targetEngine] || targetEngine} dans Assistant IA → Réglages.`, 5000);
+        return;
+      }
     }
-    if (engine === "nvidia" && !(await EM_NVIDIA.nvidiaApiKey())) {
-      EM_COMMON.toast("⚠️ Configure d'abord ta clé API NVIDIA dans Assistant IA → Réglages.", 5000);
-      return;
-    }
+    engine = targetEngine;
     setCollapsed(false);
     editingSegmentId = null;
     recordingEngineMode = engine;
@@ -1850,10 +1886,32 @@ function initTranscription() {
 
         recordingShouldContinue = false;
         releaseLiveMedia();
-        const errMsg = lastWsError ? lastWsError.message : "Session Gemini Live interrompue.";
-        statusEl.textContent = `⚠️ ${errMsg}`;
-        EM_COMMON.toast(errMsg, 5000);
-        finishRecordingUi();
+        const tryCrossEngineLiveFallback = async () => {
+          const canCrossFallback = window.EM_AI && typeof EM_AI.getAutoFallbackEnabled === "function" && (await EM_AI.getAutoFallbackEnabled());
+          if (!canCrossFallback) return false;
+          const nextAudioEngine = typeof EM_AI.pickAvailableAudioEngine === "function"
+            ? await EM_AI.pickAvailableAudioEngine([])
+            : null;
+          if (nextAudioEngine) {
+            EM_COMMON.toast(`⚠️ Gemini Live épuisé → bascule automatique sur ${ENGINE_LABELS[nextAudioEngine] || nextAudioEngine}`, 5000);
+            isRecording = false;
+            await startAiAudioRecording(nextAudioEngine);
+            return true;
+          }
+          return false;
+        };
+        tryCrossEngineLiveFallback().then((switched) => {
+          if (switched) return;
+          const errMsg = lastWsError ? lastWsError.message : "Session Gemini Live interrompue.";
+          statusEl.textContent = `⚠️ ${errMsg}`;
+          EM_COMMON.toast(errMsg, 5000);
+          finishRecordingUi();
+        }).catch(() => {
+          const errMsg = lastWsError ? lastWsError.message : "Session Gemini Live interrompue.";
+          statusEl.textContent = `⚠️ ${errMsg}`;
+          EM_COMMON.toast(errMsg, 5000);
+          finishRecordingUi();
+        });
       },
     });
     sessionRef = session;

@@ -124,6 +124,7 @@ _SAFE_SEGMENT_RE = re.compile(r"^[^\\/\x00]+$")
 
 NVIDIA_ENDPOINT = "https://integrate.api.nvidia.com/v1/chat/completions"
 GROQ_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions"
+GROQ_AUDIO_ENDPOINT = "https://api.groq.com/openai/v1/audio/transcriptions"
 NVIDIA_RIVA_URI = "grpc.nvcf.nvidia.com:443"
 NVIDIA_ASR_FUNCTION_IDS = {
     "openai/whisper-large-v3": "b702f636-f60c-4a3d-a6f4-f3568c13bd7d",
@@ -438,6 +439,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if parsed.path == "/api/groq":
             self._handle_groq_proxy()
             return
+        if parsed.path == "/api/groq/audio":
+            self._handle_groq_audio_proxy()
+            return
         self.send_error(404, "Not found")
 
     def _relay_api_request(self, target_url, content_type, timeout=180, context_label="_relay_api_request", provider_label="API"):
@@ -497,6 +501,78 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             context_label="_handle_groq_proxy",
             provider_label="Groq",
         )
+
+    def _handle_groq_audio_proxy(self):
+        """Transcrit un extrait audio WAV en base64 via Groq Whisper (multipart/form-data)
+        sans journaliser la clé Authorization."""
+        try:
+            body = self._read_json_body()
+            audio_b64 = body.get("audioBase64") or ""
+            model = (body.get("model") or "whisper-large-v3-turbo").strip()
+            language = (body.get("language") or "fr-FR").strip()
+            prompt = (body.get("prompt") or "").strip()
+            if not audio_b64:
+                self._send_json(400, {"error": {"message": "audioBase64 manquant."}})
+                return
+            audio_bytes = base64.b64decode(audio_b64)
+        except Exception as exc:
+            self._send_json(400, {"error": {"message": f"Requête audio Groq invalide : {exc}"}})
+            return
+
+        lang_iso = language.split("-")[0].split("_")[0].lower() or "fr"
+        boundary = f"----EducMathsGroqBoundary{int(time.time() * 1000)}"
+        parts = []
+
+        def add_field(name, value):
+            parts.append(
+                f"--{boundary}\r\n"
+                f'Content-Disposition: form-data; name="{name}"\r\n\r\n'
+                f"{value}\r\n".encode("utf-8")
+            )
+
+        parts.append(
+            (
+                f"--{boundary}\r\n"
+                f'Content-Disposition: form-data; name="file"; filename="audio.wav"\r\n'
+                f"Content-Type: audio/wav\r\n\r\n"
+            ).encode("utf-8")
+            + audio_bytes
+            + b"\r\n"
+        )
+        add_field("model", model)
+        add_field("language", lang_iso)
+        add_field("response_format", "json")
+        if prompt:
+            add_field("prompt", prompt[:400])
+        parts.append(f"--{boundary}--\r\n".encode("utf-8"))
+        multipart_body = b"".join(parts)
+
+        req = urllib.request.Request(
+            GROQ_AUDIO_ENDPOINT,
+            data=multipart_body,
+            method="POST",
+            headers={
+                "Content-Type": f"multipart/form-data; boundary={boundary}",
+                "Accept": "application/json",
+                "User-Agent": "EducMaths/1.0",
+                "Authorization": self.headers.get("Authorization", ""),
+            },
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=180) as resp:
+                status, payload = resp.status, resp.read()
+        except urllib.error.HTTPError as exc:
+            status, payload = exc.code, exc.read()
+        except Exception as exc:
+            logger.warning(f"{self.address_string()} - [_handle_groq_audio_proxy] Groq injoignable : {exc}")
+            self._send_json(502, {"error": {"message": f"Groq injoignable : {exc}"}})
+            return
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(payload)
 
     def _handle_nvidia_audio_proxy(self):
         """Transcrit un extrait audio WAV via NVIDIA Riva gRPC (grpc.nvcf.nvidia.com:443)."""

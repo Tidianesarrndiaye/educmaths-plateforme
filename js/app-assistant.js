@@ -19,6 +19,10 @@ function updateProviderFieldsVisibility() {
 
 async function loadSettings() {
   document.getElementById("s-provider").value = await EM_AI.getAIProvider();
+  const aiAutoFallback = document.getElementById("s-ai-auto-fallback");
+  if (aiAutoFallback && typeof EM_AI.getAutoFallbackEnabled === "function") {
+    aiAutoFallback.checked = await EM_AI.getAutoFallbackEnabled();
+  }
   document.getElementById("s-apikey").value = await EM_CLAUDE.claudeApiKey();
   document.getElementById("s-model").value = await EM_DB.getSetting("claude_model", EM_CLAUDE.DEFAULT_MODEL);
   document.getElementById("s-gemini-apikey").value = await EM_GEMINI.geminiApiKey();
@@ -59,6 +63,10 @@ async function loadSettings() {
   if (groqModelInput && window.EM_GROQ) {
     groqModelInput.value = await EM_DB.getSetting("groq_model", EM_GROQ.DEFAULT_MODEL);
   }
+  const groqAsrInput = document.getElementById("s-groq-asr-model");
+  if (groqAsrInput && window.EM_GROQ) {
+    groqAsrInput.value = await EM_DB.getSetting("groq_asr_model", EM_GROQ.DEFAULT_ASR_MODEL || "whisper-large-v3-turbo");
+  }
   updateProviderFieldsVisibility();
   document.getElementById("s-semester-start").value = await EM_DATE.getSemesterStart();
   document.getElementById("s-td-count").value = await EM_DB.getSetting("default_td_slots", 3);
@@ -86,7 +94,7 @@ async function saveSettings() {
       nvidia_api_key: document.getElementById("s-nvidia-apikey").value.trim(),
       nvidia_model: document.getElementById("s-nvidia-model").value.trim() || EM_NVIDIA.DEFAULT_MODEL,
       groq_api_key: document.getElementById("s-groq-apikey")?.value.trim() || "",
-      groq_model: document.getElementById("s-groq-model")?.value.trim() || (window.EM_GROQ ? EM_GROQ.DEFAULT_MODEL : "meta-llama/llama-4-scout-17b-16e-instruct"),
+      groq_model: document.getElementById("s-groq-model")?.value.trim() || (window.EM_GROQ ? EM_GROQ.DEFAULT_MODEL : "openai/gpt-oss-120b"),
       semestre_start: document.getElementById("s-semester-start").value.trim() || EM_DATE.DEFAULT_SEMESTER_START,
       default_td_slots: Number(document.getElementById("s-td-count").value) || 3,
     };
@@ -113,6 +121,14 @@ async function saveSettings() {
     const nvidiaAsrInput = document.getElementById("s-nvidia-asr-model");
     if (nvidiaAsrInput) {
       entries.nvidia_asr_model = nvidiaAsrInput.value.trim() || EM_NVIDIA.DEFAULT_ASR_MODEL || "openai/whisper-large-v3";
+    }
+    const groqAsrInput = document.getElementById("s-groq-asr-model");
+    if (groqAsrInput) {
+      entries.groq_asr_model = groqAsrInput.value.trim() || (window.EM_GROQ ? EM_GROQ.DEFAULT_ASR_MODEL : "whisper-large-v3-turbo");
+    }
+    const aiAutoFallback = document.getElementById("s-ai-auto-fallback");
+    if (aiAutoFallback) {
+      entries.ai_auto_fallback = Boolean(aiAutoFallback.checked);
     }
     await EM_DB.setSettings(entries);
     EM_COMMON.toast("Réglages enregistrés ✅");

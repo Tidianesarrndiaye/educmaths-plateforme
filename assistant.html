@@ -30,8 +30,17 @@
           <option value="gemini">Gemini (Google)</option>
           <option value="mistral">Mistral</option>
           <option value="nvidia">NVIDIA NIM</option>
-          <option value="groq">Groq (Meta Llama)</option>
+          <option value="groq">Groq (GPT-OSS / Qwen / Whisper)</option>
         </select>
+      </div>
+      <div class="field" style="margin-top:8px;">
+        <label class="ctx-check">
+          <input type="checkbox" id="s-ai-auto-fallback" />
+          <span>Bascule automatique inter-IA (chaîne de secours globale texte &amp; audio en cas de quota 429 / 503)</span>
+        </label>
+        <p style="font-size:11.5px; color:var(--muted); margin-top:4px; line-height:1.45;">
+          🔄 <strong>Chaîne globale :</strong> Texte : Gemini → Groq → NVIDIA → Mistral → Claude (PDF : Gemini → Mistral → Claude en priorité) · Audio : Groq Whisper (2 h/j) → Gemini Audio → NVIDIA NIM. Seuls les fournisseurs avec clé configurée sont tentés.
+        </p>
       </div>
 
       <div class="grid cols-2" style="margin-top:14px;" data-provider-fields="claude">
@@ -189,21 +198,26 @@
         </div>
         <div class="field">
           <label class="field-label">Modèle</label>
-          <input type="text" id="s-groq-model" list="groq-model-options" placeholder="meta-llama/llama-4-scout-17b-16e-instruct" />
+          <input type="text" id="s-groq-model" list="groq-model-options" placeholder="openai/gpt-oss-120b" />
           <datalist id="groq-model-options">
-            <option value="meta-llama/llama-4-scout-17b-16e-instruct">meta-llama/llama-4-scout-17b-16e-instruct (Meta Llama 4 rapide — vision &amp; texte)</option>
-            <option value="meta-llama/llama-4-maverick-17b-128e-instruct">meta-llama/llama-4-maverick-17b-128e-instruct (Meta Llama 4 puissant — vision &amp; texte)</option>
-            <option value="llama-3.3-70b-versatile">llama-3.3-70b-versatile (Meta Llama 3.3 70B — texte)</option>
-            <option value="llama-3.1-8b-instant">llama-3.1-8b-instant (Meta Llama 3.1 8B — ultra-rapide)</option>
-            <option value="openai/gpt-oss-120b">openai/gpt-oss-120b (OpenAI OSS 120B — raisonnement avancé, 200K tok/j)</option>
+            <option value="openai/gpt-oss-120b">openai/gpt-oss-120b (OpenAI OSS 120B — raisonnement avancé, recommandé)</option>
+            <option value="qwen/qwen3.8-27b">qwen/qwen3.8-27b (Qwen 3.8 27B — vision &amp; raisonnement)</option>
             <option value="openai/gpt-oss-20b">openai/gpt-oss-20b (OpenAI OSS 20B — rapide, 200K tok/j)</option>
-            <option value="qwen/qwen3.8-27b">qwen/qwen3.8-27b (Qwen 3.8 27B — vision &amp; raisonnement, 200K tok/j)</option>
+            <option value="allam-2-7b">allam-2-7b (Allam 2 7B — léger, 500K tok/j)</option>
           </datalist>
         </div>
       </div>
+      <div class="field" style="margin-top:10px;" data-provider-fields="groq">
+        <label class="field-label">Modèle de transcription audio (Groq Whisper — 2 h/j gratuit)</label>
+        <input type="text" id="s-groq-asr-model" list="groq-asr-model-options" placeholder="whisper-large-v3-turbo" />
+        <datalist id="groq-asr-model-options">
+          <option value="whisper-large-v3-turbo">whisper-large-v3-turbo (ultra-rapide, multilingue FR/EN/AR — recommandé)</option>
+          <option value="whisper-large-v3">whisper-large-v3 (précision maximale, multilingue FR/EN/AR)</option>
+        </datalist>
+      </div>
       <p style="font-size:12px; color:var(--muted); line-height:1.5; margin-top:10px;" data-provider-fields="groq">
         ⚠️ Groq (<code>api.groq.com</code>) passe par le serveur local : lance le site avec <code>python outils/serveur.py</code>.
-        Les modèles Llama 4 lisent les photos de TD ; les PDF ne sont pas pris en charge.
+        Utilise <code>qwen/qwen3.8-27b</code> pour les photos de TD ; les PDF ne sont pas pris en charge.
       </p>
 
 
