@@ -215,7 +215,13 @@ async function renderChatHistory() {
 
   win.querySelectorAll("[data-bot-msg-id]").forEach((el) => {
     const msg = all.find((item) => item.id === Number(el.dataset.botMsgId));
-    if (msg) EM_COMMON.renderAiText(el, msg.text);
+    if (msg) {
+      EM_COMMON.renderAiText(el, msg.text);
+      if (Array.isArray(msg.sources) && msg.sources.length && window.EM_RAG?.renderSourcesElement) {
+        const sourcesEl = window.EM_RAG.renderSourcesElement(msg.sources, msg.ragMode || null);
+        if (sourcesEl) el.parentElement.appendChild(sourcesEl);
+      }
+    }
   });
 
   // Bouton copier sur chaque réponse de l'IA (copie le texte brut, pas le HTML rendu)
@@ -266,7 +272,7 @@ async function renderChatHistory() {
   win.scrollTop = win.scrollHeight;
 }
 
-async function buildContextBlocks() {
+async function buildContextBlocks(userQuery = "", ragMetaOut = null) {
   const blocks = [];
 
   const now = new Date();
@@ -295,7 +301,31 @@ async function buildContextBlocks() {
   }
 
   const courseVal = document.getElementById("ctx-course").value;
-  if (courseVal) {
+  const ragScope = document.getElementById("ctx-rag-scope")?.value || "none";
+  if (userQuery && (ragScope === "subject" || ragScope === "all") && window.EM_RAG?.search) {
+    const selectedSlug = courseVal ? courseVal.split("::")[0] : null;
+    const effectiveScope = ragScope === "subject" && selectedSlug ? "subject" : "all";
+    let scopeLabel = "Tout le S7";
+    if (effectiveScope === "subject" && selectedSlug) {
+      const sub = await EM_DB.getSubject(selectedSlug).catch(() => null);
+      scopeLabel = sub?.name || selectedSlug;
+    }
+    try {
+      const ragRes = await window.EM_RAG.search({
+        query: userQuery,
+        scope: effectiveScope,
+        slug: effectiveScope === "subject" ? selectedSlug : null,
+        topK: 8,
+      });
+      blocks.push(window.EM_RAG.buildRagContextBlock(ragRes.results || [], scopeLabel, ragRes.mode || "bm25"));
+      if (ragMetaOut) {
+        ragMetaOut.sources = window.EM_RAG.compactSources(ragRes.results || []);
+        ragMetaOut.ragMode = ragRes.mode || "bm25";
+      }
+    } catch (err) {
+      console.warn("EducMaths RAG indisponible sur assistant.html :", err);
+    }
+  } else if (courseVal) {
     const [slug, courseId] = courseVal.split("::");
     const progress = await EM_DB.getProgress(slug, courseId);
     const subject = await EM_DB.getSubject(slug);
@@ -372,7 +402,8 @@ async function executeChatTurn(userText, failedMsgId = null) {
   win.scrollTop = win.scrollHeight;
 
   try {
-    const ctxBlocks = await buildContextBlocks();
+    const ragMeta = { sources: [], ragMode: null };
+    const ctxBlocks = await buildContextBlocks(userText, ragMeta);
     const history = await EM_DB.DB.getAll("chat");
     history.sort((a, b) => a.id - b.id);
     // On exclut les messages d'erreur de l'historique envoyé au modèle
@@ -409,7 +440,12 @@ async function executeChatTurn(userText, failedMsgId = null) {
       : result.text;
 
     thinkingEl.remove();
-    await EM_DB.DB.add("chat", { role: "assistant", text: reply, date: new Date().toISOString() }, { awaitServerSync: false });
+    const botEntry = { role: "assistant", text: reply, date: new Date().toISOString() };
+    if (ragMeta.sources.length) {
+      botEntry.sources = ragMeta.sources;
+      botEntry.ragMode = ragMeta.ragMode;
+    }
+    await EM_DB.DB.add("chat", botEntry, { awaitServerSync: false });
     await renderChatHistory();
     regenerateAssistantSuggestions();
   } catch (err) {
@@ -535,7 +571,85 @@ async function mount() {
 
   document.getElementById("toggle-settings-btn").addEventListener("click", () => {
     const card = document.getElementById("settings-card");
-    card.style.display = card.style.display === "none" ? "block" : "none";
+    const opening = card.style.display === "none";
+    card.style.display = opening ? "block" : "none";
+    if (opening) refreshRagStatus();
+  });
+
+  async function refreshRagStatus() {
+    const statusEl = document.getElementById("rag-status-text");
+    const providerSel = document.getElementById("rag-embed-provider");
+    if (!statusEl || !window.EM_RAG?.getStatus) return;
+    try {
+      const st = await window.EM_RAG.getStatus();
+      const byModel = st.embeddedByModel || {};
+      const ollamaCount = byModel[`ollama:${st.ollamaModel || "nomic-embed-text"}`] || 0;
+      const geminiCount = byModel[st.embeddingModel || "gemini-embedding-001"] || 0;
+      if (providerSel && !providerSel.dataset.userChanged) {
+        providerSel.value = st.ollamaAvailable ? "ollama" : "gemini";
+      }
+      const selected = providerSel ? providerSel.value : (st.ollamaAvailable ? "ollama" : "gemini");
+      const activeCount = selected === "ollama" ? ollamaCount : geminiCount;
+      const embPct = st.totalChunks ? Math.round((activeCount / st.totalChunks) * 100) : 0;
+      const stateTag = st.indexing ? "Indexation en cours…" : st.embedding ? "Calcul des embeddings…" : st.ready ? "Prêt" : "Non indexé";
+      const ollamaTag = st.ollamaAvailable
+        ? (st.ollamaHasModel ? "Ollama prêt (nomic-embed-text)" : "Ollama détecté (modèle nomic-embed-text à télécharger)")
+        : "Ollama non détecté";
+      statusEl.textContent = `${stateTag} — ${st.indexedFiles} fichier(s) · ${st.totalChunks} extrait(s) · ${activeCount} vecteur(s) ${selected === "ollama" ? "Ollama" : "Gemini"} (${embPct} %) · ${ollamaTag}.`;
+    } catch (_) {
+      statusEl.textContent = "Index RAG indisponible (lance python outils/serveur.py).";
+    }
+  }
+  const ragProviderSel = document.getElementById("rag-embed-provider");
+  ragProviderSel?.addEventListener("change", () => {
+    ragProviderSel.dataset.userChanged = "1";
+    refreshRagStatus();
+  });
+  refreshRagStatus();
+
+  const ragReindexBtn = document.getElementById("rag-reindex-btn");
+  const ragEmbedBtn = document.getElementById("rag-embed-btn");
+  ragReindexBtn?.addEventListener("click", async () => {
+    const statusEl = document.getElementById("rag-status-text");
+    ragReindexBtn.disabled = true;
+    if (ragEmbedBtn) ragEmbedBtn.disabled = true;
+    if (statusEl) statusEl.textContent = "Réindexation des fichiers en cours…";
+    try {
+      const res = await window.EM_RAG.reindex({ force: false, embed: false });
+      EM_COMMON.toast(`Index RAG mis à jour : ${res.sync?.indexed || 0} fichier(s) indexé(s) ✅`);
+      await refreshRagStatus();
+    } catch (err) {
+      EM_COMMON.toast(`Échec RAG : ${err.message}`, 5000);
+      await refreshRagStatus();
+    } finally {
+      ragReindexBtn.disabled = false;
+      if (ragEmbedBtn) ragEmbedBtn.disabled = false;
+    }
+  });
+  ragEmbedBtn?.addEventListener("click", async () => {
+    const statusEl = document.getElementById("rag-status-text");
+    const provider = document.getElementById("rag-embed-provider")?.value || "ollama";
+    ragEmbedBtn.disabled = true;
+    if (ragReindexBtn) ragReindexBtn.disabled = true;
+    if (statusEl) {
+      statusEl.textContent = provider === "ollama"
+        ? "Calcul des embeddings Ollama local en cours (reprise automatique des extraits manquants)…"
+        : "Calcul des embeddings Gemini en cours (reprise automatique des extraits manquants)…";
+    }
+    try {
+      const res = await window.EM_RAG.reindex({ force: false, embed: true, embeddingProvider: provider });
+      const computed = res.embeddings?.computed || 0;
+      const remaining = res.embeddings?.remaining || 0;
+      const note = res.embeddings?.error ? ` (interrompu : ${res.embeddings.error}, ${remaining} restant(s))` : "";
+      EM_COMMON.toast(`Embeddings ${provider === "ollama" ? "Ollama" : "Gemini"} : +${computed} extrait(s) vectorisé(s)${note} ✅`, 4500);
+      await refreshRagStatus();
+    } catch (err) {
+      EM_COMMON.toast(`Échec embeddings : ${err.message}`, 5000);
+      await refreshRagStatus();
+    } finally {
+      ragEmbedBtn.disabled = false;
+      if (ragReindexBtn) ragReindexBtn.disabled = false;
+    }
   });
 
   // Panneau "Contexte à inclure" repliable, pour laisser plus de place au chat

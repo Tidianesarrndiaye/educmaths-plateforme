@@ -93,6 +93,7 @@ class TestServeurLogging(unittest.TestCase):
             with mock.patch.object(sys, "argv", ["serveur.py", "--port", "0", "--log-file", self.log_path]), \
                  mock.patch.object(serveur, "synchroniser_bibliotheque", return_value={"files": 0, "added": []}), \
                  mock.patch.object(serveur, "sync_resumes_to_disk", return_value=0), \
+                 mock.patch.object(serveur, "start_background_rag_sync", return_value=None), \
                  mock.patch.object(serveur, "ThreadingHTTPServer", return_value=fake_server) as mock_cls:
                 ret = serveur.main()
         finally:

@@ -12,6 +12,27 @@
   let sessionsDrawerOpen = false;
   let history = [];
   let dictation = null;
+  let ragScope = "course";
+
+  function currentPageSlug() {
+    const page = location.pathname.split("/").pop();
+    if (page !== "cours.html" && page !== "matiere.html") return null;
+    const rawSlug = new URLSearchParams(location.search).get("slug");
+    if (!rawSlug) return null;
+    return (typeof EM_DB !== "undefined" && EM_DB.resolveSubjectSlug?.(rawSlug)) || rawSlug;
+  }
+
+  function syncRagScopeControl() {
+    const sel = document.getElementById("context-chat-rag-scope");
+    if (!sel) return;
+    const hasSubject = Boolean(currentPageSlug());
+    const subjectOpt = sel.querySelector('option[value="subject"]');
+    if (subjectOpt) subjectOpt.disabled = !hasSubject;
+    if (ragScope === "subject" && !hasSubject) {
+      ragScope = "course";
+    }
+    sel.value = ragScope;
+  }
 
   async function buildScheduleContextForChat(options = {}) {
     if (typeof EM_DATE.buildFullScheduleContext === "function") {
@@ -605,6 +626,10 @@
           }
         });
         message.appendChild(copyBtn);
+        if (Array.isArray(item.sources) && item.sources.length && window.EM_RAG?.renderSourcesElement) {
+          const sourcesEl = window.EM_RAG.renderSourcesElement(item.sources, item.ragMode || null);
+          if (sourcesEl) message.appendChild(sourcesEl);
+        }
       }
       list.appendChild(message);
     }
@@ -715,8 +740,11 @@
     input.disabled = true;
     status.textContent = "Préparation du contexte…";
     let ctx;
+    let ragSources = [];
+    let ragMode = null;
     try {
-      ctx = await context();
+      const useRag = (ragScope === "subject" || ragScope === "all") && window.EM_RAG && typeof window.EM_RAG.search === "function";
+      ctx = await context({ includeBlocks: !useRag });
       await selectContext(ctx, true); // crée la session si nécessaire car l'utilisateur envoie un message
 
       // Titrage automatique dès la première question
@@ -724,6 +752,25 @@
         currentSession.title = text.length > 40 ? text.slice(0, 38) + "…" : text;
       }
       if (!currentSession) { busy = false; button.disabled = false; mic.disabled = micWasDisabled; input.disabled = false; return; }
+
+      let contextBlocks = Array.isArray(ctx.blocks) ? ctx.blocks : [];
+      if (useRag) {
+        status.textContent = "Recherche dans les cours (RAG)…";
+        const slug = ragScope === "subject" ? currentPageSlug() : null;
+        const effectiveScope = ragScope === "subject" && slug ? "subject" : "all";
+        const scopeLabel = effectiveScope === "subject" ? (ctx.label || slug) : "Tout le S7";
+        try {
+          const ragRes = await window.EM_RAG.search({ query: text, scope: effectiveScope, slug, topK: 8 });
+          ragMode = ragRes.mode || "bm25";
+          ragSources = window.EM_RAG.compactSources(ragRes.results || []);
+          contextBlocks = [window.EM_RAG.buildRagContextBlock(ragRes.results || [], scopeLabel, ragMode)];
+        } catch (ragErr) {
+          // Si le serveur local ou l'index RAG est indisponible, on bascule proprement sur le contexte normal
+          console.warn("EducMaths RAG indisponible, repli sur le contexte direct :", ragErr);
+          ctx = await context({ includeBlocks: true });
+          contextBlocks = Array.isArray(ctx.blocks) ? ctx.blocks : [];
+        }
+      }
 
       clearedDisplaySessions.delete(currentSession.id);
       const prior = currentSession.messages.slice(-16).map((item) => ({ role: item.role, content: item.text }));
@@ -736,15 +783,20 @@
       status.textContent = "Réponse en cours…";
       const result = await EM_AI.callAI({
         system: "Tu es un assistant pédagogique pour un étudiant ingénieur. Réponds en français avec clarté et rigueur. Utilise le contexte transmis et indique si une information manque. Pour l'emploi du temps, ne propose pas de travail pendant les créneaux occupés. " + EM_COMMON.LATEX_INSTRUCTION,
-        messages: [...prior, { role: "user", content: [...ctx.blocks, { type: "text", text }] }],
+        messages: [...prior, { role: "user", content: [...contextBlocks, { type: "text", text }] }],
         maxTokens: 8000,
-        cacheKey: `context-chat::${ctx.key}`,
+        cacheKey: `context-chat::${ctx.key}::${ragScope}`,
       });
-      currentSession.messages.push({
+      const assistantEntry = {
         role: "assistant",
         text: result.truncated ? `${result.text}\n\n> La réponse a atteint la limite de sortie. Demande à l'assistant de continuer.` : result.text,
-        timestamp: Date.now()
-      });
+        timestamp: Date.now(),
+      };
+      if (ragSources.length) {
+        assistantEntry.sources = ragSources;
+        assistantEntry.ragMode = ragMode;
+      }
+      currentSession.messages.push(assistantEntry);
       currentSession.updatedAt = Date.now();
       history = currentSession.messages;
       await saveAllSessions();
@@ -832,6 +884,14 @@
                 <button type="button" id="context-chat-regenerate">↻ Affiner</button>
               </div>
               <div class="context-chat-suggestion-list" id="context-chat-suggestion-list"></div>
+            </div>
+            <div class="context-chat-scope-bar">
+              <label for="context-chat-rag-scope" class="context-chat-scope-label">Portée :</label>
+              <select id="context-chat-rag-scope" class="context-chat-scope-select" aria-label="Portée du contexte">
+                <option value="course">📄 Page / cours actuel</option>
+                <option value="subject">📚 Cette matière (RAG)</option>
+                <option value="all">🌐 Tout le S7 (RAG)</option>
+              </select>
             </div>
             <div class="context-chat-status" id="context-chat-status" role="status"></div>
             <div class="context-chat-closed-notice" id="context-chat-closed-notice" hidden>
@@ -935,12 +995,20 @@
       });
     });
 
+    const scopeSelect = document.getElementById("context-chat-rag-scope");
+    if (scopeSelect) {
+      syncRagScopeControl();
+      scopeSelect.addEventListener("change", () => {
+        ragScope = scopeSelect.value || "course";
+      });
+    }
     const close = () => { dictation.stop(); panel.hidden = true; root.classList.remove("is-open"); launcher.setAttribute("aria-expanded", "false"); launcher.focus(); };
     launcher.addEventListener("click", async () => {
       if (!panel.hidden) { close(); return; }
       panel.hidden = false;
       root.classList.add("is-open");
       launcher.setAttribute("aria-expanded", "true");
+      syncRagScopeControl();
       resizeInput();
       try { await selectContext(await context({ includeBlocks: false }), true); } catch (err) { document.getElementById("context-chat-status").textContent = err.message; }
       document.getElementById("context-chat-input").focus();
@@ -987,6 +1055,7 @@
     const refreshOnContextNavigation = async () => {
       syncVisibilityForPage();
       attachWeekRangeObserver();
+      syncRagScopeControl();
       if (root.hidden) return;
       try {
         input.value = sessionStorage.getItem(getDraftKey()) || "";
