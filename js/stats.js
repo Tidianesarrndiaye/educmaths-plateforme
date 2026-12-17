@@ -81,4 +81,79 @@ async function computeOverallStats() {
   };
 }
 
-window.EM_STATS = { computeSubjectStats, computeOverallStats, levelFromScore };
+/* ------------------------------------------------------------
+   EV-03 — Plan de révision ciblé
+   Priorité (0-100) = écart de maîtrise × (0,3 + 0,7 × urgence de l'examen).
+   Fonctions pures : aucune donnée existante n'est modifiée.
+   ------------------------------------------------------------ */
+const REVISION_HORIZON_DAYS = 60;
+const REVISION_REMINDER_DAYS = 14;
+
+function revisionPriority({ completed, lastScore, daysToExam }) {
+  if (daysToExam === null || daysToExam === undefined || daysToExam < 0) return 0;
+  const hasScore = typeof lastScore === "number" && !isNaN(lastScore);
+  const gap = hasScore ? (100 - lastScore) / 100 : completed ? 0.35 : 1;
+  if (gap < 0.15) return 0; // déjà maîtrisé
+  const urgency = Math.max(0, Math.min(1, 1 - daysToExam / REVISION_HORIZON_DAYS));
+  return Math.round(100 * gap * (0.3 + 0.7 * urgency));
+}
+
+// subjects: [{ slug, name, color, courses:[{id,title}], progress:{courseId:{completed}},
+//              lastScores:{courseId:0-100}, daysToExam:number|null, examLabel }]
+function buildRevisionPlan(subjects, { limit = 5 } = {}) {
+  const items = [];
+  for (const s of subjects || []) {
+    for (const c of s.courses || []) {
+      const completed = !!(s.progress && s.progress[c.id] && s.progress[c.id].completed);
+      const lastScore = s.lastScores && s.lastScores[c.id] !== undefined ? s.lastScores[c.id] : null;
+      const priority = revisionPriority({ completed, lastScore, daysToExam: s.daysToExam });
+      if (priority <= 0) continue;
+      items.push({
+        slug: s.slug, subjectName: s.name, color: s.color,
+        courseId: c.id, courseTitle: c.title,
+        priority, daysToExam: s.daysToExam, examLabel: s.examLabel || "Examen",
+        lastScore, completed,
+        reminder: s.daysToExam <= REVISION_REMINDER_DAYS,
+        reason: lastScore !== null ? `Dernier test : ${Math.round(lastScore)}%` : completed ? "Terminé, jamais testé" : "Non travaillé",
+      });
+    }
+  }
+  items.sort((a, b) => b.priority - a.priority || a.daysToExam - b.daysToExam || a.courseTitle.localeCompare(b.courseTitle));
+  return items.slice(0, limit);
+}
+
+async function computeRevisionPlan(options = {}) {
+  const subjects = await EM_DB.getAllSubjects();
+  const allAttempts = await EM_DB.DB.getAll("attempts");
+  const input = [];
+  for (const sub of subjects) {
+    const full = (await EM_DB.getSubject(sub.slug)) || sub;
+    let best = null;
+    for (const key of ["exam", "rattrapage"]) {
+      const ev = full[key];
+      if (!ev) continue;
+      const iso = await EM_DATE.realDateFor(ev.week_index, ev.day_offset);
+      const diff = EM_DATE.daysUntil(iso);
+      if (diff >= 0 && (!best || diff < best.diff)) best = { diff, key };
+    }
+    if (!best) continue;
+    const progresses = await EM_DB.getAllProgressForSubject(sub.slug);
+    const latest = {};
+    for (const a of allAttempts) {
+      if (a.slug !== sub.slug) continue;
+      if (!latest[a.courseId] || new Date(a.date) > new Date(latest[a.courseId].date)) latest[a.courseId] = a;
+    }
+    const lastScores = {};
+    for (const [id, a] of Object.entries(latest)) lastScores[id] = a.total ? (a.score / a.total) * 100 : 0;
+    input.push({
+      slug: sub.slug, name: full.shortName || full.name, color: full.color,
+      courses: full.courses || [],
+      progress: Object.fromEntries(progresses.map((p) => [p.courseId, p])),
+      lastScores, daysToExam: best.diff,
+      examLabel: best.key === "exam" ? "Examen" : "Rattrapage",
+    });
+  }
+  return buildRevisionPlan(input, options);
+}
+
+window.EM_STATS = { computeSubjectStats, computeOverallStats, levelFromScore, revisionPriority, buildRevisionPlan, computeRevisionPlan };

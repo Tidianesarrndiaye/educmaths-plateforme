@@ -175,6 +175,30 @@ async function renderDeadlines(stats) {
     .join("");
 }
 
+async function renderRevisionPlan() {
+  const box = document.getElementById("revision-box");
+  if (!box) return;
+  let plan = [];
+  try {
+    plan = await EM_STATS.computeRevisionPlan({ limit: 5 });
+  } catch (e) {
+    console.warn("Plan de révision indisponible", e);
+  }
+  if (!plan.length) {
+    box.innerHTML = `<span style="color:var(--muted)">Rien d'urgent : aucun examen proche à préparer.</span>`;
+    return;
+  }
+  box.innerHTML = plan
+    .map((it) => `<a href="cours.html?slug=${encodeURIComponent(it.slug)}&id=${encodeURIComponent(it.courseId)}" style="display:block; padding:6px 0; border-bottom:1px solid var(--border); color:inherit; text-decoration:none;">
+        <div style="display:flex; justify-content:space-between; gap:8px;">
+          <span><span class="badge-dot" style="background:${it.color}"></span>${EM_COMMON.escapeHtml(it.courseTitle)}</span>
+          <span style="color:${it.reminder ? "#dc2626" : "var(--muted)"}; font-size:12px; white-space:nowrap;">${it.reminder ? "⏰ " : ""}${it.examLabel} J-${it.daysToExam}</span>
+        </div>
+        <div style="color:var(--muted); font-size:12px;">${EM_COMMON.escapeHtml(it.subjectName)} · ${EM_COMMON.escapeHtml(it.reason)}</div>
+      </a>`)
+    .join("");
+}
+
 async function mount({ reloadSidebarSubjects = false } = {}) {
   const seq = ++MOUNT_SEQ;
   EM_COMMON.ensureSidebar("dashboard", { reloadSubjects: reloadSidebarSubjects });
@@ -190,6 +214,8 @@ async function mount({ reloadSidebarSubjects = false } = {}) {
   await renderTodayBox();
   if (seq !== MOUNT_SEQ) return;
   await renderDeadlines(stats);
+  if (seq !== MOUNT_SEQ) return;
+  await renderRevisionPlan();
 }
 
 function unmount() {

@@ -69,6 +69,26 @@ function loadScript(filePath, sandboxOverrides = {}) {
   return sandbox;
 }
 
+// EV-03) Plan de révision ciblé
+{
+  const st = loadScript('js/stats.js').window.EM_STATS;
+  assert.equal(st.revisionPriority({ completed: false, lastScore: null, daysToExam: -1 }), 0);
+  assert.equal(st.revisionPriority({ completed: false, lastScore: null, daysToExam: null }), 0);
+  assert.equal(st.revisionPriority({ completed: true, lastScore: 95, daysToExam: 1 }), 0);
+  assert.ok(st.revisionPriority({ completed: false, lastScore: 20, daysToExam: 3 }) > st.revisionPriority({ completed: false, lastScore: 20, daysToExam: 50 }));
+  assert.ok(st.revisionPriority({ completed: false, lastScore: 20, daysToExam: 10 }) > st.revisionPriority({ completed: false, lastScore: 80, daysToExam: 10 }));
+  const subjects = [
+    { slug: 'a', name: 'A', color: '#000', courses: [{ id: 1, title: 'Ch1' }, { id: 2, title: 'Ch2' }], progress: { 2: { completed: true } }, lastScores: { 2: 90 }, daysToExam: 5 },
+    { slug: 'b', name: 'B', color: '#111', courses: [{ id: 3, title: 'Ch3' }], progress: {}, lastScores: {}, daysToExam: 40 },
+  ];
+  const plan = st.buildRevisionPlan(subjects, { limit: 5 });
+  assert.deepEqual(plan.map((p) => p.courseId), [1, 3]);
+  assert.equal(plan[0].reminder, true);
+  assert.equal(plan[1].reminder, false);
+  assert.equal(st.buildRevisionPlan(subjects, { limit: 1 }).length, 1);
+  assert.deepEqual(st.buildRevisionPlan([], {}), []);
+}
+
 // 1) Slugification and HTML escaping must stay safe
 const common = loadScript('js/common.js').window;
 assert.equal(common.EM_COMMON.slugify('École Centrale'), 'ecole-centrale');
