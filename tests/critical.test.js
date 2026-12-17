@@ -2196,6 +2196,11 @@ const providerCtx = loadScript('js/ai-providers.js', {
     const cssSrc = fs.readFileSync('css/style.css', 'utf8');
     assert.match(cssSrc, /\.server-status-pill\.is-offline/);
     assert.match(cssSrc, /@media \(max-width: 760px\)/);
+    // Vérifie que les états repliés desktop ne laissent pas un décalage horizontal fantôme sous 980px
+    const mobileBlockMatch = cssSrc.match(/@media \(max-width: 980px\) \{[\s\S]*?#sidebar-mount\.has-subject-panel\.subject-panel-collapsed[\s\S]*?width:\s*0;/);
+    assert.ok(mobileBlockMatch, 'le bloc @media (max-width: 980px) doit remettre #sidebar-mount à width: 0 même avec subject-panel-collapsed');
+    const desktopCollapsedMatch = cssSrc.match(/@media \(min-width: 981px\) \{[\s\S]*?\.subject-panel-collapsed \.subject-sidebar \{ display: none !important; \}/);
+    assert.ok(desktopCollapsedMatch, 'subject-panel-collapsed ne doit masquer .subject-sidebar que sur desktop (>= 981px)');
   }
 
   // TECH-01 : Synchronisation granulaire SQLite (/api/state/item, /delete, /batch) & uploadAttachment
