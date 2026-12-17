@@ -2417,6 +2417,49 @@ const providerCtx = loadScript('js/ai-providers.js', {
     const appCoursSrc = fs.readFileSync('js/app-cours.js', 'utf8');
     assert.match(appCoursSrc, /function initAiModelTooltips\(/);
     assert.match(appCoursSrc, /Modèle actif :/);
+    assert.match(appCoursSrc, /STYLE_EXAMPLE_MAX_CHARS\s*=\s*2500/);
+    assert.match(appCoursSrc, /STYLE_EXAMPLES_TOTAL_MAX_CHARS\s*=\s*5000/);
+    assert.match(appCoursSrc, /\[EducMaths IA\] Mise en forme bloc/);
+  }
+
+  // Timeout AbortController Gemini (408) -> déclenche la bascule auto au lieu de bloquer indéfiniment
+  {
+    const calledModels = [];
+    const geminiTimeoutCtx = loadScript('js/ai-gemini.js', {
+      EM_DB: {
+        getSetting: async (k, def) => {
+          if (k === 'gemini_api_key') return 'fake-key';
+          if (k === 'gemini_heavy_model') return 'gemini-4-hydrogen';
+          if (k === 'gemini_auto_fallback') return true;
+          return def;
+        },
+      },
+      EM_COMMON: { toast: () => {} },
+      fetch: async (url, opts) => {
+        const m = decodeURIComponent(url.split('/models/')[1].split(':')[0]);
+        calledModels.push(m);
+        if (calledModels.length === 1) {
+          assert.ok(opts.signal, 'fetch Gemini doit recevoir un AbortSignal');
+          const abortErr = new Error('The operation was aborted');
+          abortErr.name = 'AbortError';
+          throw abortErr;
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ candidates: [{ content: { parts: [{ text: 'Formaté OK' }] }, finishReason: 'STOP' }] }),
+        };
+      },
+    }).window;
+
+    const timeoutRes = await geminiTimeoutCtx.EM_GEMINI.callGemini({
+      messages: [{ role: 'user', content: 'Test' }],
+      task: 'heavy',
+      timeoutMs: 5000,
+    });
+    assert.equal(timeoutRes.text, 'Formaté OK');
+    assert.equal(calledModels.length, 2);
+    assert.equal(calledModels[0], 'gemini-4-hydrogen');
   }
 
   console.log('critical tests passed');

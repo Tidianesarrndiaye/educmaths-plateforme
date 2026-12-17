@@ -733,8 +733,21 @@ function readPersistedTranscriptDraft() {
   } catch (_) { return null; }
 }
 
+const STYLE_EXAMPLE_MAX_CHARS = 2500;
+const STYLE_EXAMPLES_TOTAL_MAX_CHARS = 5000;
+
+function trimStyleExampleText(raw, maxChars = STYLE_EXAMPLE_MAX_CHARS) {
+  const clean = String(raw || "").trim();
+  if (clean.length <= maxChars) return clean;
+  const slice = clean.slice(0, maxChars);
+  const cutAt = Math.max(slice.lastIndexOf("\n\n"), slice.lastIndexOf("\n"), slice.lastIndexOf(" "));
+  const end = cutAt > Math.floor(maxChars * 0.6) ? cutAt : maxChars;
+  return `${slice.slice(0, end).trim()}\n[… extrait tronqué pour l'exemple de style]`;
+}
+
 // Sélectionne quelques notes existantes de la matière (autres que celle en cours
-// d'édition) comme exemples de style pour l'IA — les plus récentes d'abord.
+// d'édition) comme exemples de style pour l'IA — les plus récentes d'abord,
+// plafonnées en taille pour ne jamais saturer le prompt du premier bloc.
 async function getStyleExampleNotes(
   maxCount = 3,
   { excludeNoteName = currentNoteName, subject = SUBJECT, course = COURSE } = {},
@@ -752,13 +765,18 @@ async function getStyleExampleNotes(
   candidates.sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
 
   const blocks = [];
+  let totalChars = 0;
   for (const candidate of candidates.slice(0, maxCount)) {
+    const remainingBudget = STYLE_EXAMPLES_TOTAL_MAX_CHARS - totalChars;
+    if (remainingBudget < 300) break;
     try {
       const note = await EM_DB.readCourseNote(subject.slug, candidate.courseId, candidate.name);
       if (note.text && note.text.trim()) {
+        const excerpt = trimStyleExampleText(note.text, Math.min(STYLE_EXAMPLE_MAX_CHARS, remainingBudget));
+        totalChars += excerpt.length;
         blocks.push({
           type: "text",
-          text: `Exemple de note existante de l'étudiant (style à reproduire), cours "${candidate.courseTitle}" — "${note.title}" :\n\n${note.text}`,
+          text: `Exemple de note existante de l'étudiant (style à reproduire), cours "${candidate.courseTitle}" — "${note.title}" :\n\n${excerpt}`,
         });
       }
     } catch (_) { /* note illisible : on l'ignore simplement */ }
@@ -834,10 +852,15 @@ async function formatTranscriptWithAI(
 
   for (let i = 0; i < chunks.length; i++) {
     if (typeof onChunkProgress === "function") onChunkProgress(i + 1, chunks.length);
+    const contextBlocks = i === 0 ? exampleBlocks : [];
+    const exampleChars = contextBlocks.reduce((acc, b) => acc + (b.text ? b.text.length : 0), 0);
+    console.info(
+      `[EducMaths IA] Mise en forme bloc ${i + 1}/${chunks.length} ` +
+      `(${chunks[i].length} car.${exampleChars ? ` + ${exampleChars} car. d'exemples` : ""})…`
+    );
     const styleInstruction = i === 0 && exampleBlocks.length
       ? `Reproduis fidèlement le style, le niveau de détail et la mise en forme des exemples de notes de l'étudiant fournis ci-dessous (titres, listes, mise en gras, usage du LaTeX).`
       : `Utilise une mise en forme claire et standard pour des notes de cours de maths ("## " pour les titres, "- " pour les listes, "**mot**" pour les termes clés).`;
-    const contextBlocks = i === 0 ? exampleBlocks : [];
     const roleIntro = isNoteSource
       ? `Tu aides un étudiant ingénieur (S7, École Centrale Casablanca) à restructurer et mettre en forme une note de cours existante (pouvant mêler passages issus de plusieurs dictées audio brutes, prises de notes rapides et Markdown/LaTeX partiel). `
       : `Tu aides un étudiant ingénieur (S7, École Centrale Casablanca) à transformer une transcription orale brute d'une dictée en note de cours propre. `;

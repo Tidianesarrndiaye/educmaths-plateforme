@@ -126,22 +126,50 @@ function blockToGeminiPart(block) {
  * @param {Array} opts.messages - [{role:'user'|'assistant', content: string | Array<block>}]
  * @param {number} [opts.maxTokens]
  */
-async function requestGeminiOnce(apiKey, model, body) {
+const GEMINI_REQUEST_TIMEOUT_MS = 90000;
+
+async function requestGeminiOnce(apiKey, model, body, { timeoutMs = GEMINI_REQUEST_TIMEOUT_MS } = {}) {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const startedAt = Date.now();
+  const hasAbort = typeof AbortController === "function" && Number(timeoutMs) > 0;
+  const controller = hasAbort ? new AbortController() : null;
+  let timedOut = false;
+  const timer = controller
+    ? setTimeout(() => {
+        timedOut = true;
+        try { controller.abort(); } catch (_) { /* ignore */ }
+      }, timeoutMs)
+    : null;
+
+  console.info(`[EducMaths IA] → Gemini (${model}) : envoi de la requête…`);
 
   let res;
   try {
-    res = await fetch(url, {
+    const fetchOpts = {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
-    });
+    };
+    if (controller) fetchOpts.signal = controller.signal;
+    res = await fetch(url, fetchOpts);
   } catch (networkErr) {
+    if (timer) clearTimeout(timer);
+    if (timedOut || networkErr?.name === "AbortError") {
+      const secs = Math.round((timeoutMs || GEMINI_REQUEST_TIMEOUT_MS) / 1000);
+      console.warn(`[EducMaths IA] ⏱ Gemini (${model}) : délai dépassé après ${secs} s.`);
+      const err = new Error(`Délai dépassé (${secs} s) sur Gemini (${model}).`);
+      err.status = 408;
+      err.isRetryable = true;
+      throw err;
+    }
+    console.warn(`[EducMaths IA] ✗ Gemini (${model}) : erreur réseau (${networkErr.message})`);
     const friendly = geminiFriendlyMessage(0, networkErr.message);
     const err = new Error(friendly + " (Détail : " + networkErr.message + ")");
     err.status = 0;
     err.isRetryable = true;
     throw err;
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 
   if (!res.ok) {
@@ -153,6 +181,7 @@ async function requestGeminiOnce(apiKey, model, body) {
     }
     let detail = rawDetail;
     try { const j = JSON.parse(rawDetail); detail = j.error?.message || rawDetail; } catch (_) {}
+    console.warn(`[EducMaths IA] ✗ Gemini (${model}) : HTTP ${res.status} — ${detail}`);
     const friendly = geminiFriendlyMessage(res.status, detail);
     const err = new Error(friendly + " (Détail : " + detail + ")");
     err.status = res.status;
@@ -161,10 +190,12 @@ async function requestGeminiOnce(apiKey, model, body) {
   }
 
   const data = await res.json();
+  const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(1);
   const parts = data.candidates?.[0]?.content?.parts || [];
   const finishReason = data.candidates?.[0]?.finishReason || "";
   const text = parts.filter((p) => p.text && !p.thought).map((p) => p.text).join("\n");
   if (!text.trim()) {
+    console.warn(`[EducMaths IA] ✗ Gemini (${model}) : réponse vide après ${elapsedSec} s (${finishReason || "sans raison"}).`);
     if (finishReason === "MAX_TOKENS") {
       const err = new Error("Le modèle a épuisé sa limite de tokens pendant le raisonnement avant d'écrire la réponse. Réessaie ou choisis un modèle Flash dans les Réglages.");
       err.status = 422;
@@ -176,13 +207,14 @@ async function requestGeminiOnce(apiKey, model, body) {
     err.isRetryable = true;
     throw err;
   }
+  console.info(`[EducMaths IA] ✓ Gemini (${model}) : réponse reçue en ${elapsedSec} s (${text.length} car.).`);
   return { text, raw: data, model, truncated: finishReason === "MAX_TOKENS" };
 }
 
 /**
  * Appelle l'API Gemini (generateContent), avec routage par tâche et bascule auto sur 503/429.
  */
-async function callGemini({ system, messages, maxTokens = 2048, task = "chat", modelOverride = null }) {
+async function callGemini({ system, messages, maxTokens = 2048, task = "chat", modelOverride = null, timeoutMs = GEMINI_REQUEST_TIMEOUT_MS }) {
   const apiKey = await geminiApiKey();
   if (!apiKey) {
     throw new Error("Aucune clé API Gemini configurée. Va dans 'Assistant IA' → Réglages pour l'ajouter.");
@@ -197,11 +229,12 @@ async function callGemini({ system, messages, maxTokens = 2048, task = "chat", m
 
   const body = { contents, generationConfig: { maxOutputTokens: maxTokens } };
   if (system) body.systemInstruction = { parts: [{ text: system }] };
+  const reqOpts = { timeoutMs };
 
   try {
-    return await requestGeminiOnce(apiKey, primaryModel, body);
+    return await requestGeminiOnce(apiKey, primaryModel, body, reqOpts);
   } catch (firstErr) {
-    if (!autoFallback || (firstErr.status !== 503 && firstErr.status !== 429)) {
+    if (!autoFallback || (firstErr.status !== 503 && firstErr.status !== 429 && firstErr.status !== 408)) {
       throw firstErr;
     }
 
@@ -210,10 +243,10 @@ async function callGemini({ system, messages, maxTokens = 2048, task = "chat", m
     if (firstErr.status === 503) {
       await new Promise((resolve) => setTimeout(resolve, 900));
       try {
-        return await requestGeminiOnce(apiKey, primaryModel, body);
+        return await requestGeminiOnce(apiKey, primaryModel, body, reqOpts);
       } catch (retryErr) {
         lastErr = retryErr;
-        if (retryErr.status !== 503 && retryErr.status !== 429) throw retryErr;
+        if (retryErr.status !== 503 && retryErr.status !== 429 && retryErr.status !== 408) throw retryErr;
       }
     }
 
@@ -221,15 +254,16 @@ async function callGemini({ system, messages, maxTokens = 2048, task = "chat", m
     for (const fallbackModel of GEMINI_FALLBACK_CHAIN) {
       if (tried.has(fallbackModel)) continue;
       tried.add(fallbackModel);
+      console.info(`[EducMaths IA] ↻ Bascule intra-Gemini : ${primaryModel} → ${fallbackModel} (${lastErr.status})`);
       try {
-        const result = await requestGeminiOnce(apiKey, fallbackModel, body);
+        const result = await requestGeminiOnce(apiKey, fallbackModel, body, reqOpts);
         if (typeof window !== "undefined" && typeof window.EM_COMMON?.toast === "function") {
-          window.EM_COMMON.toast(`⚠️ ${primaryModel} indisponible (${lastErr.status}) → réponse via ${fallbackModel}`, 4000);
+          window.EM_COMMON.toast(`⚠️ ${primaryModel} indisponible (${lastErr.status}) → réponse via ${fallbackModel}`, 4500);
         }
         return result;
       } catch (fbErr) {
         lastErr = fbErr;
-        if (fbErr.status !== 503 && fbErr.status !== 429 && fbErr.status !== 404) {
+        if (fbErr.status !== 503 && fbErr.status !== 429 && fbErr.status !== 404 && fbErr.status !== 408) {
           throw fbErr;
         }
       }

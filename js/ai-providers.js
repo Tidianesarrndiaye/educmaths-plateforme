@@ -165,6 +165,7 @@ async function callAI(opts) {
       if (!configured) continue;
 
       triedAnyFallback = true;
+      console.info(`[EducMaths IA] ↻ Bascule inter-IA : ${primary.label} → ${candidate.label} (${lastErr?.message || lastErr})`);
       try {
         const res = await candidate.call(opts);
         const targetLabel = res?.model ? `${candidate.label} (${res.model})` : candidate.label;
@@ -173,6 +174,7 @@ async function callAI(opts) {
           ? { ...res, provider: candidateId, providerLabel: candidate.label, fallbackFrom: primaryId }
           : res;
       } catch (fbErr) {
+        console.warn(`[EducMaths IA] ✗ Échec bascule sur ${candidate.label} : ${fbErr?.message || fbErr}`);
         lastErr = fbErr;
         if (!isRecoverableProviderError(fbErr)) {
           throw fbErr;
