@@ -11,6 +11,7 @@ Ce registre recense les fonctionnalités ajoutées, les améliorations d’ergon
 
 | Date | Version / Cycle | Évolution | Type | Fichiers clés |
 |---|---|---|---|---|
+| 2026-12-17 | `3.7.1` | Fiabilisation mise en forme IA : plafond des exemples de style (2 500 / 5 000 car.), timeout Gemini 90 s (`408` → bascule auto) et traces console `[EducMaths IA]` | Correctif | `js/app-cours.js`, `js/ai-gemini.js`, `js/ai-providers.js`, `tests/critical.test.js` |
 | 2026-12-17 | `3.7.0` | Export imprimable / PDF (mode clair + formules KaTeX) et export Markdown `.md` autonome des notes et résumés (`EV-04`) | Fonctionnalité | `js/export-doc.js`, `js/app-cours.js`, `cours.html`, `css/style.css`, `tests/critical.test.js` |
 | 2026-12-16 | `3.6.0` | Indicateur d’état du serveur local (connexion / hors ligne + resynchro) et lisibilité fenêtre étroite (`EV-05`) | Amélioration | `js/db.js`, `js/common.js`, `js/global-search.js`, `css/style.css`, `tests/critical.test.js` |
 | 2026-12-16 | `3.6.0` | Recherche globale transversale (`Ctrl+K` / `/api/search`) sur matières, cours, notes, résumés et supports (`EV-02`) | Fonctionnalité | `outils/serveur.py`, `outils/search_index.py`, `js/global-search.js`, `js/common.js`, `js/app-cours.js`, `css/style.css`, pages HTML, `tests/test_global_search.py`, `tests/critical.test.js` |
