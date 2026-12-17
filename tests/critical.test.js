@@ -69,6 +69,26 @@ function loadScript(filePath, sandboxOverrides = {}) {
   return sandbox;
 }
 
+// EV-03) Plan de révision ciblé
+{
+  const st = loadScript('js/stats.js').window.EM_STATS;
+  assert.equal(st.revisionPriority({ completed: false, lastScore: null, daysToExam: -1 }), 0);
+  assert.equal(st.revisionPriority({ completed: false, lastScore: null, daysToExam: null }), 0);
+  assert.equal(st.revisionPriority({ completed: true, lastScore: 95, daysToExam: 1 }), 0);
+  assert.ok(st.revisionPriority({ completed: false, lastScore: 20, daysToExam: 3 }) > st.revisionPriority({ completed: false, lastScore: 20, daysToExam: 50 }));
+  assert.ok(st.revisionPriority({ completed: false, lastScore: 20, daysToExam: 10 }) > st.revisionPriority({ completed: false, lastScore: 80, daysToExam: 10 }));
+  const subjects = [
+    { slug: 'a', name: 'A', color: '#000', courses: [{ id: 1, title: 'Ch1' }, { id: 2, title: 'Ch2' }], progress: { 2: { completed: true } }, lastScores: { 2: 90 }, daysToExam: 5 },
+    { slug: 'b', name: 'B', color: '#111', courses: [{ id: 3, title: 'Ch3' }], progress: {}, lastScores: {}, daysToExam: 40 },
+  ];
+  const plan = st.buildRevisionPlan(subjects, { limit: 5 });
+  assert.deepEqual(plan.map((p) => p.courseId), [1, 3]);
+  assert.equal(plan[0].reminder, true);
+  assert.equal(plan[1].reminder, false);
+  assert.equal(st.buildRevisionPlan(subjects, { limit: 1 }).length, 1);
+  assert.deepEqual(st.buildRevisionPlan([], {}), []);
+}
+
 // 1) Slugification and HTML escaping must stay safe
 const common = loadScript('js/common.js').window;
 assert.equal(common.EM_COMMON.slugify('École Centrale'), 'ecole-centrale');
@@ -467,6 +487,41 @@ const providerCtx = loadScript('js/ai-providers.js', {
   assert.strictEqual(stored.courses.length, 2); // pas de "cm2" créé, "doc-poly" intact
   assert.strictEqual(stored.courses[1].week_index, undefined);
   assert.strictEqual(stored.exam || null, null); // l'examen de CR1 n'est pas celui de la matière
+
+  // Matières créées par l'utilisateur (ACSP...) : examens/rattrapages reconnus via le nom long.
+  {
+    const subs = {
+      'acsp-x': { slug: 'acsp-x', name: 'Analyse et conception des systèmes de production', shortName: 'ACSP', courses: [] },
+      'penser-x': { slug: 'penser-x', name: "Penser la complexité à travers l'histoire", shortName: 'penser la complexité', courses: [] },
+      'smart-x': { slug: 'smart-x', name: 'Smart Materials & Devices', shortName: 'Smart Materials & Devices', courses: [] },
+      'anglais-x': { slug: 'anglais-x', name: 'Anglais', shortName: 'Anglais', courses: [] },
+    };
+    const savedSubs = [];
+    const ctx = loadScript('js/edt-import.js', {
+      EM_DB: {
+        getAllSubjects: async () => Object.values(subs),
+        getSubject: async (slug) => subs[slug] || null,
+        saveSubject: async (s) => savedSubs.push(s.slug),
+      },
+    }).window;
+    const upd = await ctx.EM_EDT_IMPORT.syncDetectedSubjects([
+      { week_index: 16, slots: [
+        slot('10h30 à 12h15', { Jeu: ['Examen Analyse et conception'] }),
+        slot('14h00 à 15h45', { Lun: ['GRTD1-Analyse et conception des systèmes de production TD1 - A. Touil - F103'] }),
+      ] },
+      { week_index: 19, slots: [
+        slot('14h00 à 15h45', { Mer: ['Rattrapage Smart Devices'] }),
+        slot('16h00 à 17h45', { Mar: ['Examen Penser la complexité à travers l\'histoire  30 min F101'] }),
+      ] },
+      { week_index: 20, slots: [slot('14h00 à 15h45', { Mar: ['Rattrapage Analyse et conception'] })] },
+    ]);
+    assert.deepStrictEqual(Array.from(upd).sort(), ['acsp-x', 'penser-x', 'smart-x']);
+    assert.deepStrictEqual({ w: subs['acsp-x'].exam.week_index, d: subs['acsp-x'].exam.day_offset }, { w: 16, d: 3 });
+    assert.strictEqual(subs['acsp-x'].rattrapage.week_index, 20);
+    assert.strictEqual(subs['smart-x'].rattrapage.week_index, 19);
+    assert.strictEqual(subs['penser-x'].exam.week_index, 19);
+    assert.strictEqual(subs['anglais-x'].exam || null, null);
+  }
 
   // Import réel de bibliothèque avec stockage en mémoire : aucune donnée personnelle.
   const clone = (value) => value == null ? null : JSON.parse(JSON.stringify(value));

@@ -142,42 +142,157 @@ async function renderTodayBox() {
   box.innerHTML = html || `<span style="color:var(--muted)">Rien de programmé.</span>`;
 }
 
+function fmtDayShort(iso) {
+  const d = new Date(`${iso}T12:00:00Z`);
+  const wd = d.toLocaleDateString("fr-FR", { weekday: "short", timeZone: "UTC" }).replace(".", "");
+  const dm = d.toLocaleDateString("fr-FR", { day: "numeric", month: "short", timeZone: "UTC" }).replace(".", "");
+  return { wd: wd[0].toUpperCase() + wd.slice(1), dm };
+}
+
+function diffTone(diff) {
+  if (diff <= 3) return "#dc2626";
+  if (diff <= 7) return "#d97706";
+  return "var(--muted)";
+}
+
 async function renderDeadlines(stats) {
   const box = document.getElementById("deadlines-box");
   const items = [];
   for (const s of stats.perSubject) {
     for (const key of ["exam", "rattrapage"]) {
       const ev = s.subject[key];
-      if (!ev) continue;
+      if (!ev || ev.week_index == null) continue;
       const iso = await EM_DATE.realDateFor(ev.week_index, ev.day_offset);
       const diff = EM_DATE.daysUntil(iso);
       if (diff >= -1) {
         items.push({
-          label: `${key === "exam" ? "Examen" : "Rattrapage"} — ${s.subject.shortName}`,
-          iso, diff, color: s.subject.color, room: ev.room,
+          kind: key === "exam" ? "Examen" : "Rattrapage",
+          name: s.subject.shortName || s.subject.name,
+          iso, diff, color: s.subject.color, room: ev.room, time: ev.time,
         });
       }
     }
   }
-  items.sort((a, b) => a.diff - b.diff);
+  items.sort((a, b) => a.diff - b.diff || a.name.localeCompare(b.name));
   if (!items.length) {
     box.innerHTML = `<span style="color:var(--muted)">Aucune échéance à venir.</span>`;
     return;
   }
-  box.innerHTML = items
-    .slice(0, 5)
-    .map(
-      (it) => `<div style="display:flex; justify-content:space-between; padding:6px 0; border-bottom:1px solid var(--border);">
-        <span><span class="badge-dot" style="background:${it.color}"></span>${EM_COMMON.escapeHtml(it.label)}</span>
-        <span style="color:var(--muted); font-size:12px;">${it.diff === 0 ? "aujourd'hui" : "J-" + it.diff}</span>
-      </div>`
-    )
+  const VISIBLE = 6;
+  const row = (it) => {
+    const { wd, dm } = fmtDayShort(it.iso);
+    const meta = [it.time, it.room].filter(Boolean).join(" · ");
+    return `<div style="display:flex; align-items:center; gap:10px; padding:7px 0; border-bottom:1px solid var(--border);">
+        <div style="min-width:54px; text-align:center; border-left:3px solid ${it.color}; padding-left:8px; line-height:1.2;">
+          <div style="font-size:11px; color:var(--muted);">${wd}</div><b style="font-size:13px;">${dm}</b>
+        </div>
+        <div style="flex:1; min-width:0;">
+          <div style="font-weight:600;">${EM_COMMON.escapeHtml(it.name)}</div>
+          <div style="color:var(--muted); font-size:12px;">${it.kind}${meta ? " · " + EM_COMMON.escapeHtml(meta) : ""}</div>
+        </div>
+        <span style="color:${diffTone(it.diff)}; font-size:12px; font-weight:600; white-space:nowrap;">${it.diff <= 0 ? "aujourd'hui" : "J-" + it.diff}</span>
+      </div>`;
+  };
+  const head = items.slice(0, VISIBLE).map(row).join("");
+  const rest = items.slice(VISIBLE);
+  box.innerHTML = head + (rest.length
+    ? `<div id="deadlines-more" hidden>${rest.map(row).join("")}</div>
+       <button type="button" id="deadlines-toggle" class="btn sm ghost" style="margin-top:8px;">Afficher tout (+${rest.length})</button>`
+    : "");
+  const toggle = document.getElementById("deadlines-toggle");
+  if (toggle) {
+    toggle.addEventListener("click", () => {
+      const more = document.getElementById("deadlines-more");
+      more.hidden = !more.hidden;
+      toggle.textContent = more.hidden ? `Afficher tout (+${rest.length})` : "Réduire";
+    });
+  }
+}
+
+function closeFullPlan() {
+  const m = document.getElementById("revision-modal");
+  if (m) m.remove();
+}
+
+async function openFullPlan() {
+  closeFullPlan();
+  const plan = await EM_STATS.computeRevisionPlan({ limit: 1000 });
+  const groups = new Map();
+  for (const it of plan) {
+    if (!groups.has(it.slug)) groups.set(it.slug, { first: it, items: [] });
+    groups.get(it.slug).items.push(it);
+  }
+  const ordered = [...groups.values()].sort((a, b) => a.first.daysToExam - b.first.daysToExam);
+  const body = ordered.length
+    ? ordered.map((g) => {
+        const f = g.first;
+        const when = f.examIso ? `${fmtDayShort(f.examIso).wd} ${fmtDayShort(f.examIso).dm} · ` : "";
+        return `<section style="margin-bottom:18px;">
+          <h4 style="margin:0 0 6px; display:flex; justify-content:space-between; gap:8px;">
+            <span><span class="badge-dot" style="background:${f.color}"></span>${EM_COMMON.escapeHtml(f.subjectName)}</span>
+            <span style="font-size:12px; color:${diffTone(f.daysToExam)};">${f.examLabel} · ${when}J-${f.daysToExam}</span>
+          </h4>
+          ${g.items.map((it) => `<a href="cours.html?slug=${encodeURIComponent(it.slug)}&id=${encodeURIComponent(it.courseId)}" style="display:flex; justify-content:space-between; gap:8px; padding:6px 0; border-bottom:1px solid var(--border); color:inherit; text-decoration:none; font-size:13px;">
+            <span>${EM_COMMON.escapeHtml(it.courseTitle)}<br><span style="color:var(--muted); font-size:12px;">${EM_COMMON.escapeHtml(it.reason)}</span></span>
+            <b style="color:var(--muted); font-size:12px;">${it.priority}</b></a>`).join("")}
+        </section>`;
+      }).join("")
+    : `<span style="color:var(--muted)">Rien d'urgent : aucun examen proche à préparer.</span>`;
+  const modal = document.createElement("div");
+  modal.id = "revision-modal";
+  modal.setAttribute("data-page-modal", "");
+  modal.style.cssText = "position:fixed; inset:0; z-index:1000; background:rgba(0,0,0,.55); display:flex; align-items:center; justify-content:center; padding:16px;";
+  modal.innerHTML = `<div role="dialog" aria-label="Priorités de révision" style="background:var(--surface); color:var(--text); border:1px solid var(--border); border-radius:var(--radius); box-shadow:var(--shadow); width:min(680px,100%); max-height:85vh; display:flex; flex-direction:column;">
+      <div style="display:flex; justify-content:space-between; align-items:center; padding:14px 18px; border-bottom:1px solid var(--border);">
+        <h3 style="margin:0; font-size:15px;">🎯 Priorités de révision par examen</h3>
+        <button type="button" class="btn sm ghost" id="revision-close">✕</button>
+      </div>
+      <div style="padding:14px 18px; overflow:auto;">${body}</div>
+    </div>`;
+  modal.addEventListener("click", (e) => { if (e.target === modal) closeFullPlan(); });
+  document.body.appendChild(modal);
+  document.getElementById("revision-close").addEventListener("click", closeFullPlan);
+}
+
+// Re-synchronise une fois les examens/rattrapages de toutes les matières (y compris celles
+// créées par l'utilisateur) depuis l'EDT déjà enregistré, sans réimporter le fichier.
+async function migrateExamDetection() {
+  const KEY = "edt_exam_detection_version";
+  if ((await EM_DB.getSetting(KEY, 0)) >= 2) return;
+  if (window.EM_EDT_IMPORT && typeof EM_EDT_IMPORT.resyncFromStoredSchedule === "function") {
+    try { await EM_EDT_IMPORT.resyncFromStoredSchedule(); } catch (e) { console.warn("Resync EDT impossible", e); return; }
+  }
+  await EM_DB.setSetting(KEY, 2);
+}
+
+async function renderRevisionPlan() {
+  const box = document.getElementById("revision-box");
+  if (!box) return;
+  let plan = [];
+  try {
+    plan = await EM_STATS.computeRevisionPlan({ limit: 5 });
+  } catch (e) {
+    console.warn("Plan de révision indisponible", e);
+  }
+  if (!plan.length) {
+    box.innerHTML = `<span style="color:var(--muted)">Rien d'urgent : aucun examen proche à préparer.</span>`;
+    return;
+  }
+  box.innerHTML = plan
+    .map((it) => `<a href="cours.html?slug=${encodeURIComponent(it.slug)}&id=${encodeURIComponent(it.courseId)}" style="display:block; padding:6px 0; border-bottom:1px solid var(--border); color:inherit; text-decoration:none;">
+        <div style="display:flex; justify-content:space-between; gap:8px;">
+          <span><span class="badge-dot" style="background:${it.color}"></span>${EM_COMMON.escapeHtml(it.courseTitle)}</span>
+          <span style="color:${it.reminder ? "#dc2626" : "var(--muted)"}; font-size:12px; white-space:nowrap;">${it.reminder ? "⏰ " : ""}${it.examLabel} J-${it.daysToExam}</span>
+        </div>
+        <div style="color:var(--muted); font-size:12px;">${EM_COMMON.escapeHtml(it.subjectName)} · ${EM_COMMON.escapeHtml(it.reason)}</div>
+      </a>`)
     .join("");
 }
 
 async function mount({ reloadSidebarSubjects = false } = {}) {
   const seq = ++MOUNT_SEQ;
   EM_COMMON.ensureSidebar("dashboard", { reloadSubjects: reloadSidebarSubjects });
+  await migrateExamDetection();
   MY_GROUP = await EM_DB.getSetting("mon_groupe_td", "2");
   MY_LANG_GROUP = await EM_DB.getSetting("mon_groupe_langue", "12");
   if (seq !== MOUNT_SEQ) return;
@@ -190,6 +305,10 @@ async function mount({ reloadSidebarSubjects = false } = {}) {
   await renderTodayBox();
   if (seq !== MOUNT_SEQ) return;
   await renderDeadlines(stats);
+  if (seq !== MOUNT_SEQ) return;
+  await renderRevisionPlan();
+  const fullBtn = document.getElementById("revision-full-btn");
+  if (fullBtn) fullBtn.onclick = openFullPlan;
 }
 
 function unmount() {

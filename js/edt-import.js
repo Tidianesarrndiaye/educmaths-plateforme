@@ -160,16 +160,101 @@
     return m ? m[1] : null;
   }
 
-  /** Renvoie { [slug]: { prof: string|null, courses: [{num, week_index, day_offset, time, room}], exam, rattrapage } } */
-  function detectSubjectSessions(weeks) {
+  /* ---- Reconnaissance générique des matières créées par l'utilisateur ----
+     Les matières du seed ont un motif dédié (SUBJECT_PATTERNS). Toutes les autres (ACSP,
+     Penser la complexité, Smart Materials...) sont reconnues à partir de leur nom long et
+     de leur nom court, en tolérant les abréviations de l'EDT ("Analyse et conception"). */
+  const STOPWORDS = new Set(["de", "des", "du", "la", "le", "les", "l", "d", "et", "en", "a", "au", "aux", "un", "une", "sur", "pour", "par", "the", "and", "of"]);
+
+  function normTokens(s) {
+    return String(s || "")
+      .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().split(" ")
+      .filter(Boolean)
+      .map((t) => (t.length > 3 && t.endsWith("s") ? t.slice(0, -1) : t));
+  }
+
+  function significantTokens(s) {
+    return normTokens(s).filter((t) => !STOPWORDS.has(t) && t.length >= 2);
+  }
+
+  function hasPhrase(textTokens, phraseTokens) {
+    if (!phraseTokens.length) return false;
+    for (let i = 0; i + phraseTokens.length <= textTokens.length; i++) {
+      if (phraseTokens.every((t, j) => textTokens[i + j] === t)) return true;
+    }
+    return false;
+  }
+
+  /** Construit un évaluateur text -> score (0 = pas de correspondance) pour une matière. */
+  function buildNameMatcher(subject) {
+    const nameTokens = significantTokens(subject.name);
+    const shortTokens = significantTokens(subject.shortName);
+    return function score(text) {
+      const tokens = normTokens(text).filter((t) => !STOPWORDS.has(t));
+      const pool = new Set(tokens);
+      if (nameTokens.length && hasPhrase(tokens, nameTokens)) return 10 + nameTokens.length;
+      if (shortTokens.length && shortTokens.join("").length >= 4 && hasPhrase(tokens, shortTokens)) return 8 + shortTokens.length;
+      if (nameTokens.length < 2) return 0;
+      const hits = nameTokens.filter((t) => pool.has(t)).length;
+      if (hits >= 2 && hits / nameTokens.length >= 0.6) return 4 + hits / nameTokens.length;
+      // plus longue suite contiguë de mots du nom (ex: "Analyse et conception")
+      let run = 0;
+      for (let i = 0; i < nameTokens.length; i++) {
+        for (let j = i + 2; j <= nameTokens.length; j++) {
+          if (hasPhrase(tokens, nameTokens.slice(i, j))) run = Math.max(run, j - i);
+        }
+      }
+      if (run >= 2 && run / nameTokens.length >= 0.5) return 3 + run / nameTokens.length;
+      return 0;
+    };
+  }
+
+  /** Renvoie { [slug]: { prof: string|null, courses: [{num, week_index, day_offset, time, room}], exam, rattrapage } }
+   *  `extraSubjects` : [{ slug, name, shortName }] — matières hors seed, reconnues par leur nom. */
+  function detectSubjectSessions(weeks, extraSubjects = []) {
     const result = {};
     for (const slug of Object.keys(SUBJECT_PATTERNS)) {
       result[slug] = { prof: null, cmByNum: new Map(), exam: null, rattrapage: null };
+    }
+    const matchers = [];
+    for (const sub of extraSubjects || []) {
+      if (!sub || !sub.slug || SUBJECT_PATTERNS[sub.slug]) continue;
+      result[sub.slug] = { prof: null, cmByNum: new Map(), exam: null, rattrapage: null };
+      matchers.push({ slug: sub.slug, score: buildNameMatcher(sub) });
     }
     for (const week of weeks) {
       for (const slot of week.slots) {
         for (const [day, entries] of Object.entries(slot.entries)) {
           for (const text of entries) {
+            // Matières hors seed : une cellule n'est attribuée qu'à la matière la mieux reconnue,
+            // et seulement si c'est un examen, un rattrapage ou un CM (jamais un TD / un groupe).
+            const lowText = text.toLowerCase();
+            const isRattr = lowText.includes("rattrapage");
+            const isExam = !isRattr && lowText.includes("examen");
+            const isCm = /\bCM\s*\d+/i.test(text);
+            if (matchers.length && (isRattr || isExam || isCm) && !/GRPTD|GRTD/i.test(text)) {
+              let best = null;
+              for (const m of matchers) {
+                const sc = m.score(text);
+                if (sc > 0 && (!best || sc > best.sc)) best = { slug: m.slug, sc };
+              }
+              const seedHit = Object.values(SUBJECT_PATTERNS).some((rx) => rx.test(text));
+              if (best && !seedHit) {
+                const info = result[best.slug];
+                const room = extractRoom(text);
+                const time = parseTimeRange(slot.time);
+                const dayOffset = dayNameToOffset(day);
+                if (isRattr) info.rattrapage = { week_index: week.week_index, day_offset: dayOffset, time, room, text };
+                else if (isExam) info.exam = { week_index: week.week_index, day_offset: dayOffset, time, room, text };
+                else {
+                  if (!info.prof) {
+                    const pm = text.replace(ROOM_SUFFIX_RE, "").trim().match(PROF_PATTERN);
+                    if (pm) info.prof = pm[1].trim();
+                  }
+                }
+              }
+            }
             for (const [slug, rx] of Object.entries(SUBJECT_PATTERNS)) {
               if (!rx.test(text)) continue;
               const low = text.toLowerCase();
@@ -223,9 +308,13 @@
    * Ne touche pas aux notes/résumés/TDs/tests (stockés séparément, par id de cours).
    */
   async function syncDetectedSubjects(weeks) {
-    const detected = detectSubjectSessions(weeks);
+    let extra = [];
+    if (typeof EM_DB.getAllSubjects === "function") {
+      try { extra = (await EM_DB.getAllSubjects()) || []; } catch (e) { extra = []; }
+    }
+    const detected = detectSubjectSessions(weeks, extra);
     const updatedSlugs = [];
-    for (const slug of Object.keys(SUBJECT_PATTERNS)) {
+    for (const slug of Object.keys(detected)) {
       const info = detected[slug];
       const subject = await EM_DB.getSubject(slug);
       if (!subject) continue; // matière pas (encore) créée : on ne la crée pas automatiquement ici
@@ -300,9 +389,16 @@
     return { weeks, updatedSlugs };
   }
 
-  root.EM_EDT_IMPORT = { buildWeeksFromSheets, detectSubjectSessions, syncDetectedSubjects, importEdtFile };
+  /** Re-synchronise les examens à partir de l'EDT déjà enregistré (sans réimport du fichier). */
+  async function resyncFromStoredSchedule() {
+    const weeks = await EM_DB.getScheduleWeeks();
+    if (!weeks || !weeks.length) return [];
+    return syncDetectedSubjects(weeks);
+  }
+
+  root.EM_EDT_IMPORT = { buildWeeksFromSheets, detectSubjectSessions, syncDetectedSubjects, importEdtFile, resyncFromStoredSchedule };
 
   if (typeof module !== "undefined" && module.exports) {
-    module.exports = { buildWeeksFromSheets, detectSubjectSessions, syncDetectedSubjects, importEdtFile };
+    module.exports = { buildWeeksFromSheets, detectSubjectSessions, syncDetectedSubjects, importEdtFile, resyncFromStoredSchedule };
   }
 })(typeof window !== "undefined" ? window : globalThis);
