@@ -108,9 +108,18 @@ function renderSidebar(activeId, options = {}) {
         <img class="logo" src="img/logo.svg" alt="" />
         <div><div class="name">EducMaths</div><div class="sub">S7 · ECC Casablanca</div></div>
       </a>
+      <button type="button" class="topbar-search-btn" id="global-search-trigger" aria-label="Recherche globale (Ctrl+K)" title="Recherche globale (Ctrl+K)">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <span class="topbar-search-label">Rechercher…</span>
+        <kbd class="topbar-search-kbd">Ctrl K</kbd>
+      </button>
       <nav class="topbar-links" aria-label="Outils">
         ${NAV_ITEMS.map((item) => `<a class="topbar-link ${item.id === effectiveActiveId ? "active" : ""}" data-nav-id="${item.id}" href="${item.href}" ${item.id === effectiveActiveId ? 'aria-current="page"' : ""}><span aria-hidden="true">${item.icon}</span><span>${item.label}</span></a>`).join("")}
       </nav>
+      <button type="button" class="server-status-pill is-checking" id="server-status-pill" aria-live="polite" title="Vérification du serveur local (127.0.0.1)…">
+        <span class="server-status-dot" aria-hidden="true"></span>
+        <span class="server-status-text">Local</span>
+      </button>
     </header>
     <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
     <div class="navigation-panels" id="navigation-panels">
@@ -140,6 +149,71 @@ function renderSidebar(activeId, options = {}) {
   `;
   document.getElementById("theme-toggle").addEventListener("click", toggleTheme);
   document.getElementById("import-library-btn").addEventListener("click", (e) => importLibraryFiles(e.currentTarget));
+  document.getElementById("global-search-trigger")?.addEventListener("click", () => {
+    window.EM_SEARCH?.open?.();
+  });
+
+  // Indicateur discret d'état du serveur local (EV-05)
+  const serverStatusPill = document.getElementById("server-status-pill");
+  const serverStatusText = serverStatusPill?.querySelector(".server-status-text");
+  let recheckInFlight = false;
+  const applyServerStatus = (status) => {
+    if (!serverStatusPill) return;
+    const state = status?.state || "checking";
+    const pendingSync = Boolean(status?.pendingSync);
+    serverStatusPill.classList.toggle("is-online", state === "online");
+    serverStatusPill.classList.toggle("is-offline", state === "offline");
+    serverStatusPill.classList.toggle("is-checking", state === "checking");
+    if (state === "offline") {
+      if (serverStatusText) serverStatusText.textContent = pendingSync ? "Hors ligne · en attente" : "Hors ligne";
+      const detail = status?.lastError ? ` (${status.lastError})` : "";
+      const tip = `Serveur local (127.0.0.1) hors ligne${detail} — lecture/écriture locale IndexedDB active. Cliquer pour retester.`;
+      serverStatusPill.title = tip;
+      serverStatusPill.setAttribute("aria-label", tip);
+    } else if (state === "online") {
+      if (serverStatusText) serverStatusText.textContent = "Local";
+      const tip = "Serveur local connecté (127.0.0.1) — cliquer pour vérifier";
+      serverStatusPill.title = tip;
+      serverStatusPill.setAttribute("aria-label", tip);
+    } else {
+      if (serverStatusText) serverStatusText.textContent = "Vérif…";
+      serverStatusPill.title = "Vérification du serveur local (127.0.0.1)…";
+      serverStatusPill.setAttribute("aria-label", "Vérification du serveur local");
+    }
+  };
+  const triggerServerRecheck = async ({ notify = false } = {}) => {
+    if (recheckInFlight || !window.EM_DB?.checkServerConnection) return;
+    const wasPending = Boolean(window.EM_DB.getServerStatus?.().pendingSync);
+    recheckInFlight = true;
+    applyServerStatus({ state: "checking" });
+    try {
+      const ok = await window.EM_DB.checkServerConnection({ syncIfPending: true });
+      applyServerStatus(window.EM_DB.getServerStatus?.() || { state: ok ? "online" : "offline" });
+      if (notify) {
+        if (ok) {
+          toast(wasPending ? "✅ Serveur local reconnecté et données synchronisées" : "✅ Serveur local connecté (127.0.0.1)");
+        } else {
+          toast("⚠️ Serveur local injoignable (mode IndexedDB actif). Lance python outils/serveur.py.", 4500);
+        }
+      }
+    } finally {
+      recheckInFlight = false;
+    }
+  };
+  const handleServerStatusEvent = (event) => applyServerStatus(event.detail);
+  const handleAutoReconnect = () => {
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    if (window.EM_DB?.getServerStatus?.().state === "offline") {
+      triggerServerRecheck({ notify: false });
+    }
+  };
+  serverStatusPill?.addEventListener("click", () => triggerServerRecheck({ notify: true }));
+  document.addEventListener("em:serverstatus", handleServerStatusEvent);
+  window.addEventListener?.("focus", handleAutoReconnect);
+  document.addEventListener("visibilitychange", handleAutoReconnect);
+  if (window.EM_DB?.getServerStatus) {
+    applyServerStatus(window.EM_DB.getServerStatus());
+  }
 
   const panels = document.getElementById("navigation-panels");
   const topbarToggleBtn = document.getElementById("topbar-toggle");
@@ -243,6 +317,9 @@ function renderSidebar(activeId, options = {}) {
   mount.cleanupNavigation = () => {
     document.removeEventListener("keydown", handleMenuKeys);
     document.removeEventListener("em:sectionchange", handleSectionChange);
+    document.removeEventListener("em:serverstatus", handleServerStatusEvent);
+    document.removeEventListener("visibilitychange", handleAutoReconnect);
+    window.removeEventListener?.("focus", handleAutoReconnect);
     mobile.removeEventListener("change", closeMobileSidebar);
   };
 
@@ -518,6 +595,7 @@ async function importLibraryFiles(btn) {
     const res = await fetch("/api/importer", { method: "POST" });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    window.EM_DB?.reportServerStatus?.("online");
     if (data.library) {
       await EM_DB.syncLibrary(data.library);
     }
@@ -531,6 +609,7 @@ async function importLibraryFiles(btn) {
     // Recharge aussi avec un ancien serveur sans payload library, qui régénère le JS.
     setTimeout(() => location.reload(), 900);
   } catch (err) {
+    window.EM_DB?.reportServerStatus?.("offline", { error: err?.message || "Import impossible" });
     toast(`Import impossible : ${err.message} (le serveur outils/serveur.py est-il lancé ?)`, 6000);
   } finally {
     if (!completed) {

@@ -28,10 +28,10 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
 | ID | Évolution | Statut | Priorité | Zone principale |
 |---|---|---|---|---|
 | `EV-01` | Navigation fluide entre toutes les pages de la plateforme | `Livré` | `P1` | `js/router.js`, `js/common.js`, contrôleurs `app-*.js`, pages HTML |
-| `EV-02` | Recherche globale transversale (matières, cours, notes, supports) | `À l'étude` | `P1` | `js/common.js`, `outils/serveur.py` |
+| `EV-02` | Recherche globale transversale (matières, cours, notes, supports) | `Livré` | `P1` | `js/global-search.js`, `js/common.js`, `js/app-cours.js`, `outils/serveur.py`, `css/style.css` |
 | `EV-03` | Plan de révision ciblé et rappels avant examens | `À l'étude` | `P2` | `js/stats.js`, `js/app-dashboard.js`, `js/app-planning.js` |
 | `EV-04` | Export imprimable / PDF des notes et résumés avec formules KaTeX | `À l'étude` | `P2` | `js/app-cours.js`, `css/style.css` |
-| `EV-05` | Indicateur d’état du serveur local (connexion / hors ligne) | `À l'étude` | `P3` | `js/common.js`, `js/db.js`, `css/style.css` |
+| `EV-05` | Indicateur d’état du serveur local (connexion / hors ligne) | `Livré` | `P3` | `js/common.js`, `js/db.js`, `css/style.css` |
 | `EV-06` | Transcription audio IA multi-fournisseurs (Gemini Audio & NVIDIA NIM ASR) | `Livré` | `P1` | `cours.html`, `assistant.html`, `js/dictation-transcript.js`, `js/ai-gemini.js`, `js/ai-nvidia.js`, `js/app-cours.js`, `outils/serveur.py` |
 | `EV-07` | Support des modèles IA locaux (Ollama / LM Studio) | `À l'étude` | `P2` | `js/ai-providers.js`, `assistant.html`, `docs/modeles-locaux.md` |
 | `EV-08` | Transcription vocale hors ligne en local (Whisper / faster-whisper) | `À l'étude` | `P3` | `outils/serveur.py`, `js/app-cours.js` |
@@ -55,7 +55,7 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
 - **Critères de validation** : Conservation de l’historique navigateur (`popstate`), absence de fuite d’écouteurs d’événements et maintien des clics modifiés (`Ctrl`/molette).
 
 ### `EV-02` — Recherche globale transversale
-- **Statut** : `À l'étude` · **Priorité** : `P1`
+- **Statut** : `Livré` · **Priorité** : `P1`
 - **Contexte / besoin** : Le champ de recherche actuel du menu latéral filtre uniquement les noms de matières, et la recherche de la dictée reste locale à un cours. Retrouver un théorème précis dans une note ou un support demande d’ouvrir plusieurs cours.
 - **Objectif** : Permettre de rechercher en un seul point dans les titres de cours, le contenu des notes Markdown, les résumés et les noms de supports (`Cours`, `TD/TP`, `Corrections`, `Compléments`).
 - **Pistes techniques** :
@@ -79,7 +79,7 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
 - **Critères de validation** : Rendu lisible en mode clair à l’impression avec formules KaTeX intactes.
 
 ### `EV-05` — Indicateur d’état du serveur local (connexion / hors ligne)
-- **Statut** : `À l'étude` · **Priorité** : `P3`
+- **Statut** : `Livré` · **Priorité** : `P3`
 - **Contexte / besoin** : Le serveur local écoute strictement sur `127.0.0.1`, mais si le terminal du serveur est fermé en cours de session, les échecs de synchronisation ou la perte de connexion restent peu visibles dans l’interface.
 - **Objectif** : Afficher un indicateur discret lorsque le serveur local (`127.0.0.1`) ne répond plus et améliorer la lisibilité de l’interface sur fenêtre étroite.
 - **Pistes techniques** :
@@ -171,6 +171,25 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
   - Règles de routage configurables dans `js/ai-providers.js` et `assistant.html` : mappage `simple` → modèle rapide (`flash-lite` / Groq), `expert` (démonstration, TD, synthèse) → modèle lourd (`gemini_heavy_model` / Claude / GPT-OSS 120B), + option de réécriture de requête RAG avant `/api/rag/search`.
   - Architecture extensible par « couches » pour brancher ultérieurement d’autres spécialistes locaux (TTS/lecteur vocal, réviseur de flashcards) sans alourdir le cœur applicatif.
 - **Critères de validation** : Temps de décision local < 500 ms (ou bypass immédiat si Ollama indisponible), transparence dans l’interface (badge discret indiquant le modèle/mode choisi), zéro blocage hors-ligne et tests unitaires Python/JS dédiés.
+
+---
+
+## Corrections & refactorisations techniques
+
+> Ces chantiers internes améliorent les performances, la fiabilité et la maintenabilité sans changer le périmètre fonctionnel (et ne font donc pas évoluer la version majeure/mineure à eux seuls).
+
+| ID | Chantier technique | Statut | Zone principale |
+|---|---|---|---|
+| `TECH-01` | Stockage local SQLite (`data/educmaths.sqlite`) + externalisation des pièces jointes base64 sur disque (`data/attachments/`) | `Livré` | `outils/state_store.py`, `outils/serveur.py`, `js/db.js`, `js/app-cours.js` |
+| `TECH-02` | Modularisation de `outils/serveur.py` en modules dédiés par responsabilité | `Livré` | `outils/serveur.py`, `outils/search_index.py`, `outils/ai_proxy.py`, `outils/log_utils.py` |
+
+### `TECH-01` — Persistance locale SQLite & externalisation des pièces jointes base64
+- **Contexte** : `data/state.json` atteignait > 10 Mo sur une seule ligne (dont ~96 % de pièces jointes TD encodées en base64), obligeant à réécrire tout le fichier à chaque micro-modification et ralentissant le chargement du corpus de recherche.
+- **Objectif** : Sortir les fichiers binaires (TD et pièces jointes) vers `data/attachments/` sur disque, basculer la persistance d’état vers une base SQLite locale WAL (`data/educmaths.sqlite`) avec migration automatique sans perte depuis `data/state.json` (sauvegarde `.migrated.bak`), et exposer des mises à jour granulaires (`/api/state/item`, `/api/state/delete`, `/api/state/batch`) tout en conservant la compatibilité complète avec `/api/state`.
+
+### `TECH-02` — Modularisation de `outils/serveur.py`
+- **Contexte** : `outils/serveur.py` approche 2 000 lignes en combinant serveur HTTP, logs, état, notes/résumés, proxies IA/audio, recherche globale et RAG.
+- **Objectif** : Découper les responsabilités dans des modules dédiés sous `outils/` tout en gardant `python outils/serveur.py` et la suite de tests 100 % rétrocompatibles.
 
 ---
 

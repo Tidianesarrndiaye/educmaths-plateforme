@@ -42,31 +42,160 @@ const SYNC_ENDPOINT = "/api/state";
 let _isApplyingServerState = false;
 let _pushChain = Promise.resolve();
 
+/* ---------- État de connexion au serveur local (EV-05) ---------- */
+const _serverStatus = {
+  state: "checking", // "checking" | "online" | "offline"
+  lastOkAt: null,
+  lastError: null,
+  pendingSync: false,
+};
+
+function getServerStatus() {
+  return { ..._serverStatus };
+}
+
+function emitServerStatus() {
+  if (typeof document === "undefined" || typeof document.dispatchEvent !== "function") return;
+  try {
+    const EventCtor = typeof CustomEvent === "function" ? CustomEvent : null;
+    if (EventCtor) {
+      document.dispatchEvent(new EventCtor("em:serverstatus", { detail: getServerStatus() }));
+    }
+  } catch (_) { /* environnement de test minimal sans CustomEvent */ }
+}
+
+function reportServerStatus(nextState, { error = null, pendingSync = null } = {}) {
+  const normalized = nextState === "online" || nextState === "offline" ? nextState : "checking";
+  const prevSnapshot = `${_serverStatus.state}|${_serverStatus.pendingSync}|${_serverStatus.lastError || ""}`;
+  _serverStatus.state = normalized;
+  if (normalized === "online") {
+    _serverStatus.lastOkAt = new Date().toISOString();
+    _serverStatus.lastError = null;
+    if (pendingSync === false) _serverStatus.pendingSync = false;
+  } else if (normalized === "offline") {
+    _serverStatus.lastError = error ? String(error) : (_serverStatus.lastError || "Serveur local injoignable");
+    if (pendingSync === true) _serverStatus.pendingSync = true;
+  }
+  const nextSnapshot = `${_serverStatus.state}|${_serverStatus.pendingSync}|${_serverStatus.lastError || ""}`;
+  if (nextSnapshot !== prevSnapshot || normalized === "online") {
+    emitServerStatus();
+  }
+  return getServerStatus();
+}
+
+async function fetchLocalServer(url, options) {
+  if (typeof fetch !== "function") {
+    reportServerStatus("offline", { error: "fetch indisponible" });
+    throw new Error("Serveur local indisponible");
+  }
+  try {
+    const res = await fetch(url, options);
+    if (res && res.status >= 500) {
+      reportServerStatus("offline", { error: `HTTP ${res.status}` });
+    } else if (res) {
+      reportServerStatus("online");
+    }
+    return res;
+  } catch (err) {
+    reportServerStatus("offline", { error: err?.message || "Serveur local injoignable" });
+    throw err;
+  }
+}
+
+async function checkServerConnection({ syncIfPending = true } = {}) {
+  if (typeof fetch !== "function") {
+    reportServerStatus("offline", { error: "fetch indisponible" });
+    return false;
+  }
+  try {
+    const res = await fetch(SYNC_ENDPOINT, { cache: "no-store" });
+    if (!res || !res.ok) {
+      reportServerStatus("offline", { error: res ? `HTTP ${res.status}` : "Réponse vide" });
+      return false;
+    }
+    const hadPending = _serverStatus.pendingSync;
+    reportServerStatus("online");
+    if (hadPending && syncIfPending) {
+      await scheduleServerPush();
+    }
+    return true;
+  } catch (err) {
+    reportServerStatus("offline", { error: err?.message || "Serveur local injoignable" });
+    return false;
+  }
+}
+
+async function _postFullStateDump() {
+  if (typeof fetch !== "function") return;
+  const dump = await exportAllData();
+  const body = JSON.stringify(dump);
+  let res = await fetch(SYNC_ENDPOINT, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body,
+  });
+  if (res && !res.ok && res.status >= 500) {
+    await new Promise((r) => setTimeout(r, 300));
+    res = await fetch(SYNC_ENDPOINT, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body,
+    });
+  }
+  if (res && !res.ok) {
+    console.warn(`EducMaths : le serveur local a refusé la sauvegarde (HTTP ${res.status}).`);
+    reportServerStatus("offline", { error: `HTTP ${res.status}`, pendingSync: true });
+  } else if (res && res.ok) {
+    reportServerStatus("online", { pendingSync: false });
+  }
+}
+
 function scheduleServerPush() {
   if (_isApplyingServerState) return _pushChain;
   _pushChain = _pushChain.then(async () => {
     try {
+      await _postFullStateDump();
+    } catch (e) {
+      console.warn("EducMaths : échec de la sauvegarde vers le serveur local (educmaths.sqlite).", e);
+      reportServerStatus("offline", { error: e?.message || "Serveur local injoignable", pendingSync: true });
+    }
+  });
+  return _pushChain;
+}
+
+function scheduleServerMutation(endpoint, payload) {
+  if (_isApplyingServerState) return _pushChain;
+  _pushChain = _pushChain.then(async () => {
+    try {
       if (typeof fetch !== "function") return;
-      const dump = await exportAllData();
-      const body = JSON.stringify(dump);
-      let res = await fetch(SYNC_ENDPOINT, {
+      const body = JSON.stringify(payload);
+      let res = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body,
       });
+      if (res && res.status === 404) {
+        // Rétrocompatibilité avec un ancien serveur sans endpoints granulaires
+        await _postFullStateDump();
+        return;
+      }
       if (res && !res.ok && res.status >= 500) {
-        await new Promise((r) => setTimeout(r, 300));
-        res = await fetch(SYNC_ENDPOINT, {
+        await new Promise((r) => setTimeout(r, 250));
+        res = await fetch(endpoint, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body,
         });
       }
       if (res && !res.ok) {
-        console.warn(`EducMaths : le serveur local a refusé la sauvegarde (HTTP ${res.status}).`);
+        console.warn(`EducMaths : le serveur local a refusé la mise à jour (HTTP ${res.status}).`);
+        reportServerStatus("offline", { error: `HTTP ${res.status}`, pendingSync: true });
+      } else if (res && res.ok) {
+        reportServerStatus("online");
       }
     } catch (e) {
-      console.warn("EducMaths : échec de la sauvegarde vers le serveur local (data/state.json).", e);
+      console.warn("EducMaths : échec de la mise à jour vers le serveur local.", e);
+      reportServerStatus("offline", { error: e?.message || "Serveur local injoignable", pendingSync: true });
     }
   });
   return _pushChain;
@@ -74,18 +203,26 @@ function scheduleServerPush() {
 
 async function pullFromServer() {
   try {
-    if (typeof fetch !== "function") return false;
+    if (typeof fetch !== "function") {
+      reportServerStatus("offline", { error: "fetch indisponible" });
+      return false;
+    }
     const res = await fetch(SYNC_ENDPOINT, { cache: "no-store" });
-    if (!res.ok) return false;
+    if (!res.ok) {
+      reportServerStatus("offline", { error: `HTTP ${res.status}` });
+      return false;
+    }
     const dump = await res.json();
     if (dump && dump.stores && Object.keys(dump.stores).length) {
       _isApplyingServerState = true;
       await importAllData(dump);
       _isApplyingServerState = false;
     }
+    reportServerStatus("online", { pendingSync: false });
     return true;
   } catch (e) {
     console.warn("EducMaths : serveur local (outils/serveur.py) injoignable au démarrage — utilisation d'IndexedDB seul pour cette session.", e);
+    reportServerStatus("offline", { error: e?.message || "Serveur local injoignable" });
     return false;
   }
 }
@@ -165,7 +302,9 @@ const DB = {
       r.onsuccess = () => resolve(r.result);
       r.onerror = () => reject(r.error);
     });
-    await scheduleServerPush();
+    const keyPath = STORES[store];
+    const key = keyPath && value && value[keyPath] !== undefined ? value[keyPath] : result;
+    await scheduleServerMutation("/api/state/item", { store, key, value });
     return result;
   },
   async add(store, value, { awaitServerSync = true } = {}) {
@@ -176,7 +315,9 @@ const DB = {
       r.onsuccess = () => resolve(r.result);
       r.onerror = () => reject(r.error);
     });
-    const sync = scheduleServerPush();
+    const keyPath = STORES[store];
+    const savedValue = keyPath && value && value[keyPath] === undefined ? { ...value, [keyPath]: result } : value;
+    const sync = scheduleServerMutation("/api/state/item", { store, key: result, value: savedValue });
     if (awaitServerSync) await sync;
     return result;
   },
@@ -188,7 +329,7 @@ const DB = {
       r.onsuccess = () => resolve();
       r.onerror = () => reject(r.error);
     });
-    await scheduleServerPush();
+    await scheduleServerMutation("/api/state/delete", { store, key });
   },
   async getByIndexAll(store, predicate) {
     const all = await this.getAll(store);
@@ -209,7 +350,7 @@ const DB = {
         else store.put(change.value);
       }
     });
-    await scheduleServerPush();
+    await scheduleServerMutation("/api/state/batch", { changes });
   },
 };
 
@@ -887,17 +1028,17 @@ async function clearAllData() {
    dans la liste au prochain chargement. Nécessite le serveur local (voir SYNC_ENDPOINT
    plus haut) ; sans lui, ces fonctions échouent et l'appelant doit gérer l'absence. ---------- */
 async function listCourseNotes(slug, courseId) {
-  const res = await fetch(`/api/notes?slug=${encodeURIComponent(slug)}&course=${encodeURIComponent(courseId)}`, { cache: "no-store" });
+  const res = await fetchLocalServer(`/api/notes?slug=${encodeURIComponent(slug)}&course=${encodeURIComponent(courseId)}`, { cache: "no-store" });
   if (!res.ok) throw new Error("Impossible de lister les notes (serveur local indisponible ?)");
   return res.json();
 }
 async function readCourseNote(slug, courseId, name) {
-  const res = await fetch(`/api/notes/read?slug=${encodeURIComponent(slug)}&course=${encodeURIComponent(courseId)}&name=${encodeURIComponent(name)}`, { cache: "no-store" });
+  const res = await fetchLocalServer(`/api/notes/read?slug=${encodeURIComponent(slug)}&course=${encodeURIComponent(courseId)}&name=${encodeURIComponent(name)}`, { cache: "no-store" });
   if (!res.ok) throw new Error("Note introuvable");
   return res.json();
 }
 async function saveCourseNote(slug, courseId, name, title, text) {
-  const res = await fetch("/api/notes/save", {
+  const res = await fetchLocalServer("/api/notes/save", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ slug, course: courseId, name: name || "", title, text }),
@@ -906,7 +1047,7 @@ async function saveCourseNote(slug, courseId, name, title, text) {
   return res.json();
 }
 async function deleteCourseNote(slug, courseId, name) {
-  const res = await fetch("/api/notes/delete", {
+  const res = await fetchLocalServer("/api/notes/delete", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ slug, course: courseId, name }),
@@ -915,7 +1056,7 @@ async function deleteCourseNote(slug, courseId, name) {
 }
 async function uploadCourseNoteImage(slug, courseId, file) {
   const dataBase64 = await fileToBase64(file);
-  const res = await fetch("/api/notes/upload-image", {
+  const res = await fetchLocalServer("/api/notes/upload-image", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -932,17 +1073,34 @@ async function uploadCourseNoteImage(slug, courseId, file) {
 
 /* ---------- Résumés sur disque : S7-2026-2027/<Matière>/resumes/<Titre>.md ---------- */
 async function readCourseResume(slug, courseId) {
-  const res = await fetch(`/api/resumes/read?slug=${encodeURIComponent(slug)}&course=${encodeURIComponent(courseId)}`, { cache: "no-store" });
+  const res = await fetchLocalServer(`/api/resumes/read?slug=${encodeURIComponent(slug)}&course=${encodeURIComponent(courseId)}`, { cache: "no-store" });
   if (!res.ok) throw new Error("Impossible de lire le résumé sur disque (serveur local indisponible ?)");
   return res.json();
 }
 async function saveCourseResume(slug, courseId, text) {
-  const res = await fetch("/api/resumes/save", {
+  const res = await fetchLocalServer("/api/resumes/save", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ slug, course: courseId, text }),
   });
   if (!res.ok) throw new Error("Échec de l'enregistrement du résumé sur disque (serveur local indisponible ?)");
+  return res.json();
+}
+
+async function uploadAttachment(slug, courseId, file) {
+  const dataBase64 = await fileToBase64(file);
+  const res = await fetchLocalServer("/api/attachments/upload", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      slug: slug || "general",
+      course: courseId || "commun",
+      filename: file.name || "piece_jointe",
+      mime: file.type || "application/octet-stream",
+      dataBase64,
+    }),
+  });
+  if (!res.ok) throw new Error("Échec de l'enregistrement de la pièce jointe sur disque");
   return res.json();
 }
 
@@ -957,4 +1115,6 @@ window.EM_DB = {
   getLatestTest, saveTest,
   listCourseNotes, readCourseNote, saveCourseNote, deleteCourseNote, uploadCourseNoteImage,
   readCourseResume, saveCourseResume,
+  uploadAttachment,
+  getServerStatus, reportServerStatus, checkServerConnection,
 };

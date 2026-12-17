@@ -2030,5 +2030,195 @@ const providerCtx = loadScript('js/ai-providers.js', {
     assert.match(editorSrc, /uploadAndInsertImage\(view, file\)/);
   }
 
+  // EV-02 : Recherche globale transversale (groupement, surlignage, exclusions et repli hors ligne)
+  {
+    const mockSubjects = [
+      {
+        slug: 'edp',
+        name: 'Équations aux Dérivées Partielles',
+        shortName: 'EDP',
+        prof: 'Prof. Martin',
+        color: '#4f6df5',
+        excludedLibraryIds: ['cm-exclu'],
+        excludedTdFiles: ['S7-2026-2027/EDP/TD/TD_exclu.pdf'],
+        excludedCorrectionFiles: ['S7-2026-2027/EDP/Corr/Corr_exclu.pdf'],
+        excludedComplementFiles: ['S7-2026-2027/EDP/Comp/Comp_exclu.pdf'],
+        courses: [
+          { id: 'cm1', title: 'Formulation variationnelle', type: 'cours', libraryFile: 'S7-2026-2027/EDP/Cours1_Variationnel.pdf' },
+        ],
+      },
+      {
+        slug: 'ro',
+        name: 'Recherche Opérationnelle',
+        shortName: 'RO',
+        color: '#16a34a',
+        courses: [{ id: 'c1', title: 'Dualité et Simplexe', type: 'cours' }],
+      },
+    ];
+    const mockProgress = [
+      { key: 'edp::cm1', slug: 'edp', courseId: 'cm1', resume: { text: 'Théorème de Lax-Milgram et lemme de Céa.' } },
+    ];
+    const mockLibrary = {
+      edp: {
+        tdStatements: [
+          { label: 'TD 1 — Sobolev', file: 'S7-2026-2027/EDP/TD/TD1_Sobolev.pdf', kind: 'pdf' },
+          { label: 'TD Exclu — Sobolev', file: 'S7-2026-2027/EDP/TD/TD_exclu.pdf', kind: 'pdf' },
+        ],
+        correctionStatements: [
+          { label: 'Correction Sobolev', file: 'S7-2026-2027/EDP/Corr/Corr1_Sobolev.pdf', kind: 'pdf' },
+          { label: 'Correction exclue Sobolev', file: 'S7-2026-2027/EDP/Corr/Corr_exclu.pdf', kind: 'pdf' },
+        ],
+        complements: [
+          { label: 'Complément Sobolev', file: 'S7-2026-2027/EDP/Comp/Comp1_Sobolev.pdf', kind: 'pdf' },
+          { label: 'Complément exclu Sobolev', file: 'S7-2026-2027/EDP/Comp/Comp_exclu.pdf', kind: 'pdf' },
+        ],
+      },
+    };
+
+    const searchWin = loadScript('js/global-search.js', {
+      location: { protocol: 'http:', search: '' },
+      EM_COMMON: {
+        escapeHtml: (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])),
+        fileKindFromExt: (p) => (p.endsWith('.pdf') ? 'pdf' : 'other'),
+      },
+      EM_DB: {
+        getAllSubjects: async () => mockSubjects,
+        getSubjectLibrary: (slug) => mockLibrary[slug] || {},
+        DB: { getAll: async () => mockProgress },
+      },
+      fetch: async () => { throw new Error('offline'); },
+    }).window;
+
+    // Surlignage insensible aux accents + échappement XSS + mots vides ignorés + début de mot uniquement
+    const hi = searchWin.EM_SEARCH.highlightText('Théorème <script> de Lax-Milgram', 'theoreme lax');
+    assert.match(hi, /<mark class="gs-mark">Théorème<\/mark>/);
+    assert.match(hi, /<mark class="gs-mark">Lax<\/mark>/);
+    assert.match(hi, /&lt;script&gt;/);
+
+    const hiStop = searchWin.EM_SEARCH.highlightText('2.Modèles de probabilités : Fonction de densité f(x)', 'fonction de densité');
+    assert.match(hiStop, /2\.Modèles de probabilités/); // ni "dè" dans Modèles ni "de" isolé ne sont surlignés
+    assert.match(hiStop, /<mark class="gs-mark">Fonction de densité<\/mark>/); // l'expression complète est surlignée d'un seul bloc
+
+    const gsSrc = fs.readFileSync('js/global-search.js', 'utf8');
+    assert.match(gsSrc, /id="gs-close"/);
+    assert.match(gsSrc, /new AbortController\(\)/);
+
+    // Groupement par matière puis par type (subject < course < note < resume < support)
+    const grouped = searchWin.EM_SEARCH.groupResultsBySubject([
+      { subjectSlug: 'edp', subjectName: 'EDP', type: 'support', title: 'TD1', score: 20 },
+      { subjectSlug: 'ro', subjectName: 'RO', type: 'course', title: 'Simplexe', score: 90 },
+      { subjectSlug: 'edp', subjectName: 'EDP', type: 'note', title: 'Note 1', score: 50 },
+      { subjectSlug: 'edp', subjectName: 'EDP', type: 'course', title: 'Cours 1', score: 40 },
+    ]);
+    assert.equal(grouped.length, 2);
+    assert.equal(grouped[0].subjectSlug, 'ro');
+    assert.deepEqual(grouped[1].items.map((i) => i.type), ['course', 'note', 'support']);
+
+    // Repli hors ligne + respect strict des exclusions de bibliothèque
+    const sobolevRes = await searchWin.EM_SEARCH.search('sobolev');
+    assert.equal(sobolevRes.offline, true);
+    assert.deepEqual(
+      sobolevRes.results.map((r) => r.file).sort(),
+      [
+        'S7-2026-2027/EDP/Comp/Comp1_Sobolev.pdf',
+        'S7-2026-2027/EDP/Corr/Corr1_Sobolev.pdf',
+        'S7-2026-2027/EDP/TD/TD1_Sobolev.pdf',
+      ]
+    );
+
+    const resumeRes = await searchWin.EM_SEARCH.search('lemme de cea');
+    assert.equal(resumeRes.total, 1);
+    assert.equal(resumeRes.results[0].type, 'resume');
+    assert.equal(resumeRes.results[0].url, 'cours.html?slug=edp&id=cm1&tab=resume');
+
+    // Vérification de l'intégration sur les 6 pages principales et app-cours.js
+    for (const page of ['index.html', 'matiere.html', 'cours.html', 'planning.html', 'assistant.html', 'matiere-nouvelle.html']) {
+      const html = fs.readFileSync(page, 'utf8');
+      assert.match(html, /<script src="js\/global-search\.js"><\/script>/, `${page} doit charger js/global-search.js`);
+    }
+    const commonSrc = fs.readFileSync('js/common.js', 'utf8');
+    assert.match(commonSrc, /id="global-search-trigger"/);
+    const appCoursSrc = fs.readFileSync('js/app-cours.js', 'utf8');
+    assert.match(appCoursSrc, /preferredNoteName/);
+    assert.match(appCoursSrc, /url\.searchParams\.get\("note"\)/);
+  }
+
+  // EV-05 : Indicateur d'état du serveur local (connexion / hors ligne / reprise synchro)
+  {
+    let serverUp = false;
+    let pushedCount = 0;
+    const emittedEvents = [];
+    const statusCtx = loadScript('js/db.js', {
+      CustomEvent: function CustomEvent(type, init) {
+        this.type = type;
+        this.detail = init?.detail;
+      },
+      document: {
+        dispatchEvent: (ev) => { emittedEvents.push(ev); },
+      },
+      fetch: async (url, opts = {}) => {
+        if (!serverUp) throw new Error('ECONNREFUSED');
+        if (opts.method === 'POST' && url === '/api/state') {
+          pushedCount++;
+          return { ok: true, status: 204 };
+        }
+        return { ok: true, status: 200, json: async () => ({}) };
+      },
+    }).window;
+
+    // 1. Démarrage hors ligne : ne bloque pas, passe en état offline
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(statusCtx.EM_DB.getServerStatus().state, 'offline');
+    assert.equal(statusCtx.EM_DB.getServerStatus().pendingSync, false);
+
+    // 2. Écriture locale alors que le serveur est arrêté : réussit en IndexedDB + marque pendingSync
+    await statusCtx.EM_DB.DB.put('settings', { key: 'theme', value: 'dark' });
+    const afterOfflineWrite = statusCtx.EM_DB.getServerStatus();
+    assert.equal(afterOfflineWrite.state, 'offline');
+    assert.equal(afterOfflineWrite.pendingSync, true);
+
+    // 3. Retour du serveur : checkServerConnection repasse online et resynchronise les données en attente
+    serverUp = true;
+    const reconnected = await statusCtx.EM_DB.checkServerConnection({ syncIfPending: true });
+    assert.equal(reconnected, true);
+    assert.equal(pushedCount, 1);
+    const afterReconnect = statusCtx.EM_DB.getServerStatus();
+    assert.equal(afterReconnect.state, 'online');
+    assert.equal(afterReconnect.pendingSync, false);
+    assert.ok(emittedEvents.some((e) => e.type === 'em:serverstatus' && e.detail.state === 'offline'));
+    assert.ok(emittedEvents.some((e) => e.type === 'em:serverstatus' && e.detail.state === 'online'));
+
+    // 4. Vérification UI et CSS (indicateur discret + lisibilité fenêtre étroite)
+    const commonSrc = fs.readFileSync('js/common.js', 'utf8');
+    assert.match(commonSrc, /id="server-status-pill"/);
+    assert.match(commonSrc, /em:serverstatus/);
+    assert.match(commonSrc, /removeEventListener\("em:serverstatus"/);
+    const cssSrc = fs.readFileSync('css/style.css', 'utf8');
+    assert.match(cssSrc, /\.server-status-pill\.is-offline/);
+    assert.match(cssSrc, /@media \(max-width: 760px\)/);
+  }
+
+  // TECH-01 : Synchronisation granulaire SQLite (/api/state/item, /delete, /batch) & uploadAttachment
+  {
+    const calls = [];
+    const granCtx = loadScript('js/db.js', {
+      fetch: async (url, opts = {}) => {
+        calls.push({ url, method: opts.method || 'GET', body: opts.body ? JSON.parse(opts.body) : null });
+        if (url === '/api/state' && (!opts.method || opts.method === 'GET')) {
+          return { ok: true, status: 200, json: async () => ({}) };
+        }
+        return { ok: true, status: 200, json: async () => ({ ok: true }) };
+      },
+    }).window;
+
+    await granCtx.EM_DB.DB.put('settings', { key: 'k1', value: 'v1' });
+    await granCtx.EM_DB.DB.delete('settings', 'k1');
+    await granCtx.EM_DB.DB.batch([{ store: 'settings', value: { key: 'k2', value: 'v2' } }]);
+
+    const postUrls = calls.filter((c) => c.method === 'POST').map((c) => c.url);
+    assert.deepEqual(postUrls, ['/api/state/item', '/api/state/delete', '/api/state/batch']);
+    assert.equal(typeof granCtx.EM_DB.uploadAttachment, 'function');
+  }
+
   console.log('critical tests passed');
 })();

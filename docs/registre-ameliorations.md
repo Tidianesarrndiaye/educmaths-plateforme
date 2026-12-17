@@ -11,6 +11,8 @@ Ce registre recense les fonctionnalités ajoutées, les améliorations d’ergon
 
 | Date | Version / Cycle | Évolution | Type | Fichiers clés |
 |---|---|---|---|---|
+| 2026-12-16 | `3.6.0` | Indicateur d’état du serveur local (connexion / hors ligne + resynchro) et lisibilité fenêtre étroite (`EV-05`) | Amélioration | `js/db.js`, `js/common.js`, `js/global-search.js`, `css/style.css`, `tests/critical.test.js` |
+| 2026-12-16 | `3.6.0` | Recherche globale transversale (`Ctrl+K` / `/api/search`) sur matières, cours, notes, résumés et supports (`EV-02`) | Fonctionnalité | `outils/serveur.py`, `outils/search_index.py`, `js/global-search.js`, `js/common.js`, `js/app-cours.js`, `css/style.css`, pages HTML, `tests/test_global_search.py`, `tests/critical.test.js` |
 | 2026-12-15 | `3.3.2` | Fiabilisation dictée (capture micro sans coupure AEC/NS, bloc global Gemini Live, VAD 600 ms et `onResult` monotone) | Correctif | `js/ai-gemini.js`, `js/app-cours.js`, `js/dictation-transcript.js`, `tests/critical.test.js` |
 | 2026-12-15 | `3.3.0` | Dictée temps réel Gemini Live (`WebSocket`), bouton Arrêter / Nouvelle dictée et rétrogradation Live (`EV-12`) | Fonctionnalité | `cours.html`, `assistant.html`, `js/ai-gemini.js`, `js/dictation-transcript.js`, `js/app-cours.js`, `js/app-assistant.js`, `tests/critical.test.js` |
 | 2026-12-15 | `3.2.0` | Persistance des résumés sur disque (`resumes/`) & garde anti-réponse vide Gemini | Fonctionnalité | `outils/serveur.py`, `js/db.js`, `js/app-cours.js`, `js/ai-gemini.js`, `tests/critical.test.js`, `tests/test_serveur_logging.py` |
@@ -36,6 +38,28 @@ Ce registre recense les fonctionnalités ajoutées, les améliorations d’ergon
 ---
 
 ## Journal détaillé
+
+### Version 3.6.0 (`2026-12-16`)
+
+#### 2. Indicateur d’état du serveur local et lisibilité sur fenêtre étroite (`EV-05`)
+- **Date & référence** : `2026-12-16` · `3.6.0`
+- **Contexte** : Si le terminal du serveur local (`127.0.0.1`) est fermé en cours de session, les échecs de synchronisation `/api/state` ou d’accès aux notes disque restaient peu visibles ; sur fenêtre étroite, certains en-têtes, onglets et tableaux pouvaient aussi déborder.
+- **Solution mise en place** :
+  - **Suivi d’état dans `js/db.js`** : suivi de `online` / `offline` / `checking` et d’un drapeau `pendingSync` sur `pullFromServer`, `scheduleServerPush` et les appels `/api/notes*` / `/api/resumes*`, avec émission de `em:serverstatus` et fonction `checkServerConnection({ syncIfPending: true })` qui repousse automatiquement l’état IndexedDB vers `data/state.json` dès la reconnexion, sans jamais bloquer le mode hors ligne.
+  - **Pastille discrète dans la barre supérieure (`js/common.js`, `css/style.css`)** : indicateur `#server-status-pill` (discret en vert lorsque connecté, visible en ambre « Hors ligne » / « Hors ligne · en attente » en cas de perte), clic pour retester la connexion, reconnexion automatique au retour sur l’onglet (`focus`/`visibilitychange`) et nettoyage propre dans `cleanupNavigation`.
+  - **Lisibilité fenêtre étroite (`css/style.css`)** : adaptation responsive `<= 760px` / `<= 540px` (en-têtes repliables, barre d’onglets `.section-tabs` défilable horizontalement, `min-width: 0` sur les grilles/cartes et défilement horizontal sur les tableaux Markdown).
+- **Vérification / Garde-fous** : Tests de non-régression ajoutés dans `tests/critical.test.js` (démarrage hors ligne, écriture IndexedDB avec `pendingSync`, reconnexion et flush `POST /api/state`, nettoyage des écouteurs).
+
+#### 1. Recherche globale transversale (`EV-02`)
+- **Date & référence** : `2026-12-16` · `3.6.0`
+- **Contexte** : Le champ de recherche du menu latéral ne filtrait que les noms de matières et la recherche de dictée restait locale à un cours ; retrouver un théorème dans une note Markdown, un résumé ou un support imposait d’ouvrir plusieurs cours.
+- **Solution mise en place** :
+  - **Endpoint backend `GET /api/search` (`outils/serveur.py`)** : recherche insensible aux accents et multi-mots dans les matières, titres de cours, contenus de notes `.md` sur disque, résumés (disque + repli `state.json`) et supports de bibliothèque (`Cours`, `TD/TP`, `Corrections`, `Compléments`), avec extraction d’extraits contextualisés, compteurs par type et respect strict des exclusions (`deletedSubjectSlugs`, `excludedLibraryIds`, `excludedTdFiles`, `excludedCorrectionFiles`, `excludedComplementFiles`).
+  - **Modale de recherche globale (`js/global-search.js`, `js/common.js`, `css/style.css`, pages HTML)** : raccourci clavier `Ctrl+K` / `Cmd+K` et bouton dédié dans la barre supérieure, filtres par type (`Tout`, `Matières`, `Cours`, `Notes`, `Résumés`, `Supports`), option de portée « Matière actuelle », résultats groupés par matière et par type avec surlignage insensible aux accents, navigation clavier (`↑`/`↓`/`↵`/`Échap`) et repli transparent sur la recherche locale IndexedDB hors ligne.
+  - **Navigation directe vers une note (`js/app-cours.js`)** : prise en charge du paramètre `?note=<fichier>` lors du chargement initial et de la navigation SPA afin d’ouvrir directement la note correspondante.
+- **Vérification / Garde-fous** : Tests unitaires et HTTP Python ajoutés dans `tests/test_global_search.py` et tests JS de non-régression dans `tests/critical.test.js`.
+
+---
 
 ### Version 3.3.2 (`2026-12-15`)
 

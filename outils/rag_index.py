@@ -300,6 +300,15 @@ def classify_document(rel_path):
 
 
 def _load_existing_subjects(repo_root):
+    db_path = os.path.join(repo_root, "data", "educmaths.sqlite")
+    if os.path.isfile(db_path):
+        try:
+            import state_store
+            subjects = state_store.load_store_items(db_path, "subjects")
+            if isinstance(subjects, list):
+                return subjects
+        except Exception:
+            pass
     state_path = os.path.join(repo_root, "data", "state.json")
     if not os.path.isfile(state_path):
         return []

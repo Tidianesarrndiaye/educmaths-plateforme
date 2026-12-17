@@ -25,13 +25,10 @@ Usage :
 """
 import argparse
 import base64
-import collections
 import datetime
 import http.server
-import io
 import json
 import logging
-from logging.handlers import RotatingFileHandler
 import os
 import re
 import shutil
@@ -39,13 +36,15 @@ import socketserver
 import sys
 import threading
 import time
-import urllib.error
 import urllib.parse
 import urllib.request
-import wave
 
+import ai_proxy  # outils/ai_proxy.py (relais NVIDIA NIM, Riva gRPC, Groq Chat & Whisper)
 import importer_cours  # outils/importer_cours.py (même dossier que ce script)
+import log_utils  # outils/log_utils.py (configuration et analyse des logs)
 import rag_index  # outils/rag_index.py (index RAG local SQLite FTS5 + embeddings)
+import search_index  # outils/search_index.py (recherche globale transversale EV-02)
+import state_store  # outils/state_store.py (persistance SQLite WAL + pièces jointes sur disque)
 
 # Quand la sortie standard n'est pas un vrai terminal (redirigée vers un fichier, lancée
 # depuis certains launchers...), Python retombe sur l'encodage de la console Windows
@@ -64,9 +63,25 @@ REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file_
 _DEFAULT_REPO_ROOT = REPO_ROOT
 DATA_DIR = os.path.join(REPO_ROOT, "data")
 STATE_PATH = os.path.join(DATA_DIR, "state.json")
+_DEFAULT_STATE_PATH = STATE_PATH
+STATE_DB_PATH = os.path.join(DATA_DIR, "educmaths.sqlite")
+_DEFAULT_STATE_DB_PATH = STATE_DB_PATH
 RAG_DB_PATH = os.path.join(DATA_DIR, "rag_index.sqlite")
 _DEFAULT_RAG_DB_PATH = RAG_DB_PATH
 LOG_PATH = os.path.join(DATA_DIR, "serveur.log")
+
+
+def _get_state_db_path(repo_root=None, state_path=None):
+    """Résout le chemin de educmaths.sqlite en restant isolé si REPO_ROOT ou STATE_PATH est patché (tests)."""
+    if STATE_DB_PATH != _DEFAULT_STATE_DB_PATH:
+        return STATE_DB_PATH
+    effective_state_path = state_path or STATE_PATH
+    if state_path is not None or effective_state_path != _DEFAULT_STATE_PATH:
+        return os.path.join(os.path.dirname(os.path.abspath(effective_state_path)), "educmaths.sqlite")
+    effective_repo = repo_root or REPO_ROOT
+    if effective_repo != _DEFAULT_REPO_ROOT:
+        return os.path.join(effective_repo, "data", "educmaths.sqlite")
+    return STATE_DB_PATH
 
 
 def _get_rag_db_path():
@@ -87,46 +102,7 @@ if not logger.handlers:
 
 def setup_logging(log_path=LOG_PATH, verbose=False):
     """Configure la double sortie de logs : console (terminal) + fichier conservé."""
-    os.makedirs(os.path.dirname(os.path.abspath(log_path)), exist_ok=True)
-    logger.setLevel(logging.DEBUG)
-
-    # Réinitialise les handlers existants si déjà configurés
-    for handler in list(logger.handlers):
-        logger.removeHandler(handler)
-
-    # 1. Fichier de log persistant (RotatingFileHandler : max 5 Mo, 5 sauvegardes tournantes)
-    # Format standard, clair et facilement analysable avec date ISO complète et niveau
-    file_formatter = logging.Formatter(
-        "%(asctime)s [%(levelname)-7s] %(message)s",
-        datefmt="%Y-%m-%d %H:%M:%S"
-    )
-    file_handler = RotatingFileHandler(
-        log_path, maxBytes=5 * 1024 * 1024, backupCount=5, encoding="utf-8"
-    )
-    file_handler.setLevel(logging.DEBUG)  # Enregistre TOUT dans le fichier (y compris requêtes de synchro)
-    file_handler.setFormatter(file_formatter)
-    logger.addHandler(file_handler)
-
-    # 2. Sortie dans le terminal (console)
-    console_formatter = logging.Formatter(
-        "[%(asctime)s] %(message)s",
-        datefmt="%H:%M:%S"
-    )
-    console_handler = logging.StreamHandler(sys.stdout)
-    # En console, on évite le spam des sauvegardes d'état /api/state (autosave) sauf si --verbose
-    console_handler.setLevel(logging.DEBUG if verbose else logging.INFO)
-    console_handler.setFormatter(console_formatter)
-    logger.addHandler(console_handler)
-
-    # Capture des exceptions Python non interceptées dans le journal
-    def handle_exception(exc_type, exc_value, exc_traceback):
-        if issubclass(exc_type, KeyboardInterrupt):
-            sys.__excepthook__(exc_type, exc_value, exc_traceback)
-            return
-        logger.critical("Exception non interceptée :", exc_info=(exc_type, exc_value, exc_traceback))
-
-    sys.excepthook = handle_exception
-    return logger
+    return log_utils.setup_logging(logger, log_path=log_path, verbose=verbose)
 
 
 # Un segment de chemin (slug de matière, id de cours, nom de fichier de note) ne doit
@@ -134,45 +110,13 @@ def setup_logging(log_path=LOG_PATH, verbose=False):
 # viennent de l'URL/du corps de requête, donc potentiellement d'un client mal formé.
 _SAFE_SEGMENT_RE = re.compile(r"^[^\\/\x00]+$")
 
-
-NVIDIA_ENDPOINT = "https://integrate.api.nvidia.com/v1/chat/completions"
-GROQ_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions"
-GROQ_AUDIO_ENDPOINT = "https://api.groq.com/openai/v1/audio/transcriptions"
-NVIDIA_RIVA_URI = "grpc.nvcf.nvidia.com:443"
-NVIDIA_ASR_FUNCTION_IDS = {
-    "openai/whisper-large-v3": "b702f636-f60c-4a3d-a6f4-f3568c13bd7d",
-    "nvidia/canary-1b-asr": "b0e8b4a5-217c-40b7-9b96-17d84e666317",
-    "nvidia/canary-1b-v2": "b0e8b4a5-217c-40b7-9b96-17d84e666317",
-    "nvidia/parakeet-ctc-1.1b-asr": "1598d209-5e27-4d3c-8079-4751568b1081",
-    "nvidia/parakeet-tdt-0.6b-v3": "1598d209-5e27-4d3c-8079-4751568b1081",
-}
-_UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{12}$")
-
-
-def resolve_nvidia_asr_function_id(model_or_id):
-    key = (model_or_id or "").strip()
-    if _UUID_RE.match(key):
-        return key
-    return NVIDIA_ASR_FUNCTION_IDS.get(key, NVIDIA_ASR_FUNCTION_IDS["openai/whisper-large-v3"])
-
-
-def _normalize_riva_language(language, model_or_id, function_id):
-    raw = (language or "fr-FR").strip()
-    is_whisper = (
-        "whisper" in (model_or_id or "").lower()
-        or function_id == NVIDIA_ASR_FUNCTION_IDS["openai/whisper-large-v3"]
-    )
-    if is_whisper:
-        return raw.split("-")[0].split("_")[0].lower() or "fr"
-    return raw if "-" in raw else {"fr": "fr-FR", "en": "en-US", "ar": "ar-SA"}.get(raw.lower(), raw)
-
-
-def _extract_wav_pcm(audio_bytes):
-    try:
-        with wave.open(io.BytesIO(audio_bytes), "rb") as wf:
-            return wf.readframes(wf.getnframes()), wf.getframerate() or 16000, wf.getnchannels() or 1
-    except Exception:
-        return audio_bytes, 16000, 1
+# Ré-exports des constantes et utilitaires IA/audio (rétrocompatibilité tests et appelants)
+NVIDIA_ENDPOINT = ai_proxy.NVIDIA_ENDPOINT
+GROQ_ENDPOINT = ai_proxy.GROQ_ENDPOINT
+GROQ_AUDIO_ENDPOINT = ai_proxy.GROQ_AUDIO_ENDPOINT
+NVIDIA_RIVA_URI = ai_proxy.NVIDIA_RIVA_URI
+NVIDIA_ASR_FUNCTION_IDS = ai_proxy.NVIDIA_ASR_FUNCTION_IDS
+resolve_nvidia_asr_function_id = ai_proxy.resolve_nvidia_asr_function_id
 
 
 def _safe_segment(value):
@@ -270,10 +214,11 @@ def start_background_rag_sync(force=False):
 
 def load_state():
     with _state_write_lock:
-        if not os.path.exists(STATE_PATH):
-            raise ValueError("data/state.json introuvable — enregistre au moins une fois depuis la plateforme avant d'utiliser les notes")
-        with open(STATE_PATH, "r", encoding="utf-8") as f:
-            return json.load(f)
+        db_path = _get_state_db_path()
+        state = state_store.load_full_state(db_path, json_path=STATE_PATH, repo_root=REPO_ROOT, log=logger.info)
+        if not state:
+            raise ValueError("Base d'état introuvable — enregistre au moins une fois depuis la plateforme avant d'utiliser les notes")
+        return state
 
 
 def resolve_subject_folder(state, slug):
@@ -326,9 +271,10 @@ def resolve_course_resume_location(slug, course_id, state=None):
 
 
 def sync_resumes_to_disk(state=None):
-    """Matérialise en .md dans <Matière>/resumes/ les résumés non vides de state.json sans écraser les fichiers existants."""
+    """Matérialise en .md dans <Matière>/resumes/ les résumés non vides de la base locale sans écraser les fichiers existants."""
     if state is None:
-        if not os.path.exists(STATE_PATH):
+        db_path = _get_state_db_path()
+        if not os.path.exists(db_path) and not os.path.exists(STATE_PATH):
             return 0
         state = load_state()
     written = 0
@@ -373,6 +319,28 @@ def ensure_subject_folders(state):
         os.makedirs(path, exist_ok=True)
         subject["sourceFolder"] = folder
         subject["sourceFolders"] = list(dict.fromkeys([folder, *importer_cours.subject_source_folders(subject)]))
+
+
+# ---- Recherche globale transversale (EV-02, déléguée à outils/search_index.py) ----
+
+invalidate_search_cache = search_index.invalidate_search_cache
+
+
+def global_search(query, type_filter="all", slug_filter=None, limit=80, repo_root=None, state_path=None):
+    """Recherche transversale locale : matières, cours, notes .md, résumés et supports."""
+    effective_repo = repo_root or REPO_ROOT
+    effective_state = state_path or (STATE_PATH if effective_repo == REPO_ROOT else os.path.join(effective_repo, "data", "state.json"))
+    db_path = _get_state_db_path(repo_root=effective_repo, state_path=effective_state)
+    return search_index.global_search(
+        query,
+        type_filter=type_filter,
+        slug_filter=slug_filter,
+        limit=limit,
+        repo_root=effective_repo,
+        db_path=db_path,
+        state_path=effective_state,
+        log=logger.info,
+    )
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -444,12 +412,27 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if parsed.path == "/api/rag/status":
             self._handle_rag_status()
             return
+        if parsed.path == "/api/search":
+            self._handle_global_search(urllib.parse.parse_qs(parsed.query))
+            return
         super().do_GET()
 
     def do_POST(self):
         parsed = urllib.parse.urlsplit(self.path)
         if parsed.path == "/api/state":
             self._handle_post_state()
+            return
+        if parsed.path == "/api/state/item":
+            self._handle_post_state_item()
+            return
+        if parsed.path == "/api/state/delete":
+            self._handle_post_state_delete()
+            return
+        if parsed.path == "/api/state/batch":
+            self._handle_post_state_batch()
+            return
+        if parsed.path == "/api/attachments/upload":
+            self._handle_upload_attachment()
             return
         if parsed.path == "/api/subject/delete":
             self._handle_delete_subject()
@@ -490,202 +473,29 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.send_error(404, "Not found")
 
     def _relay_api_request(self, target_url, content_type, timeout=180, context_label="_relay_api_request", provider_label="API"):
-        """Relaie une requête POST JSON vers une API externe sans journaliser Authorization."""
-        length = int(self.headers.get("Content-Length", 0))
-        raw = self.rfile.read(length) if length else b""
-        req = urllib.request.Request(
-            target_url,
-            data=raw,
-            method="POST",
-            headers={
-                "Content-Type": content_type,
-                "Accept": "application/json",
-                "User-Agent": "EducMaths/1.0",
-                "Authorization": self.headers.get("Authorization", ""),
-            },
+        ai_proxy.relay_api_request(
+            self, target_url, content_type, logger,
+            timeout=timeout, context_label=context_label, provider_label=provider_label,
         )
-        try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                status, payload = resp.status, resp.read()
-        except urllib.error.HTTPError as exc:
-            status, payload = exc.code, exc.read()
-        except Exception as exc:
-            logger.warning(f"{self.address_string()} - [{context_label}] {provider_label} injoignable : {exc}")
-            self._send_json(502, {"error": {"message": f"{provider_label} injoignable : {exc}"}})
-            return
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(payload)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(payload)
 
     def _relay_nvidia_request(self, target_url, content_type, timeout=180, context_label="_handle_nvidia_proxy"):
-        """Relaie une requête POST vers NVIDIA NIM sans journaliser Authorization."""
         self._relay_api_request(
-            target_url,
-            content_type,
-            timeout=timeout,
-            context_label=context_label,
-            provider_label="NVIDIA",
+            target_url, content_type, timeout=timeout, context_label=context_label, provider_label="NVIDIA",
         )
 
     def _handle_nvidia_proxy(self):
-        """Relaie un appel chat/completions vers NVIDIA NIM : l'API NVIDIA n'envoie pas
-        d'en-têtes CORS, le navigateur ne peut donc pas l'appeler directement. La clé
-        (en-tête Authorization) est transmise telle quelle et n'est jamais journalisée."""
         self._relay_nvidia_request(NVIDIA_ENDPOINT, "application/json", timeout=180, context_label="_handle_nvidia_proxy")
 
     def _handle_groq_proxy(self):
-        """Relaie un appel chat/completions vers Groq (api.groq.com) afin d'éviter les blocages
-        CORS côté navigateur. La clé Authorization est transmise telle quelle sans être journalisée."""
         self._relay_api_request(
-            GROQ_ENDPOINT,
-            "application/json",
-            timeout=180,
-            context_label="_handle_groq_proxy",
-            provider_label="Groq",
+            GROQ_ENDPOINT, "application/json", timeout=180, context_label="_handle_groq_proxy", provider_label="Groq",
         )
 
     def _handle_groq_audio_proxy(self):
-        """Transcrit un extrait audio WAV en base64 via Groq Whisper (multipart/form-data)
-        sans journaliser la clé Authorization."""
-        try:
-            body = self._read_json_body()
-            audio_b64 = body.get("audioBase64") or ""
-            model = (body.get("model") or "whisper-large-v3-turbo").strip()
-            language = (body.get("language") or "fr-FR").strip()
-            prompt = (body.get("prompt") or "").strip()
-            if not audio_b64:
-                self._send_json(400, {"error": {"message": "audioBase64 manquant."}})
-                return
-            audio_bytes = base64.b64decode(audio_b64)
-        except Exception as exc:
-            self._send_json(400, {"error": {"message": f"Requête audio Groq invalide : {exc}"}})
-            return
-
-        lang_iso = language.split("-")[0].split("_")[0].lower() or "fr"
-        boundary = f"----EducMathsGroqBoundary{int(time.time() * 1000)}"
-        parts = []
-
-        def add_field(name, value):
-            parts.append(
-                f"--{boundary}\r\n"
-                f'Content-Disposition: form-data; name="{name}"\r\n\r\n'
-                f"{value}\r\n".encode("utf-8")
-            )
-
-        parts.append(
-            (
-                f"--{boundary}\r\n"
-                f'Content-Disposition: form-data; name="file"; filename="audio.wav"\r\n'
-                f"Content-Type: audio/wav\r\n\r\n"
-            ).encode("utf-8")
-            + audio_bytes
-            + b"\r\n"
-        )
-        add_field("model", model)
-        add_field("language", lang_iso)
-        add_field("response_format", "json")
-        if prompt:
-            add_field("prompt", prompt[:400])
-        parts.append(f"--{boundary}--\r\n".encode("utf-8"))
-        multipart_body = b"".join(parts)
-
-        req = urllib.request.Request(
-            GROQ_AUDIO_ENDPOINT,
-            data=multipart_body,
-            method="POST",
-            headers={
-                "Content-Type": f"multipart/form-data; boundary={boundary}",
-                "Accept": "application/json",
-                "User-Agent": "EducMaths/1.0",
-                "Authorization": self.headers.get("Authorization", ""),
-            },
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=180) as resp:
-                status, payload = resp.status, resp.read()
-        except urllib.error.HTTPError as exc:
-            status, payload = exc.code, exc.read()
-        except Exception as exc:
-            logger.warning(f"{self.address_string()} - [_handle_groq_audio_proxy] Groq injoignable : {exc}")
-            self._send_json(502, {"error": {"message": f"Groq injoignable : {exc}"}})
-            return
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(payload)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(payload)
+        ai_proxy.handle_groq_audio_proxy(self, logger)
 
     def _handle_nvidia_audio_proxy(self):
-        """Transcrit un extrait audio WAV via NVIDIA Riva gRPC (grpc.nvcf.nvidia.com:443)."""
-        try:
-            body = self._read_json_body()
-            audio_b64 = body.get("audioBase64") or ""
-            model = body.get("model") or ""
-            language = body.get("language") or "fr-FR"
-            if not audio_b64:
-                raise ValueError("audioBase64 manquant")
-            audio_bytes = base64.b64decode(audio_b64)
-        except Exception as exc:
-            self._send_json(400, {"error": {"message": f"Requête audio invalide : {exc}"}})
-            return
-
-        auth_header = (self.headers.get("Authorization") or "").strip()
-        if not auth_header:
-            self._send_json(401, {"error": {"message": "En-tête Authorization manquant."}})
-            return
-
-        try:
-            import riva.client  # type: ignore
-        except ImportError as exc:
-            logger.warning(f"{self.address_string()} - [_handle_nvidia_audio_proxy] nvidia-riva-client absent : {exc}")
-            self._send_json(501, {"error": {"message": "Le module Python nvidia-riva-client n'est pas installé (lance avec uv run python outils/serveur.py)."}})
-            return
-
-        function_id = resolve_nvidia_asr_function_id(model)
-        lang_code = _normalize_riva_language(language, model, function_id)
-        pcm_bytes, sample_rate, channels = _extract_wav_pcm(audio_bytes)
-
-        try:
-            auth = riva.client.Auth(
-                uri=NVIDIA_RIVA_URI,
-                use_ssl=True,
-                metadata_args=[
-                    ["authorization", auth_header],
-                    ["function-id", function_id],
-                ],
-            )
-            asr_service = riva.client.ASRService(auth)
-            config = riva.client.RecognitionConfig(
-                encoding=riva.client.AudioEncoding.LINEAR_PCM,
-                sample_rate_hertz=sample_rate,
-                audio_channel_count=channels,
-                language_code=lang_code,
-                max_alternatives=1,
-                enable_automatic_punctuation=True,
-            )
-            response = asr_service.offline_recognize(pcm_bytes, config)
-            transcript = " ".join(
-                res.alternatives[0].transcript.strip()
-                for res in getattr(response, "results", [])
-                if getattr(res, "alternatives", None) and res.alternatives[0].transcript.strip()
-            ).strip()
-            self._send_json(200, {"text": transcript})
-        except Exception as exc:
-            code_name = getattr(getattr(exc, "code", lambda: None)(), "name", "")
-            detail = getattr(exc, "details", lambda: None)() or str(exc)
-            http_status = {
-                "UNAUTHENTICATED": 401,
-                "PERMISSION_DENIED": 403,
-                "NOT_FOUND": 404,
-                "INVALID_ARGUMENT": 400,
-                "RESOURCE_EXHAUSTED": 429,
-            }.get(code_name, 502)
-            logger.warning(f"{self.address_string()} - [_handle_nvidia_audio_proxy] Erreur Riva ({code_name or http_status}) : {detail}")
-            self._send_json(http_status, {"error": {"message": detail}})
+        ai_proxy.handle_nvidia_audio_proxy(self, logger)
 
     def _handle_import_library(self):
         try:
@@ -695,23 +505,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self._send_json(500, {"ok": False, "error": str(exc) or type(exc).__name__})
             return
         logger.info(f"{self.address_string()} - Import de la bibliothèque : {len(result['added'])} nouveau(x) fichier(s) sur {result['files']}")
+        invalidate_search_cache()
         start_background_rag_sync(force=False)
         self._send_json(200, {"ok": True, **result})
 
     def _handle_get_state(self):
         with _state_write_lock:
-            if os.path.exists(STATE_PATH):
-                with open(STATE_PATH, "r", encoding="utf-8") as f:
-                    body = f.read()
-            else:
-                body = "{}"
-        payload = body.encode("utf-8")
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(payload)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(payload)
+            db_path = _get_state_db_path()
+            state = state_store.load_full_state(db_path, json_path=STATE_PATH, repo_root=REPO_ROOT, log=logger.info)
+        self._send_json(200, state if state else {})
 
     def _handle_delete_subject(self):
         try:
@@ -730,7 +532,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         removed = []
         try:
             with _state_write_lock:
-                state = load_state() if os.path.exists(STATE_PATH) else {"stores": {"subjects": []}}
+                db_path = _get_state_db_path()
+                state = state_store.load_full_state(db_path, json_path=STATE_PATH, repo_root=REPO_ROOT, log=logger.info) or {"stores": {"subjects": []}}
                 remaining_subjects = [
                     subject for subject in state.get("stores", {}).get("subjects", [])
                     if subject.get("slug") != slug
@@ -761,6 +564,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             logger.warning(f"{self.address_string()} - Resynchronisation après suppression impossible : {exc}")
 
         logger.info(f"{self.address_string()} - Matière supprimée : {slug}; dossiers retirés : {', '.join(removed) or 'aucun'}")
+        invalidate_search_cache()
         self._send_json(200, {"ok": True, "removed": removed})
 
     def _handle_post_state(self):
@@ -778,25 +582,134 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         try:
             with _state_write_lock, _library_sync_lock:
                 ensure_subject_folders(dump)
-                # Un seul écrivain, puis remplacement atomique de l'état complet.
-                _atomic_write_json(STATE_PATH, dump)
+                db_path = _get_state_db_path()
+                state_store.save_full_state(db_path, dump, repo_root=REPO_ROOT)
         except (OSError, ValueError) as exc:
             logger.error(f"{self.address_string()} - Sauvegarde impossible : {exc}")
             self._send_json(500, {"ok": False, "error": str(exc)})
             return
 
-        logger.debug(f"{self.address_string()} - État persisté dans {STATE_PATH} ({length} octets)")
+        logger.debug(f"{self.address_string()} - État complet persisté dans SQLite ({length} octets reçus)")
+        invalidate_search_cache()
         self.send_response(204)
         self.end_headers()
 
+    def _handle_post_state_item(self):
+        try:
+            body = self._read_json_body()
+            store = str(body.get("store") or "").strip()
+            value = body.get("value")
+            key = body.get("key")
+            if store not in state_store.STORE_KEY_PATHS or not isinstance(value, dict):
+                raise ValueError("store ou value invalide")
+        except Exception as exc:
+            logger.warning(f"{self.address_string()} - [_handle_post_state_item] Corps invalide : {exc}")
+            self.send_error(400, f"Corps invalide : {exc}")
+            return
+
+        try:
+            with _state_write_lock, _library_sync_lock:
+                if store == "subjects":
+                    ensure_subject_folders({"stores": {"subjects": [value]}})
+                db_path = _get_state_db_path()
+                cleaned_val, extracted = state_store.put_item(db_path, store, value, key=key, repo_root=REPO_ROOT)
+        except (OSError, ValueError) as exc:
+            logger.error(f"{self.address_string()} - Sauvegarde unitaire impossible : {exc}")
+            self._send_json(500, {"ok": False, "error": str(exc)})
+            return
+
+        invalidate_search_cache()
+        self._send_json(200, {"ok": True, "value": cleaned_val, "extractedAttachments": extracted})
+
+    def _handle_post_state_delete(self):
+        try:
+            body = self._read_json_body()
+            store = str(body.get("store") or "").strip()
+            key = body.get("key")
+            if store not in state_store.STORE_KEY_PATHS or key is None or str(key) == "":
+                raise ValueError("store ou key invalide")
+        except Exception as exc:
+            logger.warning(f"{self.address_string()} - [_handle_post_state_delete] Corps invalide : {exc}")
+            self.send_error(400, f"Corps invalide : {exc}")
+            return
+
+        try:
+            with _state_write_lock:
+                db_path = _get_state_db_path()
+                state_store.delete_item(db_path, store, key)
+        except (OSError, ValueError) as exc:
+            logger.error(f"{self.address_string()} - Suppression unitaire impossible : {exc}")
+            self._send_json(500, {"ok": False, "error": str(exc)})
+            return
+
+        invalidate_search_cache()
+        self.send_response(204)
+        self.end_headers()
+
+    def _handle_post_state_batch(self):
+        try:
+            body = self._read_json_body()
+            changes = body.get("changes")
+            if not isinstance(changes, list):
+                raise ValueError("changes doit être une liste")
+        except Exception as exc:
+            logger.warning(f"{self.address_string()} - [_handle_post_state_batch] Corps invalide : {exc}")
+            self.send_error(400, f"Corps invalide : {exc}")
+            return
+
+        try:
+            with _state_write_lock, _library_sync_lock:
+                subject_values = [
+                    c["value"] for c in changes
+                    if isinstance(c, dict) and not c.get("delete") and c.get("store") == "subjects" and isinstance(c.get("value"), dict)
+                ]
+                if subject_values:
+                    ensure_subject_folders({"stores": {"subjects": subject_values}})
+                db_path = _get_state_db_path()
+                extracted = state_store.apply_batch(db_path, changes, repo_root=REPO_ROOT)
+        except (OSError, ValueError) as exc:
+            logger.error(f"{self.address_string()} - Sauvegarde par lot impossible : {exc}")
+            self._send_json(500, {"ok": False, "error": str(exc)})
+            return
+
+        invalidate_search_cache()
+        self._send_json(200, {"ok": True, "extractedAttachments": extracted})
+
+    def _handle_upload_attachment(self):
+        """Enregistre une pièce jointe binaire (TD, PDF, image) sous data/attachments/<slug>/<course>/."""
+        try:
+            body = self._read_json_body()
+            slug = _safe_segment(body.get("slug") or "general")
+            course = _safe_segment(body.get("course") or "commun")
+            filename = str(body.get("filename") or "piece_jointe").strip()
+            mime = str(body.get("mime") or "application/octet-stream").strip()
+            data_b64 = body.get("dataBase64") or ""
+            if not data_b64:
+                raise ValueError("dataBase64 manquant")
+            raw_bytes = base64.b64decode(data_b64)
+            rel_path, size = state_store.save_attachment_bytes(
+                REPO_ROOT, slug=slug, course_id=course, filename=filename, raw_bytes=raw_bytes, mime=mime
+            )
+        except Exception as exc:
+            logger.warning(f"{self.address_string()} - [_handle_upload_attachment] Requête invalide : {exc}")
+            self._send_json(400, {"ok": False, "error": str(exc)})
+            return
+
+        logger.info(f"{self.address_string()} - Pièce jointe enregistrée sur disque : {rel_path} ({size} octets)")
+        self._send_json(200, {"ok": True, "file": rel_path, "size": size, "name": filename, "mime": mime})
+
     def _send_json(self, status, obj):
         payload = json.dumps(obj, ensure_ascii=False).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(payload)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(payload)
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(payload)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(payload)
+        except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
+            # Client déconnecté / requête annulée (ex. AbortController pendant la saisie)
+            logger.debug(f"{self.address_string()} - Réponse annulée par le client (HTTP {status})")
 
     def _read_json_body(self):
         length = int(self.headers.get("Content-Length", 0))
@@ -906,6 +819,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             pass
 
         stat = os.stat(final_path)
+        invalidate_search_cache()
         logger.info(f"{self.address_string()} - Note enregistrée : {desired_name} ({stat.st_size} octets)")
         self._send_json(200, {
             "name": desired_name,
@@ -930,6 +844,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 rag_index.remove_single_file(REPO_ROOT, _get_rag_db_path(), full)
             except Exception:
                 pass
+            invalidate_search_cache()
         self.send_response(204)
         self.end_headers()
 
@@ -1029,6 +944,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         except Exception:
             pass
         stat = os.stat(full)
+        invalidate_search_cache()
         logger.info(f"{self.address_string()} - Résumé enregistré : {filename} ({stat.st_size} octets)")
         self._send_json(200, {
             "name": filename,
@@ -1036,6 +952,37 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             "size": stat.st_size,
             "deleted": False,
         })
+
+    # ---- Recherche globale transversale (EV-02) ----
+
+    def _handle_global_search(self, query_params):
+        q = (query_params.get("q", [""])[0] or "").strip()
+        type_filter = (query_params.get("type", ["all"])[0] or "all").strip().lower()
+        slug_filter = (query_params.get("slug", [""])[0] or "").strip() or None
+        raw_limit = (query_params.get("limit", ["80"])[0] or "80").strip()
+        try:
+            limit = int(raw_limit)
+        except ValueError:
+            limit = 80
+        if slug_filter:
+            try:
+                slug_filter = _safe_segment(slug_filter)
+            except ValueError as exc:
+                self.send_error(400, str(exc))
+                return
+        try:
+            payload = global_search(
+                q,
+                type_filter=type_filter,
+                slug_filter=slug_filter,
+                limit=limit,
+                repo_root=REPO_ROOT,
+                state_path=STATE_PATH,
+            )
+            self._send_json(200, payload)
+        except Exception as exc:
+            logger.error(f"{self.address_string()} - [_handle_global_search] Erreur : {exc}", exc_info=True)
+            self._send_json(500, {"ok": False, "error": str(exc)})
 
     # ---- Index RAG local (SQLite FTS5 BM25 + embeddings Gemini optionnels) ----
 
@@ -1122,128 +1069,7 @@ class ThreadingHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
 
 def analyser_logs(log_path=LOG_PATH):
     """Analyse le fichier de log et affiche un rapport complet et structuré."""
-    if not os.path.exists(log_path):
-        print(f"⚠️ Fichier de logs introuvable : {log_path}")
-        print("Lance d'abord le serveur (python3 outils/serveur.py) pour générer des logs.")
-        return 1
-
-    file_size = os.path.getsize(log_path)
-    size_str = f"{file_size / 1024:.1f} Ko" if file_size < 1024 * 1024 else f"{file_size / (1024 * 1024):.1f} Mo"
-
-    total_lines = 0
-    level_counts = collections.Counter()
-    http_methods = collections.Counter()
-    status_counts = collections.Counter()
-    ip_counts = collections.Counter()
-    top_paths = collections.Counter()
-    notes_actions = collections.Counter()
-    notes_distinctes = set()
-    errors = []
-    first_time = None
-    last_time = None
-
-    log_line_pattern = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) \[(\w+)\s*\] (.*)$")
-    req_pattern = re.compile(r"^([\d\.]+|localhost|[a-f0-9:]+) - \"([A-Z]+)\s+([^\s\"]+)\s+HTTP/[\d\.]+\"\s+(\d{3})")
-    # Chaque frappe déclenche une auto-sauvegarde (debounce 900 ms) qui écrit la même
-    # ligne "Note enregistrée" qu'un vrai clic sur "Enregistrer" : le nombre d'écritures
-    # ne reflète donc pas le nombre de notes réelles. On déduplique par nom de fichier.
-    note_pattern = re.compile(r"Note (enregistrée|supprimée|renommée) : (.+)$")
-
-    with open(log_path, "r", encoding="utf-8", errors="replace") as f:
-        for line in f:
-            total_lines += 1
-            m = log_line_pattern.match(line)
-            if not m:
-                continue
-            ts, level, rest = m.group(1), m.group(2).upper(), m.group(3)
-            if first_time is None:
-                first_time = ts
-            last_time = ts
-            level_counts[level] += 1
-
-            rm = req_pattern.search(rest)
-            if rm:
-                ip, method, path, status = rm.group(1), rm.group(2), rm.group(3), int(rm.group(4))
-                ip_counts[ip] += 1
-                http_methods[method] += 1
-                status_counts[status] += 1
-                clean_path = path.split("?")[0]
-                top_paths[clean_path] += 1
-
-            nm = note_pattern.search(rest)
-            if nm:
-                action, detail = nm.group(1), nm.group(2)
-                notes_actions[action] += 1
-                if action == "enregistrée":
-                    # Ne retirer que le suffixe " (N octets)" : certains titres de notes
-                    # contiennent eux-mêmes des parenthèses (ex. "Note sans titre (2).md").
-                    notes_distinctes.add(re.sub(r"\s\(\d+ octets\)$", "", detail).strip())
-                elif action == "renommée" and "->" in detail:
-                    notes_distinctes.add(detail.split("->")[-1].strip())
-
-            if level in ("WARNING", "ERROR", "CRITICAL") or (rm and int(rm.group(4)) >= 400):
-                errors.append(f"[{ts}] [{level}] {rest.strip()}")
-
-    print("=" * 64)
-    print("EducMaths — Rapport d'analyse du journal des logs")
-    print("=" * 64)
-    print(f"Fichier  : {log_path} ({size_str}, {total_lines} lignes)")
-    if first_time:
-        print(f"Période  : du {first_time} au {last_time}")
-    print()
-
-    print("📊 Répartition des événements :")
-    for lvl in ["INFO", "DEBUG", "WARNING", "ERROR", "CRITICAL"]:
-        if level_counts[lvl]:
-            print(f"  • {lvl:<9} : {level_counts[lvl]:>5}")
-
-    total_reqs = sum(http_methods.values())
-    print()
-    print(f"🌐 Requêtes HTTP ({total_reqs} au total) :")
-    if status_counts:
-        print("  Codes de statut :")
-        status_names = {
-            200: "OK", 204: "No Content", 304: "Not Modified",
-            400: "Bad Request", 404: "Not Found", 500: "Internal Error"
-        }
-        for st, count in sorted(status_counts.items()):
-            desc = status_names.get(st, "")
-            print(f"    - {st} ({desc:<12}) : {count:>5}")
-
-    if ip_counts:
-        print("  Clients connectés (adresses IP) :")
-        for ip, count in ip_counts.most_common(5):
-            kind = "(PC local)" if ip in ("127.0.0.1", "localhost", "::1") else "(Réseau externe)"
-            print(f"    - {ip:<16} {kind:<16} : {count:>5} requêtes")
-
-    if top_paths:
-        print()
-        print("📄 Ressources les plus sollicitées :")
-        for p, count in top_paths.most_common(8):
-            print(f"  • {p:<36} : {count:>4} fois")
-
-    if notes_actions:
-        print()
-        print("📝 Activité sur les notes de cours :")
-        if "enregistrée" in notes_actions:
-            print(f"  • Notes réelles (fichiers distincts) : {len(notes_distinctes):>4}")
-            print(f"  • Écritures enregistrées (dont auto-sauvegarde) : {notes_actions['enregistrée']:>4}")
-        for act, count in notes_actions.items():
-            if act == "enregistrée":
-                continue
-            print(f"  • Notes {act:<12} : {count:>4}")
-
-    if errors:
-        print()
-        print(f"⚠️ Avertissements / Erreurs ({len(errors)} au total, 5 plus récentes) :")
-        for err in errors[-5:]:
-            print(f"  • {err}")
-    else:
-        print()
-        print("✅ Aucune erreur enregistrée dans le journal.")
-
-    print("=" * 64)
-    return 0
+    return log_utils.analyser_logs(log_path)
 
 
 def main():
@@ -1261,6 +1087,12 @@ def main():
 
     os.makedirs(DATA_DIR, exist_ok=True)
     setup_logging(args.log_file, verbose=args.verbose)
+
+    # Migration automatique et sans perte de data/state.json -> data/educmaths.sqlite (TECH-01)
+    try:
+        state_store.migrate_json_if_needed(_get_state_db_path(), STATE_PATH, repo_root=REPO_ROOT, log=logger.info)
+    except Exception as exc:
+        logger.warning(f"Migration SQLite initiale impossible : {exc}")
 
     # Import automatique des nouveaux fichiers de S7-2026-2027/ à chaque démarrage ; un
     # échec ne doit jamais empêcher le serveur de démarrer (le bouton du site reste dispo).
@@ -1282,7 +1114,7 @@ def main():
 
     server = ThreadingHTTPServer((HOST, args.port), Handler)
     logger.info(f"EducMaths — serveur démarré sur http://localhost:{args.port}/ (écoute {HOST}:{args.port} uniquement)")
-    logger.info(f"Données d'état persistées dans : {STATE_PATH}")
+    logger.info(f"Données d'état persistées dans : {_get_state_db_path()}")
     logger.info(f"Journal des logs conservé dans : {args.log_file}")
     print(f"\n👉 Sur cet ordinateur uniquement : http://localhost:{args.port}/index.html")
     print(f"🔒 Accès réseau désactivé (écoute limitée à {HOST}:{args.port}).")
