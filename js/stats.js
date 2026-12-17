@@ -112,7 +112,7 @@ function buildRevisionPlan(subjects, { limit = 5 } = {}) {
         slug: s.slug, subjectName: s.name, color: s.color,
         courseId: c.id, courseTitle: c.title,
         priority, daysToExam: s.daysToExam, examLabel: s.examLabel || "Examen",
-        lastScore, completed,
+        lastScore, completed, examIso: s.examIso || null,
         reminder: s.daysToExam <= REVISION_REMINDER_DAYS,
         reason: lastScore !== null ? `Dernier test : ${Math.round(lastScore)}%` : completed ? "Terminé, jamais testé" : "Non travaillé",
       });
@@ -134,7 +134,7 @@ async function computeRevisionPlan(options = {}) {
       if (!ev) continue;
       const iso = await EM_DATE.realDateFor(ev.week_index, ev.day_offset);
       const diff = EM_DATE.daysUntil(iso);
-      if (diff >= 0 && (!best || diff < best.diff)) best = { diff, key };
+      if (diff >= 0 && (!best || diff < best.diff)) best = { diff, key, iso };
     }
     if (!best) continue;
     const progresses = await EM_DB.getAllProgressForSubject(sub.slug);
@@ -149,7 +149,7 @@ async function computeRevisionPlan(options = {}) {
       slug: sub.slug, name: full.shortName || full.name, color: full.color,
       courses: full.courses || [],
       progress: Object.fromEntries(progresses.map((p) => [p.courseId, p])),
-      lastScores, daysToExam: best.diff,
+      lastScores, daysToExam: best.diff, examIso: best.iso,
       examLabel: best.key === "exam" ? "Examen" : "Rattrapage",
     });
   }

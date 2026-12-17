@@ -38,7 +38,10 @@
         <hr class="sep" />
         <h3 style="font-size:14px;">🎯 À réviser en priorité</h3>
         <div id="revision-box" style="margin-top:10px; font-size:13px;"></div>
-        <a href="planning.html" class="btn sm block" style="margin-top:14px;">Voir l'emploi du temps complet →</a>
+        <div style="display:flex; gap:8px; margin-top:14px; flex-wrap:wrap;">
+          <button type="button" id="revision-full-btn" class="btn sm" style="flex:1; justify-content:center;">🎯 Toutes les priorités</button>
+          <a href="planning.html" class="btn sm" style="flex:1; justify-content:center;">📅 Emploi du temps complet</a>
+        </div>
       </div>
     </div>
   </main>
@@ -58,6 +61,7 @@
 <script src="js/ai-groq.js"></script>
 <script src="js/ai-providers.js"></script>
 <script src="js/stats.js"></script>
+  <script src="js/edt-import.js"></script>
 <script src="vendor/katex/katex.min.js"></script>
 <script src="vendor/katex/auto-render.min.js"></script>
 <script src="js/common.js"></script>
