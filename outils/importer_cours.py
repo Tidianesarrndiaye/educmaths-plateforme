@@ -237,6 +237,13 @@ def resolve_folder_meta(folder, subjects, previous_library=None):
 
 
 def load_saved_subjects(repo_root):
+    db_path = os.path.join(repo_root, "data", "educmaths.sqlite")
+    if os.path.exists(db_path):
+        try:
+            import state_store
+            return state_store.load_store_items(db_path, "subjects")
+        except Exception:
+            pass
     path = os.path.join(repo_root, "data", "state.json")
     if not os.path.exists(path):
         return []

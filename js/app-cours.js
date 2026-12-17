@@ -28,7 +28,16 @@ function navigateOut(targetUrl, { historyMode = "replace", reloadSidebarSubjects
 
 /* ---------------- Utilitaires blocs de contenu depuis pièce jointe stockée ---------------- */
 
-function blockFromStoredAttachment(att) {
+async function blockFromStoredAttachment(att) {
+  if (!att) return null;
+  if (att.file && !att.data) {
+    const kind = att.mime && att.mime.startsWith("image/") ? "image"
+      : att.mime === "application/pdf" ? "pdf"
+      : fileKindFromExt(att.name || att.file);
+    const block = await EM_COMMON.fetchLibraryFileBlock(att.file, kind, att.name || "Pièce jointe");
+    if (block) return block;
+    return { type: "text", text: `[Pièce jointe "${att.name || att.file}" introuvable sur disque]` };
+  }
   if (att.mime && att.mime.startsWith("image/")) {
     return { type: "image", source: { type: "base64", media_type: att.mime, data: att.data } };
   }
@@ -59,6 +68,11 @@ function fileKindFromExt(name) {
 }
 
 async function openViewerForAttachment(att) {
+  if (!att) return;
+  if (att.file && !att.data) {
+    EM_COMMON.openLibraryFile(att.file, att.name, { slug: SLUG, courseId: COURSE_ID });
+    return;
+  }
   const kind = att.mime && att.mime.startsWith("image/") ? "image"
     : att.mime === "application/pdf" ? "pdf"
     : fileKindFromExt(att.name);
@@ -112,8 +126,23 @@ function base64ToBlobUrl(base64, mime) {
 }
 
 async function fileInputToAttachment(file) {
+  const addedAt = new Date().toISOString();
+  if (typeof EM_DB.uploadAttachment === "function") {
+    try {
+      const uploaded = await EM_DB.uploadAttachment(SLUG, COURSE_ID, file);
+      if (uploaded && uploaded.file) {
+        return {
+          name: file.name,
+          mime: file.type || uploaded.mime || "application/octet-stream",
+          file: uploaded.file,
+          size: uploaded.size ?? file.size,
+          addedAt,
+        };
+      }
+    } catch (_) { /* repli hors ligne en base64 dans IndexedDB */ }
+  }
   const data = await EM_DB.fileToBase64(file);
-  return { name: file.name, mime: file.type || "application/octet-stream", data, addedAt: new Date().toISOString() };
+  return { name: file.name, mime: file.type || "application/octet-stream", data, addedAt };
 }
 
 /* ---------------- Header ---------------- */
@@ -548,7 +577,7 @@ function initContentTab() {
     }
   });
 
-  const reloadForCourse = async (seq = NAVIGATION_SEQ) => {
+  const reloadForCourse = async (seq = NAVIGATION_SEQ, { preferredNoteName = null } = {}) => {
     clearTimeout(autosaveTimer);
     autosaveTimer = null;
     clearNoteFormatUndoFn?.();
@@ -556,13 +585,18 @@ function initContentTab() {
     renderAttachments();
     const notes = await refreshNotesList(null);
     if (seq !== NAVIGATION_SEQ) return;
-    if (notes && notes.length && currentNoteName === null && document.getElementById("note-editor").style.display === "none") {
-      await openNote(notes[0].name, seq);
-    } else if (!notes || !notes.length) {
+    if (notes && notes.length) {
+      const wanted = preferredNoteName ? notes.find((n) => n.name === preferredNoteName) : null;
+      if (wanted) {
+        await openNote(wanted.name, seq);
+      } else if (currentNoteName === null && document.getElementById("note-editor").style.display === "none") {
+        await openNote(notes[0].name, seq);
+      }
+    } else {
       showEmptyNoteState();
     }
   };
-  reloadForCourse(NAVIGATION_SEQ);
+  reloadForCourse(NAVIGATION_SEQ, { preferredNoteName: qsc("note") });
 
   document.getElementById("attach-input").addEventListener("change", async (e) => {
     const files = Array.from(e.target.files || []);
@@ -584,7 +618,7 @@ function initContentTab() {
     }
   };
 
-  return { flushPendingNoteSave, reloadForCourse, destroy };
+  return { flushPendingNoteSave, reloadForCourse, openNoteByName: (name) => openNote(name, NAVIGATION_SEQ), destroy };
 }
 
 /* ---------------- Transcription vocale des notes ----------------
@@ -2365,7 +2399,8 @@ async function courseContextBlocks() {
     }
   } catch (_) { /* serveur local indisponible : on continue sans les notes */ }
   for (const att of PROGRESS.content.attachments || []) {
-    blocks.push(blockFromStoredAttachment(att));
+    const block = await blockFromStoredAttachment(att);
+    if (block) blocks.push(block);
   }
   return markLastBlockCacheable(blocks);
 }
@@ -2643,9 +2678,11 @@ async function correctTd(i) {
     // le marquer (lui, pas la réponse qui change) permet un cache hit partiel côté Claude.
     if (block) blocks.push({ ...block, cache_control: { type: "ephemeral" } });
   } else if (slot.statement) {
-    blocks.push({ ...blockFromStoredAttachment(slot.statement), cache_control: { type: "ephemeral" } });
+    const stBlock = await blockFromStoredAttachment(slot.statement);
+    if (stBlock) blocks.push({ ...stBlock, cache_control: { type: "ephemeral" } });
   }
-  blocks.push(blockFromStoredAttachment(slot.submission));
+  const subBlock = await blockFromStoredAttachment(slot.submission);
+  if (subBlock) blocks.push(subBlock);
 
   const btn = document.querySelector(`[data-correct="${i}"]`);
   btn.disabled = true; btn.textContent = "Correction en cours...";
@@ -2903,7 +2940,7 @@ function initTestTab() {
 
 /* ---------------- Init & navigation sur place ---------------- */
 
-async function navigateToCourse(targetCourseId, targetSlug = SLUG, { tab = "contenu", historyMode = "push" } = {}) {
+async function navigateToCourse(targetCourseId, targetSlug = SLUG, { tab = "contenu", note = null, historyMode = "push" } = {}) {
   const resolvedSlug = EM_DB.resolveSubjectSlug?.(targetSlug) || targetSlug;
   const resolvedCourseId = EM_DB.resolveCourseId?.(resolvedSlug, targetCourseId) || targetCourseId;
   if (!resolvedSlug || !resolvedCourseId) return;
@@ -2915,6 +2952,9 @@ async function navigateToCourse(targetCourseId, targetSlug = SLUG, { tab = "cont
 
   if (resolvedSlug === SLUG && resolvedCourseId === COURSE_ID) {
     EM_COMMON.activateTab(tab, { updateUrl: historyMode !== "none" });
+    if (note && CONTENT_CTRL?.openNoteByName) {
+      await CONTENT_CTRL.openNoteByName(note);
+    }
     return;
   }
 
@@ -2927,6 +2967,8 @@ async function navigateToCourse(targetCourseId, targetSlug = SLUG, { tab = "cont
   url.searchParams.set("id", resolvedCourseId);
   if (tab && tab !== "contenu") url.searchParams.set("tab", tab);
   else url.searchParams.delete("tab");
+  if (note) url.searchParams.set("note", note);
+  else url.searchParams.delete("note");
   if (historyMode === "push") {
     history.pushState({ slug: resolvedSlug, id: resolvedCourseId, tab }, "", url);
   } else if (historyMode === "replace") {
@@ -2962,7 +3004,7 @@ async function navigateToCourse(targetCourseId, targetSlug = SLUG, { tab = "cont
   await renderLibraryContent();
   if (seq !== NAVIGATION_SEQ) return;
   TRANSCRIPTION_CTRL?.reloadForCourse();
-  await CONTENT_CTRL?.reloadForCourse(seq);
+  await CONTENT_CTRL?.reloadForCourse(seq, { preferredNoteName: note });
   if (seq !== NAVIGATION_SEQ) return;
   RESUME_CTRL?.reloadForCourse();
   renderTdSlots();
@@ -3031,7 +3073,8 @@ async function onSamePageNavigate(url, { historyMode = "push" } = {}) {
   const id = url.searchParams.get("id");
   if (!slug || !id) { navigateOut("index.html"); return; }
   const tab = url.searchParams.get("tab") || "contenu";
-  await navigateToCourse(id, slug, { tab, historyMode });
+  const note = url.searchParams.get("note") || null;
+  await navigateToCourse(id, slug, { tab, note, historyMode });
 }
 
 function unmount() {
@@ -3058,7 +3101,8 @@ if (window.EM_ROUTER) {
     const id = qsc("id");
     if (!slug || !id) { location.reload(); return; }
     const tab = qsc("tab") || "contenu";
-    navigateToCourse(id, slug, { tab, historyMode: "none" });
+    const note = qsc("note") || null;
+    navigateToCourse(id, slug, { tab, note, historyMode: "none" });
   });
 }
 })();

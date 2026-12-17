@@ -91,6 +91,7 @@ class TestServeurLogging(unittest.TestCase):
         try:
             sys.stdout = captured_out
             with mock.patch.object(sys, "argv", ["serveur.py", "--port", "0", "--log-file", self.log_path]), \
+                 mock.patch.object(serveur.state_store, "migrate_json_if_needed", return_value={"migrated": False}), \
                  mock.patch.object(serveur, "synchroniser_bibliotheque", return_value={"files": 0, "added": []}), \
                  mock.patch.object(serveur, "sync_resumes_to_disk", return_value=0), \
                  mock.patch.object(serveur, "start_background_rag_sync", return_value=None), \
