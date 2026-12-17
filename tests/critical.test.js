@@ -2225,5 +2225,199 @@ const providerCtx = loadScript('js/ai-providers.js', {
     assert.equal(typeof granCtx.EM_DB.uploadAttachment, 'function');
   }
 
+  // EV-04 : Export imprimable / PDF & Markdown autonome des notes et résumés avec KaTeX
+  {
+    const printListeners = new Map();
+    let printCalled = 0;
+    let clickedAnchor = null;
+    let revokedUrl = null;
+    const fakeDoc = {
+      title: 'EducMaths — Cours',
+      body: {
+        dataset: {},
+        appendChild: (el) => { clickedAnchor = el; },
+      },
+      createElement: () => ({
+        style: {},
+        click() { this.clicked = true; },
+        remove() { this.removed = true; },
+      }),
+    };
+    const exportCtx = loadScript('js/export-doc.js', {
+      document: fakeDoc,
+      Blob: class FakeBlob {
+        constructor(parts, opts) { this.parts = parts; this.opts = opts; }
+      },
+      URL: {
+        createObjectURL: () => 'blob:mock-md',
+        revokeObjectURL: (u) => { revokedUrl = u; },
+      },
+      setTimeout: (fn) => { fn(); return 1; },
+      print: () => { printCalled += 1; },
+      addEventListener: (ev, fn) => { printListeners.set(ev, fn); },
+      removeEventListener: (ev, fn) => { if (printListeners.get(ev) === fn) printListeners.delete(ev); },
+    }).window;
+
+    // 1. Noms de fichiers sécurisés
+    assert.equal(
+      exportCtx.EM_EXPORT.buildExportFilename({
+        subjectName: 'Analyse / EDP',
+        courseTitle: 'Chapitre 1: Convergence?',
+        docTitle: 'Théorème <central>',
+        kind: 'note',
+        ext: 'md',
+      }),
+      'Analyse EDP - Chapitre 1 Convergence - Théorème central.md'
+    );
+    assert.equal(
+      exportCtx.EM_EXPORT.buildExportFilename({
+        subjectName: 'Probabilités',
+        courseTitle: 'Martingales',
+        kind: 'resume',
+        ext: 'md',
+      }),
+      'Probabilités - Martingales - Résumé.md'
+    );
+    assert.equal(
+      exportCtx.EM_EXPORT.buildExportFilename({
+        subjectName: 'Algèbre',
+        courseTitle: 'Réduction',
+        docTitle: 'Réduction',
+        kind: 'note',
+        ext: '',
+      }),
+      'Algèbre - Réduction'
+    );
+
+    // 2. Markdown autonome avec formules KaTeX intactes
+    const md = exportCtx.EM_EXPORT.buildStandaloneMarkdown({
+      kind: 'resume',
+      subjectName: 'Analyse',
+      courseTitle: 'Séries de Fourier',
+      content: '## Formule\n\n$$c_n(f) = \\frac{1}{2\\pi} \\int_0^{2\\pi} f(t)e^{-int}\\,dt$$',
+      exportedAt: '2026-12-17T12:00:00Z',
+    });
+    assert.match(md, /^# Résumé — Séries de Fourier\n/);
+    assert.match(md, /\*\*Matière :\*\* Analyse/);
+    assert.match(md, /\$\$c_n\(f\)/);
+
+    // 3. Échappement HTML de l'en-tête d'impression
+    const headerHtml = exportCtx.EM_EXPORT.buildPrintHeaderHtml({
+      kind: 'note',
+      subjectName: '<Maths & Co>',
+      courseTitle: 'Cours "1"',
+      docTitle: '<script>x</script>',
+      exportedAt: '2026-12-17T12:00:00Z',
+    });
+    assert.ok(!headerHtml.includes('<script>'));
+    assert.match(headerHtml, /&lt;script&gt;x&lt;\/script&gt;/);
+    assert.match(headerHtml, /Note de cours/);
+
+    // 4. Téléchargement .md autonome
+    const dl = exportCtx.EM_EXPORT.downloadMarkdown({ filename: 'test.md', markdown: md });
+    assert.equal(dl.downloaded, true);
+    assert.equal(clickedAnchor.download, 'test.md');
+    assert.equal(clickedAnchor.clicked, true);
+    assert.equal(clickedAnchor.removed, true);
+    assert.equal(revokedUrl, 'blob:mock-md');
+
+    // 5. Refus d'imprimer un contenu vide
+    const emptyRes = exportCtx.EM_EXPORT.triggerPrint({ target: 'note', markdown: '   ' });
+    assert.equal(emptyRes.ok, false);
+    assert.equal(emptyRes.reason, 'empty');
+    assert.equal(printCalled, 0);
+
+    // 6. Impression complète + restauration après afterprint
+    let previewCalled = 0;
+    let editRestored = 0;
+    const headerEl = { innerHTML: '' };
+    const session = exportCtx.EM_EXPORT.triggerPrint({
+      target: 'resume',
+      headerEl,
+      markdown: 'Théorème : $\\int_a^b f(x)\\,dx$.',
+      subjectName: 'Analyse',
+      courseTitle: 'Intégration',
+      ensurePreview: () => { previewCalled += 1; },
+      restoreEdit: () => { editRestored += 1; },
+    });
+    assert.equal(session.ok, true);
+    assert.equal(previewCalled, 1);
+    assert.equal(printCalled, 1);
+    assert.equal(fakeDoc.body.dataset.printTarget, 'resume');
+    assert.equal(fakeDoc.title, 'Analyse - Intégration - Résumé');
+    assert.match(headerEl.innerHTML, /Résumé de cours/);
+    assert.equal(editRestored, 0);
+
+    // Simuler afterprint -> restauration complète
+    const afterPrintFn = printListeners.get('afterprint');
+    assert.equal(typeof afterPrintFn, 'function');
+    afterPrintFn();
+    assert.equal(fakeDoc.body.dataset.printTarget, undefined);
+    assert.equal(fakeDoc.title, 'EducMaths — Cours');
+    assert.equal(editRestored, 1);
+
+    // 7. Vérification intégration HTML / CSS / JS
+    const coursHtml = fs.readFileSync('cours.html', 'utf8');
+    assert.match(coursHtml, /src="js\/export-doc\.js"/);
+    assert.match(coursHtml, /id="print-note-btn"/);
+    assert.match(coursHtml, /id="export-note-md-btn"/);
+    assert.match(coursHtml, /id="print-resume-btn"/);
+    assert.match(coursHtml, /id="export-resume-md-btn"/);
+    assert.match(coursHtml, /id="note-print-header"/);
+    assert.match(coursHtml, /id="resume-print-header"/);
+
+    const cssSrc = fs.readFileSync('css/style.css', 'utf8');
+    assert.match(cssSrc, /@media print/);
+    assert.match(cssSrc, /color-scheme:\s*light !important/);
+    assert.match(cssSrc, /body\[data-print-target="note"\]/);
+    assert.match(cssSrc, /body\[data-print-target="resume"\]/);
+    assert.match(cssSrc, /\.markdown-body \.katex-display/);
+  }
+
+  // Infobulle modèle actif & notification détaillée de bascule auto (EM_AI.describeActiveModel / callAI)
+  {
+    const toasts = [];
+    const settings = { ai_provider: 'gemini', ai_auto_fallback: true };
+    const aiInfoCtx = loadScript('js/ai-providers.js', {
+      EM_DB: {
+        getSetting: async (k, def) => (k in settings ? settings[k] : def),
+        setSetting: async (k, v) => { settings[k] = v; },
+      },
+      EM_COMMON: { toast: (msg) => toasts.push(msg) },
+      EM_GEMINI: {
+        geminiApiKey: async () => 'g-key',
+        geminiModelForTask: async (task) => (task === 'heavy' ? 'gemini-4-hydrogen' : 'gemini-3.1-flash-lite'),
+        callGemini: async () => { const e = new Error('quota'); e.status = 429; throw e; },
+      },
+      EM_NVIDIA: {
+        nvidiaApiKey: async () => 'n-key',
+        nvidiaModel: async () => 'meta/llama-4-maverick',
+        callNvidia: async () => ({ text: 'ok', model: 'meta/llama-4-maverick' }),
+      },
+      EM_GROQ: { groqApiKey: async () => '' },
+      EM_MISTRAL: { mistralApiKey: async () => '' },
+      EM_CLAUDE: { claudeApiKey: async () => '' },
+    }).window;
+
+    const heavyInfo = await aiInfoCtx.EM_AI.describeActiveModel('heavy');
+    assert.equal(heavyInfo.providerId, 'gemini');
+    assert.equal(heavyInfo.model, 'gemini-4-hydrogen');
+    assert.equal(heavyInfo.label, 'Gemini (Google) · gemini-4-hydrogen');
+
+    const chatInfo = await aiInfoCtx.EM_AI.describeActiveModel('chat');
+    assert.equal(chatInfo.model, 'gemini-3.1-flash-lite');
+
+    const res = await aiInfoCtx.EM_AI.callAI({ messages: [{ role: 'user', content: 'hi' }], task: 'heavy' });
+    assert.equal(res.provider, 'nvidia');
+    assert.equal(res.providerLabel, 'NVIDIA NIM');
+    assert.equal(res.fallbackFrom, 'gemini');
+    assert.ok(toasts.some((m) => m.includes('NVIDIA NIM') && m.includes('meta/llama-4-maverick')),
+      'le toast de bascule doit indiquer le fournisseur et le modèle exact');
+
+    const appCoursSrc = fs.readFileSync('js/app-cours.js', 'utf8');
+    assert.match(appCoursSrc, /function initAiModelTooltips\(/);
+    assert.match(appCoursSrc, /Modèle actif :/);
+  }
+
   console.log('critical tests passed');
 })();

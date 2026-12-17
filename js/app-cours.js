@@ -17,6 +17,7 @@ let CONTENT_CTRL = null;
 let TRANSCRIPTION_CTRL = null;
 let RESUME_CTRL = null;
 let TEST_CTRL = null;
+let PRINT_CTRL = null;
 
 function navigateOut(targetUrl, { historyMode = "replace", reloadSidebarSubjects = false } = {}) {
   if (window.EM_ROUTER) {
@@ -393,6 +394,66 @@ function initContentTab() {
     if (document.getElementById("note-render").style.display !== "none") showNoteEdit(); else showNotePreview();
   });
 
+  const printNoteBtn = document.getElementById("print-note-btn");
+  if (printNoteBtn) {
+    printNoteBtn.addEventListener("click", () => {
+      if (!window.EM_EXPORT) return;
+      const textEl = document.getElementById("note-text");
+      const titleInput = document.getElementById("note-title-input");
+      const renderEl = document.getElementById("note-render");
+      const headerEl = document.getElementById("note-print-header");
+      const raw = textEl ? textEl.value : "";
+      if (!raw.trim()) {
+        EM_COMMON.toast("La note est vide : rien à imprimer.");
+        return;
+      }
+      const wasEditing = renderEl ? renderEl.style.display === "none" : false;
+      const docTitle = (titleInput?.value || "").trim() || "Note sans titre";
+      EM_EXPORT.triggerPrint({
+        target: "note",
+        headerEl,
+        renderEl,
+        markdown: raw,
+        subjectName: SUBJECT?.name || "",
+        courseTitle: COURSE?.title || "",
+        docTitle,
+        ensurePreview: () => showNotePreview(),
+        restoreEdit: wasEditing ? () => showNoteEdit() : null,
+      });
+    });
+  }
+
+  const exportNoteMdBtn = document.getElementById("export-note-md-btn");
+  if (exportNoteMdBtn) {
+    exportNoteMdBtn.addEventListener("click", () => {
+      if (!window.EM_EXPORT) return;
+      const textEl = document.getElementById("note-text");
+      const titleInput = document.getElementById("note-title-input");
+      const raw = textEl ? textEl.value : "";
+      if (!raw.trim()) {
+        EM_COMMON.toast("La note est vide : rien à exporter.");
+        return;
+      }
+      const docTitle = (titleInput?.value || "").trim() || "Note sans titre";
+      const filename = EM_EXPORT.buildExportFilename({
+        subjectName: SUBJECT?.name || "",
+        courseTitle: COURSE?.title || "",
+        docTitle,
+        kind: "note",
+        ext: "md",
+      });
+      const markdown = EM_EXPORT.buildStandaloneMarkdown({
+        kind: "note",
+        subjectName: SUBJECT?.name || "",
+        courseTitle: COURSE?.title || "",
+        docTitle,
+        content: raw,
+      });
+      EM_EXPORT.downloadMarkdown({ filename, markdown });
+      EM_COMMON.toast(`Note exportée : ${filename} ✅`);
+    });
+  }
+
   document.getElementById("new-note-btn").addEventListener("click", () => openNote(null));
   document.getElementById("empty-new-note-btn")?.addEventListener("click", () => openNote(null));
   document.getElementById("note-title-input")?.addEventListener("input", updateTranscriptTargetSelectLabel);
@@ -498,10 +559,16 @@ function initContentTab() {
       targetNoteName = currentNoteName;
       targetTitle = (titleInput?.value || "").trim() || targetTitle;
 
+      const formatMeta = {};
       const formatted = await formatTranscriptWithAI(originalText, {
         sourceType: "note",
         excludeNoteName: targetNoteName,
+        meta: formatMeta,
+        onChunkProgress: (idx, total) => {
+          if (total > 1) formatNoteBtn.textContent = `Mise en forme (${idx}/${total})…`;
+        },
       });
+      const modelSuffix = formatAiUsageSuffix(formatMeta);
 
       const editorEl = document.getElementById("note-editor");
       const sameActiveNote = (
@@ -524,7 +591,7 @@ function initContentTab() {
         };
         if (undoFormatBtn) undoFormatBtn.style.display = "";
         showNotePreview();
-        EM_COMMON.toast("Note mise en forme par l'IA ✨");
+        EM_COMMON.toast(`Note mise en forme par l'IA ✨${modelSuffix}`, formatMeta.didFallback ? 5500 : 3500);
       } else if (sameActiveNote) {
         await EM_DB.saveCourseNote(
           targetSlug,
@@ -731,9 +798,21 @@ function splitTranscriptForFormatting(text, maxChars = TRANSCRIPT_FORMAT_CHUNK_S
   return chunks;
 }
 
+function formatAiUsageSuffix(meta) {
+  if (!meta || !Array.isArray(meta.models) || !meta.models.length) return "";
+  const list = meta.models.join(" → ");
+  return meta.didFallback ? ` (bascule auto : ${list})` : ` (${list})`;
+}
+
 async function formatTranscriptWithAI(
   rawText,
-  { includeTimestamps = false, sourceType = "transcript", excludeNoteName = currentNoteName } = {},
+  {
+    includeTimestamps = false,
+    sourceType = "transcript",
+    excludeNoteName = currentNoteName,
+    meta = null,
+    onChunkProgress = null,
+  } = {},
 ) {
   const isNoteSource = sourceType === "note";
   const subjectSnapshot = SUBJECT;
@@ -745,6 +824,8 @@ async function formatTranscriptWithAI(
     course: courseSnapshot,
   });
   const formattedChunks = [];
+  const usedModels = [];
+  let didFallback = false;
   const keepTimestamps = includeTimestamps || (isNoteSource && hasTimestampMarkers(rawText));
   const timestampInstruction = keepTimestamps
     ? ` Des repères temporels [M:SS] (ou [H:MM:SS]) sont présents : conserve des repères temporels [M:SS] en début de section ou de puce clé pour situer les moments importants.`
@@ -752,6 +833,7 @@ async function formatTranscriptWithAI(
   const sourceLabel = isNoteSource ? "La note originale" : "La transcription originale";
 
   for (let i = 0; i < chunks.length; i++) {
+    if (typeof onChunkProgress === "function") onChunkProgress(i + 1, chunks.length);
     const styleInstruction = i === 0 && exampleBlocks.length
       ? `Reproduis fidèlement le style, le niveau de détail et la mise en forme des exemples de notes de l'étudiant fournis ci-dessous (titres, listes, mise en gras, usage du LaTeX).`
       : `Utilise une mise en forme claire et standard pour des notes de cours de maths ("## " pour les titres, "- " pour les listes, "**mot**" pour les termes clés).`;
@@ -796,9 +878,19 @@ async function formatTranscriptWithAI(
     if (!formatted) {
       throw new Error(`L'IA n'a renvoyé aucun contenu. ${sourceLabel} a été conservée.`);
     }
+    const providerLabel = result.providerLabel || result.provider || "";
+    const usedLabel = providerLabel && result.model
+      ? `${providerLabel} · ${result.model}`
+      : (result.model || providerLabel);
+    if (usedLabel && !usedModels.includes(usedLabel)) usedModels.push(usedLabel);
+    if (result.fallbackFrom) didFallback = true;
     formattedChunks.push(formatted);
   }
 
+  if (meta && typeof meta === "object") {
+    meta.models = usedModels;
+    meta.didFallback = didFallback;
+  }
   return formattedChunks.join("\n\n");
 }
 
@@ -1399,10 +1491,18 @@ function initTranscription() {
     formatBtn.disabled = true;
     formatBtn.textContent = "Mise en forme...";
     try {
-      const formatted = await formatTranscriptWithAI(raw, { includeTimestamps: includeTs });
+      const formatMeta = {};
+      const formatted = await formatTranscriptWithAI(raw, {
+        includeTimestamps: includeTs,
+        meta: formatMeta,
+        onChunkProgress: (idx, total) => {
+          if (total > 1) formatBtn.textContent = `Mise en forme (${idx}/${total})…`;
+        },
+      });
       await insertIntoTargetNote(formatted);
       markExportCompleted(exportedIds, useSelection);
-      EM_COMMON.toast("Transcription mise en forme et ajoutée à la note ✅");
+      const modelSuffix = formatAiUsageSuffix(formatMeta);
+      EM_COMMON.toast(`Transcription mise en forme et ajoutée à la note ✅${modelSuffix}`, formatMeta.didFallback ? 5500 : 3500);
     } catch (err) {
       EM_COMMON.toast("Erreur : " + err.message, 5000);
     } finally {
@@ -2425,6 +2525,57 @@ function initResumeTab() {
     if (textEl.style.display === "none") showEdit(); else showPreview();
   });
 
+  const printResumeBtn = document.getElementById("print-resume-btn");
+  if (printResumeBtn) {
+    printResumeBtn.addEventListener("click", () => {
+      if (!window.EM_EXPORT) return;
+      const raw = textEl ? textEl.value : "";
+      if (!raw.trim()) {
+        EM_COMMON.toast("Le résumé est vide : rien à imprimer.");
+        return;
+      }
+      const wasEditing = textEl.style.display !== "none";
+      EM_EXPORT.triggerPrint({
+        target: "resume",
+        headerEl: document.getElementById("resume-print-header"),
+        renderEl,
+        markdown: raw,
+        subjectName: SUBJECT?.name || "",
+        courseTitle: COURSE?.title || "",
+        generatedAt: PROGRESS?.resume?.generatedAt || null,
+        ensurePreview: () => showPreview(),
+        restoreEdit: wasEditing ? () => showEdit() : null,
+      });
+    });
+  }
+
+  const exportResumeMdBtn = document.getElementById("export-resume-md-btn");
+  if (exportResumeMdBtn) {
+    exportResumeMdBtn.addEventListener("click", () => {
+      if (!window.EM_EXPORT) return;
+      const raw = textEl ? textEl.value : "";
+      if (!raw.trim()) {
+        EM_COMMON.toast("Le résumé est vide : rien à exporter.");
+        return;
+      }
+      const filename = EM_EXPORT.buildExportFilename({
+        subjectName: SUBJECT?.name || "",
+        courseTitle: COURSE?.title || "",
+        kind: "resume",
+        ext: "md",
+      });
+      const markdown = EM_EXPORT.buildStandaloneMarkdown({
+        kind: "resume",
+        subjectName: SUBJECT?.name || "",
+        courseTitle: COURSE?.title || "",
+        content: raw,
+        generatedAt: PROGRESS?.resume?.generatedAt || null,
+      });
+      EM_EXPORT.downloadMarkdown({ filename, markdown });
+      EM_COMMON.toast(`Résumé exporté : ${filename} ✅`);
+    });
+  }
+
   const metaEl = document.getElementById("resume-meta");
   let autosaveTimer = null;
   let hasUnsavedInput = false;
@@ -3066,6 +3217,119 @@ async function mount({ reloadSidebarSubjects = false } = {}) {
   RESUME_CTRL = initResumeTab();
   initTdsTab();
   TEST_CTRL = initTestTab();
+  PRINT_CTRL = initPrintHooks();
+  initAiModelTooltips();
+}
+
+function initAiModelTooltips() {
+  if (!window.EM_AI || typeof window.EM_AI.describeActiveModel !== "function") return;
+  const targets = [
+    { id: "format-note-btn", task: "heavy", fallbackTitle: "Mettre en forme toute cette note avec l'IA (structure, Markdown et LaTeX)" },
+    { id: "format-transcript-btn", task: "heavy", fallbackTitle: "Mettre en forme la transcription avec l'IA" },
+    { id: "gen-resume-btn", task: "heavy", fallbackTitle: "Générer ou régénérer le résumé du cours avec l'IA" },
+    { id: "gen-test-btn", task: "heavy", fallbackTitle: "Générer un nouveau test de maîtrise avec l'IA" },
+  ];
+
+  const updateButtonTitle = async (btn, task, fallbackTitle) => {
+    if (!btn) return;
+    const base = btn.dataset.baseTitle || btn.getAttribute("title") || fallbackTitle;
+    if (!btn.dataset.baseTitle) btn.dataset.baseTitle = base;
+    try {
+      const info = await EM_AI.describeActiveModel(task);
+      btn.title = `${base}\nModèle actif : ${info.label}`;
+    } catch (_) {
+      btn.title = base;
+    }
+  };
+
+  for (const { id, task, fallbackTitle } of targets) {
+    const btn = document.getElementById(id);
+    if (!btn) continue;
+    updateButtonTitle(btn, task, fallbackTitle);
+    const refresh = () => updateButtonTitle(btn, task, fallbackTitle);
+    btn.addEventListener("mouseenter", refresh);
+    btn.addEventListener("focus", refresh);
+  }
+}
+
+function initPrintHooks() {
+  if (!window.EM_EXPORT) return { destroy: () => {} };
+  let nativePrintCleanup = null;
+
+  const onBeforePrint = () => {
+    if (document.body?.dataset?.printTarget) return;
+    const resumePanel = document.getElementById("panel-resume");
+    const contentPanel = document.getElementById("panel-contenu");
+
+    if (resumePanel && resumePanel.classList.contains("active")) {
+      const textEl = document.getElementById("resume-text");
+      const renderEl = document.getElementById("resume-render");
+      const raw = textEl ? textEl.value : "";
+      if (!raw.trim()) return;
+      const wasEditing = textEl.style.display !== "none";
+      const session = EM_EXPORT.preparePrintSession({
+        target: "resume",
+        headerEl: document.getElementById("resume-print-header"),
+        renderEl,
+        markdown: raw,
+        subjectName: SUBJECT?.name || "",
+        courseTitle: COURSE?.title || "",
+        generatedAt: PROGRESS?.resume?.generatedAt || null,
+        ensurePreview: () => {
+          EM_COMMON.renderAiText(renderEl, raw);
+          renderEl.style.display = "";
+          textEl.style.display = "none";
+        },
+        restoreEdit: wasEditing ? () => {
+          renderEl.style.display = "none";
+          textEl.style.display = "";
+        } : null,
+      });
+      if (session.ok) nativePrintCleanup = session.cleanup;
+      return;
+    }
+
+    if (contentPanel && contentPanel.classList.contains("active")) {
+      const editorEl = document.getElementById("note-editor");
+      const textEl = document.getElementById("note-text");
+      const renderEl = document.getElementById("note-render");
+      const titleInput = document.getElementById("note-title-input");
+      const raw = textEl ? textEl.value : "";
+      if (!editorEl || editorEl.style.display === "none" || !raw.trim()) return;
+      const wasEditing = renderEl ? renderEl.style.display === "none" : false;
+      const docTitle = (titleInput?.value || "").trim() || "Note sans titre";
+      const session = EM_EXPORT.preparePrintSession({
+        target: "note",
+        headerEl: document.getElementById("note-print-header"),
+        renderEl,
+        markdown: raw,
+        subjectName: SUBJECT?.name || "",
+        courseTitle: COURSE?.title || "",
+        docTitle,
+        ensurePreview: () => showNotePreview(),
+        restoreEdit: wasEditing ? () => showNoteEdit() : null,
+      });
+      if (session.ok) nativePrintCleanup = session.cleanup;
+    }
+  };
+
+  const onAfterPrint = () => {
+    if (typeof nativePrintCleanup === "function") {
+      const fn = nativePrintCleanup;
+      nativePrintCleanup = null;
+      fn();
+    }
+  };
+
+  window.addEventListener("beforeprint", onBeforePrint);
+  window.addEventListener("afterprint", onAfterPrint);
+  return {
+    destroy: () => {
+      window.removeEventListener("beforeprint", onBeforePrint);
+      window.removeEventListener("afterprint", onAfterPrint);
+      onAfterPrint();
+    },
+  };
 }
 
 async function onSamePageNavigate(url, { historyMode = "push" } = {}) {
@@ -3082,10 +3346,12 @@ function unmount() {
   TRANSCRIPTION_CTRL?.destroy?.();
   CONTENT_CTRL?.destroy?.();
   RESUME_CTRL?.destroy?.();
+  PRINT_CTRL?.destroy?.();
   TRANSCRIPTION_CTRL = null;
   CONTENT_CTRL = null;
   RESUME_CTRL = null;
   TEST_CTRL = null;
+  PRINT_CTRL = null;
   SIDEBAR = null;
   SUBJECT = null;
   COURSE = null;

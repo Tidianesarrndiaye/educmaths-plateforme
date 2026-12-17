@@ -11,6 +11,7 @@ Ce registre recense les fonctionnalités ajoutées, les améliorations d’ergon
 
 | Date | Version / Cycle | Évolution | Type | Fichiers clés |
 |---|---|---|---|---|
+| 2026-12-17 | `3.7.0` | Export imprimable / PDF (mode clair + formules KaTeX) et export Markdown `.md` autonome des notes et résumés (`EV-04`) | Fonctionnalité | `js/export-doc.js`, `js/app-cours.js`, `cours.html`, `css/style.css`, `tests/critical.test.js` |
 | 2026-12-16 | `3.6.0` | Indicateur d’état du serveur local (connexion / hors ligne + resynchro) et lisibilité fenêtre étroite (`EV-05`) | Amélioration | `js/db.js`, `js/common.js`, `js/global-search.js`, `css/style.css`, `tests/critical.test.js` |
 | 2026-12-16 | `3.6.0` | Recherche globale transversale (`Ctrl+K` / `/api/search`) sur matières, cours, notes, résumés et supports (`EV-02`) | Fonctionnalité | `outils/serveur.py`, `outils/search_index.py`, `js/global-search.js`, `js/common.js`, `js/app-cours.js`, `css/style.css`, pages HTML, `tests/test_global_search.py`, `tests/critical.test.js` |
 | 2026-12-15 | `3.3.2` | Fiabilisation dictée (capture micro sans coupure AEC/NS, bloc global Gemini Live, VAD 600 ms et `onResult` monotone) | Correctif | `js/ai-gemini.js`, `js/app-cours.js`, `js/dictation-transcript.js`, `tests/critical.test.js` |
@@ -38,6 +39,19 @@ Ce registre recense les fonctionnalités ajoutées, les améliorations d’ergon
 ---
 
 ## Journal détaillé
+
+### Version 3.7.0 (`2026-12-17`)
+
+#### 1. Export imprimable / PDF et Markdown autonome des notes et résumés (`EV-04`)
+- **Date & référence** : `2026-12-17` · `3.7.0`
+- **Contexte** : Pouvoir imprimer ou enregistrer en PDF propre une fiche de résumé ou une note rédigée avec ses équations KaTeX rendues, sans la barre latérale ni l’interface d’édition, et pouvoir exporter un fichier `.md` autonome réutilisable hors plateforme.
+- **Solution mise en place** :
+  - **Module dédié `js/export-doc.js` (`window.EM_EXPORT`)** : génération de noms de fichiers assainis (`buildExportFilename`), assemblage de fichiers Markdown autonomes avec en-tête de métadonnées (`buildStandaloneMarkdown` + `downloadMarkdown`), rendu de l’en-tête d’impression échappé (`buildPrintHeaderHtml`) et orchestration d’impression (`preparePrintSession` / `triggerPrint`) avec titre de document temporaire pour le nom de PDF par défaut et restauration complète sur `afterprint`.
+  - **Interface et intégration (`cours.html`, `js/app-cours.js`)** : ajout des boutons **`🖨 PDF` / `🖨 Imprimer / PDF`** et **`⬇ .md` / `⬇ Exporter .md`** sur les notes de cours et les résumés, bascule automatique depuis le mode édition vers l’aperçu KaTeX avant impression (avec retour automatique après impression), et prise en charge du raccourci natif `Ctrl+P` (`beforeprint` / `afterprint`, nettoyés dans `unmount()`).
+  - **Feuille de style `@media print` (`css/style.css`)** : forçage du mode clair (même si le thème sombre est actif), masquage de toute la navigation/chrome/modales/assistant flottant, libération du défilement interne (`.scrollable-reader`) pour l’impression multi-pages et préservation des formules KaTeX (`.katex-display`), tableaux (`thead` répété), citations et blocs de code.
+- **Vérification / Garde-fous** : Tests unitaires ajoutés dans `tests/critical.test.js` (`buildExportFilename`, `buildStandaloneMarkdown`, `buildPrintHeaderHtml`, `downloadMarkdown`, `triggerPrint` + restauration `afterprint`, intégration HTML/CSS).
+
+---
 
 ### Version 3.6.0 (`2026-12-16`)
 

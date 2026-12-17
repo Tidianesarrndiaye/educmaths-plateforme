@@ -2210,3 +2210,279 @@ a.rag-source-chip:hover { border-color: var(--primary); color: var(--primary); }
   }
   .card { padding: 14px; }
 }
+
+/* ============================================================
+   EV-04 — Export imprimable / PDF (notes & résumés + KaTeX)
+   ============================================================ */
+
+.print-doc-header {
+  display: none;
+}
+
+@media print {
+  @page {
+    size: auto;
+    margin: 16mm 15mm;
+  }
+
+  :root,
+  [data-theme="dark"],
+  [data-theme="light"] {
+    color-scheme: light !important;
+    --bg: #ffffff;
+    --surface: #ffffff;
+    --surface-2: #f3f4f6;
+    --text: #111827;
+    --muted: #4b5563;
+    --border: #d1d5db;
+    --primary: #1d4ed8;
+    --primary-dark: #1e3a8a;
+    --shadow: none;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #111827 !important;
+    min-height: 0 !important;
+    height: auto !important;
+    overflow: visible !important;
+    display: block !important;
+    font-size: 11pt;
+  }
+
+  /* Masquer toute la navigation, les outils flottants et les modales */
+  #sidebar-mount,
+  .sidebar,
+  .sidebar-backdrop,
+  .app-topbar,
+  .context-chat,
+  .gs-backdrop,
+  .toast,
+  [data-page-modal],
+  .breadcrumb,
+  .section-tabs,
+  .page-header > div:last-child,
+  .doc-export-actions {
+    display: none !important;
+  }
+
+  .app-shell {
+    display: block !important;
+    padding-top: 0 !important;
+    min-height: 0 !important;
+  }
+
+  .main {
+    margin: 0 !important;
+    padding: 0 !important;
+    max-width: none !important;
+    width: 100% !important;
+    overflow: visible !important;
+  }
+
+  /* Cible explicite : impression d'une note ou d'un résumé */
+  body[data-print-target="note"] .page-header,
+  body[data-print-target="resume"] .page-header {
+    display: none !important;
+  }
+
+  body[data-print-target="note"] #panel-resume,
+  body[data-print-target="note"] #panel-tds,
+  body[data-print-target="note"] #panel-test,
+  body[data-print-target="note"] #library-content-card,
+  body[data-print-target="note"] #note-transcribe-panel,
+  body[data-print-target="note"] .course-side-col,
+  body[data-print-target="note"] #note-empty-state,
+  body[data-print-target="note"] #note-editor-surface,
+  body[data-print-target="note"] #note-text,
+  body[data-print-target="note"] #note-editor > div:first-child,
+  body[data-print-target="note"] #note-editor > div:last-child {
+    display: none !important;
+  }
+
+  body[data-print-target="note"] #panel-contenu,
+  body[data-print-target="note"] .course-content-grid,
+  body[data-print-target="note"] .course-main-col,
+  body[data-print-target="note"] #note-editor,
+  body[data-print-target="note"] #note-print-header,
+  body[data-print-target="note"] #note-render {
+    display: block !important;
+  }
+
+  body[data-print-target="note"] #note-card {
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: transparent !important;
+  }
+
+  body[data-print-target="resume"] #panel-contenu,
+  body[data-print-target="resume"] #panel-tds,
+  body[data-print-target="resume"] #panel-test,
+  body[data-print-target="resume"] #resume-meta,
+  body[data-print-target="resume"] #resume-text,
+  body[data-print-target="resume"] #resume-error-banner,
+  body[data-print-target="resume"] #panel-resume .card > div:first-child {
+    display: none !important;
+  }
+
+  body[data-print-target="resume"] #panel-resume,
+  body[data-print-target="resume"] #resume-print-header,
+  body[data-print-target="resume"] #resume-render {
+    display: block !important;
+  }
+
+  body[data-print-target="resume"] #panel-resume .card {
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: transparent !important;
+  }
+
+  .print-doc-header {
+    margin: 0 0 14pt;
+    padding-bottom: 9pt;
+    border-bottom: 1.5pt solid #1d4ed8;
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+  .print-doc-eyebrow {
+    font-size: 8.5pt;
+    font-weight: 700;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+    color: #1d4ed8;
+    display: flex;
+    align-items: center;
+    gap: 6pt;
+  }
+  .print-doc-sep {
+    color: #9ca3af;
+  }
+  .print-doc-subject {
+    color: #374151;
+  }
+  .print-doc-title {
+    margin: 4pt 0 4pt;
+    font-size: 18pt;
+    line-height: 1.2;
+    color: #111827 !important;
+  }
+  .print-doc-meta {
+    font-size: 9pt;
+    color: #4b5563 !important;
+  }
+
+  /* Libérer le défilement interne pour imprimer sur plusieurs pages */
+  .scrollable-reader,
+  .scrollable-reader-lg {
+    max-height: none !important;
+    height: auto !important;
+    overflow: visible !important;
+    padding: 0 !important;
+    margin-top: 0 !important;
+    border: none !important;
+    background: transparent !important;
+  }
+
+  /* Typographie Markdown & formules KaTeX */
+  .markdown-body {
+    font-size: 10.5pt;
+    line-height: 1.55;
+    color: #111827 !important;
+    overflow: visible !important;
+    max-width: none !important;
+  }
+  .markdown-body h3,
+  .markdown-body h4,
+  .markdown-body h5,
+  .markdown-body h6 {
+    color: #1e3a8a !important;
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+  .markdown-body p,
+  .markdown-body li {
+    orphans: 3;
+    widows: 3;
+  }
+  .markdown-body a {
+    color: #1e3a8a !important;
+    text-decoration: underline;
+  }
+  .markdown-body blockquote {
+    background: #f8fafc !important;
+    border-left: 3pt solid #1d4ed8 !important;
+    color: #374151 !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .markdown-body code {
+    background: #f3f4f6 !important;
+    color: #111827 !important;
+    border: 0.5pt solid #e5e7eb;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .markdown-body pre {
+    background: #f8fafc !important;
+    color: #111827 !important;
+    border: 0.75pt solid #d1d5db !important;
+    white-space: pre-wrap !important;
+    word-break: break-word !important;
+    overflow: visible !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .markdown-body pre code {
+    background: transparent !important;
+    border: none !important;
+  }
+  .markdown-body table {
+    display: table !important;
+    width: 100% !important;
+    overflow: visible !important;
+    border-collapse: collapse !important;
+    break-inside: auto;
+  }
+  .markdown-body thead {
+    display: table-header-group;
+  }
+  .markdown-body tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .markdown-body th {
+    background: #f3f4f6 !important;
+    color: #111827 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .markdown-body th,
+  .markdown-body td {
+    border: 0.75pt solid #cbd5e1 !important;
+    padding: 4pt 7pt !important;
+  }
+  .markdown-body img {
+    max-width: 100% !important;
+    height: auto !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .markdown-body .katex-display {
+    overflow: visible !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+    margin: 8pt 0 !important;
+  }
+  .markdown-body .katex {
+    color: #111827 !important;
+  }
+}
