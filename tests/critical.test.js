@@ -2374,5 +2374,50 @@ const providerCtx = loadScript('js/ai-providers.js', {
     assert.match(cssSrc, /\.markdown-body \.katex-display/);
   }
 
+  // Infobulle modèle actif & notification détaillée de bascule auto (EM_AI.describeActiveModel / callAI)
+  {
+    const toasts = [];
+    const settings = { ai_provider: 'gemini', ai_auto_fallback: true };
+    const aiInfoCtx = loadScript('js/ai-providers.js', {
+      EM_DB: {
+        getSetting: async (k, def) => (k in settings ? settings[k] : def),
+        setSetting: async (k, v) => { settings[k] = v; },
+      },
+      EM_COMMON: { toast: (msg) => toasts.push(msg) },
+      EM_GEMINI: {
+        geminiApiKey: async () => 'g-key',
+        geminiModelForTask: async (task) => (task === 'heavy' ? 'gemini-4-hydrogen' : 'gemini-3.1-flash-lite'),
+        callGemini: async () => { const e = new Error('quota'); e.status = 429; throw e; },
+      },
+      EM_NVIDIA: {
+        nvidiaApiKey: async () => 'n-key',
+        nvidiaModel: async () => 'meta/llama-4-maverick',
+        callNvidia: async () => ({ text: 'ok', model: 'meta/llama-4-maverick' }),
+      },
+      EM_GROQ: { groqApiKey: async () => '' },
+      EM_MISTRAL: { mistralApiKey: async () => '' },
+      EM_CLAUDE: { claudeApiKey: async () => '' },
+    }).window;
+
+    const heavyInfo = await aiInfoCtx.EM_AI.describeActiveModel('heavy');
+    assert.equal(heavyInfo.providerId, 'gemini');
+    assert.equal(heavyInfo.model, 'gemini-4-hydrogen');
+    assert.equal(heavyInfo.label, 'Gemini (Google) · gemini-4-hydrogen');
+
+    const chatInfo = await aiInfoCtx.EM_AI.describeActiveModel('chat');
+    assert.equal(chatInfo.model, 'gemini-3.1-flash-lite');
+
+    const res = await aiInfoCtx.EM_AI.callAI({ messages: [{ role: 'user', content: 'hi' }], task: 'heavy' });
+    assert.equal(res.provider, 'nvidia');
+    assert.equal(res.providerLabel, 'NVIDIA NIM');
+    assert.equal(res.fallbackFrom, 'gemini');
+    assert.ok(toasts.some((m) => m.includes('NVIDIA NIM') && m.includes('meta/llama-4-maverick')),
+      'le toast de bascule doit indiquer le fournisseur et le modèle exact');
+
+    const appCoursSrc = fs.readFileSync('js/app-cours.js', 'utf8');
+    assert.match(appCoursSrc, /function initAiModelTooltips\(/);
+    assert.match(appCoursSrc, /Modèle actif :/);
+  }
+
   console.log('critical tests passed');
 })();

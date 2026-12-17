@@ -559,10 +559,16 @@ function initContentTab() {
       targetNoteName = currentNoteName;
       targetTitle = (titleInput?.value || "").trim() || targetTitle;
 
+      const formatMeta = {};
       const formatted = await formatTranscriptWithAI(originalText, {
         sourceType: "note",
         excludeNoteName: targetNoteName,
+        meta: formatMeta,
+        onChunkProgress: (idx, total) => {
+          if (total > 1) formatNoteBtn.textContent = `Mise en forme (${idx}/${total})…`;
+        },
       });
+      const modelSuffix = formatAiUsageSuffix(formatMeta);
 
       const editorEl = document.getElementById("note-editor");
       const sameActiveNote = (
@@ -585,7 +591,7 @@ function initContentTab() {
         };
         if (undoFormatBtn) undoFormatBtn.style.display = "";
         showNotePreview();
-        EM_COMMON.toast("Note mise en forme par l'IA ✨");
+        EM_COMMON.toast(`Note mise en forme par l'IA ✨${modelSuffix}`, formatMeta.didFallback ? 5500 : 3500);
       } else if (sameActiveNote) {
         await EM_DB.saveCourseNote(
           targetSlug,
@@ -792,9 +798,21 @@ function splitTranscriptForFormatting(text, maxChars = TRANSCRIPT_FORMAT_CHUNK_S
   return chunks;
 }
 
+function formatAiUsageSuffix(meta) {
+  if (!meta || !Array.isArray(meta.models) || !meta.models.length) return "";
+  const list = meta.models.join(" → ");
+  return meta.didFallback ? ` (bascule auto : ${list})` : ` (${list})`;
+}
+
 async function formatTranscriptWithAI(
   rawText,
-  { includeTimestamps = false, sourceType = "transcript", excludeNoteName = currentNoteName } = {},
+  {
+    includeTimestamps = false,
+    sourceType = "transcript",
+    excludeNoteName = currentNoteName,
+    meta = null,
+    onChunkProgress = null,
+  } = {},
 ) {
   const isNoteSource = sourceType === "note";
   const subjectSnapshot = SUBJECT;
@@ -806,6 +824,8 @@ async function formatTranscriptWithAI(
     course: courseSnapshot,
   });
   const formattedChunks = [];
+  const usedModels = [];
+  let didFallback = false;
   const keepTimestamps = includeTimestamps || (isNoteSource && hasTimestampMarkers(rawText));
   const timestampInstruction = keepTimestamps
     ? ` Des repères temporels [M:SS] (ou [H:MM:SS]) sont présents : conserve des repères temporels [M:SS] en début de section ou de puce clé pour situer les moments importants.`
@@ -813,6 +833,7 @@ async function formatTranscriptWithAI(
   const sourceLabel = isNoteSource ? "La note originale" : "La transcription originale";
 
   for (let i = 0; i < chunks.length; i++) {
+    if (typeof onChunkProgress === "function") onChunkProgress(i + 1, chunks.length);
     const styleInstruction = i === 0 && exampleBlocks.length
       ? `Reproduis fidèlement le style, le niveau de détail et la mise en forme des exemples de notes de l'étudiant fournis ci-dessous (titres, listes, mise en gras, usage du LaTeX).`
       : `Utilise une mise en forme claire et standard pour des notes de cours de maths ("## " pour les titres, "- " pour les listes, "**mot**" pour les termes clés).`;
@@ -857,9 +878,19 @@ async function formatTranscriptWithAI(
     if (!formatted) {
       throw new Error(`L'IA n'a renvoyé aucun contenu. ${sourceLabel} a été conservée.`);
     }
+    const providerLabel = result.providerLabel || result.provider || "";
+    const usedLabel = providerLabel && result.model
+      ? `${providerLabel} · ${result.model}`
+      : (result.model || providerLabel);
+    if (usedLabel && !usedModels.includes(usedLabel)) usedModels.push(usedLabel);
+    if (result.fallbackFrom) didFallback = true;
     formattedChunks.push(formatted);
   }
 
+  if (meta && typeof meta === "object") {
+    meta.models = usedModels;
+    meta.didFallback = didFallback;
+  }
   return formattedChunks.join("\n\n");
 }
 
@@ -1460,10 +1491,18 @@ function initTranscription() {
     formatBtn.disabled = true;
     formatBtn.textContent = "Mise en forme...";
     try {
-      const formatted = await formatTranscriptWithAI(raw, { includeTimestamps: includeTs });
+      const formatMeta = {};
+      const formatted = await formatTranscriptWithAI(raw, {
+        includeTimestamps: includeTs,
+        meta: formatMeta,
+        onChunkProgress: (idx, total) => {
+          if (total > 1) formatBtn.textContent = `Mise en forme (${idx}/${total})…`;
+        },
+      });
       await insertIntoTargetNote(formatted);
       markExportCompleted(exportedIds, useSelection);
-      EM_COMMON.toast("Transcription mise en forme et ajoutée à la note ✅");
+      const modelSuffix = formatAiUsageSuffix(formatMeta);
+      EM_COMMON.toast(`Transcription mise en forme et ajoutée à la note ✅${modelSuffix}`, formatMeta.didFallback ? 5500 : 3500);
     } catch (err) {
       EM_COMMON.toast("Erreur : " + err.message, 5000);
     } finally {
@@ -3179,6 +3218,38 @@ async function mount({ reloadSidebarSubjects = false } = {}) {
   initTdsTab();
   TEST_CTRL = initTestTab();
   PRINT_CTRL = initPrintHooks();
+  initAiModelTooltips();
+}
+
+function initAiModelTooltips() {
+  if (!window.EM_AI || typeof window.EM_AI.describeActiveModel !== "function") return;
+  const targets = [
+    { id: "format-note-btn", task: "heavy", fallbackTitle: "Mettre en forme toute cette note avec l'IA (structure, Markdown et LaTeX)" },
+    { id: "format-transcript-btn", task: "heavy", fallbackTitle: "Mettre en forme la transcription avec l'IA" },
+    { id: "gen-resume-btn", task: "heavy", fallbackTitle: "Générer ou régénérer le résumé du cours avec l'IA" },
+    { id: "gen-test-btn", task: "heavy", fallbackTitle: "Générer un nouveau test de maîtrise avec l'IA" },
+  ];
+
+  const updateButtonTitle = async (btn, task, fallbackTitle) => {
+    if (!btn) return;
+    const base = btn.dataset.baseTitle || btn.getAttribute("title") || fallbackTitle;
+    if (!btn.dataset.baseTitle) btn.dataset.baseTitle = base;
+    try {
+      const info = await EM_AI.describeActiveModel(task);
+      btn.title = `${base}\nModèle actif : ${info.label}`;
+    } catch (_) {
+      btn.title = base;
+    }
+  };
+
+  for (const { id, task, fallbackTitle } of targets) {
+    const btn = document.getElementById(id);
+    if (!btn) continue;
+    updateButtonTitle(btn, task, fallbackTitle);
+    const refresh = () => updateButtonTitle(btn, task, fallbackTitle);
+    btn.addEventListener("mouseenter", refresh);
+    btn.addEventListener("focus", refresh);
+  }
 }
 
 function initPrintHooks() {

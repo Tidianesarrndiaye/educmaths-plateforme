@@ -22,30 +22,35 @@ const AI_PROVIDERS = {
     label: "Claude (Anthropic)",
     supportsPdf: true,
     hasKey: async () => (typeof window.EM_CLAUDE?.claudeApiKey === "function" ? Boolean(await window.EM_CLAUDE.claudeApiKey()) : false),
+    getModel: async () => (typeof window.EM_CLAUDE?.claudeModel === "function" ? await window.EM_CLAUDE.claudeModel() : ""),
     call: (opts) => EM_CLAUDE.callClaude(opts),
   },
   gemini: {
     label: "Gemini (Google)",
     supportsPdf: true,
     hasKey: async () => (typeof window.EM_GEMINI?.geminiApiKey === "function" ? Boolean(await window.EM_GEMINI.geminiApiKey()) : false),
+    getModel: async (task = "chat") => (typeof window.EM_GEMINI?.geminiModelForTask === "function" ? await window.EM_GEMINI.geminiModelForTask(task) : ""),
     call: (opts) => EM_GEMINI.callGemini(opts),
   },
   mistral: {
     label: "Mistral",
     supportsPdf: true,
     hasKey: async () => (typeof window.EM_MISTRAL?.mistralApiKey === "function" ? Boolean(await window.EM_MISTRAL.mistralApiKey()) : false),
+    getModel: async () => (typeof window.EM_MISTRAL?.mistralModel === "function" ? await window.EM_MISTRAL.mistralModel() : ""),
     call: (opts) => EM_MISTRAL.callMistral(opts),
   },
   nvidia: {
     label: "NVIDIA NIM",
     supportsPdf: false,
     hasKey: async () => (typeof window.EM_NVIDIA?.nvidiaApiKey === "function" ? Boolean(await window.EM_NVIDIA.nvidiaApiKey()) : false),
+    getModel: async () => (typeof window.EM_NVIDIA?.nvidiaModel === "function" ? await window.EM_NVIDIA.nvidiaModel() : ""),
     call: (opts) => EM_NVIDIA.callNvidia(opts),
   },
   groq: {
     label: "Groq",
     supportsPdf: false,
     hasKey: async () => (typeof window.EM_GROQ?.groqApiKey === "function" ? Boolean(await window.EM_GROQ.groqApiKey()) : false),
+    getModel: async () => (typeof window.EM_GROQ?.groqModel === "function" ? await window.EM_GROQ.groqModel() : ""),
     call: (opts) => EM_GROQ.callGroq(opts),
   },
 };
@@ -86,6 +91,24 @@ async function setAutoFallbackEnabled(enabled) {
   return EM_DB.setSetting("ai_auto_fallback", Boolean(enabled));
 }
 
+async function describeActiveModel(task = "chat") {
+  const requestedId = await getAIProvider();
+  const providerId = AI_PROVIDERS[requestedId] ? requestedId : DEFAULT_AI_PROVIDER;
+  const provider = AI_PROVIDERS[providerId];
+  let model = "";
+  try {
+    model = typeof provider.getModel === "function" ? String((await provider.getModel(task)) || "").trim() : "";
+  } catch (_) {
+    model = "";
+  }
+  return {
+    providerId,
+    providerLabel: provider.label,
+    model,
+    label: model ? `${provider.label} · ${model}` : provider.label,
+  };
+}
+
 function messagesHavePdf(messages) {
   if (!Array.isArray(messages)) return false;
   return messages.some(
@@ -117,7 +140,9 @@ async function callAI(opts) {
 
   try {
     const res = await primary.call(opts);
-    return res && typeof res === "object" ? { ...res, provider: primaryId } : res;
+    return res && typeof res === "object"
+      ? { ...res, provider: primaryId, providerLabel: primary.label }
+      : res;
   } catch (firstErr) {
     const autoFallback = await getAutoFallbackEnabled();
     if (!autoFallback || !isRecoverableProviderError(firstErr)) {
@@ -142,9 +167,10 @@ async function callAI(opts) {
       triedAnyFallback = true;
       try {
         const res = await candidate.call(opts);
-        notifyFallback(`⚠️ ${primary.label} indisponible → bascule automatique sur ${candidate.label}`);
+        const targetLabel = res?.model ? `${candidate.label} (${res.model})` : candidate.label;
+        notifyFallback(`⚠️ ${primary.label} indisponible → bascule auto sur ${targetLabel}`);
         return res && typeof res === "object"
-          ? { ...res, provider: candidateId, fallbackFrom: primaryId }
+          ? { ...res, provider: candidateId, providerLabel: candidate.label, fallbackFrom: primaryId }
           : res;
       } catch (fbErr) {
         lastErr = fbErr;
@@ -269,6 +295,7 @@ window.EM_AI = {
   setAIProvider,
   getAutoFallbackEnabled,
   setAutoFallbackEnabled,
+  describeActiveModel,
   PROVIDERS: AI_PROVIDERS,
   AUDIO_ENGINES,
   DEFAULT_PROVIDER: DEFAULT_AI_PROVIDER,
