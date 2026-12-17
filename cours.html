@@ -131,14 +131,17 @@
             </div>
 
             <div id="note-editor" style="display:none;">
-              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
                 <input type="text" id="note-title-input" class="note-title-input" placeholder="Titre de la note" />
-                <div style="display:flex; gap:8px; flex-shrink:0;">
-                  <button class="btn sm" id="toggle-note-view-btn">👁 Aperçu</button>
-                  <button class="btn sm danger" id="delete-note-btn" title="Supprimer cette note">🗑</button>
+                <div class="doc-export-actions" style="display:flex; gap:6px; flex-shrink:0; flex-wrap:wrap;">
+                  <button type="button" class="btn sm ghost" id="export-note-md-btn" title="Télécharger cette note en fichier Markdown (.md)">⬇ .md</button>
+                  <button type="button" class="btn sm" id="print-note-btn" title="Imprimer ou enregistrer en PDF (formules KaTeX incluses)">🖨 PDF</button>
+                  <button type="button" class="btn sm" id="toggle-note-view-btn">👁 Aperçu</button>
+                  <button type="button" class="btn sm danger" id="delete-note-btn" title="Supprimer cette note">🗑</button>
                 </div>
               </div>
 
+              <div id="note-print-header" class="print-doc-header" aria-hidden="true"></div>
               <div id="note-render" class="markdown-body scrollable-reader" style="display:none; margin-top:12px;"></div>
               <div id="note-editor-surface" style="margin-top:12px;"></div>
               <textarea id="note-text" hidden aria-hidden="true"></textarea>
@@ -180,11 +183,14 @@
           <button class="btn primary sm" id="gen-resume-btn">🤖 Générer / régénérer avec l'IA</button>
         </div>
         <div id="resume-meta" style="font-size:12px; color:var(--muted); margin:6px 0;"></div>
+        <div id="resume-print-header" class="print-doc-header" aria-hidden="true"></div>
         <div id="resume-render" class="markdown-body scrollable-reader scrollable-reader-lg" style="display:none;"></div>
         <textarea id="resume-text" class="scrollable-editor-lg" placeholder="Le résumé généré apparaîtra ici (modifiable). Formules en LaTeX entre $...$ (inline) ou $$...$$ (bloc)."></textarea>
-        <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:10px;">
-          <button class="btn sm" id="toggle-resume-view-btn">👁 Aperçu</button>
-          <button class="btn sm" id="save-resume-btn">Enregistrer le résumé</button>
+        <div class="doc-export-actions" style="display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap; margin-top:10px;">
+          <button type="button" class="btn sm ghost" id="export-resume-md-btn" title="Télécharger le résumé en fichier Markdown (.md)">⬇ Exporter .md</button>
+          <button type="button" class="btn sm" id="print-resume-btn" title="Imprimer ou enregistrer en PDF (formules KaTeX incluses)">🖨 Imprimer / PDF</button>
+          <button type="button" class="btn sm" id="toggle-resume-view-btn">👁 Aperçu</button>
+          <button type="button" class="btn sm" id="save-resume-btn">Enregistrer le résumé</button>
         </div>
       </div>
     </div>
@@ -267,6 +273,7 @@
 <script src="js/quiz-history.js"></script>
 <script src="js/quiz-generator.js"></script>
 <script src="js/dictation-transcript.js"></script>
+<script src="js/export-doc.js"></script>
 <script src="js/app-cours.js"></script>
 <script src="js/rag-client.js"></script>
 <script src="js/context-chat.js"></script>

@@ -30,7 +30,7 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
 | `EV-01` | Navigation fluide entre toutes les pages de la plateforme | `Livré` | `P1` | `js/router.js`, `js/common.js`, contrôleurs `app-*.js`, pages HTML |
 | `EV-02` | Recherche globale transversale (matières, cours, notes, supports) | `Livré` | `P1` | `js/global-search.js`, `js/common.js`, `js/app-cours.js`, `outils/serveur.py`, `css/style.css` |
 | `EV-03` | Plan de révision ciblé et rappels avant examens | `À l'étude` | `P2` | `js/stats.js`, `js/app-dashboard.js`, `js/app-planning.js` |
-| `EV-04` | Export imprimable / PDF des notes et résumés avec formules KaTeX | `À l'étude` | `P2` | `js/app-cours.js`, `css/style.css` |
+| `EV-04` | Export imprimable / PDF des notes et résumés avec formules KaTeX | `Livré` | `P2` | `js/export-doc.js`, `js/app-cours.js`, `cours.html`, `css/style.css` |
 | `EV-05` | Indicateur d’état du serveur local (connexion / hors ligne) | `Livré` | `P3` | `js/common.js`, `js/db.js`, `css/style.css` |
 | `EV-06` | Transcription audio IA multi-fournisseurs (Gemini Audio & NVIDIA NIM ASR) | `Livré` | `P1` | `cours.html`, `assistant.html`, `js/dictation-transcript.js`, `js/ai-gemini.js`, `js/ai-nvidia.js`, `js/app-cours.js`, `outils/serveur.py` |
 | `EV-07` | Support des modèles IA locaux (Ollama / LM Studio) | `À l'étude` | `P2` | `js/ai-providers.js`, `assistant.html`, `docs/modeles-locaux.md` |
@@ -71,7 +71,7 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
 - **Critères de validation** : Cohérence avec les dates locales (`EM_DATE`), absence d’impact sur les données existantes et tests unitaires dans `tests/critical.test.js`.
 
 ### `EV-04` — Export imprimable des notes et résumés
-- **Statut** : `À l'étude` · **Priorité** : `P2`
+- **Statut** : `Livré` · **Priorité** : `P2`
 - **Contexte / besoin** : Pouvoir imprimer ou enregistrer en PDF propre une fiche de résumé ou une note rédigée avec ses équations KaTeX rendues.
 - **Objectif** : Offrir un bouton d’export/impression propre qui masque la navigation latérale et conserve la mise en page des formules, tableaux et blocs de code.
 - **Pistes techniques** :
