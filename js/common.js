@@ -226,7 +226,7 @@ function renderSidebar(activeId, options = {}) {
       sidebarToggleBtn.title = isSidebarOpen ? "Masquer le menu" : "Afficher le menu";
     }
     if (topbarToggleBtn) {
-      if (mount.classList.contains("has-subject-panel")) {
+      if (!mobile.matches && mount.classList.contains("has-subject-panel")) {
         const isSubjectOpen = !mount.classList.contains("subject-panel-collapsed");
         topbarToggleBtn.setAttribute("aria-expanded", String(isSubjectOpen));
         topbarToggleBtn.setAttribute("aria-label", isSubjectOpen ? "Masquer la matière" : "Afficher la matière");
