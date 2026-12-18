@@ -334,11 +334,14 @@ async function deleteSubject() {
   const deletedSubject = await EM_DB.deleteSubjectData(CURRENT_SUBJECT.slug);
   if (deletedSubject) {
     try {
+      const sem = window.EM_WORKSPACE?.getActiveSemesterSync?.();
       await fetch("/api/subject/delete", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           slug: deletedSubject.slug,
+          semesterId: deletedSubject.semesterId || sem?.id,
+          libraryDir: sem?.libraryDir,
           folders: [
             deletedSubject.sourceFolder,
             ...(deletedSubject.sourceFolders || []),

@@ -83,6 +83,347 @@ function openQuickAddCourseModal(slug, onCreated) {
   };
 }
 
+function getWorkspaceBrandMeta() {
+  const ws = typeof window !== "undefined" ? window.EM_WORKSPACE : null;
+  const profile = ws?.getProfileSync?.() || { appName: "EducMaths", institutionShort: "" };
+  const sem = ws?.getActiveSemesterSync?.() || { id: "s7-2026-2027", code: "S7", label: "Semestre 7", libraryDir: "S7-2026-2027", archived: false };
+  const semesters = ws?.getSemestersSync?.() || [sem];
+  const subParts = [sem.code || sem.label, profile.institutionShort || profile.institution || profile.level].filter(Boolean);
+  return {
+    appName: profile.appName || "EducMaths",
+    subText: subParts.join(" · ") || sem.label || "",
+    sem,
+    semesters,
+    profile,
+  };
+}
+
+function renderArchiveBanner() {
+  const main = typeof document !== "undefined" && typeof document.querySelector === "function"
+    ? document.querySelector("main.main, main")
+    : null;
+  if (!main) return;
+  const existing = document.getElementById("em-archive-banner");
+  const ws = typeof window !== "undefined" ? window.EM_WORKSPACE : null;
+  const sem = ws?.getActiveSemesterSync?.();
+  if (!sem || !sem.archived) {
+    existing?.remove();
+    return;
+  }
+  const semesters = ws?.getSemestersSync?.() || [];
+  const activeTarget = semesters.find((s) => !s.archived && s.id !== sem.id) || null;
+  const banner = existing || document.createElement("div");
+  banner.id = "em-archive-banner";
+  banner.className = "archive-banner";
+  banner.setAttribute("role", "status");
+  banner.innerHTML = `
+    <span>📦 <strong>Archive :</strong> tu consultes la période <strong>${escapeHtml(sem.label || sem.code)}</strong>${sem.academicYear ? ` (${escapeHtml(sem.academicYear)})` : ""}.</span>
+    ${activeTarget ? `<button type="button" class="btn sm ghost" id="archive-return-active-btn">Revenir à ${escapeHtml(activeTarget.code || activeTarget.label)}</button>` : ""}
+  `;
+  if (!existing) {
+    main.insertBefore(banner, main.firstChild);
+  }
+  const backBtn = banner.querySelector("#archive-return-active-btn");
+  if (backBtn && activeTarget) {
+    backBtn.onclick = async () => {
+      await ws.switchSemester(activeTarget.id, { syncLibrary: true });
+      if (window.EM_ROUTER) {
+        await window.EM_ROUTER.navigate("index.html", { historyMode: "replace", reloadSidebarSubjects: true });
+      } else {
+        location.href = "index.html";
+      }
+    };
+  }
+}
+
+function openNewSemesterModal(onCreated) {
+  let backdrop = document.getElementById("new-semester-modal");
+  const ws = window.EM_WORKSPACE;
+  if (!ws) return;
+  if (!backdrop) {
+    backdrop = document.createElement("div");
+    backdrop.id = "new-semester-modal";
+    backdrop.className = "modal-backdrop";
+    backdrop.style.display = "none";
+    backdrop.innerHTML = `
+      <div class="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="new-sem-modal-title">
+        <h3 id="new-sem-modal-title">Nouveau semestre / cycle</h3>
+        <p class="desc" style="font-size:12px; color:var(--muted); margin:4px 0 12px;">
+          Crée une nouvelle période sans perdre tes cours, notes ni historiques précédents.
+        </p>
+        <div class="grid cols-2">
+          <div class="field">
+            <label class="field-label" for="ns-code">Code court</label>
+            <input type="text" id="ns-code" placeholder="Ex. S8, L3-S5, M1" />
+          </div>
+          <div class="field">
+            <label class="field-label" for="ns-label">Libellé complet</label>
+            <input type="text" id="ns-label" placeholder="Ex. Semestre 8" />
+          </div>
+          <div class="field">
+            <label class="field-label" for="ns-cycle">Cycle / Niveau</label>
+            <input type="text" id="ns-cycle" placeholder="Ex. 2A, Licence 3, MP" />
+          </div>
+          <div class="field">
+            <label class="field-label" for="ns-year">Année académique</label>
+            <input type="text" id="ns-year" placeholder="Ex. 2026-2027" />
+          </div>
+          <div class="field">
+            <label class="field-label" for="ns-start">Date de rentrée</label>
+            <input type="date" id="ns-start" />
+          </div>
+          <div class="field">
+            <label class="field-label" for="ns-end">Date de fin (optionnel)</label>
+            <input type="date" id="ns-end" />
+          </div>
+        </div>
+        <div class="field">
+          <label class="field-label" for="ns-dir">Dossier local des supports</label>
+          <input type="text" id="ns-dir" placeholder="Ex. S8-2026-2027" />
+          <div style="font-size:11px; color:var(--muted); margin-top:3px;">Sera créé à la racine du projet si le serveur local est actif.</div>
+        </div>
+        <div class="field">
+          <label class="field-label" for="ns-copy-from">Initialiser les matières depuis</label>
+          <select id="ns-copy-from"></select>
+        </div>
+        <div class="field" id="ns-custom-subjects-wrap">
+          <label class="field-label" for="ns-subjects">Matières initiales (optionnel, une par ligne)</label>
+          <textarea id="ns-subjects" rows="3" placeholder="Ex.&#10;Analyse complexe&#10;Mécanique des fluides"></textarea>
+        </div>
+        <label class="ctx-check" style="margin-top:6px;">
+          <input type="checkbox" id="ns-archive-prev" />
+          <span>Archiver le semestre actuellement actif</span>
+        </label>
+        <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:16px;">
+          <button type="button" class="btn sm ghost" id="ns-cancel">Annuler</button>
+          <button type="button" class="btn sm primary" id="ns-save">Créer et activer</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(backdrop);
+    backdrop.addEventListener("click", (e) => { if (e.target === backdrop) backdrop.style.display = "none"; });
+    backdrop.querySelector("#ns-cancel").addEventListener("click", () => { backdrop.style.display = "none"; });
+  }
+
+  const profile = ws.getProfileSync();
+  const activeSem = ws.getActiveSemesterSync();
+  const semesters = ws.getSemestersSync();
+  const codeEl = backdrop.querySelector("#ns-code");
+  const labelEl = backdrop.querySelector("#ns-label");
+  const cycleEl = backdrop.querySelector("#ns-cycle");
+  const yearEl = backdrop.querySelector("#ns-year");
+  const startEl = backdrop.querySelector("#ns-start");
+  const endEl = backdrop.querySelector("#ns-end");
+  const dirEl = backdrop.querySelector("#ns-dir");
+  const copyEl = backdrop.querySelector("#ns-copy-from");
+  const customWrap = backdrop.querySelector("#ns-custom-subjects-wrap");
+  const subjectsEl = backdrop.querySelector("#ns-subjects");
+  const archiveEl = backdrop.querySelector("#ns-archive-prev");
+  const saveBtn = backdrop.querySelector("#ns-save");
+
+  const nextMatch = /^S(\d+)$/i.exec(activeSem.code || "");
+  const suggestedCode = nextMatch ? `S${Number(nextMatch[1]) + 1}` : "";
+  const suggestedLabel = nextMatch ? `Semestre ${Number(nextMatch[1]) + 1}` : "";
+  codeEl.value = suggestedCode;
+  labelEl.value = suggestedLabel;
+  cycleEl.value = activeSem.cycle || profile.level || "";
+  yearEl.value = activeSem.academicYear || `${new Date().getFullYear()}-${new Date().getFullYear() + 1}`;
+  startEl.value = typeof window.EM_DATE?.todayLocalIso === "function" ? window.EM_DATE.todayLocalIso() : new Date().toISOString().slice(0, 10);
+  endEl.value = "";
+  let dirManuallyEdited = false;
+  dirEl.value = suggestedCode ? ws.suggestLibraryDir(suggestedCode, yearEl.value) : "";
+  dirEl.oninput = () => { dirManuallyEdited = true; };
+  const updateSuggestedDir = () => {
+    if (!dirManuallyEdited && codeEl.value.trim()) {
+      dirEl.value = ws.suggestLibraryDir(codeEl.value.trim(), yearEl.value.trim());
+    }
+  };
+  codeEl.oninput = updateSuggestedDir;
+  yearEl.oninput = updateSuggestedDir;
+
+  const hasPresetSubjects = Array.isArray(profile.defaultSubjects) && profile.defaultSubjects.length > 0;
+  copyEl.innerHTML = [
+    '<option value="__custom__">Liste personnalisée ci-dessous (ou vide)</option>',
+    hasPresetSubjects ? '<option value="__preset__">Matières modèles du profil actif</option>' : "",
+    ...semesters.map((s) => `<option value="copy:${escapeHtml(s.id)}">Copier la structure de : ${escapeHtml(s.label)} (${escapeHtml(s.code)})</option>`),
+  ].join("");
+  copyEl.onchange = () => {
+    customWrap.style.display = copyEl.value === "__custom__" ? "" : "none";
+  };
+  copyEl.onchange();
+  subjectsEl.value = "";
+  archiveEl.checked = false;
+
+  backdrop.style.display = "flex";
+  codeEl.focus();
+
+  saveBtn.onclick = async () => {
+    saveBtn.disabled = true;
+    try {
+      let copySubjectsFromSemesterId = null;
+      let initialSubjects = null;
+      if (copyEl.value === "__preset__") {
+        initialSubjects = profile.defaultSubjects || [];
+      } else if (copyEl.value.startsWith("copy:")) {
+        copySubjectsFromSemesterId = copyEl.value.slice(5);
+      } else {
+        const lines = subjectsEl.value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        if (lines.length) initialSubjects = lines;
+      }
+      const res = await ws.createSemester({
+        code: codeEl.value.trim(),
+        label: labelEl.value.trim(),
+        cycle: cycleEl.value.trim(),
+        academicYear: yearEl.value.trim(),
+        startDate: startEl.value.trim(),
+        endDate: endEl.value.trim(),
+        libraryDir: dirEl.value.trim(),
+        archivePrevious: archiveEl.checked,
+        copySubjectsFromSemesterId,
+        initialSubjects,
+        activate: true,
+      });
+      backdrop.style.display = "none";
+      toast(`Semestre ${res.semester.label} créé et activé ✅`);
+      if (typeof onCreated === "function") {
+        await onCreated(res);
+      } else if (window.EM_ROUTER) {
+        await window.EM_ROUTER.navigate("index.html", { historyMode: "replace", reloadSidebarSubjects: true });
+      } else {
+        location.href = "index.html";
+      }
+    } catch (err) {
+      toast(`⚠️ ${err?.message || "Impossible de créer le semestre."}`, 5000);
+    } finally {
+      saveBtn.disabled = false;
+    }
+  };
+}
+
+function openProfileWizardModal(onSaved) {
+  const ws = window.EM_WORKSPACE;
+  if (!ws) return;
+  let backdrop = document.getElementById("profile-wizard-modal");
+  if (!backdrop) {
+    backdrop = document.createElement("div");
+    backdrop.id = "profile-wizard-modal";
+    backdrop.className = "modal-backdrop";
+    backdrop.style.display = "none";
+    backdrop.innerHTML = `
+      <div class="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="pw-modal-title">
+        <h3 id="pw-modal-title">Assistant de configuration (établissement &amp; niveau)</h3>
+        <p class="desc" style="font-size:12px; color:var(--muted); margin:4px 0 12px;">
+          Adapte la plateforme à ton établissement, ton niveau et ton programme sans modifier le code source.
+        </p>
+        <div class="field">
+          <label class="field-label" for="pw-preset">1. Modèle de départ</label>
+          <select id="pw-preset"></select>
+        </div>
+        <div class="grid cols-2">
+          <div class="field">
+            <label class="field-label" for="pw-institution">2. Établissement</label>
+            <input type="text" id="pw-institution" placeholder="Ex. Université Paris-Saclay, Lycée..." />
+          </div>
+          <div class="field">
+            <label class="field-label" for="pw-institution-short">Nom court (barre supérieure)</label>
+            <input type="text" id="pw-institution-short" placeholder="Ex. L3 Maths" />
+          </div>
+          <div class="field">
+            <label class="field-label" for="pw-level">Niveau / Cycle</label>
+            <input type="text" id="pw-level" placeholder="Ex. Licence 3, MP, Terminale" />
+          </div>
+          <div class="field">
+            <label class="field-label" for="pw-track">Filière / Spécialité</label>
+            <input type="text" id="pw-track" placeholder="Ex. Mathématiques appliquées" />
+          </div>
+          <div class="field">
+            <label class="field-label" for="pw-student">Prénom / Nom (optionnel)</label>
+            <input type="text" id="pw-student" placeholder="Affiché sur l'accueil" />
+          </div>
+          <div class="field">
+            <label class="field-label" for="pw-domain">Libellé indicateur principal</label>
+            <input type="text" id="pw-domain" placeholder="Ex. Maths, Cours, Sciences" />
+          </div>
+        </div>
+        <div class="field">
+          <label class="field-label" for="pw-persona">Contexte pédagogique envoyé à l'IA</label>
+          <input type="text" id="pw-persona" placeholder="Ex. un étudiant en Licence 3 de mathématiques" />
+        </div>
+        <label class="ctx-check">
+          <input type="checkbox" id="pw-create-subjects" />
+          <span>Ajouter les matières modèles du profil si le semestre actif est vide</span>
+        </label>
+        <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:16px;">
+          <button type="button" class="btn sm ghost" id="pw-cancel">Annuler</button>
+          <button type="button" class="btn sm primary" id="pw-save">Appliquer la configuration</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(backdrop);
+    backdrop.addEventListener("click", (e) => { if (e.target === backdrop) backdrop.style.display = "none"; });
+    backdrop.querySelector("#pw-cancel").addEventListener("click", () => { backdrop.style.display = "none"; });
+  }
+
+  const presetSel = backdrop.querySelector("#pw-preset");
+  const instEl = backdrop.querySelector("#pw-institution");
+  const shortEl = backdrop.querySelector("#pw-institution-short");
+  const levelEl = backdrop.querySelector("#pw-level");
+  const trackEl = backdrop.querySelector("#pw-track");
+  const studentEl = backdrop.querySelector("#pw-student");
+  const domainEl = backdrop.querySelector("#pw-domain");
+  const personaEl = backdrop.querySelector("#pw-persona");
+  const createSubjEl = backdrop.querySelector("#pw-create-subjects");
+  const saveBtn = backdrop.querySelector("#pw-save");
+
+  const current = ws.getProfileSync();
+  presetSel.innerHTML = Object.values(ws.BUILTIN_PROFILE_PRESETS)
+    .map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.label)}</option>`)
+    .join("");
+  presetSel.value = ws.BUILTIN_PROFILE_PRESETS[current.id] ? current.id : "generique";
+
+  const fillFromProfile = (p) => {
+    instEl.value = p.institution || "";
+    shortEl.value = p.institutionShort || "";
+    levelEl.value = p.level || "";
+    trackEl.value = p.track || "";
+    domainEl.value = p.domainLabel || "Général";
+    personaEl.value = p.aiPersona || "";
+  };
+  fillFromProfile(current);
+  studentEl.value = current.studentName || "";
+  createSubjEl.checked = false;
+
+  presetSel.onchange = () => {
+    const chosen = ws.BUILTIN_PROFILE_PRESETS[presetSel.value];
+    if (chosen) fillFromProfile(chosen);
+  };
+
+  backdrop.style.display = "flex";
+  saveBtn.onclick = async () => {
+    saveBtn.disabled = true;
+    try {
+      const presetId = presetSel.value;
+      await ws.applyPreset(presetId, { keepStudentName: true, createSubjectsIfEmpty: createSubjEl.checked });
+      const updated = await ws.saveProfile({
+        institution: instEl.value.trim(),
+        institutionShort: shortEl.value.trim() || instEl.value.trim(),
+        level: levelEl.value.trim(),
+        track: trackEl.value.trim(),
+        studentName: studentEl.value.trim(),
+        domainLabel: domainEl.value.trim() || "Général",
+        aiPersona: personaEl.value.trim(),
+      });
+      backdrop.style.display = "none";
+      toast("Profil enregistré ✅");
+      if (typeof onSaved === "function") await onSaved(updated);
+    } catch (err) {
+      toast(`⚠️ ${err?.message || "Impossible d'appliquer le profil."}`, 5000);
+    } finally {
+      saveBtn.disabled = false;
+    }
+  };
+}
+
 function renderSidebar(activeId, options = {}) {
   const mount = document.getElementById("sidebar-mount");
   if (!mount) return null;
@@ -99,6 +440,7 @@ function renderSidebar(activeId, options = {}) {
   let renderedSubjectSlug = null;
   mount.classList.toggle("navigation-collapsed", collapsed);
   mount.classList.remove("navigation-open", "has-subject-panel");
+  const brandMeta = getWorkspaceBrandMeta();
   mount.innerHTML = `
     <header class="app-topbar">
       <button type="button" class="sidebar-toggle-btn" id="topbar-toggle" aria-controls="navigation-panels" aria-label="Afficher le menu" title="Afficher le menu">
@@ -106,8 +448,9 @@ function renderSidebar(activeId, options = {}) {
       </button>
       <a class="brand" href="index.html" aria-label="EducMaths — Accueil">
         <img class="logo" src="img/logo.svg" alt="" />
-        <div><div class="name">EducMaths</div><div class="sub">S7 · ECC Casablanca</div></div>
+        <div><div class="name" id="brand-name">${escapeHtml(brandMeta.appName)}</div><div class="sub" id="brand-sub">${escapeHtml(brandMeta.subText)}</div></div>
       </a>
+      <select id="semester-switcher" class="semester-switcher" aria-label="Semestre ou cycle actif" title="Changer de semestre / cycle"></select>
       <button type="button" class="topbar-search-btn" id="global-search-trigger" aria-label="Recherche globale (Ctrl+K)" title="Recherche globale (Ctrl+K)">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
         <span class="topbar-search-label">Rechercher…</span>
@@ -140,13 +483,80 @@ function renderSidebar(activeId, options = {}) {
         </label>
         <nav id="subjects-nav" aria-label="Matières"></nav>
         <div class="sidebar-footer">
-          <button class="btn ghost sm block" id="import-library-btn" title="Synchroniser les fichiers déposés dans S7-2026-2027/" aria-label="Importer les fichiers">📥 <span class="label">Importer les fichiers</span></button>
+          <button class="btn ghost sm block" id="import-library-btn" title="Synchroniser les fichiers déposés dans ${escapeHtml(brandMeta.sem.libraryDir)}/" aria-label="Importer les fichiers">📥 <span class="label">Importer les fichiers</span></button>
           <button class="btn ghost sm block" id="theme-toggle" title="Changer le thème" aria-label="Changer le thème">🌓 <span class="label">Thème</span></button>
         </div>
       </aside>
       <aside class="subject-sidebar" id="subject-sidebar" aria-label="Sections de la matière" hidden></aside>
     </div>
   `;
+  const semesterSwitcher = document.getElementById("semester-switcher");
+  const refreshWorkspaceChrome = () => {
+    const meta = getWorkspaceBrandMeta();
+    const nameEl = document.getElementById("brand-name");
+    const subEl = document.getElementById("brand-sub");
+    const importBtn = document.getElementById("import-library-btn");
+    if (nameEl) nameEl.textContent = meta.appName;
+    if (subEl) subEl.textContent = meta.subText;
+    if (importBtn) importBtn.title = `Synchroniser les fichiers déposés dans ${meta.sem.libraryDir}/`;
+    if (semesterSwitcher) {
+      const ws = typeof window !== "undefined" ? window.EM_WORKSPACE : null;
+      const list = meta.semesters || [];
+      semesterSwitcher.innerHTML = [
+        ...list.map((s) => `<option value="${escapeHtml(s.id)}">${s.archived ? "📦 " : ""}${escapeHtml(s.code || s.label)}${s.academicYear ? ` (${escapeHtml(s.academicYear)})` : ""}</option>`),
+        ws ? '<option value="__new__">＋ Nouveau semestre…</option>' : "",
+        '<option value="__manage__">⚙️ Profil &amp; semestres…</option>',
+      ].join("");
+      semesterSwitcher.value = meta.sem.id;
+    }
+    renderArchiveBanner();
+  };
+  refreshWorkspaceChrome();
+  if (semesterSwitcher) {
+    semesterSwitcher.addEventListener("change", async (e) => {
+      const val = e.target.value;
+      const meta = getWorkspaceBrandMeta();
+      if (val === "__new__") {
+        semesterSwitcher.value = meta.sem.id;
+        openNewSemesterModal();
+        return;
+      }
+      if (val === "__manage__") {
+        semesterSwitcher.value = meta.sem.id;
+        const target = "assistant.html?tab=reglages";
+        if (window.EM_ROUTER) await window.EM_ROUTER.navigate(target, { historyMode: "push" });
+        else location.href = target;
+        return;
+      }
+      if (!window.EM_WORKSPACE) return;
+      try {
+        await window.EM_WORKSPACE.switchSemester(val, { syncLibrary: true });
+        const curPage = window.EM_ROUTER?.getCurrentPage?.() || location.pathname.split("/").pop() || "index.html";
+        if (curPage === "matiere.html" || curPage === "cours.html") {
+          if (window.EM_ROUTER) {
+            await window.EM_ROUTER.navigate("index.html", { historyMode: "replace", reloadSidebarSubjects: true });
+          } else {
+            location.href = "index.html";
+          }
+          return;
+        }
+        await loadAndRender({ reloadSubjects: true, centerActive: true });
+        refreshWorkspaceChrome();
+      } catch (err) {
+        toast(`⚠️ ${err?.message || "Impossible de changer de semestre."}`);
+        semesterSwitcher.value = meta.sem.id;
+      }
+    });
+  }
+  const handleWorkspaceChange = () => {
+    refreshWorkspaceChrome();
+    loadAndRender({ reloadSubjects: true, centerActive: false }).catch(() => {});
+  };
+  document.addEventListener("em:workspacechange", handleWorkspaceChange);
+  document.addEventListener("em:semesterchange", handleWorkspaceChange);
+  window.EM_WORKSPACE?.ensureInitialized?.().then(() => {
+    refreshWorkspaceChrome();
+  }).catch(() => {});
   document.getElementById("theme-toggle").addEventListener("click", toggleTheme);
   document.getElementById("import-library-btn").addEventListener("click", (e) => importLibraryFiles(e.currentTarget));
   document.getElementById("global-search-trigger")?.addEventListener("click", () => {
@@ -318,6 +728,8 @@ function renderSidebar(activeId, options = {}) {
     document.removeEventListener("keydown", handleMenuKeys);
     document.removeEventListener("em:sectionchange", handleSectionChange);
     document.removeEventListener("em:serverstatus", handleServerStatusEvent);
+    document.removeEventListener("em:workspacechange", handleWorkspaceChange);
+    document.removeEventListener("em:semesterchange", handleWorkspaceChange);
     document.removeEventListener("visibilitychange", handleAutoReconnect);
     window.removeEventListener?.("focus", handleAutoReconnect);
     mobile.removeEventListener("change", closeMobileSidebar);
@@ -499,6 +911,7 @@ function renderSidebar(activeId, options = {}) {
       mount.classList.toggle("navigation-collapsed", nextCollapsed);
       if (mobile.matches) mount.classList.remove("navigation-open");
       updateActiveNavLinks(nextActiveId);
+      refreshWorkspaceChrome();
 
       if (!nextSlug) {
         hideSubjectPanel();
@@ -581,9 +994,8 @@ function toast(message, ms = 3000) {
   setTimeout(() => el.remove(), ms);
 }
 
-// Demande au serveur de rescanner S7-2026-2027/ (POST /api/importer, même logique que
-// outils/importer_cours.py), puis applique toujours la bibliothèque fraîche : même
-// sans nouveau chemin, un rattachement de matière ou un classement peut avoir changé.
+// Demande au serveur de rescanner le dossier du semestre actif (POST /api/importer),
+// puis applique toujours la bibliothèque fraîche.
 async function importLibraryFiles(btn) {
   if (btn.disabled) return;
   const originalLabel = btn.innerHTML;
@@ -592,10 +1004,21 @@ async function importLibraryFiles(btn) {
   btn.textContent = "Synchronisation…";
   let completed = false;
   try {
-    const res = await fetch("/api/importer", { method: "POST" });
+    const sem = typeof window !== "undefined" && window.EM_WORKSPACE?.getActiveSemesterSync?.();
+    const fetchOpts = sem
+      ? {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ semesterId: sem.id, libraryDir: sem.libraryDir }),
+        }
+      : { method: "POST" };
+    const res = await fetch("/api/importer", fetchOpts);
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
     window.EM_DB?.reportServerStatus?.("online");
+    if (data.libraryDir && typeof window !== "undefined") {
+      window.COURSE_LIBRARY_DIR = data.libraryDir;
+    }
     if (data.library) {
       await EM_DB.syncLibrary(data.library);
     }
@@ -671,10 +1094,19 @@ const MD_BARE_LATEX_RE = new RegExp(
   ].join("|") + ")(?![A-Za-z]))(?:[_^](?:\\{[^{}]*\\}|[A-Za-z0-9]))*", "g");
 
 function isSafeLibraryPath(url) {
+  if (typeof window !== "undefined" && window.EM_WORKSPACE && typeof window.EM_WORKSPACE.isSafeLibraryPath === "function") {
+    return window.EM_WORKSPACE.isSafeLibraryPath(url);
+  }
   if (typeof url !== "string") return false;
   let decoded = url;
   try { decoded = decodeURI(url); } catch (_) { return false; }
-  return /^S7-2026-2027\/[^?#]+$/.test(decoded) && !decoded.includes("..") && !decoded.includes("\\");
+  if (!decoded || decoded.startsWith("/") || /^[a-z][a-z0-9+.-]*:/i.test(decoded)) return false;
+  if (decoded.includes("..") || decoded.includes("\\") || decoded.includes("?") || decoded.includes("#")) return false;
+  const parts = decoded.split("/");
+  if (parts.length < 2 || parts.some((p) => !p)) return false;
+  const top = parts[0];
+  const reserved = new Set(["data", "js", "css", "img", "vendor", "outils", "tests", "docs", "local", ".git", ".venv", "__pycache__", "node_modules"]);
+  return Boolean(top && !top.startsWith(".") && !/[\\/:*?"<>|\x00]/.test(top) && !reserved.has(top.toLowerCase()));
 }
 
 function libraryViewerHref(url, fallbackKind = "image", label = "") {
@@ -1019,6 +1451,7 @@ function initTabs() {
 
 window.EM_COMMON = {
   renderSidebar, ensureSidebar, isPlainPrimaryClick,
+  openNewSemesterModal, openProfileWizardModal, renderArchiveBanner,
   toast, fmtDate, escapeHtml, slugify, toggleTheme, renderMarkdown, renderMath, renderAiText, LATEX_INSTRUCTION, firstUnusedColor,
   activateTab, initTabs,
   fileKindFromExt, fetchLibraryFileBlock, openLibraryFile, subjectInitials, courseBadge, setFavicon, resetFavicon,

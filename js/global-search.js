@@ -246,14 +246,15 @@
     return `lecteur.html?${params.toString()}`;
   }
 
-  async function searchLocal(query, { typeFilter = "all", slugFilter = null, limit = 80 } = {}) {
+  async function searchLocal(query, { typeFilter = "all", slugFilter = null, limit = 80, semester = null } = {}) {
     const { norm, tokens } = tokenizeQuery(query);
     const emptyCounts = { all: 0, subject: 0, course: 0, note: 0, resume: 0, support: 0 };
     if (!tokens.length || !window.EM_DB) {
       return { query: String(query || "").trim(), results: [], counts: emptyCounts, total: 0, offline: true };
     }
 
-    const subjects = await window.EM_DB.getAllSubjects();
+    const allSemestersMode = semester === "all";
+    const subjects = await window.EM_DB.getAllSubjects({ allSemesters: allSemestersMode });
     let progressRows = [];
     try {
       progressRows = await window.EM_DB.DB.getAll("progress");
@@ -443,17 +444,19 @@
     };
   }
 
-  async function search(query, { typeFilter = "all", slugFilter = null, limit = 80, signal = null } = {}) {
+  async function search(query, { typeFilter = "all", slugFilter = null, limit = 80, signal = null, semester = null } = {}) {
     const trimmed = String(query || "").trim();
     const emptyCounts = { all: 0, subject: 0, course: 0, note: 0, resume: 0, support: 0 };
     if (!trimmed) {
       return { query: "", results: [], counts: emptyCounts, total: 0, offline: false };
     }
+    const activeSemId = semester || (typeof window !== "undefined" && window.EM_WORKSPACE?.getActiveSemesterSync?.()?.id) || null;
     const canFetch = typeof fetch === "function" && (location.protocol === "http:" || location.protocol === "https:");
     if (canFetch) {
       try {
         const params = new URLSearchParams({ q: trimmed, type: typeFilter || "all", limit: String(limit) });
         if (slugFilter) params.set("slug", slugFilter);
+        if (activeSemId) params.set("semester", activeSemId);
         const fetchOpts = signal ? { cache: "no-store", signal } : { cache: "no-store" };
         const res = await fetch(`/api/search?${params.toString()}`, fetchOpts);
         if (res.ok) {
@@ -466,7 +469,7 @@
         window.EM_DB?.reportServerStatus?.("offline", { error: err?.message || "Serveur local injoignable" });
       }
     }
-    return searchLocal(trimmed, { typeFilter, slugFilter, limit });
+    return searchLocal(trimmed, { typeFilter, slugFilter, limit, semester: activeSemId });
   }
 
   /* ---------------- Modale UI ---------------- */
@@ -475,6 +478,7 @@
   let lastFocusedEl = null;
   let activeType = "all";
   let currentSubjectOnly = false;
+  let allSemestersOnly = false;
   let activeIndex = -1;
   let flatResults = [];
   let searchSeq = 0;
@@ -510,7 +514,10 @@
         </div>
         <div class="gs-toolbar">
           <div class="gs-filters" id="gs-filters" role="tablist" aria-label="Filtrer par type"></div>
-          <button type="button" id="gs-scope-btn" class="gs-scope-chip" hidden aria-pressed="false" title="Restreindre à la matière ouverte">Matière actuelle</button>
+          <div style="display:flex; gap:6px; align-items:center;">
+            <button type="button" id="gs-all-semesters-btn" class="gs-scope-chip" hidden aria-pressed="false" title="Étendre la recherche à tous les semestres">Tous les semestres</button>
+            <button type="button" id="gs-scope-btn" class="gs-scope-chip" hidden aria-pressed="false" title="Restreindre à la matière ouverte">Matière actuelle</button>
+          </div>
         </div>
         <div id="gs-notice" class="gs-notice" hidden role="status"></div>
         <div id="gs-results" class="gs-results" role="listbox" aria-label="Résultats de recherche"></div>
@@ -528,6 +535,7 @@
     const closeBtn = modalEl.querySelector("#gs-close");
     const filtersBox = modalEl.querySelector("#gs-filters");
     const scopeBtn = modalEl.querySelector("#gs-scope-btn");
+    const allSemBtn = modalEl.querySelector("#gs-all-semesters-btn");
     const resultsBox = modalEl.querySelector("#gs-results");
 
     modalEl.addEventListener("click", (e) => {
@@ -583,6 +591,14 @@
       currentSubjectOnly = !currentSubjectOnly;
       scopeBtn.classList.toggle("active", currentSubjectOnly);
       scopeBtn.setAttribute("aria-pressed", String(currentSubjectOnly));
+      runSearchNow();
+      input.focus();
+    });
+
+    allSemBtn?.addEventListener("click", () => {
+      allSemestersOnly = !allSemestersOnly;
+      allSemBtn.classList.toggle("active", allSemestersOnly);
+      allSemBtn.setAttribute("aria-pressed", String(allSemestersOnly));
       runSearchNow();
       input.focus();
     });
@@ -693,6 +709,7 @@
             <span class="gs-item-body">
               <span class="gs-item-top">
                 <span class="gs-item-title">${highlightText(item.title, data.query)}</span>
+                ${allSemestersOnly && item.semesterCode ? `<span class="profile-badge">${escapeHtml(item.semesterCode)}</span>` : ""}
                 <span class="gs-type-badge gs-type-${escapeHtml(item.type)}">${escapeHtml(item.typeLabel || item.type)}</span>
               </span>
               ${item.subtitle ? `<span class="gs-item-sub">${highlightText(item.subtitle, data.query)}</span>` : ""}
@@ -763,10 +780,11 @@
       return;
     }
     const slugFilter = currentSubjectOnly ? getCurrentPageSlug() : null;
+    const semesterParam = allSemestersOnly ? "all" : null;
     const abortCtrl = typeof AbortController === "function" ? new AbortController() : null;
     activeAbortCtrl = abortCtrl;
     try {
-      const data = await search(q, { typeFilter: activeType, slugFilter, limit: 80, signal: abortCtrl?.signal || null });
+      const data = await search(q, { typeFilter: activeType, slugFilter, limit: 80, signal: abortCtrl?.signal || null, semester: semesterParam });
       if (seq !== searchSeq) return;
       renderResults(data);
     } catch (err) {
@@ -788,6 +806,14 @@
       if (!pageSlug) currentSubjectOnly = false;
       scopeBtn.classList.toggle("active", currentSubjectOnly);
       scopeBtn.setAttribute("aria-pressed", String(currentSubjectOnly));
+    }
+    const allSemBtn = modal.querySelector("#gs-all-semesters-btn");
+    if (allSemBtn) {
+      const semCount = window.EM_WORKSPACE?.getSemestersSync?.().length || 1;
+      allSemBtn.hidden = semCount <= 1;
+      if (semCount <= 1) allSemestersOnly = false;
+      allSemBtn.classList.toggle("active", allSemestersOnly);
+      allSemBtn.setAttribute("aria-pressed", String(allSemestersOnly));
     }
     modal.hidden = false;
     const input = modal.querySelector("#gs-input");

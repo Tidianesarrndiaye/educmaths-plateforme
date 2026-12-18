@@ -14,13 +14,33 @@
     return "";
   }
 
-  async function getStatus() {
-    const res = await fetch("/api/rag/status", { cache: "no-store" });
+  function getActiveSemesterParams() {
+    const sem = typeof window !== "undefined" && window.EM_WORKSPACE?.getActiveSemesterSync?.();
+    if (!sem) return { semesterId: null, libraryDir: null, code: null };
+    return {
+      semesterId: sem.id || null,
+      libraryDir: sem.libraryDir || null,
+      code: sem.code || sem.label || null,
+    };
+  }
+
+  async function getStatus({ semesterId = null, libraryDir = null } = {}) {
+    const active = getActiveSemesterParams();
+    const sem = semesterId ?? active.semesterId;
+    const lib = libraryDir ?? active.libraryDir;
+    const params = new URLSearchParams();
+    if (sem) params.set("semester", sem);
+    if (lib) params.set("libraryDir", lib);
+    const qs = params.toString();
+    const res = await fetch(`/api/rag/status${qs ? "?" + qs : ""}`, { cache: "no-store" });
     if (!res.ok) throw new Error(`Statut RAG indisponible (HTTP ${res.status})`);
     return res.json();
   }
 
-  async function search({ query, scope = "all", slug = null, topK = 8, useEmbeddings = true, embeddingProvider = "auto" } = {}) {
+  async function search({ query, scope = "all", slug = null, topK = 8, useEmbeddings = true, embeddingProvider = "auto", semesterId = null, libraryDir = null } = {}) {
+    const active = getActiveSemesterParams();
+    const effSem = semesterId ?? active.semesterId;
+    const effLib = libraryDir ?? active.libraryDir;
     const headers = { "Content-Type": "application/json" };
     if (useEmbeddings && embeddingProvider !== "ollama") {
       const apiKey = await getOptionalGeminiKey();
@@ -29,7 +49,10 @@
     const res = await fetch("/api/rag/search", {
       method: "POST",
       headers,
-      body: JSON.stringify({ query, scope, slug, topK, useEmbeddings, embeddingProvider }),
+      body: JSON.stringify({
+        query, scope, slug, topK, useEmbeddings, embeddingProvider,
+        semesterId: effSem, libraryDir: effLib,
+      }),
     });
     if (!res.ok) {
       let detail = `HTTP ${res.status}`;
@@ -42,7 +65,10 @@
     return res.json();
   }
 
-  async function reindex({ force = false, embed = false, maxChunks = null, embeddingProvider = "gemini" } = {}) {
+  async function reindex({ force = false, embed = false, maxChunks = null, embeddingProvider = "gemini", semesterId = null, libraryDir = null } = {}) {
+    const active = getActiveSemesterParams();
+    const effSem = semesterId ?? active.semesterId;
+    const effLib = libraryDir ?? active.libraryDir;
     const headers = { "Content-Type": "application/json" };
     if (embed && embeddingProvider === "gemini") {
       const apiKey = await getOptionalGeminiKey();
@@ -52,7 +78,10 @@
     const res = await fetch("/api/rag/reindex", {
       method: "POST",
       headers,
-      body: JSON.stringify({ force, embed, maxChunks, embeddingProvider }),
+      body: JSON.stringify({
+        force, embed, maxChunks, embeddingProvider,
+        semesterId: effSem, libraryDir: effLib,
+      }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -70,17 +99,19 @@
     resume: "Résumé",
   };
 
-  function buildRagContextBlock(results, scopeLabel = "S7", mode = "bm25") {
+  function buildRagContextBlock(results, scopeLabel = null, mode = "bm25") {
+    const active = getActiveSemesterParams();
+    const effLabel = scopeLabel || active.code || "Semestre";
     const items = Array.isArray(results) ? results : [];
     if (!items.length) {
       return {
         type: "text",
-        text: `Recherche RAG (${scopeLabel}) : aucun passage correspondant n'a été trouvé dans les documents indexés. Indique clairement si l'information manque dans les cours.`,
+        text: `Recherche RAG (${effLabel}) : aucun passage correspondant n'a été trouvé dans les documents indexés. Indique clairement si l'information manque dans les cours.`,
       };
     }
     const modeLabel = mode === "hybrid" ? "hybride BM25 + sémantique" : "lexicale BM25";
     const lines = [
-      `Extraits pertinents retrouvés par recherche RAG (${modeLabel}, périmètre : ${scopeLabel}).`,
+      `Extraits pertinents retrouvés par recherche RAG (${modeLabel}, périmètre : ${effLabel}).`,
       "Appuie-toi sur ces extraits et cite les sources pertinentes entre crochets sous la forme [Source 1], [Source 2], etc. :",
       "",
     ];

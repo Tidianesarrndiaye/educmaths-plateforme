@@ -35,8 +35,8 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
 | `EV-06` | Transcription audio IA multi-fournisseurs (Gemini Audio & NVIDIA NIM ASR) | `Livré` | `P1` | `cours.html`, `assistant.html`, `js/dictation-transcript.js`, `js/ai-gemini.js`, `js/ai-nvidia.js`, `js/app-cours.js`, `outils/serveur.py` |
 | `EV-07` | Support des modèles IA locaux (Ollama / LM Studio) | `À l'étude` | `P2` | `js/ai-providers.js`, `assistant.html`, `docs/modeles-locaux.md` |
 | `EV-08` | Transcription vocale hors ligne en local (Whisper / faster-whisper) | `À l'étude` | `P3` | `outils/serveur.py`, `js/app-cours.js` |
-| `EV-09` | Architecture multi-semestres et gestion des cycles / années (S7 → S8…) | `À l'étude` | `P1` | `js/db.js`, `js/common.js`, `js/app-dashboard.js`, `outils/serveur.py`, `outils/importer_cours.py` |
-| `EV-10` | Plateforme modulaire multi-niveaux et multi-établissements (profils configurables) | `À l'étude` | `P1` | `js/common.js`, `js/edt-import.js`, `js/data-subjects.js`, `js/ai-*.js`, `outils/` |
+| `EV-09` | Architecture multi-semestres et gestion des cycles / années (S7 → S8…) | `Livré` | `P1` | `js/workspace-config.js`, `js/db.js`, `js/common.js`, `outils/workspace_config.py`, `outils/serveur.py`, `outils/importer_cours.py` |
+| `EV-10` | Plateforme modulaire multi-niveaux et multi-établissements (profils configurables) | `Livré` | `P1` | `js/workspace-config.js`, `js/common.js`, `js/edt-import.js`, `assistant.html`, `planning.html`, `outils/regenerer_donnees.py` |
 | `EV-11` | Version hébergeable avec base de données et authentification (multi-utilisateurs / HTTPS) | `À l'étude` | `P2` | `js/db.js`, backend API / BDD, authentification, déploiement HTTPS |
 | `EV-12` | Dictée vocale en streaming temps réel via Gemini Live API (`WebSocket`) | `Livré` | `P1` | `js/ai-gemini.js`, `js/dictation-transcript.js`, `js/app-cours.js`, `cours.html`, `assistant.html`, `js/app-assistant.js` |
 | `EV-13` | RAG hybride local (SQLite FTS5 BM25 + embeddings Ollama / Gemini) | `Livré` | `P1` | `outils/rag_index.py`, `outils/serveur.py`, `js/rag-client.js`, `js/context-chat.js`, `js/app-assistant.js`, `assistant.html` |
@@ -111,7 +111,7 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
 - **Critères de validation** : Transcription locale fonctionnelle sans accès Internet et dégradation propre si le moteur n’est pas installé.
 
 ### `EV-09` — Architecture multi-semestres et gestion des cycles / années (S7 → S8…)
-- **Statut** : `À l'étude` · **Priorité** : `P1`
+- **Statut** : `Livré` · **Priorité** : `P1`
 - **Contexte / besoin** : Le dossier `S7-2026-2027/`, les dates de rentrée (`js/app-dashboard.js`), les matières initiales (`js/data-subjects.js`), l’emploi du temps (`js/data-schedule.js`) et les prompts IA (`js/app-assistant.js`, `js/app-cours.js`, `js/app-planning.js`) sont aujourd’hui codés en dur pour le Semestre 7. Passer au S8 ou à une nouvelle année impose sinon de tout dupliquer ou réécrire manuellement.
 - **Objectif** : Permettre de créer, basculer et archiver plusieurs semestres ou cycles (S7, S8, années suivantes) directement depuis l’interface, avec adaptation automatique de l’en-tête, des dates, des dossiers de supports, de l’emploi du temps et du contexte IA, sans perdre les données des périodes précédentes.
 - **Pistes techniques** :
@@ -121,7 +121,7 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
 - **Critères de validation** : Migration transparente du S7 actuel, création d’un S8 opérationnel en quelques clics, consultation fluide des archives S7 et couverture par tests JS/Python.
 
 ### `EV-10` — Plateforme modulaire multi-niveaux et multi-établissements (profils configurables)
-- **Statut** : `À l'étude` · **Priorité** : `P1`
+- **Statut** : `Livré` · **Priorité** : `P1`
 - **Contexte / besoin** : Les libellés d’interface (`js/common.js`, `js/app-dashboard.js`), le filtrage de groupes/électifs (`js/edt-import.js`, `outils/regenerer_donnees.py`), les matières initiales et le contexte pédagogique IA sont actuellement spécifiques au S7 de l’École Centrale Casablanca.
 - **Objectif** : Rendre la plateforme entièrement modulaire pour passer facilement d’une classe ou d’une année à une autre — d’abord pour tous les niveaux et filières de l’école, puis pour **n’importe quelle école, université ou classe** — sans avoir à modifier le code source.
 - **Pistes techniques** :

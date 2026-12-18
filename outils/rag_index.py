@@ -24,6 +24,7 @@ import urllib.parse
 import urllib.request
 
 import importer_cours  # outils/importer_cours.py (même dossier)
+import workspace_config  # outils/workspace_config.py (EV-09/EV-10)
 
 LIBRARY_DIR_NAME = "S7-2026-2027"
 EMBEDDING_MODEL = "gemini-embedding-001"
@@ -122,7 +123,8 @@ def _ensure_schema(conn):
             mtime REAL NOT NULL,
             size INTEGER NOT NULL,
             chunk_count INTEGER NOT NULL DEFAULT 0,
-            updated_at TEXT NOT NULL
+            updated_at TEXT NOT NULL,
+            semester_id TEXT NOT NULL DEFAULT ''
         );
 
         CREATE INDEX IF NOT EXISTS idx_documents_subject ON documents(subject_slug);
@@ -163,6 +165,10 @@ def _ensure_schema(conn):
             value TEXT NOT NULL
         );
     """)
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(documents)").fetchall()}
+    if "semester_id" not in cols:
+        conn.execute("ALTER TABLE documents ADD COLUMN semester_id TEXT NOT NULL DEFAULT ''")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_documents_semester ON documents(semester_id)")
 
 
 def _set_meta(conn, key, value):
@@ -326,16 +332,51 @@ def _should_skip_dir(dirname):
     return low.startswith(".") or low in importer_cours.EXERCISE_ASSET_DIRS or low in {"__pycache__", ".git", "node_modules"}
 
 
-def _iter_library_files(repo_root):
-    library_root = os.path.join(repo_root, LIBRARY_DIR_NAME)
+def _resolve_effective_library_and_semester(repo_root, library_dir=None, semester_id=None):
+    settings_map = workspace_config.load_settings_map(repo_root)
+    if library_dir and workspace_config.is_safe_library_dir(library_dir):
+        eff_dir = library_dir
+    elif LIBRARY_DIR_NAME != workspace_config.DEFAULT_LIBRARY_DIR and not semester_id:
+        eff_dir = LIBRARY_DIR_NAME
+    else:
+        eff_dir = workspace_config.get_active_library_dir(
+            repo_root, semester_id=semester_id, default_dir=LIBRARY_DIR_NAME, settings_map=settings_map
+        )
+    if semester_id:
+        eff_sem = semester_id
+    elif eff_dir == workspace_config.DEFAULT_LIBRARY_DIR:
+        eff_sem = workspace_config.DEFAULT_SEMESTER_ID
+    else:
+        semesters = workspace_config.get_semesters(repo_root, settings_map=settings_map)
+        matched = next((s["id"] for s in semesters if s.get("libraryDir") == eff_dir), None)
+        eff_sem = matched or workspace_config.get_active_semester(repo_root, settings_map=settings_map)["id"]
+    return eff_dir, eff_sem, settings_map
+
+
+def _iter_library_files(repo_root, library_dir=None, semester_id=None):
+    eff_dir, eff_sem, settings_map = _resolve_effective_library_and_semester(
+        repo_root, library_dir=library_dir, semester_id=semester_id
+    )
+    library_root = os.path.join(repo_root, eff_dir)
     if not os.path.isdir(library_root):
         return
-    subjects = _load_existing_subjects(repo_root)
+    all_subjects = _load_existing_subjects(repo_root)
+    subjects = workspace_config.filter_subjects_for_semester(all_subjects, eff_sem)
+    profile = workspace_config.get_workspace_profile(repo_root, settings_map=settings_map)
+    use_legacy_ecc = (
+        profile.get("useLegacyEccSeed", True) is not False
+        and (not profile or profile.get("edtAdapter", "ecc") == "ecc" or eff_dir == workspace_config.DEFAULT_LIBRARY_DIR)
+    )
+    if profile and profile.get("useLegacyEccSeed") is False:
+        use_legacy_ecc = False
+    custom_patterns = profile.get("subjectPatterns") if isinstance(profile.get("subjectPatterns"), dict) else None
     for folder in sorted(os.listdir(library_root)):
         folder_path = os.path.join(library_root, folder)
         if not os.path.isdir(folder_path) or _should_skip_dir(folder):
             continue
-        meta = importer_cours.resolve_folder_meta(folder, subjects)
+        meta = importer_cours.resolve_folder_meta(
+            folder, subjects, use_legacy_ecc=use_legacy_ecc, custom_patterns=custom_patterns
+        )
         slug = meta["slug"]
         subject_name = meta.get("name") or folder
         for root, dirs, files in os.walk(folder_path):
@@ -356,6 +397,7 @@ def _iter_library_files(repo_root):
                     "doc_kind": classify_document(rel_path),
                     "title": os.path.splitext(fname)[0],
                     "ext": ext,
+                    "semester_id": eff_sem,
                 }
 
 
@@ -390,15 +432,15 @@ def _upsert_document_chunks(conn, item, mtime, size, chunks):
         _delete_document_fts(conn, doc_id)
         conn.execute("DELETE FROM chunks WHERE doc_id = ?", (doc_id,))
         conn.execute(
-            "UPDATE documents SET subject_slug=?, subject_name=?, doc_kind=?, title=?, mtime=?, size=?, chunk_count=?, updated_at=? "
+            "UPDATE documents SET subject_slug=?, subject_name=?, doc_kind=?, title=?, mtime=?, size=?, chunk_count=?, updated_at=?, semester_id=? "
             "WHERE id=?",
-            (item["subject_slug"], item["subject_name"], item["doc_kind"], item["title"], mtime, size, len(chunks), now_iso, doc_id),
+            (item["subject_slug"], item["subject_name"], item["doc_kind"], item["title"], mtime, size, len(chunks), now_iso, item.get("semester_id") or "", doc_id),
         )
     else:
         cur = conn.execute(
-            "INSERT INTO documents(rel_path, subject_slug, subject_name, doc_kind, title, mtime, size, chunk_count, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (item["rel_path"], item["subject_slug"], item["subject_name"], item["doc_kind"], item["title"], mtime, size, len(chunks), now_iso),
+            "INSERT INTO documents(rel_path, subject_slug, subject_name, doc_kind, title, mtime, size, chunk_count, updated_at, semester_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (item["rel_path"], item["subject_slug"], item["subject_name"], item["doc_kind"], item["title"], mtime, size, len(chunks), now_iso, item.get("semester_id") or ""),
         )
         doc_id = cur.lastrowid
 
@@ -431,8 +473,8 @@ def _extract_item_chunks(item):
         return extract_markdown_chunks(f.read())
 
 
-def sync_rag_index(repo_root, db_path, force=False, log=None):
-    """Synchronise l'index RAG incrémentalement avec S7-2026-2027/."""
+def sync_rag_index(repo_root, db_path, force=False, log=None, library_dir=None, semester_id=None):
+    """Synchronise l'index RAG incrémentalement avec le dossier de bibliothèque actif/ciblé."""
     _indexing_state["indexing"] = True
     _indexing_state["lastError"] = None
     indexed = 0
@@ -440,7 +482,11 @@ def sync_rag_index(repo_root, db_path, force=False, log=None):
     removed = 0
     errors = 0
     try:
-        items = list(_iter_library_files(repo_root))
+        eff_dir, eff_sem, _settings = _resolve_effective_library_and_semester(
+            repo_root, library_dir=library_dir, semester_id=semester_id
+        )
+        eff_prefix = eff_dir + "/"
+        items = list(_iter_library_files(repo_root, library_dir=eff_dir, semester_id=eff_sem))
         seen_paths = {item["rel_path"] for item in items}
 
         with _db_lock:
@@ -450,9 +496,9 @@ def sync_rag_index(repo_root, db_path, force=False, log=None):
                     row["rel_path"]: (row["id"], row["mtime"], row["size"])
                     for row in conn.execute("SELECT id, rel_path, mtime, size FROM documents").fetchall()
                 }
-                # Supprime les fichiers disparus
+                # Supprime les fichiers disparus uniquement dans le périmètre de ce dossier de semestre
                 for rel_path, (doc_id, _m, _s) in list(existing_docs.items()):
-                    if rel_path not in seen_paths:
+                    if rel_path.startswith(eff_prefix) and rel_path not in seen_paths:
                         _delete_document_fts(conn, doc_id)
                         conn.execute("DELETE FROM documents WHERE id = ?", (doc_id,))
                         removed += 1
@@ -512,10 +558,17 @@ def index_single_file(repo_root, db_path, full_path):
         return False
     rel_path = os.path.relpath(full_path, repo_root).replace("\\", "/")
     parts = rel_path.split("/")
-    if len(parts) < 3 or parts[0] != LIBRARY_DIR_NAME:
+    all_dirs = set(workspace_config.get_all_library_dirs(repo_root, default_dir=LIBRARY_DIR_NAME))
+    all_dirs.add(LIBRARY_DIR_NAME)
+    if len(parts) < 3 or parts[0] not in all_dirs:
         return False
+    lib_dir = parts[0]
     folder = parts[1]
-    subjects = _load_existing_subjects(repo_root)
+    settings_map = workspace_config.load_settings_map(repo_root)
+    semesters = workspace_config.get_semesters(repo_root, settings_map=settings_map)
+    eff_sem = next((s["id"] for s in semesters if s.get("libraryDir") == lib_dir), workspace_config.DEFAULT_SEMESTER_ID if lib_dir == LIBRARY_DIR_NAME else "")
+    all_subjects = _load_existing_subjects(repo_root)
+    subjects = workspace_config.filter_subjects_for_semester(all_subjects, eff_sem) if eff_sem else all_subjects
     meta = importer_cours.resolve_folder_meta(folder, subjects)
     item = {
         "full_path": full_path,
@@ -525,6 +578,7 @@ def index_single_file(repo_root, db_path, full_path):
         "doc_kind": classify_document(rel_path),
         "title": os.path.splitext(os.path.basename(full_path))[0],
         "ext": ext,
+        "semester_id": eff_sem,
     }
     stat = os.stat(full_path)
     chunks = _extract_item_chunks(item)
@@ -777,16 +831,32 @@ def _tokenize_query(query):
     return tokens[:12]
 
 
-def _bm25_search(conn, query, scope="all", slug=None, limit=25):
+def _build_scope_filter(scope="all", slug=None, semester_id=None, library_dir=None):
+    clauses = []
+    params = []
+    if scope == "subject" and slug:
+        clauses.append("d.subject_slug = ?")
+        params.append(slug)
+    if semester_id and semester_id != "all":
+        if library_dir:
+            clauses.append("(d.semester_id = ? OR d.rel_path LIKE ?)")
+            params.extend([semester_id, f"{library_dir}/%"])
+        else:
+            clauses.append("d.semester_id = ?")
+            params.append(semester_id)
+    elif library_dir:
+        clauses.append("d.rel_path LIKE ?")
+        params.append(f"{library_dir}/%")
+    where_sql = ("AND " + " AND ".join(clauses)) if clauses else ""
+    return where_sql, params
+
+
+def _bm25_search(conn, query, scope="all", slug=None, limit=25, semester_id=None, library_dir=None):
     tokens = _tokenize_query(query)
     if not tokens:
         return []
 
-    where_scope = ""
-    scope_params = []
-    if scope == "subject" and slug:
-        where_scope = "AND d.subject_slug = ?"
-        scope_params.append(slug)
+    where_scope, scope_params = _build_scope_filter(scope=scope, slug=slug, semester_id=semester_id, library_dir=library_dir)
 
     def run_fts(fts_expr):
         sql = f"""
@@ -821,12 +891,9 @@ def _bm25_search(conn, query, scope="all", slug=None, limit=25):
     return results
 
 
-def _vector_search(conn, query_vec_raw, model_key=EMBEDDING_MODEL, scope="all", slug=None, limit=25):
-    where_scope = ""
-    params = [model_key]
-    if scope == "subject" and slug:
-        where_scope = "AND d.subject_slug = ?"
-        params.append(slug)
+def _vector_search(conn, query_vec_raw, model_key=EMBEDDING_MODEL, scope="all", slug=None, limit=25, semester_id=None, library_dir=None):
+    where_scope, scope_params = _build_scope_filter(scope=scope, slug=slug, semester_id=semester_id, library_dir=library_dir)
+    params = [model_key, *scope_params]
 
     rows = conn.execute(
         f"""
@@ -865,7 +932,7 @@ def _vector_search(conn, query_vec_raw, model_key=EMBEDDING_MODEL, scope="all", 
     return top
 
 
-def search_rag(db_path, query, scope="all", slug=None, top_k=8, api_key=None, use_embeddings=True, embedding_provider="auto"):
+def search_rag(db_path, query, scope="all", slug=None, top_k=8, api_key=None, use_embeddings=True, embedding_provider="auto", semester_id=None, library_dir=None):
     """Recherche hybride (BM25 + embeddings locaux Ollama ou Gemini fusionnés par RRF)."""
     query = str(query or "").strip()
     if not query:
@@ -875,20 +942,23 @@ def search_rag(db_path, query, scope="all", slug=None, top_k=8, api_key=None, us
     with _db_lock:
         conn = _open_db(db_path)
         try:
-            bm25_hits = _bm25_search(conn, query, scope=scope, slug=slug, limit=max(top_k * 3, 24))
+            bm25_hits = _bm25_search(
+                conn, query, scope=scope, slug=slug, limit=max(top_k * 3, 24),
+                semester_id=semester_id, library_dir=library_dir,
+            )
             vec_hits = []
             mode = "bm25"
 
             if use_embeddings:
                 # N'active la recherche vectorielle que si les embeddings couvrent au moins 50 %
                 # du périmètre interrogé : sinon, un index partiel biaiserait RRF vers le 1er PDF.
-                if scope == "subject" and slug:
-                    total_in_scope = conn.execute(
-                        "SELECT COUNT(*) FROM chunks c JOIN documents d ON d.id = c.doc_id WHERE d.subject_slug = ?",
-                        (slug,),
-                    ).fetchone()[0]
-                else:
-                    total_in_scope = conn.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
+                where_scope, scope_params = _build_scope_filter(
+                    scope=scope, slug=slug, semester_id=semester_id, library_dir=library_dir
+                )
+                total_in_scope = conn.execute(
+                    f"SELECT COUNT(*) FROM chunks c JOIN documents d ON d.id = c.doc_id WHERE 1=1 {where_scope}",
+                    scope_params,
+                ).fetchone()[0]
 
                 candidates = []
                 if embedding_provider in ("auto", "ollama"):
@@ -899,17 +969,11 @@ def search_rag(db_path, query, scope="all", slug=None, top_k=8, api_key=None, us
                 for prov, m_key in candidates:
                     if total_in_scope <= 0:
                         break
-                    if scope == "subject" and slug:
-                        emb_in_scope = conn.execute(
-                            "SELECT COUNT(*) FROM embeddings e JOIN chunks c ON c.id = e.chunk_id "
-                            "JOIN documents d ON d.id = c.doc_id WHERE e.model = ? AND d.subject_slug = ?",
-                            (m_key, slug),
-                        ).fetchone()[0]
-                    else:
-                        emb_in_scope = conn.execute(
-                            "SELECT COUNT(*) FROM embeddings WHERE model = ?",
-                            (m_key,),
-                        ).fetchone()[0]
+                    emb_in_scope = conn.execute(
+                        f"SELECT COUNT(*) FROM embeddings e JOIN chunks c ON c.id = e.chunk_id "
+                        f"JOIN documents d ON d.id = c.doc_id WHERE e.model = ? {where_scope}",
+                        [m_key, *scope_params],
+                    ).fetchone()[0]
                     if (emb_in_scope / total_in_scope) < 0.5:
                         continue
                     try:
@@ -917,7 +981,10 @@ def search_rag(db_path, query, scope="all", slug=None, top_k=8, api_key=None, us
                             q_vec = _ollama_embed_texts([query], model=m_key, is_query=True, timeout=10)[0]
                         else:
                             q_vec = _gemini_embed_query(query, api_key.strip())
-                        vec_hits = _vector_search(conn, q_vec, model_key=m_key, scope=scope, slug=slug, limit=max(top_k * 3, 24))
+                        vec_hits = _vector_search(
+                            conn, q_vec, model_key=m_key, scope=scope, slug=slug, limit=max(top_k * 3, 24),
+                            semester_id=semester_id, library_dir=library_dir,
+                        )
                         if vec_hits:
                             mode = "hybrid"
                             break
@@ -979,7 +1046,7 @@ def search_rag(db_path, query, scope="all", slug=None, top_k=8, api_key=None, us
     return {"mode": mode, "results": results, "query": query}
 
 
-def get_rag_status(db_path):
+def get_rag_status(db_path, semester_id=None, library_dir=None):
     """Renvoie l'état courant de l'index RAG (compteurs, embeddings Gemini/Ollama, disponibilité)."""
     ollama_models = _ollama_list_models()
     ollama_available = ollama_models is not None
@@ -1003,17 +1070,27 @@ def get_rag_status(db_path):
             "ollamaAvailable": ollama_available,
             "ollamaHasModel": ollama_has_model,
             "hasPdfExtractor": has_pdf_extractor(),
+            "semesterId": semester_id,
+            "libraryDir": library_dir,
         }
+    where_scope, scope_params = _build_scope_filter(scope="all", slug=None, semester_id=semester_id, library_dir=library_dir)
     with _db_lock:
         conn = _open_db(db_path)
         try:
-            doc_count = conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
-            chunk_count = conn.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
+            doc_count = conn.execute(f"SELECT COUNT(*) FROM documents d WHERE 1=1 {where_scope}", scope_params).fetchone()[0]
+            chunk_count = conn.execute(
+                f"SELECT COUNT(*) FROM chunks c JOIN documents d ON d.id = c.doc_id WHERE 1=1 {where_scope}",
+                scope_params,
+            ).fetchone()[0]
             gemini_count = conn.execute(
-                "SELECT COUNT(*) FROM embeddings WHERE model = ?", (gemini_key,)
+                f"SELECT COUNT(*) FROM embeddings e JOIN chunks c ON c.id = e.chunk_id "
+                f"JOIN documents d ON d.id = c.doc_id WHERE e.model = ? {where_scope}",
+                [gemini_key, *scope_params],
             ).fetchone()[0]
             ollama_count = conn.execute(
-                "SELECT COUNT(*) FROM embeddings WHERE model = ?", (ollama_key,)
+                f"SELECT COUNT(*) FROM embeddings e JOIN chunks c ON c.id = e.chunk_id "
+                f"JOIN documents d ON d.id = c.doc_id WHERE e.model = ? {where_scope}",
+                [ollama_key, *scope_params],
             ).fetchone()[0]
             last_indexed = _get_meta(conn, "last_indexed_at") or _indexing_state["lastIndexedAt"]
         finally:
@@ -1033,4 +1110,6 @@ def get_rag_status(db_path):
         "ollamaAvailable": ollama_available,
         "ollamaHasModel": ollama_has_model,
         "hasPdfExtractor": has_pdf_extractor(),
+        "semesterId": semester_id,
+        "libraryDir": library_dir,
     }

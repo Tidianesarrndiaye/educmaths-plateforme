@@ -45,6 +45,7 @@ import log_utils  # outils/log_utils.py (configuration et analyse des logs)
 import rag_index  # outils/rag_index.py (index RAG local SQLite FTS5 + embeddings)
 import search_index  # outils/search_index.py (recherche globale transversale EV-02)
 import state_store  # outils/state_store.py (persistance SQLite WAL + pièces jointes sur disque)
+import workspace_config  # outils/workspace_config.py (EV-09 multi-semestres / EV-10 profils)
 
 # Quand la sortie standard n'est pas un vrai terminal (redirigée vers un fichier, lancée
 # depuis certains launchers...), Python retombe sur l'encodage de la console Windows
@@ -182,26 +183,64 @@ def _atomic_write_json(path, data, retries=8, base_delay=0.05):
                 pass
 
 
-def synchroniser_bibliotheque():
-    """Rescanne S7-2026-2027/ et régénère js/data-library.js. Retourne le résumé de
-    importer_cours.sync_library() ({"files": total, "added": [nouveaux fichiers]})."""
+def _resolve_library_dir(state=None, semester_id=None, library_dir=None):
+    """Résout le dossier racine de bibliothèque pour un semestre donné ou le semestre actif."""
+    if library_dir and workspace_config.is_safe_library_dir(library_dir):
+        return library_dir
+    if LIBRARY_DIR_NAME != workspace_config.DEFAULT_LIBRARY_DIR and semester_id is None:
+        return LIBRARY_DIR_NAME
+    settings_map = None
+    if isinstance(state, dict):
+        settings_map = workspace_config.settings_map_from_state(state)
+    else:
+        settings_map = workspace_config.load_settings_map(
+            REPO_ROOT, db_path=_get_state_db_path(), state_path=STATE_PATH
+        )
+    return workspace_config.get_active_library_dir(
+        REPO_ROOT,
+        semester_id=semester_id,
+        default_dir=LIBRARY_DIR_NAME,
+        settings_map=settings_map,
+    )
+
+
+def synchroniser_bibliotheque(library_dir=None, semester_id=None, allow_empty=False, write_js=True):
+    """Rescanne le dossier du semestre actif (ou demandé) et régénère js/data-library.js."""
+    eff_dir = library_dir
+    if eff_dir is None:
+        eff_dir = _resolve_library_dir(semester_id=semester_id)
     with _library_sync_lock:
-        result = importer_cours.sync_library(REPO_ROOT, log=logger.debug)
+        result = importer_cours.sync_library(
+            REPO_ROOT,
+            log=logger.debug,
+            library_dir=eff_dir,
+            semester_id=semester_id,
+            allow_empty=allow_empty,
+            write_js=write_js,
+        )
     for f in result["added"]:
         logger.info(f"Bibliothèque : nouveau fichier connecté — {f['label']} ({f['subject']}) : {f['file']}")
     return result
 
 
-def start_background_rag_sync(force=False):
+def start_background_rag_sync(force=False, library_dir=None, semester_id=None):
     """Lance une synchronisation incrémentale de l'index RAG en arrière-plan."""
     repo_root = REPO_ROOT
     db_path = _get_rag_db_path()
+    eff_dir = library_dir if library_dir is not None else _resolve_library_dir(semester_id=semester_id)
 
     def _worker():
         try:
-            res = rag_index.sync_rag_index(repo_root, db_path, force=force, log=logger.debug)
+            res = rag_index.sync_rag_index(
+                repo_root,
+                db_path,
+                force=force,
+                log=logger.debug,
+                library_dir=eff_dir,
+                semester_id=semester_id,
+            )
             logger.info(
-                f"Index RAG synchronisé : {res['indexed']} mis à jour, {res['skipped']} inchangé(s), "
+                f"Index RAG synchronisé ({eff_dir}) : {res['indexed']} mis à jour, {res['skipped']} inchangé(s), "
                 f"{res['removed']} retiré(s) (total {res['totalFiles']} fichiers)"
             )
         except Exception as exc:
@@ -221,52 +260,61 @@ def load_state():
         return state
 
 
-def resolve_subject_folder(state, slug):
-    # Les notes d'une matière vivent dans SON dossier sous S7-2026-2027/ (celui de ses
-    # PDF de cours), pas dans data/ : on le retrouve via le chemin libraryFile de
-    # n'importe lequel de ses cours déjà connectés à un PDF local. À défaut (matière
-    # 100% créée à la main, sans PDF importé), on crée un dossier à son nom.
+def resolve_subject_folder_with_dir(state, slug):
+    """Retourne (subject, library_dir, folder) pour une matière, dans son dossier de semestre."""
     subjects = state.get("stores", {}).get("subjects", [])
     subject = next((s for s in subjects if s.get("slug") == slug), None)
     if subject is None:
         raise ValueError(f"matière introuvable : {slug!r}")
-    folders = importer_cours.subject_source_folders(subject)
+    sem_id = workspace_config.subject_semester_id(subject)
+    lib_dir = _resolve_library_dir(state=state, semester_id=sem_id)
+    folders = importer_cours.subject_source_folders(subject, library_dir=lib_dir)
     for folder in folders:
-        if os.path.isdir(os.path.join(REPO_ROOT, LIBRARY_DIR_NAME, folder)):
-            return subject, _safe_segment(folder)
-    library_root = os.path.join(REPO_ROOT, LIBRARY_DIR_NAME)
+        if os.path.isdir(os.path.join(REPO_ROOT, lib_dir, folder)):
+            return subject, lib_dir, _safe_segment(folder)
+    library_root = os.path.join(REPO_ROOT, lib_dir)
+    settings_map = workspace_config.settings_map_from_state(state)
+    profile = settings_map.get("workspaceProfile") if isinstance(settings_map.get("workspaceProfile"), dict) else {}
+    use_legacy_ecc = profile.get("useLegacyEccSeed", True) is not False and (
+        not profile or profile.get("edtAdapter", "ecc") == "ecc" or lib_dir == workspace_config.DEFAULT_LIBRARY_DIR
+    )
     if os.path.isdir(library_root):
         for folder in sorted(os.listdir(library_root)):
             if not os.path.isdir(os.path.join(library_root, folder)):
                 continue
-            meta = importer_cours.resolve_folder_meta(folder, [subject])
+            meta = importer_cours.resolve_folder_meta(folder, [subject], use_legacy_ecc=use_legacy_ecc)
             if meta["slug"] == slug:
-                return subject, _safe_segment(folder)
+                return subject, lib_dir, _safe_segment(folder)
     if folders:
-        return subject, _safe_segment(folders[0])
+        return subject, lib_dir, _safe_segment(folders[0])
     fallback = _slugify_note_title(subject.get("shortName") or subject.get("name") or slug)
-    return subject, _safe_segment(fallback)
+    return subject, lib_dir, _safe_segment(fallback)
+
+
+def resolve_subject_folder(state, slug):
+    subject, _lib_dir, folder = resolve_subject_folder_with_dir(state, slug)
+    return subject, folder
 
 
 def _resolve_course_folder_and_title(slug, course_id, state=None):
     state = state if state is not None else load_state()
-    subject, folder = resolve_subject_folder(state, slug)
+    subject, lib_dir, folder = resolve_subject_folder_with_dir(state, slug)
     course = next((c for c in subject.get("courses", []) if c.get("id") == course_id), None)
     if course and course.get("sourceFolder"):
         folder = _safe_segment(course["sourceFolder"])
     course_title = _slugify_note_title(course.get("title") if course else course_id)
-    return folder, course_title
+    return lib_dir, folder, course_title
 
 
 def resolve_course_notes_location(slug, course_id, state=None):
-    folder, course_title = _resolve_course_folder_and_title(slug, course_id, state=state)
-    notes_dir = os.path.join(REPO_ROOT, LIBRARY_DIR_NAME, folder, "notes")
+    lib_dir, folder, course_title = _resolve_course_folder_and_title(slug, course_id, state=state)
+    notes_dir = os.path.join(REPO_ROOT, lib_dir, folder, "notes")
     return notes_dir, course_title
 
 
 def resolve_course_resume_location(slug, course_id, state=None):
-    folder, course_title = _resolve_course_folder_and_title(slug, course_id, state=state)
-    resumes_dir = os.path.join(REPO_ROOT, LIBRARY_DIR_NAME, folder, "resumes")
+    lib_dir, folder, course_title = _resolve_course_folder_and_title(slug, course_id, state=state)
+    resumes_dir = os.path.join(REPO_ROOT, lib_dir, folder, "resumes")
     return resumes_dir, f"{course_title}.md"
 
 
@@ -314,11 +362,11 @@ def ensure_subject_folders(state):
     for subject in state.get("stores", {}).get("subjects", []):
         if not isinstance(subject, dict) or not subject.get("slug"):
             continue
-        _, folder = resolve_subject_folder(state, subject["slug"])
-        path = os.path.join(REPO_ROOT, LIBRARY_DIR_NAME, folder)
+        _, lib_dir, folder = resolve_subject_folder_with_dir(state, subject["slug"])
+        path = os.path.join(REPO_ROOT, lib_dir, folder)
         os.makedirs(path, exist_ok=True)
         subject["sourceFolder"] = folder
-        subject["sourceFolders"] = list(dict.fromkeys([folder, *importer_cours.subject_source_folders(subject)]))
+        subject["sourceFolders"] = list(dict.fromkeys([folder, *importer_cours.subject_source_folders(subject, library_dir=lib_dir)]))
 
 
 # ---- Recherche globale transversale (EV-02, déléguée à outils/search_index.py) ----
@@ -326,7 +374,7 @@ def ensure_subject_folders(state):
 invalidate_search_cache = search_index.invalidate_search_cache
 
 
-def global_search(query, type_filter="all", slug_filter=None, limit=80, repo_root=None, state_path=None):
+def global_search(query, type_filter="all", slug_filter=None, limit=80, repo_root=None, state_path=None, semester_id=None):
     """Recherche transversale locale : matières, cours, notes .md, résumés et supports."""
     effective_repo = repo_root or REPO_ROOT
     effective_state = state_path or (STATE_PATH if effective_repo == REPO_ROOT else os.path.join(effective_repo, "data", "state.json"))
@@ -339,6 +387,7 @@ def global_search(query, type_filter="all", slug_filter=None, limit=80, repo_roo
         repo_root=effective_repo,
         db_path=db_path,
         state_path=effective_state,
+        semester_id=semester_id,
         log=logger.info,
     )
 
@@ -410,7 +459,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self._handle_read_resume(urllib.parse.parse_qs(parsed.query))
             return
         if parsed.path == "/api/rag/status":
-            self._handle_rag_status()
+            self._handle_rag_status(urllib.parse.parse_qs(parsed.query))
+            return
+        if parsed.path == "/api/library":
+            self._handle_get_library(urllib.parse.parse_qs(parsed.query))
             return
         if parsed.path == "/api/search":
             self._handle_global_search(urllib.parse.parse_qs(parsed.query))
@@ -451,6 +503,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return
         if parsed.path == "/api/importer":
             self._handle_import_library()
+            return
+        if parsed.path == "/api/semesters/init-dir":
+            self._handle_init_semester_dir()
             return
         if parsed.path == "/api/nvidia":
             self._handle_nvidia_proxy()
@@ -497,16 +552,100 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def _handle_nvidia_audio_proxy(self):
         ai_proxy.handle_nvidia_audio_proxy(self, logger)
 
-    def _handle_import_library(self):
+    def _handle_get_library(self, query_params):
+        semester_id = (query_params.get("semester", [""])[0] or "").strip() or None
+        raw_lib_dir = (query_params.get("libraryDir", [""])[0] or "").strip() or None
+        if raw_lib_dir and not workspace_config.is_safe_library_dir(raw_lib_dir):
+            self._send_json(400, {"ok": False, "error": "Dossier de bibliothèque invalide"})
+            return
+        lib_dir = _resolve_library_dir(semester_id=semester_id, library_dir=raw_lib_dir)
+        sem = workspace_config.get_active_semester(
+            REPO_ROOT, semester_id=semester_id,
+            db_path=_get_state_db_path(), state_path=STATE_PATH
+        )
+        eff_sem_id = semester_id or sem["id"]
+        src_root = os.path.join(REPO_ROOT, lib_dir)
+        if not os.path.isdir(src_root):
+            self._send_json(200, {
+                "ok": True,
+                "exists": False,
+                "libraryDir": lib_dir,
+                "semesterId": eff_sem_id,
+                "files": 0,
+                "added": [],
+                "library": {},
+            })
+            return
         try:
-            result = synchroniser_bibliotheque()
+            result = synchroniser_bibliotheque(
+                library_dir=lib_dir,
+                semester_id=eff_sem_id,
+                allow_empty=True,
+                write_js=True,
+            )
+            self._send_json(200, {"ok": True, "exists": True, **result})
+        except Exception as exc:
+            logger.error(f"{self.address_string()} - [_handle_get_library] Erreur : {exc}", exc_info=True)
+            self._send_json(500, {"ok": False, "error": str(exc)})
+
+    def _handle_init_semester_dir(self):
+        try:
+            body = self._read_json_body()
+            lib_dir = str(body.get("libraryDir") or "").strip()
+            if not workspace_config.is_safe_library_dir(lib_dir):
+                raise ValueError(f"Dossier de bibliothèque invalide : {lib_dir!r}")
+            folders = body.get("folders") or []
+            if not isinstance(folders, list):
+                raise ValueError("folders doit être une liste")
+            safe_folders = [_safe_segment(str(f)) for f in folders if str(f or "").strip()]
+        except Exception as exc:
+            logger.warning(f"{self.address_string()} - [_handle_init_semester_dir] Corps invalide : {exc}")
+            self._send_json(400, {"ok": False, "error": str(exc)})
+            return
+
+        target_root = os.path.join(REPO_ROOT, lib_dir)
+        try:
+            os.makedirs(target_root, exist_ok=True)
+            for folder in safe_folders:
+                os.makedirs(os.path.join(target_root, folder), exist_ok=True)
+        except OSError as exc:
+            logger.error(f"{self.address_string()} - Création dossier semestre impossible : {exc}")
+            self._send_json(500, {"ok": False, "error": str(exc)})
+            return
+
+        logger.info(f"{self.address_string()} - Dossier semestre initialisé : {lib_dir}/")
+        self._send_json(200, {"ok": True, "libraryDir": lib_dir, "folders": safe_folders, "created": True})
+
+    def _handle_import_library(self):
+        semester_id = None
+        raw_lib_dir = None
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+            if length > 0:
+                body = self._read_json_body()
+                semester_id = str(body.get("semesterId") or "").strip() or None
+                raw_lib_dir = str(body.get("libraryDir") or "").strip() or None
+                if raw_lib_dir and not workspace_config.is_safe_library_dir(raw_lib_dir):
+                    raise ValueError(f"Dossier de bibliothèque invalide : {raw_lib_dir!r}")
+        except Exception as exc:
+            logger.warning(f"{self.address_string()} - [_handle_import_library] Corps invalide : {exc}")
+            self._send_json(400, {"ok": False, "error": str(exc)})
+            return
+
+        eff_dir = _resolve_library_dir(semester_id=semester_id, library_dir=raw_lib_dir)
+        try:
+            result = synchroniser_bibliotheque(
+                library_dir=eff_dir,
+                semester_id=semester_id,
+                allow_empty=bool(semester_id or raw_lib_dir),
+            )
         except (Exception, SystemExit) as exc:
             logger.error(f"{self.address_string()} - [_handle_import_library] Échec de l'import : {exc}", exc_info=True)
             self._send_json(500, {"ok": False, "error": str(exc) or type(exc).__name__})
             return
-        logger.info(f"{self.address_string()} - Import de la bibliothèque : {len(result['added'])} nouveau(x) fichier(s) sur {result['files']}")
+        logger.info(f"{self.address_string()} - Import de la bibliothèque ({eff_dir}) : {len(result['added'])} nouveau(x) fichier(s) sur {result['files']}")
         invalidate_search_cache()
-        start_background_rag_sync(force=False)
+        start_background_rag_sync(force=False, library_dir=eff_dir, semester_id=result.get("semesterId"))
         self._send_json(200, {"ok": True, **result})
 
     def _handle_get_state(self):
@@ -524,25 +663,38 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             folders = payload.get("folders") or []
             if not isinstance(folders, list):
                 raise ValueError("folders doit être une liste")
+            req_sem_id = str(payload.get("semesterId") or "").strip() or None
+            req_lib_dir = str(payload.get("libraryDir") or "").strip() or None
+            if req_lib_dir and not workspace_config.is_safe_library_dir(req_lib_dir):
+                raise ValueError("libraryDir invalide")
         except (Exception, ValueError) as exc:
             logger.warning(f"{self.address_string()} - [_handle_delete_subject] Corps invalide : {exc}")
             self.send_error(400, f"Corps invalide : {exc}")
             return
 
         removed = []
+        lib_dir = req_lib_dir or _resolve_library_dir(semester_id=req_sem_id)
         try:
             with _state_write_lock:
                 db_path = _get_state_db_path()
                 state = state_store.load_full_state(db_path, json_path=STATE_PATH, repo_root=REPO_ROOT, log=logger.info) or {"stores": {"subjects": []}}
+                deleted_target = next(
+                    (s for s in state.get("stores", {}).get("subjects", []) if s.get("slug") == slug),
+                    None,
+                )
+                if deleted_target and not req_lib_dir:
+                    eff_sem_id = req_sem_id or workspace_config.subject_semester_id(deleted_target)
+                    lib_dir = _resolve_library_dir(state=state, semester_id=eff_sem_id)
                 remaining_subjects = [
                     subject for subject in state.get("stores", {}).get("subjects", [])
                     if subject.get("slug") != slug
+                    and _resolve_library_dir(state=state, semester_id=workspace_config.subject_semester_id(subject)) == lib_dir
                 ]
                 shared_folders = set()
                 for subject in remaining_subjects:
-                    shared_folders.update(importer_cours.subject_source_folders(subject))
+                    shared_folders.update(importer_cours.subject_source_folders(subject, library_dir=lib_dir))
 
-                library_root = os.path.join(REPO_ROOT, LIBRARY_DIR_NAME)
+                library_root = os.path.join(REPO_ROOT, lib_dir)
                 for folder in dict.fromkeys(folders):
                     folder = _safe_segment(folder)
                     if folder in shared_folders:
@@ -559,7 +711,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return
 
         try:
-            synchroniser_bibliotheque()
+            synchroniser_bibliotheque(library_dir=lib_dir, semester_id=req_sem_id, allow_empty=True)
         except (Exception, SystemExit) as exc:
             logger.warning(f"{self.address_string()} - Resynchronisation après suppression impossible : {exc}")
 
@@ -610,7 +762,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         try:
             with _state_write_lock, _library_sync_lock:
                 if store == "subjects":
-                    ensure_subject_folders({"stores": {"subjects": [value]}})
+                    # Charge les settings depuis l'état pour résoudre le bon dossier de semestre
+                    db_path = _get_state_db_path()
+                    existing_settings = state_store.load_store_items(db_path, "settings") if os.path.exists(db_path) else []
+                    ensure_subject_folders({"stores": {"subjects": [value], "settings": existing_settings}})
                 db_path = _get_state_db_path()
                 cleaned_val, extracted = state_store.put_item(db_path, store, value, key=key, repo_root=REPO_ROOT)
         except (OSError, ValueError) as exc:
@@ -664,7 +819,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     if isinstance(c, dict) and not c.get("delete") and c.get("store") == "subjects" and isinstance(c.get("value"), dict)
                 ]
                 if subject_values:
-                    ensure_subject_folders({"stores": {"subjects": subject_values}})
+                    db_path = _get_state_db_path()
+                    existing_settings = [
+                        c["value"] for c in changes
+                        if isinstance(c, dict) and not c.get("delete") and c.get("store") == "settings" and isinstance(c.get("value"), dict)
+                    ]
+                    if not existing_settings and os.path.exists(db_path):
+                        existing_settings = state_store.load_store_items(db_path, "settings")
+                    ensure_subject_folders({"stores": {"subjects": subject_values, "settings": existing_settings}})
                 db_path = _get_state_db_path()
                 extracted = state_store.apply_batch(db_path, changes, repo_root=REPO_ROOT)
         except (OSError, ValueError) as exc:
@@ -959,6 +1121,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         q = (query_params.get("q", [""])[0] or "").strip()
         type_filter = (query_params.get("type", ["all"])[0] or "all").strip().lower()
         slug_filter = (query_params.get("slug", [""])[0] or "").strip() or None
+        semester_id = (query_params.get("semester", [""])[0] or "").strip() or None
         raw_limit = (query_params.get("limit", ["80"])[0] or "80").strip()
         try:
             limit = int(raw_limit)
@@ -978,6 +1141,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 limit=limit,
                 repo_root=REPO_ROOT,
                 state_path=STATE_PATH,
+                semester_id=semester_id,
             )
             self._send_json(200, payload)
         except Exception as exc:
@@ -986,9 +1150,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     # ---- Index RAG local (SQLite FTS5 BM25 + embeddings Gemini optionnels) ----
 
-    def _handle_rag_status(self):
+    def _handle_rag_status(self, query_params=None):
+        query_params = query_params or {}
+        semester_id = (query_params.get("semester", [""])[0] or "").strip() or None
+        raw_lib_dir = (query_params.get("libraryDir", [""])[0] or "").strip() or None
+        lib_dir = _resolve_library_dir(semester_id=semester_id, library_dir=raw_lib_dir) if (semester_id or raw_lib_dir) else None
         try:
-            status = rag_index.get_rag_status(_get_rag_db_path())
+            status = rag_index.get_rag_status(_get_rag_db_path(), semester_id=semester_id, library_dir=lib_dir)
             self._send_json(200, status)
         except Exception as exc:
             logger.error(f"{self.address_string()} - [_handle_rag_status] Erreur : {exc}")
@@ -1000,6 +1168,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             query = str(body.get("query") or "").strip()
             scope = str(body.get("scope") or "all").strip()
             slug = body.get("slug") or None
+            semester_id = str(body.get("semesterId") or "").strip() or None
+            raw_lib_dir = str(body.get("libraryDir") or "").strip() or None
+            if raw_lib_dir and not workspace_config.is_safe_library_dir(raw_lib_dir):
+                raise ValueError("libraryDir invalide")
             top_k = int(body.get("topK") or 8)
             use_embeddings = body.get("useEmbeddings", True) is not False
             embedding_provider = str(body.get("embeddingProvider") or "auto").strip().lower()
@@ -1008,6 +1180,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.send_error(400, f"Corps invalide : {exc}")
             return
 
+        lib_dir = _resolve_library_dir(semester_id=semester_id, library_dir=raw_lib_dir) if (semester_id or raw_lib_dir) else None
         # Clé Gemini transmise ponctuellement en en-tête, jamais journalisée ni persistée
         api_key = (self.headers.get("X-Gemini-Api-Key") or "").strip() or None
         try:
@@ -1020,6 +1193,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 api_key=api_key,
                 use_embeddings=use_embeddings,
                 embedding_provider=embedding_provider,
+                semester_id=semester_id,
+                library_dir=lib_dir,
             )
             self._send_json(200, result)
         except Exception as exc:
@@ -1032,6 +1207,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             force = bool(body.get("force", False))
             embed = bool(body.get("embed", False))
             embedding_provider = str(body.get("embeddingProvider") or "gemini").strip().lower()
+            semester_id = str(body.get("semesterId") or "").strip() or None
+            raw_lib_dir = str(body.get("libraryDir") or "").strip() or None
+            if raw_lib_dir and not workspace_config.is_safe_library_dir(raw_lib_dir):
+                raise ValueError("libraryDir invalide")
             max_chunks = body.get("maxChunks")
             if max_chunks is not None:
                 max_chunks = max(1, int(max_chunks))
@@ -1040,10 +1219,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.send_error(400, f"Corps invalide : {exc}")
             return
 
+        lib_dir = _resolve_library_dir(semester_id=semester_id, library_dir=raw_lib_dir)
         api_key = (self.headers.get("X-Gemini-Api-Key") or "").strip() or None
         db_path = _get_rag_db_path()
         try:
-            sync_res = rag_index.sync_rag_index(REPO_ROOT, db_path, force=force, log=logger.debug)
+            sync_res = rag_index.sync_rag_index(
+                REPO_ROOT, db_path, force=force, log=logger.debug,
+                library_dir=lib_dir, semester_id=semester_id,
+            )
             embed_res = None
             if embed:
                 embed_res = rag_index.compute_missing_embeddings(
@@ -1053,7 +1236,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     log=logger.warning,
                     provider=embedding_provider,
                 )
-            status = rag_index.get_rag_status(db_path)
+            status = rag_index.get_rag_status(db_path, semester_id=semester_id, library_dir=lib_dir)
             self._send_json(200, {"ok": True, "sync": sync_res, "embeddings": embed_res, "status": status})
         except ValueError as exc:
             self._send_json(400, {"ok": False, "error": str(exc)})

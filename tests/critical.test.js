@@ -2517,5 +2517,181 @@ const providerCtx = loadScript('js/ai-providers.js', {
     assert.equal(calledModels[0], 'gemini-4-hydrogen');
   }
 
+  // EV-09 : Architecture multi-semestres et gestion des cycles / années (S7 -> S8...)
+  {
+    const clone = (v) => (v == null ? null : JSON.parse(JSON.stringify(v)));
+    const storeKeys = {
+      subjects: 'slug', progress: 'key', settings: 'key',
+      tds: 'id', tests: 'id', attempts: 'id', chat: 'id', schedule: 'id', viewer_transfer: 'id',
+    };
+    const memory = Object.fromEntries(Object.keys(storeKeys).map((s) => [s, new Map()]));
+    memory.settings.set('semestre_start', { key: 'semestre_start', value: '2026-09-10' });
+    memory.subjects.set('edp', { slug: 'edp', name: 'EDP S7', shortName: 'EDP', courses: [{ id: 'cm1', title: 'Cours 1' }] });
+    memory.schedule.set('current', { id: 'current', weeks: [{ week_index: 0, slots: [{ time: '8h30 à 10h15', entries: { Lun: ['EDP CM1'] } }] }] });
+
+    const sandbox = loadScript('js/db.js', {
+      fetch: async () => ({ ok: false }),
+      SUBJECTS_SEED: { subjects: [{ slug: 'edp', name: 'EDP S7', courses: [] }, { slug: 'bifurcation', name: 'Bifurcation', courses: [] }] },
+      EDT_WEEKS: [{ week_index: 0, slots: [] }],
+    });
+    const db = sandbox.EM_DB.DB;
+    db.get = async (store, key) => clone(memory[store]?.get(key) || null);
+    db.getAll = async (store) => [...(memory[store]?.values() || [])].map(clone);
+    db.put = async (store, value) => memory[store].set(value[storeKeys[store]], clone(value));
+    db.delete = async (store, key) => memory[store].delete(key);
+    db.batch = async (changes) => {
+      for (const c of changes) {
+        if (c.delete) await db.delete(c.store, c.key);
+        else await db.put(c.store, c.value);
+      }
+    };
+    vm.runInNewContext(fs.readFileSync('js/workspace-config.js', 'utf8'), sandbox, { filename: 'js/workspace-config.js' });
+
+    await sandbox.EM_WORKSPACE.ensureInitialized();
+    const sems0 = await sandbox.EM_WORKSPACE.getSemesters();
+    assert.equal(sems0.length, 1);
+    assert.equal(sems0[0].id, 's7-2026-2027');
+    assert.equal(sems0[0].startDate, '2026-09-10');
+
+    // Création de S8 en archivant S7, avec matière initiale dont le nom de base collisionnerait sinon
+    const created = await sandbox.EM_WORKSPACE.createSemester({
+      code: 'S8',
+      label: 'Semestre 8',
+      cycle: '2A',
+      academicYear: '2026-2027',
+      startDate: '2027-01-20',
+      libraryDir: 'S8-2026-2027',
+      archivePrevious: true,
+      initialSubjects: [{ slug: 'edp', name: 'EDP Avancées S8', shortName: 'EDP S8', color: '#0ea5a3' }],
+      activate: true,
+    });
+    assert.equal(created.semester.code, 'S8');
+    assert.equal(created.semester.libraryDir, 'S8-2026-2027');
+    assert.equal(created.createdSubjects.length, 1);
+    assert.notEqual(created.createdSubjects[0].slug, 'edp');
+
+    // Isolation stricte : S8 ne voit ni SUBJECTS_SEED (bifurcation) ni l'EDT S7
+    const s8Subjects = await sandbox.EM_DB.getAllSubjects();
+    assert.deepStrictEqual(s8Subjects.map((s) => s.name), ['EDP Avancées S8']);
+    const s8Weeks = await sandbox.EM_DB.getScheduleWeeks();
+    assert.deepStrictEqual(s8Weeks, []);
+
+    // Retour sur l'archive S7 : les données et l'EDT historiques sont intacts
+    await sandbox.EM_WORKSPACE.switchSemester('s7-2026-2027', { syncLibrary: false });
+    const s7Active = await sandbox.EM_WORKSPACE.getActiveSemester();
+    assert.equal(s7Active.archived, true);
+    const s7Subjects = await sandbox.EM_DB.getAllSubjects();
+    assert.ok(s7Subjects.some((s) => s.slug === 'edp' && s.name === 'EDP S7'));
+    const s7Weeks = await sandbox.EM_DB.getScheduleWeeks();
+    assert.equal(s7Weeks.length, 1);
+  }
+
+  // EV-10 : Plateforme modulaire multi-niveaux & multi-établissements (profils, packs, EDT CSV/ICS)
+  {
+    const clone = (v) => (v == null ? null : JSON.parse(JSON.stringify(v)));
+    const storeKeys = {
+      subjects: 'slug', progress: 'key', settings: 'key',
+      tds: 'id', tests: 'id', attempts: 'id', chat: 'id', schedule: 'id', viewer_transfer: 'id',
+    };
+    const memory = Object.fromEntries(Object.keys(storeKeys).map((s) => [s, new Map()]));
+    const sandbox = loadScript('js/db.js', {
+      fetch: async () => ({ ok: false }),
+      SUBJECTS_SEED: { subjects: [{ slug: 'bifurcation', name: 'Bifurcation ECC', courses: [] }] },
+    });
+    const db = sandbox.EM_DB.DB;
+    db.get = async (store, key) => clone(memory[store]?.get(key) || null);
+    db.getAll = async (store) => [...(memory[store]?.values() || [])].map(clone);
+    db.put = async (store, value) => memory[store].set(value[storeKeys[store]], clone(value));
+    db.delete = async (store, key) => memory[store].delete(key);
+    db.batch = async (changes) => {
+      for (const c of changes) {
+        if (c.delete) await db.delete(c.store, c.key);
+        else await db.put(c.store, c.value);
+      }
+    };
+    vm.runInNewContext(fs.readFileSync('js/workspace-config.js', 'utf8'), sandbox, { filename: 'js/workspace-config.js' });
+    vm.runInNewContext(fs.readFileSync('js/edt-import.js', 'utf8'), sandbox, { filename: 'js/edt-import.js' });
+
+    await sandbox.EM_WORKSPACE.applyPreset('universite-licence-master', { createSubjectsIfEmpty: true });
+    await sandbox.EM_WORKSPACE.saveProfile({
+      studentName: 'Utilisateur Privé',
+      institution: 'Université de Lyon',
+      institutionShort: 'Lyon 1',
+      level: 'Licence 3',
+      track: 'Mathématiques',
+    });
+
+    // Prompt IA dynamique : aucune mention codée en dur d'un autre établissement ou de S7
+    const prof = await sandbox.EM_WORKSPACE.getProfile();
+    const sem = await sandbox.EM_WORKSPACE.getActiveSemester();
+    const intro = sandbox.EM_WORKSPACE.buildAiSystemIntro('assistant', {
+      profile: prof,
+      semester: { ...sem, code: 'L3-S5', label: 'Semestre 5' },
+      subjects: [{ name: 'Topologie' }],
+    });
+    assert.ok(intro.includes('Université de Lyon'));
+    assert.ok(!/Centrale|Casablanca|\bS7\b/i.test(intro));
+
+    // Export pack : zéro donnée personnelle ni clé API
+    const pack = await sandbox.EM_WORKSPACE.exportProfilePack({ includeActiveSemesterTemplate: true });
+    assert.equal(pack._format, 'educmaths-profile-pack');
+    assert.equal(pack.profile.studentName, undefined);
+    const packJson = JSON.stringify(pack);
+    assert.ok(!packJson.includes('Utilisateur Privé'));
+    assert.ok(!packJson.includes('api_key'));
+
+    // Réimport d'un pack contenant par erreur un champ sensible -> assaini
+    const dirtyPack = clone(pack);
+    dirtyPack.profile.studentName = 'FUITE';
+    dirtyPack.profile.gemini_api_key = 'AIzaSECRET';
+    const imported = await sandbox.EM_WORKSPACE.importProfilePack(dirtyPack);
+    assert.notEqual(imported.profile.studentName, 'FUITE');
+    assert.equal(imported.profile.gemini_api_key, undefined);
+
+    // Filtrage EDT dynamique par groupe
+    const filteredTd = sandbox.EM_WORKSPACE.filterScheduleEntries(
+      ['CM Analyse', 'TD A - Topologie', 'TD B - Topologie'],
+      { td: 'B' },
+      prof,
+    );
+    assert.deepStrictEqual(filteredTd, ['CM Analyse', 'TD B - Topologie']);
+
+    // Parseurs EDT modulaires : CSV + ICS + mode générique conservant CR1/DR2
+    const csvRes = sandbox.EM_EDT_IMPORT.parseCsvToWeeks(
+      'Date;Debut;Fin;Matiere;Salle;Groupe\n2027-02-01;08:30;10:30;Topologie CM1;Amphi A;\n2027-02-02;14:00;16:00;Algebre TD;B12;TD B',
+      { profile: prof },
+    );
+    assert.equal(csvRes.weeks.length, 1);
+    assert.equal(csvRes.detectedStartDate, '2027-02-01');
+    assert.ok(csvRes.weeks[0].slots[0].entries.Lun[0].includes('Topologie CM1'));
+
+    const icsRes = sandbox.EM_EDT_IMPORT.parseIcsToWeeks(
+      'BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART:20270203T090000\r\nDTEND:20270203T110000\r\nSUMMARY:CR1 - Probabilités\r\n avancées\r\nLOCATION:Salle 204\r\nEND:VEVENT\r\nEND:VCALENDAR',
+      { profile: prof },
+    );
+    assert.equal(icsRes.weeks.length, 1);
+    assert.ok(icsRes.weeks[0].slots[0].entries.Mer[0].includes('CR1 - Probabilités avancées'));
+
+    const genericSheetWeeks = sandbox.EM_EDT_IMPORT.buildWeeksFromSheets([
+      {
+        name: 'Semaine 1',
+        grid: {
+          1: { 2: 'Lundi', 3: 'Mardi', 4: 'Mercredi' },
+          2: { 2: '01/02', 3: '02/02', 4: '03/02' },
+          3: { 1: '8h30 à 10h30', 2: 'CR1 - Cours générique', 3: 'DR2 - Séminaire' },
+        },
+      },
+    ], { profile: prof });
+    assert.deepStrictEqual(genericSheetWeeks[0].slots[0].entries.Lun, ['CR1 - Cours générique']);
+    assert.deepStrictEqual(genericSheetWeeks[0].slots[0].entries.Mar, ['DR2 - Séminaire']);
+
+    // Validation des chemins multi-semestres dans common.js
+    const commonWin = loadScript('js/common.js').window;
+    assert.ok(commonWin.EM_COMMON.renderMarkdown('[Cours S8](S8-2026-2027/Algebre/cours.pdf)').includes('lecteur.html?src=S8-2026-2027%2FAlgebre%2Fcours.pdf'));
+    assert.doesNotMatch(commonWin.EM_COMMON.renderMarkdown('![Bad](data/state.json)'), /<img/);
+    assert.doesNotMatch(commonWin.EM_COMMON.renderMarkdown('![Bad](js/db.js)'), /<img/);
+    assert.ok(commonWin.EM_COMMON.renderMarkdown('[Ext](https://example.com/cours.pdf)').includes('href="https://example.com/cours.pdf"'));
+  }
+
   console.log('critical tests passed');
 })();

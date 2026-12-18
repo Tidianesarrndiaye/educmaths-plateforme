@@ -20,22 +20,24 @@
     </div>
 
     <div class="edt-toolbar">
-      <label>
-        TD/TP
-        <select id="my-group-select">
-          <option value="">Tous</option>
-          <option value="1">Groupe 1</option>
-          <option value="2">Groupe 2</option>
-          <option value="3">Groupe 3</option>
-          <option value="4">Groupe 4</option>
-          <option value="5">Groupe 5</option>
-          <option value="6">Groupe 6</option>
-        </select>
-      </label>
-      <label>
-        Langues
-        <select id="my-lang-group-select"></select>
-      </label>
+      <div id="edt-group-filters" class="edt-group-filters">
+        <label>
+          TD/TP
+          <select id="my-group-select">
+            <option value="">Tous</option>
+            <option value="1">Groupe 1</option>
+            <option value="2">Groupe 2</option>
+            <option value="3">Groupe 3</option>
+            <option value="4">Groupe 4</option>
+            <option value="5">Groupe 5</option>
+            <option value="6">Groupe 6</option>
+          </select>
+        </label>
+        <label>
+          Langues
+          <select id="my-lang-group-select"></select>
+        </label>
+      </div>
       <div class="edt-weeknav">
         <button class="btn" id="prev-week" title="Semaine précédente">←</button>
         <select id="week-select"></select>
@@ -50,14 +52,13 @@
           <div id="import-info" style="font-size:12px; color:var(--muted); margin-top:4px;"></div>
         </div>
         <label class="btn primary sm" style="cursor:pointer;" id="import-edt-btn">
-          <span id="import-edt-label">Choisir un fichier .xlsx</span>
-          <input type="file" id="import-edt-input" accept=".xlsx" style="display:none;" />
+          <span id="import-edt-label">Choisir un fichier (.xlsx, .csv, .ics)</span>
+          <input type="file" id="import-edt-input" accept=".xlsx,.csv,.ics" style="display:none;" />
         </label>
       </div>
       <p style="font-size:12px; color:var(--muted); margin-top:10px; margin-bottom:0;">
-        Dès que l'école republie l'EDT (même format que le prototype), télécharge le fichier puis importe-le ici :
-        tout se reconstruit dans ton navigateur (aucun envoi sur internet). Tes notes/résumés/TDs/tests déjà faits
-        ne sont pas affectés.
+        Importe un emploi du temps au format Excel (<code>.xlsx</code>), <code>.csv</code> ou calendrier <code>.ics</code> (ADE, Hyperplanning, Google Calendar…) :
+        tout se reconstruit localement dans ton navigateur. Tes notes, résumés, TDs et tests déjà faits ne sont pas affectés.
       </p>
     </div>
 
@@ -83,6 +84,7 @@
 <script src="js/xlsx-lite.js"></script>
 <script src="js/edt-import.js"></script>
 <script src="js/db.js"></script>
+<script src="js/workspace-config.js"></script>
 <script src="js/date-utils.js"></script>
 <script src="js/config.local.js"></script>
 <script src="js/claude-api.js"></script>
