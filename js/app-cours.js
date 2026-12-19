@@ -18,6 +18,7 @@ let TRANSCRIPTION_CTRL = null;
 let RESUME_CTRL = null;
 let TEST_CTRL = null;
 let PRINT_CTRL = null;
+let FLASHCARDS_CTRL = null;
 
 function navigateOut(targetUrl, { historyMode = "replace", reloadSidebarSubjects = false } = {}) {
   if (window.EM_ROUTER) {
@@ -2609,6 +2610,136 @@ async function courseContextBlocks() {
   return markLastBlockCacheable(blocks);
 }
 
+/* ---------------- Cartes mémoire (EV-15) ---------------- */
+
+function closeFlashcardReview() {
+  const m = document.getElementById("flashcard-review-modal");
+  if (m) m.remove();
+}
+
+function openFlashcardReview(cards) {
+  closeFlashcardReview();
+  const queue = EM_FLASHCARDS.sortForReview(cards).slice(0, 20);
+  if (!queue.length) {
+    EM_COMMON.toast("Aucune carte à réviser pour ce cours.");
+    return;
+  }
+  let index = 0;
+  let revealed = false;
+  let reviewed = 0;
+
+  const modal = document.createElement("div");
+  modal.id = "flashcard-review-modal";
+  modal.setAttribute("data-page-modal", "");
+  modal.style.cssText = "position:fixed; inset:0; z-index:1000; background:rgba(0,0,0,.55); display:flex; align-items:center; justify-content:center; padding:16px;";
+  const render = async () => {
+    if (index >= queue.length) {
+      modal.innerHTML = `<div role="dialog" aria-label="Révision terminée" style="background:var(--surface); color:var(--text); border:1px solid var(--border); border-radius:var(--radius); box-shadow:var(--shadow); width:min(540px,100%); padding:20px;">
+        <h3 style="margin:0 0 8px;">🎉 Session terminée</h3>
+        <p style="color:var(--muted); margin:0 0 14px;">${reviewed} carte(s) revue(s). Prochaine échéance calculée automatiquement.</p>
+        <button type="button" class="btn primary" id="flashcard-review-close">Terminer</button>
+      </div>`;
+      modal.querySelector("#flashcard-review-close")?.addEventListener("click", closeFlashcardReview);
+      return;
+    }
+    const card = queue[index];
+    modal.innerHTML = `<div role="dialog" aria-label="Carte mémoire" style="background:var(--surface); color:var(--text); border:1px solid var(--border); border-radius:var(--radius); box-shadow:var(--shadow); width:min(620px,100%); max-height:85vh; display:flex; flex-direction:column; overflow:hidden;">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:12px 18px; border-bottom:1px solid var(--border);">
+        <b style="font-size:13px;">🃏 Carte ${index + 1} / ${queue.length}</b>
+        <button type="button" class="btn sm ghost" id="flashcard-review-cancel">✕</button>
+      </div>
+      <div style="padding:20px; overflow:auto; flex:1;">
+        <div style="font-size:11px; color:var(--muted);">${EM_COMMON.escapeHtml(card.slug || "")}</div>
+        <div style="font-size:18px; font-weight:600; line-height:1.5;">${EM_COMMON.escapeHtml(card.front)}</div>
+        <div id="flashcard-back" ${revealed ? "" : "hidden"} style="margin-top:16px; padding-top:16px; border-top:1px solid var(--border); font-size:15px; line-height:1.6;">${EM_COMMON.escapeHtml(card.back)}</div>
+      </div>
+      <div style="padding:12px 18px; border-top:1px solid var(--border); display:flex; gap:8px; flex-wrap:wrap; justify-content:flex-end;">
+        ${revealed ? `
+          <button type="button" class="btn sm danger" data-quality="1">✗ À revoir</button>
+          <button type="button" class="btn sm" data-quality="3">~ Difficile</button>
+          <button type="button" class="btn sm primary" data-quality="4">✓ Correct</button>
+          <button type="button" class="btn sm success" data-quality="5">★ Facile</button>
+        ` : `<button type="button" class="btn primary" id="flashcard-reveal">Afficher la réponse</button>`}
+      </div>
+    </div>`;
+    modal.querySelector("#flashcard-review-cancel")?.addEventListener("click", closeFlashcardReview);
+    modal.querySelector("#flashcard-reveal")?.addEventListener("click", () => { revealed = true; render(); });
+    modal.querySelectorAll("[data-quality]").forEach((b) => b.addEventListener("click", async () => {
+      const quality = Number(b.dataset.quality);
+      b.disabled = true;
+      const updated = EM_FLASHCARDS.scheduleCard(card, quality);
+      await EM_DB.saveFlashcard(updated);
+      reviewed += 1;
+      index += 1;
+      revealed = false;
+      await render();
+    }));
+  };
+  modal.addEventListener("click", (e) => { if (e.target === modal) closeFlashcardReview(); });
+  document.body.appendChild(modal);
+  render();
+}
+
+function initFlashcardsTab() {
+  const listEl = document.getElementById("flashcards-list");
+  const metaEl = document.getElementById("flashcards-meta");
+  if (!listEl || !EM_FLASHCARDS || !EM_DB.saveFlashcard) return null;
+
+  const renderList = async () => {
+    const cards = await EM_DB.getFlashcardsForCourse(SLUG, COURSE_ID);
+    const due = EM_FLASHCARDS.dueCount(cards);
+    metaEl.textContent = cards.length
+      ? `${cards.length} carte(s) · ${due} à réviser aujourd'hui`
+      : "Aucune carte pour ce cours. Génère-les depuis le résumé ou les notes.";
+    listEl.innerHTML = cards.slice(0, 12).map((c) => `
+      <div style="display:flex; justify-content:space-between; gap:8px; padding:7px 0; border-bottom:1px solid var(--border); font-size:12.5px;">
+        <span style="min-width:0;"><b>${EM_COMMON.escapeHtml(c.front)}</b><br><span style="color:var(--muted);">${EM_COMMON.escapeHtml(c.back)}</span></span>
+        <button type="button" class="btn sm ghost danger" data-delete-card="${EM_COMMON.escapeHtml(String(c.id))}">🗑</button>
+      </div>`).join("");
+    listEl.querySelectorAll("[data-delete-card]").forEach((b) => b.addEventListener("click", async () => {
+      await EM_DB.deleteFlashcard(b.dataset.deleteCard);
+      await renderList();
+    }));
+    return cards;
+  };
+  renderList();
+
+  document.getElementById("gen-flashcards-btn").addEventListener("click", async () => {
+    const btn = document.getElementById("gen-flashcards-btn");
+    btn.disabled = true;
+    btn.textContent = "Génération...";
+    try {
+      const text = (PROGRESS.resume?.text || "").trim();
+      let contextText = text;
+      if (!contextText) {
+        const blocks = await courseContextBlocks();
+        contextText = blocks.filter((b) => b.type === "text").map((b) => b.text).join("\n\n").trim();
+      }
+      if (!contextText) throw new Error("Ajoute d'abord un résumé ou des notes au cours.");
+      const cards = await EM_FLASHCARDS.generateFromContext({
+        slug: SLUG, courseId: COURSE_ID,
+        subjectName: SUBJECT?.name || "", courseTitle: COURSE?.title || "",
+        contextText, count: 6,
+      });
+      for (const c of cards) await EM_DB.saveFlashcard(c);
+      await renderList();
+      EM_COMMON.toast(`${cards.length} cartes générées ✅`);
+    } catch (err) {
+      EM_COMMON.toast("Erreur : " + (err?.message || err), 5000);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "🤖 Générer des cartes";
+    }
+  });
+
+  document.getElementById("review-flashcards-btn").addEventListener("click", async () => {
+    const cards = await EM_DB.getFlashcardsForCourse(SLUG, COURSE_ID);
+    openFlashcardReview(cards.filter((c) => EM_FLASHCARDS.isDue(c)).length ? cards : EM_FLASHCARDS.sortForReview(cards));
+  });
+
+  return { renderList };
+}
+
 function initResumeTab() {
   const textEl = document.getElementById("resume-text");
   const renderEl = document.getElementById("resume-render");
@@ -3262,6 +3393,7 @@ async function navigateToCourse(targetCourseId, targetSlug = SLUG, { tab = "cont
   await CONTENT_CTRL?.reloadForCourse(seq, { preferredNoteName: note });
   if (seq !== NAVIGATION_SEQ) return;
   RESUME_CTRL?.reloadForCourse();
+  FLASHCARDS_CTRL?.renderList?.();
   renderTdSlots();
   await TEST_CTRL?.reloadForCourse(seq);
   if (seq !== NAVIGATION_SEQ) return;
@@ -3319,6 +3451,7 @@ async function mount({ reloadSidebarSubjects = false } = {}) {
   initDeleteCourse();
   CONTENT_CTRL = initContentTab();
   RESUME_CTRL = initResumeTab();
+  FLASHCARDS_CTRL = initFlashcardsTab();
   initTdsTab();
   TEST_CTRL = initTestTab();
   PRINT_CTRL = initPrintHooks();
@@ -3450,10 +3583,12 @@ function unmount() {
   TRANSCRIPTION_CTRL?.destroy?.();
   CONTENT_CTRL?.destroy?.();
   RESUME_CTRL?.destroy?.();
+  closeFlashcardReview();
   PRINT_CTRL?.destroy?.();
   TRANSCRIPTION_CTRL = null;
   CONTENT_CTRL = null;
   RESUME_CTRL = null;
+  FLASHCARDS_CTRL = null;
   TEST_CTRL = null;
   PRINT_CTRL = null;
   SIDEBAR = null;

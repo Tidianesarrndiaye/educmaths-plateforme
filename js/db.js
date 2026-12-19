@@ -5,7 +5,7 @@
    ============================================================ */
 
 const DB_NAME = "educmaths";
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 
 const STORES = {
   subjects: "slug",          // matières + cours (bootstrap depuis SUBJECTS_SEED puis modifiable)
@@ -17,6 +17,7 @@ const STORES = {
   settings: "key",           // clé API, modèle, thème, préférences
   schedule: "id",            // emploi du temps courant (1 seul enregistrement, id='current')
   viewer_transfer: "id",     // transfert éphémère d'une pièce jointe vers l'onglet lecteur.html
+  flashcards: "id",          // cartes mémoire (SM-2)
 };
 
 let _dbPromise = null;
@@ -761,6 +762,33 @@ async function saveTest(slug, courseId, questions) {
   return DB.add("tests", { slug, courseId, questions, createdAt: new Date().toISOString() });
 }
 
+/* ---------- Cartes mémoire (flashcards, EV-15) ---------- */
+
+async function getAllFlashcards() {
+  return DB.getAll("flashcards");
+}
+
+async function getFlashcardsForCourse(slug, courseId) {
+  const all = await getAllFlashcards();
+  return all.filter((c) => c && c.slug === slug && String(c.courseId) === String(courseId));
+}
+
+async function getFlashcardsForSubject(slug) {
+  const all = await getAllFlashcards();
+  return all.filter((c) => c && c.slug === slug);
+}
+
+async function saveFlashcard(card) {
+  const now = new Date().toISOString();
+  const value = { ...card, createdAt: card?.createdAt || now, updatedAt: now };
+  await DB.put("flashcards", value);
+  return value;
+}
+
+async function deleteFlashcard(id) {
+  await DB.delete("flashcards", id);
+}
+
 // Détache l'énoncé de TD connecté depuis le dossier local d'un slot (l'algo a associé le
 // mauvais cours, ou l'étudiant préfère uploader le sien). exclude=true empêche toute
 // reconnexion future pour ce fichier ; exclude=false le laisse réapparaître si le dossier
@@ -802,6 +830,10 @@ async function deleteCourseData(slug, courseId) {
   for (const t of tests) {
     if (t.slug === slug && t.courseId === courseId) await DB.delete("tests", t.id);
   }
+  const flashcards = await DB.getAll("flashcards");
+  for (const c of flashcards) {
+    if (c.slug === slug && String(c.courseId) === String(courseId)) await DB.delete("flashcards", c.id);
+  }
   return subject;
 }
 
@@ -815,7 +847,7 @@ async function deleteSubjectData(slug) {
 
   const changes = [{ store: "subjects", key: slug, delete: true }];
   const courseIds = new Set((subject.courses || []).map((course) => course.id));
-  for (const store of ["progress", "tds", "tests", "attempts", "chat"]) {
+  for (const store of ["progress", "tds", "tests", "attempts", "chat", "flashcards"]) {
     for (const record of await DB.getAll(store)) {
       if (record.slug === slug || record.subjectSlug === slug ||
         (record.key && record.key.startsWith(slug + "::")) ||
@@ -1177,6 +1209,7 @@ window.EM_DB = {
   listMissingLibraryCourses, dismissMissingLibraryFile, replaceCourseLibraryFile,
   putViewerTransfer, getViewerTransfer, deleteViewerTransfer,
   getLatestTest, saveTest,
+  getAllFlashcards, getFlashcardsForCourse, getFlashcardsForSubject, saveFlashcard, deleteFlashcard,
   listCourseNotes, readCourseNote, saveCourseNote, deleteCourseNote, uploadCourseNoteImage,
   readCourseResume, saveCourseResume,
   uploadAttachment,
