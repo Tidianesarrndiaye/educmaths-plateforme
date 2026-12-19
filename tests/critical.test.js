@@ -2594,5 +2594,64 @@ const providerCtx = loadScript('js/ai-providers.js', {
     assert.match(geminiSrc, /empty, corrupted, or malformed/);
   }
 
+  // Synchronisation bidirectionnelle des clés API avec js/config.local.js
+  {
+    const assistantSrc = fs.readFileSync('js/app-assistant.js', 'utf8');
+    const syncWin = loadScript('js/common.js', {
+      window: { EM_DEFAULT_KEYS: { gemini: 'AIza-old-1234', claude: '', mistral: '', nvidia: '', groq: '' } },
+      fetch: async (url, opts) => {
+        if (url === '/api/config/keys' && (!opts || !opts.method || opts.method === 'GET')) {
+          return {
+            ok: true,
+            json: async () => ({
+              ok: true,
+              exists: true,
+              keys: { claude: '', gemini: 'AIza-file-9999', mistral: 'mis-12345678', nvidia: '', groq: '' },
+            }),
+          };
+        }
+        if (url === '/api/config/keys' && opts?.method === 'POST') {
+          const parsed = JSON.parse(opts.body);
+          return {
+            ok: true,
+            json: async () => ({
+              ok: true,
+              keys: { claude: '', gemini: parsed.keys.gemini, mistral: '', nvidia: '', groq: '' },
+              updated: ['gemini'],
+            }),
+          };
+        }
+        throw new Error('unexpected url: ' + url);
+      },
+    }).window;
+
+    assert.equal(syncWin.EM_COMMON.maskApiKey(''), '(vide)');
+    assert.equal(syncWin.EM_COMMON.maskApiKey('short'), '••••');
+    assert.equal(syncWin.EM_COMMON.maskApiKey('AIza1234567890wxyz'), 'AIza••••wxyz');
+
+    const diffs = syncWin.EM_COMMON.computeApiKeyDiffs(
+      { claude: '  sk-ant-1234  ', gemini: 'AIza-file', mistral: 'same-key', nvidia: '', groq: '' },
+      { claude: '', gemini: 'AIza-browser', mistral: ' same-key ', nvidia: 'nvapi-only', groq: '' },
+    );
+    assert.equal(diffs.length, 3);
+    assert.equal(diffs.find((d) => d.provider === 'claude').status, 'only_config');
+    assert.equal(diffs.find((d) => d.provider === 'gemini').status, 'different');
+    assert.equal(diffs.find((d) => d.provider === 'nvidia').status, 'only_browser');
+
+    const loaded = await syncWin.EM_COMMON.fetchConfigLocalKeys();
+    assert.equal(loaded.ok, true);
+    assert.equal(loaded.keys.gemini, 'AIza-file-9999');
+    assert.equal(syncWin.EM_DEFAULT_KEYS.gemini, 'AIza-file-9999');
+
+    const saved = await syncWin.EM_COMMON.saveConfigLocalKeys({ gemini: '  AIza-new-5555  ' });
+    assert.equal(saved.ok, true);
+    assert.equal(saved.keys.gemini, 'AIza-new-5555');
+    assert.equal(syncWin.EM_DEFAULT_KEYS.gemini, 'AIza-new-5555');
+
+    assert.match(assistantSrc, /saveConfigLocalKeys/);
+    assert.match(assistantSrc, /fetchConfigLocalKeys/);
+    assert.match(assistantSrc, /em:apikeyschange/);
+  }
+
   console.log('critical tests passed');
 })();
