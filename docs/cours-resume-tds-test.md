@@ -63,3 +63,22 @@ test. Il corrige localement les erreurs de format courantes (LaTeX mal échappé
 virgules finales, texte autour du JSON). Si nécessaire, une seule demande de
 correction est envoyée à l'IA, avec l'indication **Correction du format…**.
 Si la génération échoue, le test affiché et tes réponses cochées restent disponibles.
+
+## 4. Cartes mémoire
+
+La carte **🃏 Cartes mémoire** de l'onglet **Résumé** permet de générer six fiches
+question/réponse à partir du résumé du cours, ou des notes et du support si le résumé
+est vide. La génération utilise le fournisseur IA configuré et les mêmes garde-fous de
+format que le QCM.
+
+Le bouton **▶ Réviser** ouvre une session : la question s'affiche d'abord, puis la
+réponse après **Afficher la réponse**. Les boutons **✗ À revoir**, **~ Difficile**,
+**✓ Correct** et **★ Facile** enregistrent la note et recalculent l'échéance selon
+l'algorithme SM-2. Une réponse oubliée revient le lendemain ; une bonne réponse
+allonge progressivement l'intervalle. Les cartes dues sont comptées sur l'accueil
+dans **🃏 Cartes mémoire**, avec un bouton **🃏 Réviser mes cartes** qui ouvre le
+premier cours concerné.
+
+Les cartes sont sauvegardées avec le reste de l'état local (IndexedDB et base
+SQLite du serveur lorsqu'il est lancé) et suivent les sauvegardes/exportations
+habituelles. Supprimer un cours ou une matière supprime aussi ses cartes.

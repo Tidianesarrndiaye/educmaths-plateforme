@@ -62,6 +62,9 @@ function geminiFriendlyMessage(status, detail) {
   if (status === 404 || /not found|no longer available/i.test(msg)) {
     return "Le modèle Gemini sélectionné est introuvable ou obsolète. Choisis un autre modèle dans les Réglages (ex. gemini-flash-lite-latest), puis réessaie.";
   }
+  if (/unable to process input|empty, corrupted, or malformed/i.test(msg)) {
+    return "Le fichier ou média envoyé à Gemini est vide, introuvable ou corrompu (ce n'est pas un problème de clé API). Vérifie que le fichier du cours existe bien sur disque, puis réessaie.";
+  }
   if (/network|fetch|failed to fetch|hors-ligne|connexion|réseau/i.test(msg)) {
     return "Le service Gemini n’est pas joignable pour le moment : vérifie ta connexion internet, puis réessaie.";
   }

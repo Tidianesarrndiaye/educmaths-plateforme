@@ -30,6 +30,7 @@ STORE_KEY_PATHS = {
     "settings": "key",
     "schedule": "id",
     "viewer_transfer": "id",
+    "flashcards": "id",
 }
 
 ATTACHMENTS_DIR_REL = "data/attachments"

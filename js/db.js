@@ -5,7 +5,7 @@
    ============================================================ */
 
 const DB_NAME = "educmaths";
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 
 const STORES = {
   subjects: "slug",          // matières + cours (bootstrap depuis SUBJECTS_SEED puis modifiable)
@@ -17,6 +17,7 @@ const STORES = {
   settings: "key",           // clé API, modèle, thème, préférences
   schedule: "id",            // emploi du temps courant (1 seul enregistrement, id='current')
   viewer_transfer: "id",     // transfert éphémère d'une pièce jointe vers l'onglet lecteur.html
+  flashcards: "id",          // cartes mémoire (SM-2)
 };
 
 let _dbPromise = null;
@@ -725,6 +726,7 @@ function ensureLibrarySynced() {
       subject.libraryAliases = [...new Set(subject.libraryAliases)].filter((alias) => alias !== targetSlug);
       subject.sourceFolders = [...new Set([subject.sourceFolder, ...ownFolders, ...(subject.sourceFolders || []), ...folders].filter(Boolean))];
       const excluded = new Set(subject.excludedLibraryIds || []);
+      const chapterFiles = new Set((entry.chapters || []).map((chapter) => chapter.file).filter(Boolean));
       for (const chapter of entry.chapters || []) {
         if (excluded.has(chapter.id)) continue;
         const existing = subject.courses.find((course) => course.id === chapter.id);
@@ -738,6 +740,20 @@ function ensureLibrarySynced() {
           existing.libraryFile = chapter.file;
           existing.libraryKind = chapter.kind;
           existing.libraryOrder = chapter.order;
+          delete existing.missingLibraryFile;
+          delete existing.missingLibraryDetectedAt;
+        }
+      }
+      // Si un fichier officiel du dossier local (S7-2026-2027/) a été supprimé du disque,
+      // on conserve le cours mais on détache le lien cassé et on mémorise l'ancien chemin
+      // pour afficher un avertissement et permettre à l'étudiant de garder, remplacer ou supprimer.
+      for (const course of subject.courses || []) {
+        if (course.libraryFile && course.libraryFile.startsWith("S7-2026-2027/") && !chapterFiles.has(course.libraryFile)) {
+          course.missingLibraryFile = course.libraryFile;
+          course.missingLibraryDetectedAt = course.missingLibraryDetectedAt || new Date().toISOString();
+          delete course.libraryFile;
+          delete course.libraryKind;
+          delete course.libraryOrder;
         }
       }
       subjects.set(targetSlug, subject);
@@ -879,6 +895,33 @@ async function saveTest(slug, courseId, questions) {
   return DB.add("tests", { slug, courseId, questions, createdAt: new Date().toISOString() });
 }
 
+/* ---------- Cartes mémoire (flashcards, EV-15) ---------- */
+
+async function getAllFlashcards() {
+  return DB.getAll("flashcards");
+}
+
+async function getFlashcardsForCourse(slug, courseId) {
+  const all = await getAllFlashcards();
+  return all.filter((c) => c && c.slug === slug && String(c.courseId) === String(courseId));
+}
+
+async function getFlashcardsForSubject(slug) {
+  const all = await getAllFlashcards();
+  return all.filter((c) => c && c.slug === slug);
+}
+
+async function saveFlashcard(card) {
+  const now = new Date().toISOString();
+  const value = { ...card, createdAt: card?.createdAt || now, updatedAt: now };
+  await DB.put("flashcards", value);
+  return value;
+}
+
+async function deleteFlashcard(id) {
+  await DB.delete("flashcards", id);
+}
+
 // Détache l'énoncé de TD connecté depuis le dossier local d'un slot (l'algo a associé le
 // mauvais cours, ou l'étudiant préfère uploader le sien). exclude=true empêche toute
 // reconnexion future pour ce fichier ; exclude=false le laisse réapparaître si le dossier
@@ -920,6 +963,10 @@ async function deleteCourseData(slug, courseId) {
   for (const t of tests) {
     if (t.slug === slug && t.courseId === courseId) await DB.delete("tests", t.id);
   }
+  const flashcards = await DB.getAll("flashcards");
+  for (const c of flashcards) {
+    if (c.slug === slug && String(c.courseId) === String(courseId)) await DB.delete("flashcards", c.id);
+  }
   return subject;
 }
 
@@ -934,7 +981,7 @@ async function deleteSubjectData(slug) {
 
   const changes = [{ store: "subjects", key: slug, delete: true }];
   const courseIds = new Set((subject.courses || []).map((course) => course.id));
-  for (const store of ["progress", "tds", "tests", "attempts", "chat"]) {
+  for (const store of ["progress", "tds", "tests", "attempts", "chat", "flashcards"]) {
     for (const record of await DB.getAll(store)) {
       if (record.slug === slug || record.subjectSlug === slug ||
         (record.key && record.key.startsWith(slug + "::")) ||
@@ -970,7 +1017,55 @@ async function excludeLibraryFile(slug, field, file) {
   await DB.put("subjects", subject);
 }
 
-/* ---------- Emploi du temps (bootstrap depuis data-schedule.js puis remplaçable, isolé par semestre) ---------- */
+// Liste tous les cours dont le fichier officiel local (S7-2026-2027/...) a disparu du disque
+// et qui n'ont pas encore été traités (gardés sans fichier, remplacés ou supprimés).
+async function listMissingLibraryCourses() {
+  const subjects = await DB.getAll("subjects");
+  const missing = [];
+  for (const subject of subjects || []) {
+    for (const course of subject.courses || []) {
+      if (course.missingLibraryFile && !course.libraryFile) {
+        missing.push({
+          slug: subject.slug,
+          subjectName: subject.shortName || subject.name || subject.slug,
+          subjectColor: subject.color || "",
+          courseId: course.id,
+          title: course.title || course.id,
+          missingFile: course.missingLibraryFile,
+          detectedAt: course.missingLibraryDetectedAt || null,
+        });
+      }
+    }
+  }
+  return missing;
+}
+
+// Retire l'avertissement de fichier manquant (l'utilisateur choisit de garder le cours sans fichier).
+async function dismissMissingLibraryFile(slug, courseId) {
+  const subject = await DB.get("subjects", slug);
+  if (!subject) return;
+  const course = (subject.courses || []).find((item) => item.id === courseId);
+  if (!course) return;
+  delete course.missingLibraryFile;
+  delete course.missingLibraryDetectedAt;
+  await DB.put("subjects", subject);
+}
+
+// Associe un nouveau fichier local (ex. uploadé sous data/attachments/...) comme contenu officiel du cours.
+async function replaceCourseLibraryFile(slug, courseId, { file, kind }) {
+  const subject = await DB.get("subjects", slug);
+  if (!subject) return null;
+  const course = (subject.courses || []).find((item) => item.id === courseId);
+  if (!course) return null;
+  course.libraryFile = file;
+  course.libraryKind = kind || "pdf";
+  delete course.missingLibraryFile;
+  delete course.missingLibraryDetectedAt;
+  await DB.put("subjects", subject);
+  return course;
+}
+
+/* ---------- Emploi du temps (bootstrap depuis data-schedule.js puis remplaçable) ---------- */
 
 let _scheduleBootstrapPromise = null;
 
@@ -1261,8 +1356,10 @@ window.EM_DB = {
   exportAllData, importAllData, clearAllData,
   getScheduleWeeks, getScheduleMeta, setScheduleWeeks,
   ensureLibrarySynced, syncLibrary, getSubjectLibrary, resolveSubjectSlug, resolveCourseId, removeLibraryCourse, deleteCourseData, deleteSubjectData, removeTdStatementLink, excludeLibraryFile,
+  listMissingLibraryCourses, dismissMissingLibraryFile, replaceCourseLibraryFile,
   putViewerTransfer, getViewerTransfer, deleteViewerTransfer,
   getLatestTest, saveTest,
+  getAllFlashcards, getFlashcardsForCourse, getFlashcardsForSubject, saveFlashcard, deleteFlashcard,
   listCourseNotes, readCourseNote, saveCourseNote, deleteCourseNote, uploadCourseNoteImage,
   readCourseResume, saveCourseResume,
   uploadAttachment,

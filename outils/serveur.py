@@ -92,6 +92,123 @@ def _get_rag_db_path():
     if REPO_ROOT != _DEFAULT_REPO_ROOT:
         return os.path.join(REPO_ROOT, "data", "rag_index.sqlite")
     return RAG_DB_PATH
+
+
+CONFIG_LOCAL_PATH = os.path.join(REPO_ROOT, "js", "config.local.js")
+_DEFAULT_CONFIG_LOCAL_PATH = CONFIG_LOCAL_PATH
+CONFIG_KEY_PROVIDERS = ("claude", "mistral", "nvidia", "groq", "gemini")
+
+
+def _get_config_local_path():
+    """Résout le chemin de js/config.local.js en restant isolé si REPO_ROOT ou CONFIG_LOCAL_PATH est patché (tests)."""
+    if CONFIG_LOCAL_PATH != _DEFAULT_CONFIG_LOCAL_PATH:
+        return CONFIG_LOCAL_PATH
+    if REPO_ROOT != _DEFAULT_REPO_ROOT:
+        return os.path.join(REPO_ROOT, "js", "config.local.js")
+    return CONFIG_LOCAL_PATH
+
+
+def parse_config_local_keys(text):
+    """Extrait les clés API de window.EM_DEFAULT_KEYS depuis le contenu de js/config.local.js."""
+    keys = {p: "" for p in CONFIG_KEY_PROVIDERS}
+    if not text:
+        return keys
+    match = re.search(r"window\.EM_DEFAULT_KEYS\s*=\s*\{([^}]*)\}", text, re.DOTALL)
+    body = match.group(1) if match else text
+    for provider in CONFIG_KEY_PROVIDERS:
+        m = re.search(
+            rf"""(?:^|[,{{\s])["']?{re.escape(provider)}["']?\s*:\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')""",
+            body,
+        )
+        if not m:
+            continue
+        raw = m.group(1)
+        if raw.startswith('"'):
+            try:
+                keys[provider] = json.loads(raw).strip()
+            except ValueError:
+                keys[provider] = raw[1:-1].strip()
+        else:
+            inner = raw[1:-1]
+            inner = inner.replace(r"\'", "'").replace(r"\\", "\\")
+            keys[provider] = inner.strip()
+    return keys
+
+
+def read_config_local_keys(path=None):
+    """Lit les clés API depuis js/config.local.js (retourne aussi si le fichier existe)."""
+    target = path or _get_config_local_path()
+    if not os.path.isfile(target):
+        return False, {p: "" for p in CONFIG_KEY_PROVIDERS}
+    with open(target, "r", encoding="utf-8") as f:
+        return True, parse_config_local_keys(f.read())
+
+
+def _render_config_local_js(keys):
+    lines = [
+        "/*",
+        "============================================================",
+        "   EducMaths — clés API locales (ignoré par Git)",
+        "",
+        "   Ce fichier est synchronisé dans les deux sens avec les",
+        "   Réglages de la plateforme (assistant.html?tab=reglages) :",
+        "   - Enregistrer dans le navigateur met à jour ce fichier.",
+        "   - Modifier ce fichier puis actualiser le navigateur (ou",
+        "     cliquer sur « Synchroniser » / « ↻ ») met à jour la",
+        "     base locale du navigateur (IndexedDB).",
+        "============================================================",
+        "*/",
+        "window.EM_DEFAULT_KEYS = {",
+    ]
+    for provider in CONFIG_KEY_PROVIDERS:
+        val = str(keys.get(provider, "") or "").strip()
+        lines.append(f"  {provider}: {json.dumps(val, ensure_ascii=False)},")
+    lines.append("};")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def write_config_local_keys(updates, path=None):
+    """Met à jour js/config.local.js de façon atomique sans jamais journaliser la valeur des clés."""
+    if not isinstance(updates, dict):
+        raise ValueError("Format invalide : objet JSON attendu.")
+    target = path or _get_config_local_path()
+    _, current = read_config_local_keys(target)
+    updated_providers = []
+    for provider in CONFIG_KEY_PROVIDERS:
+        if provider not in updates:
+            continue
+        raw_val = updates.get(provider)
+        val = "" if raw_val is None else str(raw_val).strip()
+        if current.get(provider, "") != val:
+            updated_providers.append(provider)
+        current[provider] = val
+
+    os.makedirs(os.path.dirname(os.path.abspath(target)), exist_ok=True)
+    content = _render_config_local_js(current)
+    tmp_path = target + ".tmp"
+    with open(tmp_path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(content)
+        f.flush()
+        os.fsync(f.fileno())
+    last_err = None
+    for attempt in range(5):
+        try:
+            os.replace(tmp_path, target)
+            last_err = None
+            break
+        except PermissionError as err:
+            last_err = err
+            time.sleep(0.05 * (attempt + 1))
+    if last_err is not None:
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+        raise last_err
+    return current, updated_providers
+
+
 LIBRARY_DIR_NAME = "S7-2026-2027"
 LIBRARY_PREFIX = LIBRARY_DIR_NAME + "/"
 
@@ -429,7 +546,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # js/data-library.js est régénéré à chaque import (petit fichier) : jamais de cache,
         # sinon le navigateur peut resservir une ancienne bibliothèque (cache heuristique sur
         # Last-Modified, dont la précision d'une seconde donne même de faux 304).
-        if urllib.parse.urlsplit(self.path).path.endswith("/data-library.js"):
+        if urllib.parse.urlsplit(self.path).path.endswith(("/data-library.js", "/config.local.js")):
             self.send_header("Cache-Control", "no-store")
         elif urllib.parse.urlsplit(self.path).path.endswith((".js", ".css", ".html", ".svg", ".pdf")):
             # Le site évolue souvent : l'onglet doit toujours revalider (304 si inchangé)
@@ -466,6 +583,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return
         if parsed.path == "/api/search":
             self._handle_global_search(urllib.parse.parse_qs(parsed.query))
+            return
+        if parsed.path == "/api/config/keys":
+            self._handle_get_config_keys()
             return
         super().do_GET()
 
@@ -524,6 +644,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return
         if parsed.path == "/api/rag/reindex":
             self._handle_rag_reindex()
+            return
+        if parsed.path == "/api/config/keys":
+            self._handle_post_config_keys()
             return
         self.send_error(404, "Not found")
 
@@ -859,6 +982,31 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
         logger.info(f"{self.address_string()} - Pièce jointe enregistrée sur disque : {rel_path} ({size} octets)")
         self._send_json(200, {"ok": True, "file": rel_path, "size": size, "name": filename, "mime": mime})
+
+    def _handle_get_config_keys(self):
+        try:
+            exists, keys = read_config_local_keys()
+            self._send_json(200, {"ok": True, "exists": exists, "keys": keys})
+        except Exception as exc:
+            logger.error(f"{self.address_string()} - Lecture js/config.local.js impossible : {exc}")
+            self._send_json(500, {"ok": False, "error": str(exc)})
+
+    def _handle_post_config_keys(self):
+        try:
+            body = self._read_json_body()
+            updates = body.get("keys") if isinstance(body, dict) and isinstance(body.get("keys"), dict) else body
+            if not isinstance(updates, dict):
+                self._send_json(400, {"ok": False, "error": "Champ 'keys' attendu."})
+                return
+            keys, updated = write_config_local_keys(updates)
+            if updated:
+                logger.info(f"{self.address_string()} - Clés API synchronisées dans js/config.local.js : {', '.join(updated)}")
+            self._send_json(200, {"ok": True, "keys": keys, "updated": updated})
+        except ValueError as exc:
+            self._send_json(400, {"ok": False, "error": str(exc)})
+        except Exception as exc:
+            logger.error(f"{self.address_string()} - Écriture js/config.local.js impossible : {exc}")
+            self._send_json(500, {"ok": False, "error": str(exc)})
 
     def _send_json(self, status, obj):
         payload = json.dumps(obj, ensure_ascii=False).encode("utf-8")

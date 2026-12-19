@@ -12,14 +12,14 @@
    ici est utilisée automatiquement — plus besoin de la ressaisir
    à chaque nouveau navigateur/appareil sur cette machine.
 
-   ⚠️ Ce fichier n'est lu qu'UNE SEULE FOIS (au tout premier chargement où
-   IndexedDB est vide) : une fois une clé enregistrée dans le navigateur,
-   la modifier ici ensuite n'a AUCUN effet — IndexedDB reste prioritaire
-   indéfiniment. Si tu changes une clé ici après le premier lancement
-   (ex: après avoir régénéré une clé expirée sur la plateforme du
-   fournisseur), va dans Assistant IA → ⚙️ Réglages et clique sur le
-   bouton "↻" à côté du champ concerné pour forcer la resynchronisation,
-   ou recolle la clé à la main.
+   Synchronisation bidirectionnelle avec le serveur local :
+   - Modifier une clé dans Assistant IA → ⚙️ Réglages puis cliquer
+     sur « Enregistrer les réglages » met aussi à jour js/config.local.js.
+   - Modifier une clé directement dans ce fichier déclenche un
+     bandeau d'alerte au chargement avec un bouton « Synchroniser »
+     pour choisir la bonne valeur (fichier ou navigateur). Tu peux
+     aussi cliquer sur « ↻ » à côté d'un champ ou sur
+     « ↻ Actualiser depuis config.local.js ».
 ============================================================
 */
 window.EM_DEFAULT_KEYS = {

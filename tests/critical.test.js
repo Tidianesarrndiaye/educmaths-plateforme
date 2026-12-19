@@ -87,6 +87,9 @@ function loadScript(filePath, sandboxOverrides = {}) {
   assert.equal(plan[1].reminder, false);
   assert.equal(st.buildRevisionPlan(subjects, { limit: 1 }).length, 1);
   assert.deepEqual(st.buildRevisionPlan([], {}), []);
+  const withCards = st.buildRevisionPlan([{ slug: 'a', name: 'A', color: '#000', courses: [{ id: 1, title: 'Ch1', dueCards: 4 }], progress: {}, lastScores: { 1: 95 }, daysToExam: 10 }], { limit: 5 });
+  assert.equal(withCards.length, 1);
+  assert.match(withCards[0].reason, /4 carte\(s\) à réviser/);
 }
 
 // 1) Slugification and HTML escaping must stay safe
@@ -284,6 +287,46 @@ const providerCtx = loadScript('js/ai-providers.js', {
   EM_NVIDIA: { callNvidia: async () => ({ text: 'nvidia' }) },
   EM_GROQ: { callGroq: async () => ({ text: 'groq' }) },
 }).window;
+// EV-15) Cartes mémoire / répétition espacée SM-2
+{
+  const fc = loadScript('js/flashcards.js').window.EM_FLASHCARDS;
+  const now = new Date('2026-12-19T12:00:00.000Z');
+  let card = fc.normalizeCard({
+    front: 'Question', back: 'Réponse', dueAt: '2020-01-01T00:00:00.000Z',
+  }, { slug: 'edp', courseId: 'c1' });
+  assert.equal(card.interval, 0);
+  assert.equal(fc.isDue(card, now), true);
+  card = fc.scheduleCard(card, 4, now);
+  assert.equal(card.interval, 1);
+  assert.equal(fc.isDue(card, now), false);
+  card = fc.scheduleCard(card, 5, new Date(now.getTime() + 86400000));
+  assert.equal(card.interval, 6);
+  card = fc.scheduleCard(card, 1, new Date(now.getTime() + 7 * 86400000));
+  assert.equal(card.interval, 1);
+  assert.equal(card.repetitions, 0);
+  const parsed = fc.parse('```json\n{"cards":[{"front":"Q?","back":"R"}]}\n```');
+  assert.equal(parsed.length, 1);
+  assert.equal(parsed[0].front, 'Q?');
+  (async () => {
+    const genCtx = loadScript('js/flashcards.js', {
+      EM_AI: { callAI: async () => ({ text: '{"cards":[{"question":"Q generating","answer":"R generating"}]}' }) },
+    }).window.EM_FLASHCARDS;
+    const generated = await genCtx.generateFromContext({
+      slug: 'edp', courseId: 'c2', contextText: 'Contenu de test', count: 3,
+    });
+    assert.equal(generated.length, 1);
+    assert.equal(generated[0].front, 'Q generating');
+    assert.equal(generated[0].source, 'ai');
+    assert.equal(generated[0].slug, 'edp');
+  })().catch((err) => { console.error(err); process.exitCode = 1; });
+  const dbSrc = fs.readFileSync('js/db.js', 'utf8');
+  assert.match(dbSrc, /flashcards: "id"/);
+  assert.match(fs.readFileSync('outils/state_store.py', 'utf8'), /"flashcards": "id"/);
+  const coursSrc = fs.readFileSync('cours.html', 'utf8');
+  assert.match(coursSrc, /gen-flashcards-btn/);
+  assert.match(fs.readFileSync('index.html', 'utf8'), /flashcards-review-btn/);
+}
+
 (async () => {
   // Une seule correction IA si nécessaire ; pas de relance sur erreur réseau,
   // réponse vide ou tronquée, et pas de renvoi du PDF dans la correction.
@@ -2691,6 +2734,142 @@ const providerCtx = loadScript('js/ai-providers.js', {
     assert.doesNotMatch(commonWin.EM_COMMON.renderMarkdown('![Bad](data/state.json)'), /<img/);
     assert.doesNotMatch(commonWin.EM_COMMON.renderMarkdown('![Bad](js/db.js)'), /<img/);
     assert.ok(commonWin.EM_COMMON.renderMarkdown('[Ext](https://example.com/cours.pdf)').includes('href="https://example.com/cours.pdf"'));
+  }
+
+  // Gestion des fichiers officiels supprimés du disque : détachement + détection + remplacement / acquittement
+  {
+    const dbSrc = fs.readFileSync('js/db.js', 'utf8');
+    const missingCtx = loadScript('js/db.js', {
+      COURSE_LIBRARY: {
+        bifurcation: {
+          name: 'Bifurcation',
+          chapters: [],
+        },
+      },
+      fetch: async (url, opts = {}) => {
+        if (url === '/api/state' && (!opts.method || opts.method === 'GET')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              subjects: [
+                {
+                  slug: 'bifurcation',
+                  name: 'Bifurcation',
+                  shortName: 'Bifurcation',
+                  sourceFolder: 'bifurcation',
+                  courses: [
+                    {
+                      id: 'doc-flambage',
+                      title: 'Flambage par Abaqus',
+                      type: 'cours',
+                      libraryFile: 'S7-2026-2027/bifurcation/Flambage_par_Abaqus_ECC_S7_2025.pdf',
+                      libraryKind: 'pdf',
+                    },
+                  ],
+                },
+              ],
+            }),
+          };
+        }
+        return { ok: true, status: 200, json: async () => ({ ok: true }) };
+      },
+    }).window;
+
+    await missingCtx.EM_DB.syncLibrary();
+    const afterMissing = await missingCtx.EM_DB.getSubject('bifurcation');
+    const c1 = afterMissing.courses.find((c) => c.id === 'doc-flambage');
+    assert.equal(c1.libraryFile, undefined);
+    assert.equal(c1.missingLibraryFile, 'S7-2026-2027/bifurcation/Flambage_par_Abaqus_ECC_S7_2025.pdf');
+    assert.equal((await missingCtx.EM_DB.listMissingLibraryCourses()).length, 1);
+
+    await missingCtx.EM_DB.replaceCourseLibraryFile('bifurcation', 'doc-flambage', {
+      file: 'data/attachments/bifurcation/doc-flambage/nouveau.pdf',
+      kind: 'pdf',
+    });
+    assert.equal((await missingCtx.EM_DB.listMissingLibraryCourses()).length, 0);
+    const afterReplace = await missingCtx.EM_DB.getSubject('bifurcation');
+    assert.equal(afterReplace.courses[0].libraryFile, 'data/attachments/bifurcation/doc-flambage/nouveau.pdf');
+
+    // Vérifie que dismissMissingLibraryFile nettoie l'avertissement
+    afterReplace.courses[0].missingLibraryFile = 'S7-2026-2027/bifurcation/ancien.pdf';
+    delete afterReplace.courses[0].libraryFile;
+    await missingCtx.EM_DB.saveSubject(afterReplace);
+    assert.equal((await missingCtx.EM_DB.listMissingLibraryCourses()).length, 1);
+    await missingCtx.EM_DB.dismissMissingLibraryFile('bifurcation', 'doc-flambage');
+    assert.equal((await missingCtx.EM_DB.listMissingLibraryCourses()).length, 0);
+    assert.match(dbSrc, /course\.missingLibraryFile = course\.libraryFile/);
+  }
+
+  // Vérifie que fetchLibraryFileBlock rejette les erreurs HTTP / réponses HTML
+  {
+    const commonSrc = fs.readFileSync('js/common.js', 'utf8');
+    const coursSrc = fs.readFileSync('js/app-cours.js', 'utf8');
+    assert.match(commonSrc, /if \(!res\.ok\) return null;/);
+    assert.match(commonSrc, /text\\\/html/);
+    assert.match(coursSrc, /if \(!res\.ok\) return null;/);
+    assert.match(coursSrc, /text\\\/html/);
+    const geminiSrc = fs.readFileSync('js/ai-gemini.js', 'utf8');
+    assert.match(geminiSrc, /empty, corrupted, or malformed/);
+  }
+
+  // Synchronisation bidirectionnelle des clés API avec js/config.local.js
+  {
+    const assistantSrc = fs.readFileSync('js/app-assistant.js', 'utf8');
+    const syncWin = loadScript('js/common.js', {
+      window: { EM_DEFAULT_KEYS: { gemini: 'AIza-old-1234', claude: '', mistral: '', nvidia: '', groq: '' } },
+      fetch: async (url, opts) => {
+        if (url === '/api/config/keys' && (!opts || !opts.method || opts.method === 'GET')) {
+          return {
+            ok: true,
+            json: async () => ({
+              ok: true,
+              exists: true,
+              keys: { claude: '', gemini: 'AIza-file-9999', mistral: 'mis-12345678', nvidia: '', groq: '' },
+            }),
+          };
+        }
+        if (url === '/api/config/keys' && opts?.method === 'POST') {
+          const parsed = JSON.parse(opts.body);
+          return {
+            ok: true,
+            json: async () => ({
+              ok: true,
+              keys: { claude: '', gemini: parsed.keys.gemini, mistral: '', nvidia: '', groq: '' },
+              updated: ['gemini'],
+            }),
+          };
+        }
+        throw new Error('unexpected url: ' + url);
+      },
+    }).window;
+
+    assert.equal(syncWin.EM_COMMON.maskApiKey(''), '(vide)');
+    assert.equal(syncWin.EM_COMMON.maskApiKey('short'), '••••');
+    assert.equal(syncWin.EM_COMMON.maskApiKey('AIza1234567890wxyz'), 'AIza••••wxyz');
+
+    const diffs = syncWin.EM_COMMON.computeApiKeyDiffs(
+      { claude: '  sk-ant-1234  ', gemini: 'AIza-file', mistral: 'same-key', nvidia: '', groq: '' },
+      { claude: '', gemini: 'AIza-browser', mistral: ' same-key ', nvidia: 'nvapi-only', groq: '' },
+    );
+    assert.equal(diffs.length, 3);
+    assert.equal(diffs.find((d) => d.provider === 'claude').status, 'only_config');
+    assert.equal(diffs.find((d) => d.provider === 'gemini').status, 'different');
+    assert.equal(diffs.find((d) => d.provider === 'nvidia').status, 'only_browser');
+
+    const loaded = await syncWin.EM_COMMON.fetchConfigLocalKeys();
+    assert.equal(loaded.ok, true);
+    assert.equal(loaded.keys.gemini, 'AIza-file-9999');
+    assert.equal(syncWin.EM_DEFAULT_KEYS.gemini, 'AIza-file-9999');
+
+    const saved = await syncWin.EM_COMMON.saveConfigLocalKeys({ gemini: '  AIza-new-5555  ' });
+    assert.equal(saved.ok, true);
+    assert.equal(saved.keys.gemini, 'AIza-new-5555');
+    assert.equal(syncWin.EM_DEFAULT_KEYS.gemini, 'AIza-new-5555');
+
+    assert.match(assistantSrc, /saveConfigLocalKeys/);
+    assert.match(assistantSrc, /fetchConfigLocalKeys/);
+    assert.match(assistantSrc, /em:apikeyschange/);
   }
 
   console.log('critical tests passed');

@@ -41,6 +41,18 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
 | `EV-12` | Dictée vocale en streaming temps réel via Gemini Live API (`WebSocket`) | `Livré` | `P1` | `js/ai-gemini.js`, `js/dictation-transcript.js`, `js/app-cours.js`, `cours.html`, `assistant.html`, `js/app-assistant.js` |
 | `EV-13` | RAG hybride local (SQLite FTS5 BM25 + embeddings Ollama / Gemini) | `Livré` | `P1` | `outils/rag_index.py`, `outils/serveur.py`, `js/rag-client.js`, `js/context-chat.js`, `js/app-assistant.js`, `assistant.html` |
 | `EV-14` | Routeur IA local & modèles spécialisés par tâche (Ollama → LLM experts) | `À l'étude` | `P2` | `outils/serveur.py`, `js/ai-providers.js`, `js/context-chat.js`, `js/app-assistant.js`, `assistant.html` |
+| `EV-15` | Cartes mémoire avec répétition espacée (SM-2 / FSRS) | `Livré` | `P1` | `js/flashcards.js`, `js/db.js`, `js/stats.js`, `js/app-cours.js`, `index.html` |
+| `EV-16` | Diagnostic des erreurs de QCM et micro-leçons ciblées | `À l'étude` | `P1` | `js/stats.js`, `js/quiz-generator.js`, `js/quiz-history.js`, `js/app-cours.js` |
+| `EV-17` | Interrogation orale (synthèse vocale + micro + évaluation IA) | `À l'étude` | `P2` | `js/dictation-transcript.js`, `js/ai-providers.js`, `js/app-cours.js`, `cours.html` |
+| `EV-18` | Graphe de connaissances et prérequis à partir du RAG | `À l'étude` | `P2` | `outils/rag_index.py`, `js/rag-client.js`, `index.html` |
+| `EV-19` | Simulateur d'examen chronométré et score prédictif | `À l'étude` | `P2` | `js/quiz-history.js`, `js/stats.js`, `cours.html` |
+| `EV-20` | Mode tuteur socratique dans l'assistant | `À l'étude` | `P2` | `js/context-chat.js`, `js/app-assistant.js`, `js/ai-providers.js` |
+| `EV-21` | PWA installable et synthèse vocale locale | `À l'étude` | `P3` | `index.html`, `js/common.js`, `js/ai-providers.js`, `docs/modeles-locaux.md` |
+| `EV-22` | Tester la validité des clés API et afficher l’état des fournisseurs IA | `À l'étude` | `P2` | `assistant.html`, `js/app-assistant.js`, `js/ai-*.js` |
+| `EV-23` | Indicateurs visuels de sauvegarde et synchronisation des autres réglages locaux | `À l'étude` | `P3` | `assistant.html`, `js/app-assistant.js`, `js/common.js`, `outils/serveur.py` |
+
+> [!NOTE]
+> `EV-15` à `EV-20` forment une **boucle d'apprentissage actif** complémentaire de `EV-03` (priorisation) et `EV-13` (RAG) : mesurer (`EV-19`), diagnostiquer (`EV-16`), ancrer (`EV-15`), réciter (`EV-17`) et guider (`EV-20`). `EV-21` prolonge les pistes locales `EV-07` et `EV-14`.
 
 ---
 
@@ -171,6 +183,94 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
   - Règles de routage configurables dans `js/ai-providers.js` et `assistant.html` : mappage `simple` → modèle rapide (`flash-lite` / Groq), `expert` (démonstration, TD, synthèse) → modèle lourd (`gemini_heavy_model` / Claude / GPT-OSS 120B), + option de réécriture de requête RAG avant `/api/rag/search`.
   - Architecture extensible par « couches » pour brancher ultérieurement d’autres spécialistes locaux (TTS/lecteur vocal, réviseur de flashcards) sans alourdir le cœur applicatif.
 - **Critères de validation** : Temps de décision local < 500 ms (ou bypass immédiat si Ollama indisponible), transparence dans l’interface (badge discret indiquant le modèle/mode choisi), zéro blocage hors-ligne et tests unitaires Python/JS dédiés.
+
+### `EV-15` — Cartes mémoire avec répétition espacée (SM-2 / FSRS)
+- **Statut** : `Livré` · **Priorité** : `P1`
+- **Contexte / besoin** : Les QCM mesurent la maîtrise et le plan `EV-03` indique quoi réviser, mais rien n’aide à **ancrer** durablement une notion. Les notes, résumés et définitions restent passifs : la plateforme ne propose aucune répétition espacée.
+- **Objectif** : Générer des cartes question/réponse depuis un résumé, des notes ou un extrait du RAG, puis proposer une session courte quotidienne qui sélectionne les cartes selon leur échéance et leur difficulté, avec un retour dans les indicateurs de maîtrise.
+- **Pistes techniques** :
+  - Nouveau module `js/flashcards.js` (`window.EM_FLASHCARDS`) avec un modèle `{ id, slug, courseId, front, back, source, ease, interval, dueAt, reviews }` et un scheduling SM-2 (ou FSRS allégé) déterministe, testable sans navigateur.
+  - Stockage IndexedDB via `js/db.js` et persistance serveur dans `data/educmaths.sqlite` sur le même principe que les `attempts`, en conservant l’export JSON existant.
+  - Génération par `EM_AI.callAI` avec un prompt JSON structuré, en réutilisant le parseur tolérant de `js/quiz-generator.js` (`normalizeJson`, `jsonBlocks`, validation) et le routage par tâche déjà en place.
+  - Intégration : bouton « 🃏 Générer des cartes » sur l’onglet Résumé dans `cours.html`, paquet de révision sur `index.html` à côté de « À réviser en priorité », et prise en compte dans `revisionPriority` / `computeRevisionPlan`.
+- **Critères de validation** : Une carte créée depuis un cours réapparaît à son échéance après rechargement et redémarrage du serveur ; le mode hors ligne fonctionne avec IndexedDB seul ; tests JS du scheduling (échéance après réussite et après échec) dans `tests/critical.test.js` ; aucune clé ni donnée personnelle dans le code versionné.
+
+### `EV-16` — Diagnostic des erreurs de QCM et micro-leçons ciblées
+- **Statut** : `À l'étude` · **Priorité** : `P1`
+- **Contexte / besoin** : Chaque tentative dans `EM_DB.DB.getAll("attempts")` conserve les bonnes réponses et les explications, mais l’application ne regarde que le score global dans `js/stats.js`. Les mêmes confusions se répètent d’une tentative à l’autre sans déclencher de travail correctif.
+- **Objectif** : Repérer les notions réellement fautives (par exemple `ℓ_e` vs `L_φ`, `h/e` vs `h/2e`), les regrouper en « confusions récurrentes » et proposer une micro-leçon courte avec quelques cartes mémoire (`EV-15`) ciblées.
+- **Pistes techniques** :
+  - Fonctions pures dans `js/stats.js` : `collectMistakes(attempts)` (normalisation des libellés, comptage par question/option) et `findRecurringConfusions(...)` (seuil de 2 tentatives ou plus).
+  - Envoi à `EM_AI.callAI` (tâche `heavy`) d’un extrait limité des erreurs et du corrigé, avec les mêmes garde-fous de format que `js/quiz-generator.js` ; résultat enregistré comme fiche complémentaire ou lot de cartes, **sans écraser** le résumé principal.
+  - Affichage discret sur l’accueil (« À corriger en priorité ») et dans l’onglet Test de maîtrise (`js/app-cours.js`), avec lien vers la carte mémoire correspondante.
+- **Critères de validation** : Aucun écrasement du QCM ou du résumé existant ; fonctionnement hors ligne sur l’historique local (l’IA reste optionnelle) ; tests unitaires JS sur le comptage des erreurs et le classement des confusions ; le score de maîtrise n’est pas modifié sans nouvelle tentative.
+
+### `EV-17` — Interrogation orale (synthèse vocale + micro + évaluation IA)
+- **Statut** : `À l'étude` · **Priorité** : `P2`
+- **Contexte / besoin** : La dictée (`EV-06`, `EV-12`) et le RAG (`EV-13`) sont déjà en place, mais l’application ne sait pas encore **poser** la question : les récitations à voix haute et les examens oraux restent hors champ.
+- **Objectif** : L’application énonce une question à voix haute, l’étudiant répond au micro, puis l’IA compare la réponse à une référence issue du RAG ou du corrigé et renvoie un retour court avec une note indicative.
+- **Pistes techniques** :
+  - Synthèse vocale native `window.speechSynthesis` (`fr-FR`, `en-US`, `ar-SA`, alignée sur le sélecteur de langue de la dictée) : aucune bibliothèque ni CDN ajouté.
+  - Réutilisation du flux audio de `js/dictation-transcript.js` (`MediaRecorder`, PCM 16 kHz) et de `EM_AI.callAI` pour l’évaluation, avec un prompt incluant la réponse de référence issue de `EM_RAG.search`.
+  - Enregistrement de la question, de la réponse transcrite et du feedback dans l’historique des tentatives avec un type `oral`, distinct des QCM.
+- **Critères de validation** : Voix et micro désactivables, avec repli « question écrite + réponse tapée » si `speechSynthesis` est absente ; tests JS sur le format question/réponse/évaluation et sur l’enregistrement de la tentative ; aucun appel réseau hors fournisseur configuré.
+
+### `EV-18` — Graphe de connaissances et prérequis à partir du RAG
+- **Statut** : `À l'étude` · **Priorité** : `P2`
+- **Contexte / besoin** : Le RAG retrouve des extraits pertinents mais ne dit pas comment les notions s’enchaînent ; le plan de révision traite les chapitres comme indépendants les uns des autres.
+- **Objectif** : Construire une carte des notions avec des liens « prérequis » / « s’applique à », surligner les nœuds faibles et proposer un chemin de révision ordonné plutôt qu’une simple liste de chapitres.
+- **Pistes techniques** :
+  - Extraction des nœuds à partir des titres Markdown et des définitions dans `outils/rag_index.py` (découpage par titres déjà en place).
+  - Liens candidats calculés par similarité entre les embeddings déjà mis en cache, exposés via un endpoint `/api/rag/graph` et recalculés incrémentalement.
+  - Visualisation SVG locale dans `index.html`, sans dépendance externe, avec conservation des citations cliquables vers les sources.
+- **Critères de validation** : Graphe consultable hors ligne depuis le cache BM25/embeddings ; chaque lien justifiable par une source citée ; tests Python sur l’extraction des nœuds et la construction des arcs ; aucune dépendance CDN.
+
+### `EV-19` — Simulateur d’examen chronométré et score prédictif
+- **Statut** : `À l'étude` · **Priorité** : `P2`
+- **Contexte / besoin** : Les QCM sont générés cours par cours et les tentatives sont archivées, mais il n’existe ni entraînement en conditions réelles ni projection du résultat attendu à l’examen.
+- **Objectif** : Composer un examen blanc à partir de plusieurs cours (questions fournies et questions générées), avec une durée choisie, une correction différée et une estimation prudente de la note à venir à partir de la tendance des tentatives et de la proximité de l’échéance (`EV-03`).
+- **Pistes techniques** :
+  - Assemblage des questions archivées via `js/quiz-history.js`, timer dans `cours.html` ou `index.html`, avec enregistrement de la tentative même si la session est interrompue.
+  - Fonction pure `predictExamScore(attempts, daysToExam)` dans `js/stats.js`, affichée comme une fourchette et non comme une note garantie.
+  - Compatibilité avec l’export JSON et avec l’historique des tentatives existant.
+- **Critères de validation** : Une tentative interrompue est enregistrée sans corruption ; la prédiction porte un avertissement explicite et ne remplace jamais le score réel ; tests JS du timer et de la prédiction dans `tests/critical.test.js`.
+
+### `EV-20` — Mode tuteur socratique dans l’assistant
+- **Statut** : `À l'étude` · **Priorité** : `P2`
+- **Contexte / besoin** : L’assistant fournit directement la réponse, ce qui peut court-circuiter l’effort de rappel ; l’objectif pédagogique serait plutôt de faire progresser l’étudiant par indices et questions.
+- **Objectif** : Ajouter un interrupteur « 🎓 Mode tuteur » dans l’assistant flottant et dans `assistant.html`, qui impose des questions, des indices gradués et une vérification de la réponse de l’étudiant avant de donner le corrigé complet.
+- **Pistes techniques** :
+  - Prompt système dédié dans `js/ai-providers.js`, état persistant dans les réglages (`tutorMode`) et badge discret dans `js/context-chat.js`.
+  - Réutilisation du RAG pour des indices ancrés dans les notes de l’étudiant ; aucun changement de backend nécessaire.
+- **Critères de validation** : Le corrigé complet n’apparaît qu’après une tentative de l’étudiant ou une demande explicite ; la bascule est désactivable sans perte de l’historique ; tests JS sur le prompt et l’affichage du badge.
+
+### `EV-21` — PWA installable et synthèse vocale locale
+- **Statut** : `À l'étude` · **Priorité** : `P3`
+- **Contexte / besoin** : Le serveur est volontairement limité à `127.0.0.1` et l’application reste un site de bureau : les révisions en déplacement et la lecture audio sans quota ne sont pas couvertes, alors que `docs/modeles-locaux.md` prépare déjà les modèles locaux.
+- **Objectif** : Rendre la plateforme installable (écran d’accueil, ouverture hors ligne avec IndexedDB) et proposer une lecture vocale des fiches sans dépendance cloud, en complément de `EV-07` et `EV-14`.
+- **Pistes techniques** :
+  - `manifest.webmanifest` et service worker local : stratégie « cache d’abord » pour les pages, CSS, KaTeX et CodeMirror, « réseau d’abord » pour `/api/*` avec repli IndexedDB.
+  - Relais TTS local optionnel dans `outils/serveur.py` (Piper ou équivalent), avec détection gracieuse si le moteur est absent, et configuration documentée dans `docs/modeles-locaux.md`.
+  - Aucune donnée personnelle ni clé API dans le cache du service worker.
+- **Critères de validation** : Installation et ouverture hors ligne après une première visite avec le serveur lancé ; désactivation du service worker documentée dans `docs/maintenance.md` avec des commandes exactes pour vérifier, retirer et réactiver ; tests JS sur la stratégie de cache.
+
+### `EV-22` — Tester la validité des clés API et afficher l’état des fournisseurs IA
+- **Statut** : `À l'étude` · **Priorité** : `P2`
+- **Contexte / besoin** : Dans `assistant.html?tab=reglages`, les cinq fournisseurs IA (Claude, Gemini, Mistral, NVIDIA NIM, Groq) sont masqués ou affichés un par un, sans indicateur global permettant de savoir d’un coup d’œil quelles clés sont renseignées, expirées ou fonctionnelles (notamment pour la bascule automatique `ai_auto_fallback`).
+- **Objectif** : Ajouter un bouton « Tester » par fournisseur (requête légère ou vérification de la liste des modèles) et une pastille d’état synthétique (`Configuré`, `Invalide`, `Non configuré`, `Quota atteint`) à côté du sélecteur de fournisseur.
+- **Pistes techniques** :
+  - Appel de test léger côté `js/ai-*.js` (ou via le proxy local existant pour NVIDIA/Groq) sans jamais journaliser la clé.
+  - Résumé visuel des fournisseurs actifs dans la chaîne de bascule automatique (`s-ai-auto-fallback`).
+- **Critères de validation** : Aucun blocage hors ligne, messages d’erreur clairs en cas de clé invalide (`401`/`403`) ou de quota (`429`), et tests unitaires JS mockés.
+
+### `EV-23` — Indicateurs visuels de sauvegarde et synchronisation des autres réglages locaux
+- **Statut** : `À l'étude` · **Priorité** : `P3`
+- **Contexte / besoin** : Les clés API sont désormais synchronisées dans les deux sens entre IndexedDB et `js/config.local.js`, avec bandeau d’alerte en cas d’écart. D’autres réglages de `assistant.html?tab=reglages` (modèles par tâche, fournisseur actif, `ai_auto_fallback`, date de rentrée S7, nombre de TD par défaut) n’ont pas de rappel de modifications non enregistrées ni de vue synthétique d’état d’indexation/sauvegarde (ex. dernière sauvegarde JSON, dernière réindexation RAG, dernier import EDT).
+- **Objectif** : Signaler les champs modifiés mais non encore enregistrés dans Réglages, proposer un bouton de réinitialisation par section vers les valeurs par défaut, et afficher une synthèse horodatée (dernière sauvegarde, dernière synchro EDT/bibliothèque/RAG).
+- **Pistes techniques** :
+  - Suivi léger `dirty` sur le formulaire des réglages dans `js/app-assistant.js` (désactivation/surlignage du bouton Enregistrer).
+  - Enregistrement de métadonnées d’horodatage dans `settings` (`last_export_at`, `last_rag_reindex_at`, `last_library_import_at`).
+- **Critères de validation** : Absence de perte silencieuse lors du changement d’onglet, tests JS sur la détection de modifications non enregistrées.
 
 ---
 
