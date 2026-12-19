@@ -2517,5 +2517,82 @@ const providerCtx = loadScript('js/ai-providers.js', {
     assert.equal(calledModels[0], 'gemini-4-hydrogen');
   }
 
+  // Gestion des fichiers officiels supprimés du disque : détachement + détection + remplacement / acquittement
+  {
+    const dbSrc = fs.readFileSync('js/db.js', 'utf8');
+    const missingCtx = loadScript('js/db.js', {
+      COURSE_LIBRARY: {
+        bifurcation: {
+          name: 'Bifurcation',
+          chapters: [],
+        },
+      },
+      fetch: async (url, opts = {}) => {
+        if (url === '/api/state' && (!opts.method || opts.method === 'GET')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              subjects: [
+                {
+                  slug: 'bifurcation',
+                  name: 'Bifurcation',
+                  shortName: 'Bifurcation',
+                  sourceFolder: 'bifurcation',
+                  courses: [
+                    {
+                      id: 'doc-flambage',
+                      title: 'Flambage par Abaqus',
+                      type: 'cours',
+                      libraryFile: 'S7-2026-2027/bifurcation/Flambage_par_Abaqus_ECC_S7_2025.pdf',
+                      libraryKind: 'pdf',
+                    },
+                  ],
+                },
+              ],
+            }),
+          };
+        }
+        return { ok: true, status: 200, json: async () => ({ ok: true }) };
+      },
+    }).window;
+
+    await missingCtx.EM_DB.syncLibrary();
+    const afterMissing = await missingCtx.EM_DB.getSubject('bifurcation');
+    const c1 = afterMissing.courses.find((c) => c.id === 'doc-flambage');
+    assert.equal(c1.libraryFile, undefined);
+    assert.equal(c1.missingLibraryFile, 'S7-2026-2027/bifurcation/Flambage_par_Abaqus_ECC_S7_2025.pdf');
+    assert.equal((await missingCtx.EM_DB.listMissingLibraryCourses()).length, 1);
+
+    await missingCtx.EM_DB.replaceCourseLibraryFile('bifurcation', 'doc-flambage', {
+      file: 'data/attachments/bifurcation/doc-flambage/nouveau.pdf',
+      kind: 'pdf',
+    });
+    assert.equal((await missingCtx.EM_DB.listMissingLibraryCourses()).length, 0);
+    const afterReplace = await missingCtx.EM_DB.getSubject('bifurcation');
+    assert.equal(afterReplace.courses[0].libraryFile, 'data/attachments/bifurcation/doc-flambage/nouveau.pdf');
+
+    // Vérifie que dismissMissingLibraryFile nettoie l'avertissement
+    afterReplace.courses[0].missingLibraryFile = 'S7-2026-2027/bifurcation/ancien.pdf';
+    delete afterReplace.courses[0].libraryFile;
+    await missingCtx.EM_DB.saveSubject(afterReplace);
+    assert.equal((await missingCtx.EM_DB.listMissingLibraryCourses()).length, 1);
+    await missingCtx.EM_DB.dismissMissingLibraryFile('bifurcation', 'doc-flambage');
+    assert.equal((await missingCtx.EM_DB.listMissingLibraryCourses()).length, 0);
+    assert.match(dbSrc, /course\.missingLibraryFile = course\.libraryFile/);
+  }
+
+  // Vérifie que fetchLibraryFileBlock rejette les erreurs HTTP / réponses HTML
+  {
+    const commonSrc = fs.readFileSync('js/common.js', 'utf8');
+    const coursSrc = fs.readFileSync('js/app-cours.js', 'utf8');
+    assert.match(commonSrc, /if \(!res\.ok\) return null;/);
+    assert.match(commonSrc, /text\\\/html/);
+    assert.match(coursSrc, /if \(!res\.ok\) return null;/);
+    assert.match(coursSrc, /text\\\/html/);
+    const geminiSrc = fs.readFileSync('js/ai-gemini.js', 'utf8');
+    assert.match(geminiSrc, /empty, corrupted, or malformed/);
+  }
+
   console.log('critical tests passed');
 })();
