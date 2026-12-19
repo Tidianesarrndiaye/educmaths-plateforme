@@ -85,6 +85,36 @@ L’import Excel de la page **Emploi du temps** met à jour le profil courant. L
 
 Deux scripts concernent les anciennes installations. `outils/migrer_notes_existantes.py` extrait les anciennes notes textuelles vers `data/notes/`. `outils/migrer_notes_vers_dossiers_matieres.py` déplace les anciens fichiers vers les dossiers des matières. Fais une copie de l’état et des dossiers avant une migration.
 
+### Restaurer un cours ou un fichier exclu par erreur
+
+Lorsqu’un support est retiré définitivement depuis l’interface, son identifiant ou son chemin est ajouté à l’une des quatre listes d’exclusions de la matière dans `data/educmaths.sqlite` (table `store_items`, `store = 'subjects'`, `item_key = '<slug-matiere>'`). Chaque worktree (`educmathsplateforme`, `educmathsplateforme-main`, etc.) possède sa propre base `data/educmaths.sqlite`.
+
+| Liste JSON | Éléments concernés |
+|---|---|
+| `excludedLibraryIds` | Chapitres de cours (identifiant `id`, ex. `doc-seance-6-instab-bifurc-s7`) |
+| `excludedTdFiles` | Fichiers TD / TP |
+| `excludedCorrectionFiles` | Fichiers de corrigés |
+| `excludedComplementFiles` | Fichiers compléments |
+
+**Où regarder dans le code :**
+- Enregistrement des exclusions : `js/db.js` (`removeLibraryCourse`, `excludeLibraryFile`).
+- Filtrage lors de la synchronisation : `js/db.js` (`syncLibrary` / `ensureLibrarySynced`).
+- Boutons dans l’interface : `js/app-matiere.js` et `js/app-cours.js`.
+
+**Lister les exclusions d’une matière** (remplace `bifurcation` par le slug voulu) :
+
+```powershell
+python -c "import sqlite3, json; c=sqlite3.connect('data/educmaths.sqlite'); s=json.loads(c.execute(\"SELECT payload FROM store_items WHERE store='subjects' AND item_key='bifurcation'\").fetchone()[0]); print({k:s.get(k,[]) for k in ['excludedLibraryIds','excludedTdFiles','excludedCorrectionFiles','excludedComplementFiles']})"
+```
+
+**Retirer une exclusion** (remplace `slug`, `field` et `target`, puis rafraîchis la page avec **F5** ; le cours réapparaît automatiquement s’il est toujours présent dans `js/data-library.js`) :
+
+```powershell
+python -c "import sqlite3, json, datetime; c=sqlite3.connect('data/educmaths.sqlite'); slug, field, target = 'bifurcation', 'excludedLibraryIds', 'doc-seance-6-instab-bifurc-s7'; s=json.loads(c.execute('SELECT payload FROM store_items WHERE store=? AND item_key=?', ('subjects', slug)).fetchone()[0]); s[field]=[x for x in s.get(field,[]) if x!=target]; now=datetime.datetime.now(datetime.timezone.utc).isoformat(); c.execute('UPDATE store_items SET payload=?, updated_at=? WHERE store=? AND item_key=?', (json.dumps(s, ensure_ascii=False), now, 'subjects', slug)); c.execute('UPDATE meta SET value=? WHERE key=?', (now, 'updated_at')); c.commit()"
+```
+
+**Ré-exclure** : utilise directement le bouton d’exclusion dans l’interface de la matière ou du cours.
+
 ## Outil browse pour les agents OpenCode
 
 `browse` donne aux agents le contrôle du navigateur réel (onglets, clics, formulaires, sessions connectées). Il a été installé dans `~/.local/bin/browse.exe`, ajouté comme serveur MCP dans `~/.config/opencode/opencode.jsonc`, et l’extension a été jumelée via `http://127.0.0.1:19988`. **Redémarre OpenCode** pour que les outils `browse` apparaissent dans la session.
@@ -112,6 +142,6 @@ L’installateur ouvre la page de l’extension dans le **navigateur par défaut
 |---|---|
 | Le site s’ouvre mais l’éditeur ne peut pas charger ou enregistrer une note | Vérifie que l’adresse commence par `http://localhost:` sur le PC et que le serveur tourne depuis le bon dossier. Un double-clic sur un fichier HTML ne fournit pas l’API des notes. |
 | Une note existe sur disque mais manque dans le cours | Vérifie le dossier `notes/` de la matière et le préfixe exact du nom du cours. Voir le [format des noms](editeur-notes.md). |
-| Un nouveau support ou dossier manque dans la matière | Lance **Importer les fichiers**. Vérifie la catégorie et l’extension du document, puis les éventuelles exclusions. |
+| Un nouveau support ou dossier manque dans la matière | Lance **Importer les fichiers**. Vérifie la catégorie et l’extension du document, puis les éventuelles exclusions (voir [Restaurer un cours ou un fichier exclu par erreur](#restaurer-un-cours-ou-un-fichier-exclu-par-erreur)). |
 | L’IA fonctionne en texte mais échoue sur une copie | Vérifie les formats acceptés par le connecteur et le modèle. Pour NVIDIA, le serveur local doit tourner et les images exigent un modèle de vision. |
 | Le port est déjà utilisé | Choisis un autre port au démarrage et ouvre l’adresse correspondante. Les fichiers persistés restent ceux de ce dossier. |
