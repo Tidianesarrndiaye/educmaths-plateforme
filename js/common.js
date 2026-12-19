@@ -300,7 +300,7 @@ function openNewSemesterModal(onCreated) {
   };
 }
 
-function openProfileWizardModal(onSaved) {
+function openProfileWizardModal(onSaved, { initialSetup = false } = {}) {
   const ws = window.EM_WORKSPACE;
   if (!ws) return;
   let backdrop = document.getElementById("profile-wizard-modal");
@@ -349,6 +349,34 @@ function openProfileWizardModal(onSaved) {
           <label class="field-label" for="pw-persona">Contexte pédagogique envoyé à l'IA</label>
           <input type="text" id="pw-persona" placeholder="Ex. un étudiant en Licence 3 de mathématiques" />
         </div>
+        <div id="pw-initial-semester-fields" style="display:none;">
+          <h4 style="margin:14px 0 8px;">Première période</h4>
+          <p class="desc" style="font-size:12px; color:var(--muted); margin:4px 0 12px;">
+            Ces informations évitent de charger par défaut les cours d'un autre établissement.
+          </p>
+          <div class="grid cols-2">
+            <div class="field">
+              <label class="field-label" for="pw-semester-code">Code (obligatoire)</label>
+              <input type="text" id="pw-semester-code" placeholder="Ex. S1, L3-S5, Terminale" />
+            </div>
+            <div class="field">
+              <label class="field-label" for="pw-semester-year">Année académique (obligatoire)</label>
+              <input type="text" id="pw-semester-year" placeholder="Ex. 2026-2027" />
+            </div>
+            <div class="field">
+              <label class="field-label" for="pw-semester-cycle">Cycle / niveau</label>
+              <input type="text" id="pw-semester-cycle" placeholder="Ex. Licence 3, MP, Terminale" />
+            </div>
+            <div class="field">
+              <label class="field-label" for="pw-semester-library">Dossier des cours (obligatoire)</label>
+              <input type="text" id="pw-semester-library" placeholder="Ex. S1-2026-2027" />
+            </div>
+            <div class="field">
+              <label class="field-label" for="pw-semester-start">Date de rentrée</label>
+              <input type="date" id="pw-semester-start" />
+            </div>
+          </div>
+        </div>
         <label class="ctx-check">
           <input type="checkbox" id="pw-create-subjects" />
           <span>Ajouter les matières modèles du profil si le semestre actif est vide</span>
@@ -360,8 +388,12 @@ function openProfileWizardModal(onSaved) {
       </div>
     `;
     document.body.appendChild(backdrop);
-    backdrop.addEventListener("click", (e) => { if (e.target === backdrop) backdrop.style.display = "none"; });
-    backdrop.querySelector("#pw-cancel").addEventListener("click", () => { backdrop.style.display = "none"; });
+    backdrop.addEventListener("click", (e) => {
+      if (e.target === backdrop && backdrop.dataset.initialSetup !== "true") backdrop.style.display = "none";
+    });
+    backdrop.querySelector("#pw-cancel").addEventListener("click", () => {
+      if (backdrop.dataset.initialSetup !== "true") backdrop.style.display = "none";
+    });
   }
 
   const presetSel = backdrop.querySelector("#pw-preset");
@@ -373,6 +405,13 @@ function openProfileWizardModal(onSaved) {
   const domainEl = backdrop.querySelector("#pw-domain");
   const personaEl = backdrop.querySelector("#pw-persona");
   const createSubjEl = backdrop.querySelector("#pw-create-subjects");
+  const initialSemesterFields = backdrop.querySelector("#pw-initial-semester-fields");
+  const semesterCodeEl = backdrop.querySelector("#pw-semester-code");
+  const semesterYearEl = backdrop.querySelector("#pw-semester-year");
+  const semesterCycleEl = backdrop.querySelector("#pw-semester-cycle");
+  const semesterLibraryEl = backdrop.querySelector("#pw-semester-library");
+  const semesterStartEl = backdrop.querySelector("#pw-semester-start");
+  const cancelBtn = backdrop.querySelector("#pw-cancel");
   const saveBtn = backdrop.querySelector("#pw-save");
 
   const current = ws.getProfileSync();
@@ -391,7 +430,31 @@ function openProfileWizardModal(onSaved) {
   };
   fillFromProfile(current);
   studentEl.value = current.studentName || "";
-  createSubjEl.checked = false;
+  backdrop.dataset.initialSetup = initialSetup ? "true" : "false";
+  initialSemesterFields.style.display = initialSetup ? "block" : "none";
+  cancelBtn.style.display = initialSetup ? "none" : "";
+  backdrop.querySelector("#pw-modal-title").textContent = initialSetup
+    ? "Bienvenue — configurons ton espace"
+    : "Assistant de configuration (établissement & niveau)";
+  backdrop.querySelector(".desc").textContent = initialSetup
+    ? "Choisis ton établissement, ton niveau et ta première période. Aucun cours S7 ne sera chargé sans ton choix."
+    : "Adapte la plateforme à ton établissement, ton niveau et ton programme sans modifier le code source.";
+  createSubjEl.checked = initialSetup;
+  const activeSemester = ws.getActiveSemesterSync();
+  semesterCodeEl.value = initialSetup ? "" : activeSemester?.code || "";
+  semesterYearEl.value = initialSetup ? "" : activeSemester?.academicYear || "";
+  semesterCycleEl.value = initialSetup ? "" : activeSemester?.cycle || "";
+  semesterLibraryEl.value = initialSetup ? "" : activeSemester?.libraryDir || "";
+  semesterStartEl.value = activeSemester?.startDate || "";
+  let libraryDirEdited = false;
+  semesterLibraryEl.oninput = () => { libraryDirEdited = true; };
+  const updateSuggestedLibraryDir = () => {
+    if (initialSetup && !libraryDirEdited) {
+      semesterLibraryEl.value = ws.suggestLibraryDir(semesterCodeEl.value, semesterYearEl.value);
+    }
+  };
+  semesterCodeEl.oninput = updateSuggestedLibraryDir;
+  semesterYearEl.oninput = updateSuggestedLibraryDir;
 
   presetSel.onchange = () => {
     const chosen = ws.BUILTIN_PROFILE_PRESETS[presetSel.value];
@@ -403,6 +466,28 @@ function openProfileWizardModal(onSaved) {
     saveBtn.disabled = true;
     try {
       const presetId = presetSel.value;
+      if (initialSetup) {
+        const institution = instEl.value.trim();
+        const level = levelEl.value.trim();
+        const semesterCode = semesterCodeEl.value.trim();
+        const academicYear = semesterYearEl.value.trim();
+        const libraryDir = semesterLibraryEl.value.trim() || ws.suggestLibraryDir(semesterCode, academicYear);
+        if (!institution || !level || !semesterCode || !academicYear) {
+          throw new Error("Renseigne l'établissement, le niveau, le code de période et l'année académique.");
+        }
+        if (!ws.isSafeLibraryDir(libraryDir)) {
+          throw new Error("Le nom du dossier de cours est invalide.");
+        }
+        const sem = ws.getActiveSemesterSync();
+        await ws.updateSemester(sem.id, {
+          code: semesterCode,
+          label: semesterCode,
+          cycle: semesterCycleEl.value.trim() || level,
+          academicYear,
+          libraryDir,
+          startDate: semesterStartEl.value || new Date().toISOString().slice(0, 10),
+        });
+      }
       await ws.applyPreset(presetId, { keepStudentName: true, createSubjectsIfEmpty: createSubjEl.checked });
       const updated = await ws.saveProfile({
         institution: instEl.value.trim(),
@@ -413,8 +498,9 @@ function openProfileWizardModal(onSaved) {
         domainLabel: domainEl.value.trim() || "Général",
         aiPersona: personaEl.value.trim(),
       });
+      if (initialSetup) await ws.completeInitialSetup();
       backdrop.style.display = "none";
-      toast("Profil enregistré ✅");
+      toast(initialSetup ? "Ton espace est prêt ✅" : "Profil enregistré ✅");
       if (typeof onSaved === "function") await onSaved(updated);
     } catch (err) {
       toast(`⚠️ ${err?.message || "Impossible d'appliquer le profil."}`, 5000);

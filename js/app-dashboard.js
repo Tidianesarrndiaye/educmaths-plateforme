@@ -7,6 +7,7 @@ let MOUNT_SEQ = 0;
 let ACTIVE_GROUP_VALUES = {};
 let ACTIVE_PROFILE = null;
 let WORKSPACE_HANDLER = null;
+let INITIAL_SETUP_PROMPTED = false;
 
 function filterEntriesForMyGroup(entries) {
   if (typeof window !== "undefined" && window.EM_WORKSPACE?.filterScheduleEntries) {
@@ -354,6 +355,15 @@ async function mount({ reloadSidebarSubjects = false } = {}) {
   }
   const flashBtn = document.getElementById("flashcards-review-btn");
   if (flashBtn) flashBtn.onclick = openFlashcardsReview;
+  if (!INITIAL_SETUP_PROMPTED && window.EM_WORKSPACE && EM_COMMON.openProfileWizardModal) {
+    const setupComplete = await window.EM_WORKSPACE.isInitialSetupComplete();
+    if (!setupComplete) {
+      INITIAL_SETUP_PROMPTED = true;
+      EM_COMMON.openProfileWizardModal(async () => {
+        await mount({ reloadSidebarSubjects: true });
+      }, { initialSetup: true });
+    }
+  }
 }
 
 function unmount() {

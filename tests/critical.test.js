@@ -2629,6 +2629,29 @@ const providerCtx = loadScript('js/ai-providers.js', {
     assert.equal(s7Weeks.length, 1);
   }
 
+  // Un nouveau poste ne doit ni hériter du profil ECC ni charger S7 avant sa configuration.
+  {
+    const storedSettings = {};
+    const setupCtx = loadScript('js/workspace-config.js', {
+      EM_DB: {
+        getSetting: async (key, fallback) => Object.prototype.hasOwnProperty.call(storedSettings, key)
+          ? storedSettings[key]
+          : fallback,
+        setSettings: async (entries) => Object.assign(storedSettings, entries),
+      },
+    });
+    await setupCtx.EM_WORKSPACE.ensureInitialized();
+    const semester = await setupCtx.EM_WORKSPACE.getActiveSemester();
+    const profile = await setupCtx.EM_WORKSPACE.getProfile();
+    assert.equal(semester.id, 'workspace-a-configurer');
+    assert.equal(semester.libraryDir, 'Cours');
+    assert.equal(profile.id, 'generique');
+    assert.equal(await setupCtx.EM_WORKSPACE.isInitialSetupComplete(), false);
+    await setupCtx.EM_WORKSPACE.completeInitialSetup();
+    assert.equal(await setupCtx.EM_WORKSPACE.isInitialSetupComplete(), true);
+    assert.equal(storedSettings.workspaceSetupComplete, true);
+  }
+
   // EV-10 : Plateforme modulaire multi-niveaux & multi-établissements (profils, packs, EDT CSV/ICS)
   {
     const clone = (v) => (v == null ? null : JSON.parse(JSON.stringify(v)));

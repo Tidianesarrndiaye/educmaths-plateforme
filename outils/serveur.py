@@ -368,6 +368,16 @@ def start_background_rag_sync(force=False, library_dir=None, semester_id=None):
     return t
 
 
+def _workspace_setup_is_complete():
+    settings = workspace_config.load_settings_map(
+        REPO_ROOT, db_path=_get_state_db_path(), state_path=STATE_PATH
+    )
+    explicit_status = settings.get("workspaceSetupComplete")
+    if isinstance(explicit_status, bool):
+        return explicit_status
+    return bool(settings.get("workspaceProfile") and settings.get("semesters"))
+
+
 def load_state():
     with _state_write_lock:
         db_path = _get_state_db_path()
@@ -1425,13 +1435,15 @@ def main():
     except Exception as exc:
         logger.warning(f"Migration SQLite initiale impossible : {exc}")
 
-    # Import automatique des nouveaux fichiers de S7-2026-2027/ à chaque démarrage ; un
-    # échec ne doit jamais empêcher le serveur de démarrer (le bouton du site reste dispo).
-    try:
-        result = synchroniser_bibliotheque()
-        logger.info(f"Bibliothèque de cours synchronisée : {result['files']} fichier(s), {len(result['added'])} nouveau(x)")
-    except (Exception, SystemExit) as exc:
-        logger.error(f"Import de la bibliothèque impossible au démarrage : {exc}", exc_info=True)
+    if _workspace_setup_is_complete():
+        # La bibliothèque n'est synchronisée qu'après la configuration du profil et de la période.
+        try:
+            result = synchroniser_bibliotheque()
+            logger.info(f"Bibliothèque de cours synchronisée : {result['files']} fichier(s), {len(result['added'])} nouveau(x)")
+        except (Exception, SystemExit) as exc:
+            logger.error(f"Import de la bibliothèque impossible au démarrage : {exc}", exc_info=True)
+    else:
+        logger.info("Configuration initiale incomplète : import de bibliothèque différé.")
 
     try:
         synced_resumes = sync_resumes_to_disk()
@@ -1441,7 +1453,8 @@ def main():
         logger.warning(f"Synchronisation des résumés sur disque impossible au démarrage : {exc}")
 
     # Indexation RAG incrémentale en arrière-plan (ne bloque pas le démarrage HTTP)
-    start_background_rag_sync(force=False)
+    if _workspace_setup_is_complete():
+        start_background_rag_sync(force=False)
 
     server = ThreadingHTTPServer((HOST, args.port), Handler)
     logger.info(f"EducMaths — serveur démarré sur http://localhost:{args.port}/ (écoute {HOST}:{args.port} uniquement)")

@@ -8,6 +8,8 @@
   const DEFAULT_SEMESTER_ID = "s7-2026-2027";
   const DEFAULT_LIBRARY_DIR = "S7-2026-2027";
   const DEFAULT_START_DATE = "2026-09-02";
+  const SETUP_SEMESTER_ID = "workspace-a-configurer";
+  const SETUP_LIBRARY_DIR = "Cours";
   const PROFILE_PACK_FORMAT = "educmaths-profile-pack";
   const CACHE_STORAGE_KEY = "em_workspace_cache";
 
@@ -197,6 +199,21 @@
 
   function deepClone(obj) {
     return obj == null ? obj : JSON.parse(JSON.stringify(obj));
+  }
+
+  function initialSetupSemester() {
+    return {
+      id: SETUP_SEMESTER_ID,
+      code: "S1",
+      label: "Période à configurer",
+      cycle: "",
+      academicYear: "",
+      startDate: new Date().toISOString().slice(0, 10),
+      endDate: "",
+      libraryDir: SETUP_LIBRARY_DIR,
+      archived: false,
+      isLegacyDefault: false,
+    };
   }
 
   function slugifyStr(value) {
@@ -443,14 +460,20 @@
     const cached = readLocalCache();
     if (cached && Array.isArray(cached.semesters) && cached.semesters.length) {
       const semesters = cached.semesters.map((s) => normalizeSemester(s)).filter(Boolean);
-      const activeSemesterId = cached.activeSemesterId || semesters[0]?.id || DEFAULT_SEMESTER_ID;
-      const profile = normalizeProfile(cached.profile, "ecc-ingenieur");
-      return { semesters: semesters.length ? semesters : [defaultSemester()], activeSemesterId, profile };
+      const activeSemesterId = cached.activeSemesterId || semesters[0]?.id || SETUP_SEMESTER_ID;
+      const profile = normalizeProfile(cached.profile, "generique");
+      return {
+        semesters: semesters.length ? semesters : [initialSetupSemester()],
+        activeSemesterId,
+        profile,
+        setupComplete: typeof cached.setupComplete === "boolean" ? cached.setupComplete : Boolean(cached.profile),
+      };
     }
     return {
-      semesters: [defaultSemester()],
-      activeSemesterId: DEFAULT_SEMESTER_ID,
-      profile: normalizeProfile(BUILTIN_PROFILE_PRESETS["ecc-ingenieur"], "ecc-ingenieur"),
+      semesters: [initialSetupSemester()],
+      activeSemesterId: SETUP_SEMESTER_ID,
+      profile: normalizeProfile(BUILTIN_PROFILE_PRESETS.generique, "generique"),
+      setupComplete: false,
     };
   }
 
@@ -473,7 +496,7 @@
 
   function getAllLibraryDirsSync() {
     const dirs = getSemestersSync().map((s) => s.libraryDir).filter(isSafeLibraryDir);
-    return dirs.length ? [...new Set(dirs)] : [DEFAULT_LIBRARY_DIR];
+    return dirs.length ? [...new Set(dirs)] : [SETUP_LIBRARY_DIR];
   }
 
   function emitWorkspaceChange(eventName, detail) {
@@ -492,17 +515,20 @@
         _memState = resolveInitialStateSync();
         return _memState;
       }
-      const legacyStart = await db.getSetting("semestre_start", DEFAULT_START_DATE);
+      const legacyStart = await db.getSetting("semestre_start", null);
       const savedSemesters = await db.getSetting("semesters", null);
       const savedActiveId = await db.getSetting("activeSemesterId", null);
       const savedProfile = await db.getSetting("workspaceProfile", null);
+      const savedSetupComplete = await db.getSetting("workspaceSetupComplete", null);
 
       let needsSave = false;
       let semesters = Array.isArray(savedSemesters)
         ? savedSemesters.map((s) => normalizeSemester(s, legacyStart)).filter(Boolean)
         : [];
       if (!semesters.length) {
-        semesters = [defaultSemester(legacyStart, DEFAULT_LIBRARY_DIR)];
+        semesters = legacyStart
+          ? [defaultSemester(legacyStart, DEFAULT_LIBRARY_DIR)]
+          : [initialSetupSemester()];
         needsSave = true;
       }
 
@@ -517,11 +543,17 @@
       }
 
       const profile = savedProfile && typeof savedProfile === "object"
-        ? normalizeProfile(savedProfile, savedProfile.id || "ecc-ingenieur")
-        : normalizeProfile(BUILTIN_PROFILE_PRESETS["ecc-ingenieur"], "ecc-ingenieur");
+        ? normalizeProfile(savedProfile, savedProfile.id || "generique")
+        : normalizeProfile(
+          BUILTIN_PROFILE_PRESETS[legacyStart ? "ecc-ingenieur" : "generique"],
+          legacyStart ? "ecc-ingenieur" : "generique",
+        );
+      const setupComplete = typeof savedSetupComplete === "boolean"
+        ? savedSetupComplete
+        : Boolean(savedProfile || legacyStart);
       if (!savedProfile) needsSave = true;
 
-      _memState = { semesters, activeSemesterId, profile };
+      _memState = { semesters, activeSemesterId, profile, setupComplete };
       writeLocalCache(_memState);
 
       if (persist && needsSave && typeof db.setSettings === "function") {
@@ -530,6 +562,7 @@
             semesters,
             activeSemesterId,
             workspaceProfile: profile,
+            workspaceSetupComplete: setupComplete,
           });
         } catch (_) { /* ignore */ }
       }
@@ -559,6 +592,24 @@
     return deepClone(st.profile);
   }
 
+  async function isInitialSetupComplete() {
+    const st = await ensureInitialized();
+    return Boolean(st.setupComplete);
+  }
+
+  async function completeInitialSetup() {
+    const st = deepClone(await ensureInitialized());
+    const activeSemester = st.semesters.find((semester) => semester.id === st.activeSemesterId) || st.semesters[0];
+    await initServerSemesterDir(
+      activeSemester.libraryDir,
+      (st.profile.defaultSubjects || []).map((subject) => subject.shortName || subject.name).filter(Boolean),
+    );
+    st.setupComplete = true;
+    await persistState(st);
+    await switchSemester(activeSemester.id, { syncLibrary: true });
+    emitWorkspaceChange("em:workspacechange", { semester: getActiveSemesterSync(), profile: deepClone(st.profile) });
+  }
+
   async function persistState(nextState) {
     _memState = nextState;
     _initPromise = Promise.resolve(_memState);
@@ -571,6 +622,7 @@
         activeSemesterId: nextState.activeSemesterId,
         workspaceProfile: nextState.profile,
         semestre_start: active?.startDate || DEFAULT_START_DATE,
+        workspaceSetupComplete: Boolean(nextState.setupComplete),
       });
     }
   }
@@ -1123,6 +1175,8 @@
     getActiveSemesterSync,
     getProfile,
     getProfileSync,
+    isInitialSetupComplete,
+    completeInitialSetup,
     getAllLibraryDirsSync,
     createSemester,
     updateSemester,

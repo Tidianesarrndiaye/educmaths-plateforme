@@ -162,6 +162,25 @@ class TestWorkspaceMultiSemester(unittest.TestCase):
             self.assertEqual(fallback["id"], workspace_config.DEFAULT_SEMESTER_ID)
             self.assertEqual(fallback["libraryDir"], workspace_config.DEFAULT_LIBRARY_DIR)
 
+    def test_server_defers_library_setup_until_workspace_is_configured(self):
+        with mock.patch.object(serveur.workspace_config, "load_settings_map", return_value={}):
+            self.assertFalse(serveur._workspace_setup_is_complete())
+        with mock.patch.object(
+            serveur.workspace_config,
+            "load_settings_map",
+            return_value={"workspaceSetupComplete": False, "workspaceProfile": {"id": "generique"}},
+        ):
+            self.assertFalse(serveur._workspace_setup_is_complete())
+        with mock.patch.object(
+            serveur.workspace_config,
+            "load_settings_map",
+            return_value={
+                "workspaceProfile": {"id": "universite-licence-master"},
+                "semesters": [{"id": "l3-s5"}],
+            },
+        ):
+            self.assertTrue(serveur._workspace_setup_is_complete())
+
     def test_importer_cours_isolates_s8_and_skips_legacy_ecc_profs(self):
         res_s8 = importer_cours.sync_library(self.repo, log=lambda _m: None)
         self.assertEqual(res_s8["libraryDir"], "S8-2026-2027")
