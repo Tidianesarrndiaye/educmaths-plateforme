@@ -89,13 +89,15 @@ async function computeOverallStats() {
 const REVISION_HORIZON_DAYS = 60;
 const REVISION_REMINDER_DAYS = 14;
 
-function revisionPriority({ completed, lastScore, daysToExam }) {
+function revisionPriority({ completed, lastScore, daysToExam, dueCards = 0 }) {
   if (daysToExam === null || daysToExam === undefined || daysToExam < 0) return 0;
   const hasScore = typeof lastScore === "number" && !isNaN(lastScore);
   const gap = hasScore ? (100 - lastScore) / 100 : completed ? 0.35 : 1;
-  if (gap < 0.15) return 0; // déjà maîtrisé
+  if (gap < 0.15 && dueCards <= 0) return 0; // déjà maîtrisé
   const urgency = Math.max(0, Math.min(1, 1 - daysToExam / REVISION_HORIZON_DAYS));
-  return Math.round(100 * gap * (0.3 + 0.7 * urgency));
+  const base = Math.round(100 * gap * (0.3 + 0.7 * urgency));
+  // EV-15 : une carte arrivée à échéance remonte le cours dans le plan de révision.
+  return dueCards > 0 ? Math.min(100, base + Math.min(20, dueCards * 3)) : base;
 }
 
 // subjects: [{ slug, name, color, courses:[{id,title}], progress:{courseId:{completed}},
@@ -106,15 +108,17 @@ function buildRevisionPlan(subjects, { limit = 5 } = {}) {
     for (const c of s.courses || []) {
       const completed = !!(s.progress && s.progress[c.id] && s.progress[c.id].completed);
       const lastScore = s.lastScores && s.lastScores[c.id] !== undefined ? s.lastScores[c.id] : null;
-      const priority = revisionPriority({ completed, lastScore, daysToExam: s.daysToExam });
+      const dueCards = c.dueCards || 0;
+      const priority = revisionPriority({ completed, lastScore, daysToExam: s.daysToExam, dueCards });
       if (priority <= 0) continue;
       items.push({
         slug: s.slug, subjectName: s.name, color: s.color,
         courseId: c.id, courseTitle: c.title,
         priority, daysToExam: s.daysToExam, examLabel: s.examLabel || "Examen",
-        lastScore, completed, examIso: s.examIso || null,
+        lastScore, completed, examIso: s.examIso || null, dueCards,
         reminder: s.daysToExam <= REVISION_REMINDER_DAYS,
-        reason: lastScore !== null ? `Dernier test : ${Math.round(lastScore)}%` : completed ? "Terminé, jamais testé" : "Non travaillé",
+        reason: (lastScore !== null ? `Dernier test : ${Math.round(lastScore)}%` : completed ? "Terminé, jamais testé" : "Non travaillé")
+          + (dueCards > 0 ? ` · ${dueCards} carte(s) à réviser` : ""),
       });
     }
   }
@@ -125,6 +129,17 @@ function buildRevisionPlan(subjects, { limit = 5 } = {}) {
 async function computeRevisionPlan(options = {}) {
   const subjects = await EM_DB.getAllSubjects();
   const allAttempts = await EM_DB.DB.getAll("attempts");
+  let dueFlashcards = {};
+  try {
+    if (typeof EM_DB.getAllFlashcards === "function" && typeof EM_FLASHCARDS !== "undefined") {
+      const cards = await EM_DB.getAllFlashcards();
+      for (const card of cards) {
+        if (!EM_FLASHCARDS.isDue(card)) continue;
+        const key = `${card.slug}::${card.courseId}`;
+        dueFlashcards[key] = (dueFlashcards[key] || 0) + 1;
+      }
+    }
+  } catch (_) { /* cartes mémoire indisponibles : plan inchangé */ }
   const input = [];
   for (const sub of subjects) {
     const full = (await EM_DB.getSubject(sub.slug)) || sub;
@@ -147,7 +162,10 @@ async function computeRevisionPlan(options = {}) {
     for (const [id, a] of Object.entries(latest)) lastScores[id] = a.total ? (a.score / a.total) * 100 : 0;
     input.push({
       slug: sub.slug, name: full.shortName || full.name, color: full.color,
-      courses: full.courses || [],
+      courses: (full.courses || []).map((c) => ({
+        ...c,
+        dueCards: dueFlashcards[`${sub.slug}::${c.id}`] || 0,
+      })),
       progress: Object.fromEntries(progresses.map((p) => [p.courseId, p])),
       lastScores, daysToExam: best.diff, examIso: best.iso,
       examLabel: best.key === "exam" ? "Examen" : "Rattrapage",

@@ -87,6 +87,9 @@ function loadScript(filePath, sandboxOverrides = {}) {
   assert.equal(plan[1].reminder, false);
   assert.equal(st.buildRevisionPlan(subjects, { limit: 1 }).length, 1);
   assert.deepEqual(st.buildRevisionPlan([], {}), []);
+  const withCards = st.buildRevisionPlan([{ slug: 'a', name: 'A', color: '#000', courses: [{ id: 1, title: 'Ch1', dueCards: 4 }], progress: {}, lastScores: { 1: 95 }, daysToExam: 10 }], { limit: 5 });
+  assert.equal(withCards.length, 1);
+  assert.match(withCards[0].reason, /4 carte\(s\) à réviser/);
 }
 
 // 1) Slugification and HTML escaping must stay safe
@@ -284,6 +287,46 @@ const providerCtx = loadScript('js/ai-providers.js', {
   EM_NVIDIA: { callNvidia: async () => ({ text: 'nvidia' }) },
   EM_GROQ: { callGroq: async () => ({ text: 'groq' }) },
 }).window;
+// EV-15) Cartes mémoire / répétition espacée SM-2
+{
+  const fc = loadScript('js/flashcards.js').window.EM_FLASHCARDS;
+  const now = new Date('2026-12-19T12:00:00.000Z');
+  let card = fc.normalizeCard({
+    front: 'Question', back: 'Réponse', dueAt: '2020-01-01T00:00:00.000Z',
+  }, { slug: 'edp', courseId: 'c1' });
+  assert.equal(card.interval, 0);
+  assert.equal(fc.isDue(card, now), true);
+  card = fc.scheduleCard(card, 4, now);
+  assert.equal(card.interval, 1);
+  assert.equal(fc.isDue(card, now), false);
+  card = fc.scheduleCard(card, 5, new Date(now.getTime() + 86400000));
+  assert.equal(card.interval, 6);
+  card = fc.scheduleCard(card, 1, new Date(now.getTime() + 7 * 86400000));
+  assert.equal(card.interval, 1);
+  assert.equal(card.repetitions, 0);
+  const parsed = fc.parse('```json\n{"cards":[{"front":"Q?","back":"R"}]}\n```');
+  assert.equal(parsed.length, 1);
+  assert.equal(parsed[0].front, 'Q?');
+  (async () => {
+    const genCtx = loadScript('js/flashcards.js', {
+      EM_AI: { callAI: async () => ({ text: '{"cards":[{"question":"Q generating","answer":"R generating"}]}' }) },
+    }).window.EM_FLASHCARDS;
+    const generated = await genCtx.generateFromContext({
+      slug: 'edp', courseId: 'c2', contextText: 'Contenu de test', count: 3,
+    });
+    assert.equal(generated.length, 1);
+    assert.equal(generated[0].front, 'Q generating');
+    assert.equal(generated[0].source, 'ai');
+    assert.equal(generated[0].slug, 'edp');
+  })().catch((err) => { console.error(err); process.exitCode = 1; });
+  const dbSrc = fs.readFileSync('js/db.js', 'utf8');
+  assert.match(dbSrc, /flashcards: "id"/);
+  assert.match(fs.readFileSync('outils/state_store.py', 'utf8'), /"flashcards": "id"/);
+  const coursSrc = fs.readFileSync('cours.html', 'utf8');
+  assert.match(coursSrc, /gen-flashcards-btn/);
+  assert.match(fs.readFileSync('index.html', 'utf8'), /flashcards-review-btn/);
+}
+
 (async () => {
   // Une seule correction IA si nécessaire ; pas de relance sur erreur réseau,
   // réponse vide ou tronquée, et pas de renvoi du PDF dans la correction.

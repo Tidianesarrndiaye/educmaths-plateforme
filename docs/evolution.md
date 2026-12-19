@@ -41,7 +41,7 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
 | `EV-12` | Dictée vocale en streaming temps réel via Gemini Live API (`WebSocket`) | `Livré` | `P1` | `js/ai-gemini.js`, `js/dictation-transcript.js`, `js/app-cours.js`, `cours.html`, `assistant.html`, `js/app-assistant.js` |
 | `EV-13` | RAG hybride local (SQLite FTS5 BM25 + embeddings Ollama / Gemini) | `Livré` | `P1` | `outils/rag_index.py`, `outils/serveur.py`, `js/rag-client.js`, `js/context-chat.js`, `js/app-assistant.js`, `assistant.html` |
 | `EV-14` | Routeur IA local & modèles spécialisés par tâche (Ollama → LLM experts) | `À l'étude` | `P2` | `outils/serveur.py`, `js/ai-providers.js`, `js/context-chat.js`, `js/app-assistant.js`, `assistant.html` |
-| `EV-15` | Cartes mémoire avec répétition espacée (SM-2 / FSRS) | `À l'étude` | `P1` | `js/flashcards.js`, `js/db.js`, `js/stats.js`, `js/app-cours.js`, `index.html` |
+| `EV-15` | Cartes mémoire avec répétition espacée (SM-2 / FSRS) | `Livré` | `P1` | `js/flashcards.js`, `js/db.js`, `js/stats.js`, `js/app-cours.js`, `index.html` |
 | `EV-16` | Diagnostic des erreurs de QCM et micro-leçons ciblées | `À l'étude` | `P1` | `js/stats.js`, `js/quiz-generator.js`, `js/quiz-history.js`, `js/app-cours.js` |
 | `EV-17` | Interrogation orale (synthèse vocale + micro + évaluation IA) | `À l'étude` | `P2` | `js/dictation-transcript.js`, `js/ai-providers.js`, `js/app-cours.js`, `cours.html` |
 | `EV-18` | Graphe de connaissances et prérequis à partir du RAG | `À l'étude` | `P2` | `outils/rag_index.py`, `js/rag-client.js`, `index.html` |
@@ -185,7 +185,7 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
 - **Critères de validation** : Temps de décision local < 500 ms (ou bypass immédiat si Ollama indisponible), transparence dans l’interface (badge discret indiquant le modèle/mode choisi), zéro blocage hors-ligne et tests unitaires Python/JS dédiés.
 
 ### `EV-15` — Cartes mémoire avec répétition espacée (SM-2 / FSRS)
-- **Statut** : `À l'étude` · **Priorité** : `P1`
+- **Statut** : `Livré` · **Priorité** : `P1`
 - **Contexte / besoin** : Les QCM mesurent la maîtrise et le plan `EV-03` indique quoi réviser, mais rien n’aide à **ancrer** durablement une notion. Les notes, résumés et définitions restent passifs : la plateforme ne propose aucune répétition espacée.
 - **Objectif** : Générer des cartes question/réponse depuis un résumé, des notes ou un extrait du RAG, puis proposer une session courte quotidienne qui sélectionne les cartes selon leur échéance et leur difficulté, avec un retour dans les indicateurs de maîtrise.
 - **Pistes techniques** :

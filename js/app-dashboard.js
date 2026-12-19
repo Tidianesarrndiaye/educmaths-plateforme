@@ -289,6 +289,36 @@ async function renderRevisionPlan() {
     .join("");
 }
 
+async function renderFlashcardsBox() {
+  const box = document.getElementById("flashcards-box");
+  if (!box || !EM_FLASHCARDS || !EM_DB.getAllFlashcards) return;
+  let cards = [];
+  try {
+    cards = await EM_DB.getAllFlashcards();
+  } catch (_) { /* IndexedDB indisponible */ }
+  const due = EM_FLASHCARDS.dueCount(cards);
+  if (!cards.length) {
+    box.innerHTML = `<span style="color:var(--muted)">Aucune carte. Ouvre un cours, onglet Résumé, pour en générer avec l'IA.</span>`;
+    return;
+  }
+  box.innerHTML = `<div style="display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; align-items:center;">
+      <span><b>${cards.length}</b> carte(s) · <b style="color:${due ? "#d97706" : "#16a34a"}">${due}</b> à réviser aujourd'hui</span>
+      <span style="color:var(--muted); font-size:12px;">répétition espacée SM-2</span>
+    </div>`;
+}
+
+function openFlashcardsReview() {
+  if (!EM_FLASHCARDS || !EM_DB.getAllFlashcards) return;
+  EM_DB.getAllFlashcards().then((cards) => {
+    const due = cards.filter((c) => EM_FLASHCARDS.isDue(c));
+    if (!due.length) {
+      EM_COMMON.toast("Aucune carte à réviser aujourd'hui ✅");
+      return;
+    }
+    location.href = `cours.html?slug=${encodeURIComponent(due[0].slug || "")}&id=${encodeURIComponent(due[0].courseId || "")}&tab=resume`;
+  });
+}
+
 async function mount({ reloadSidebarSubjects = false } = {}) {
   const seq = ++MOUNT_SEQ;
   EM_COMMON.ensureSidebar("dashboard", { reloadSubjects: reloadSidebarSubjects });
@@ -307,8 +337,11 @@ async function mount({ reloadSidebarSubjects = false } = {}) {
   await renderDeadlines(stats);
   if (seq !== MOUNT_SEQ) return;
   await renderRevisionPlan();
+  await renderFlashcardsBox();
   const fullBtn = document.getElementById("revision-full-btn");
   if (fullBtn) fullBtn.onclick = openFullPlan;
+  const flashBtn = document.getElementById("flashcards-review-btn");
+  if (flashBtn) flashBtn.onclick = openFlashcardsReview;
 }
 
 function unmount() {
