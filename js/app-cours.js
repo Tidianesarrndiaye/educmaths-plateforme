@@ -84,13 +84,90 @@ async function openViewerForAttachment(att) {
 
 async function renderLibraryContent() {
   const card = document.getElementById("library-content-card");
-  if (!COURSE.libraryFile) { card.style.display = "none"; return; }
-  card.style.display = "block";
-  const name = COURSE.libraryFile.split("/").pop();
-  document.getElementById("library-content-meta").textContent = name;
-  document.getElementById("library-content-read-btn").onclick = () => {
-    EM_COMMON.openLibraryFile(COURSE.libraryFile, COURSE.title, { slug: SLUG, courseId: COURSE_ID });
+  if (!card) return;
+  const labelEl = document.getElementById("library-content-label");
+  const metaEl = document.getElementById("library-content-meta");
+  const readBtn = document.getElementById("library-content-read-btn");
+  const replaceBtn = document.getElementById("library-content-replace-btn");
+  const replaceInput = document.getElementById("library-content-replace-input");
+  const dismissBtn = document.getElementById("library-content-dismiss-btn");
+
+  const bindReplace = () => {
+    if (!replaceBtn || !replaceInput) return;
+    replaceBtn.onclick = () => replaceInput.click();
+    replaceInput.onchange = async () => {
+      const file = replaceInput.files?.[0];
+      replaceInput.value = "";
+      if (!file) return;
+      try {
+        if (typeof EM_DB.uploadAttachment !== "function") {
+          EM_COMMON.toast("⚠️ Serveur local requis pour enregistrer le fichier de remplacement.");
+          return;
+        }
+        const uploaded = await EM_DB.uploadAttachment(SLUG, COURSE_ID, file);
+        if (!uploaded || !uploaded.file) {
+          EM_COMMON.toast("⚠️ Échec de l'enregistrement du fichier.");
+          return;
+        }
+        const kind = fileKindFromExt(file.name || uploaded.file);
+        const updated = await EM_DB.replaceCourseLibraryFile(SLUG, COURSE_ID, { file: uploaded.file, kind });
+        if (updated) {
+          COURSE.libraryFile = updated.libraryFile;
+          COURSE.libraryKind = updated.libraryKind;
+          delete COURSE.missingLibraryFile;
+          delete COURSE.missingLibraryDetectedAt;
+        }
+        await renderLibraryContent();
+        document.dispatchEvent(new CustomEvent("em:missingfileschange"));
+        EM_COMMON.toast("Fichier officiel remplacé ✅");
+      } catch (err) {
+        EM_COMMON.toast("Erreur : " + (err?.message || err), 5000);
+      }
+    };
   };
+
+  if (COURSE.libraryFile) {
+    card.style.display = "block";
+    card.style.borderColor = "";
+    if (labelEl) labelEl.textContent = "📚 Contenu officiel (depuis ton dossier local)";
+    const name = COURSE.libraryFile.split("/").pop();
+    if (metaEl) metaEl.textContent = name;
+    if (readBtn) {
+      readBtn.style.display = "";
+      readBtn.onclick = () => {
+        EM_COMMON.openLibraryFile(COURSE.libraryFile, COURSE.title, { slug: SLUG, courseId: COURSE_ID });
+      };
+    }
+    if (dismissBtn) dismissBtn.style.display = "none";
+    if (replaceBtn) replaceBtn.textContent = "📎 Remplacer";
+    bindReplace();
+    return;
+  }
+
+  if (COURSE.missingLibraryFile) {
+    card.style.display = "block";
+    card.style.borderColor = "var(--warning, #d97706)";
+    if (labelEl) labelEl.textContent = "⚠️ Fichier officiel supprimé ou introuvable sur disque";
+    const name = COURSE.missingLibraryFile.split("/").pop();
+    if (metaEl) metaEl.textContent = `${name} — Ce fichier n'existe plus dans le dossier local. Remplace-le, garde le cours sans fichier ou supprime le cours.`;
+    if (readBtn) readBtn.style.display = "none";
+    if (replaceBtn) replaceBtn.textContent = "📎 Remplacer le fichier";
+    if (dismissBtn) {
+      dismissBtn.style.display = "";
+      dismissBtn.onclick = async () => {
+        await EM_DB.dismissMissingLibraryFile(SLUG, COURSE_ID);
+        delete COURSE.missingLibraryFile;
+        delete COURSE.missingLibraryDetectedAt;
+        await renderLibraryContent();
+        document.dispatchEvent(new CustomEvent("em:missingfileschange"));
+        EM_COMMON.toast("Cours conservé sans fichier officiel ✅");
+      };
+    }
+    bindReplace();
+    return;
+  }
+
+  card.style.display = "none";
 }
 
 /* ---------------- Suppression du cours ---------------- */
@@ -2474,16 +2551,20 @@ function initTranscription() {
 async function fetchLibraryFileBlock(filePath, kind, label) {
   try {
     const res = await fetch(encodeURI(filePath));
+    if (!res.ok) return null;
     const blob = await res.blob();
+    if (!blob || blob.size === 0) return null;
     const resolvedKind = kind || fileKindFromExt(filePath);
     const name = filePath.split("/").pop();
     if (resolvedKind === "pdf" || resolvedKind === "image") {
+      if (/^text\/html/i.test(blob.type || "")) return null;
       const base64 = await new Promise((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(reader.result.split(",")[1]);
         reader.onerror = reject;
         reader.readAsDataURL(blob);
       });
+      if (!base64) return null;
       const mime = resolvedKind === "pdf" ? "application/pdf" : (blob.type || "image/png");
       return blockFromStoredAttachment({ name, mime, data: base64 });
     }

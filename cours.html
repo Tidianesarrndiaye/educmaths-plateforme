@@ -45,10 +45,15 @@
       <div class="card" id="library-content-card" style="display:none; margin-bottom:16px;">
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
           <div>
-            <label class="field-label" style="margin:0;">📚 Contenu officiel (depuis ton dossier local)</label>
+            <label class="field-label" id="library-content-label" style="margin:0;">📚 Contenu officiel (depuis ton dossier local)</label>
             <div id="library-content-meta" style="font-size:12px; color:var(--muted); margin-top:2px;"></div>
           </div>
-          <button class="btn primary sm" id="library-content-read-btn">▶ Lire</button>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            <input type="file" id="library-content-replace-input" accept=".pdf,image/*,.txt,.md" style="display:none;" />
+            <button class="btn ghost sm" id="library-content-replace-btn" title="Remplacer par un autre fichier">📎 Remplacer</button>
+            <button class="btn ghost sm" id="library-content-dismiss-btn" style="display:none;" title="Garder ce cours sans fichier officiel">Garder sans fichier</button>
+            <button class="btn primary sm" id="library-content-read-btn">▶ Lire</button>
+          </div>
         </div>
       </div>
       <div class="two-col course-content-grid">

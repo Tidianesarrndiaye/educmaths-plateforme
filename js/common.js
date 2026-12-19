@@ -471,6 +471,9 @@ function renderSidebar(activeId, options = {}) {
     const subject = currentSlug ? cachedSubjects.find((s) => s.slug === currentSlug) : null;
     if (subject) renderSubjectPanel(subject, { resetScroll: resetPanelScroll });
     else hideSubjectPanel();
+    if (typeof refreshMissingFilesBanner === "function") {
+      refreshMissingFilesBanner({ onMutated: () => loadAndRender({ reloadSubjects: true }) });
+    }
   }
 
   loadAndRender({ reloadSubjects: true, centerActive: true }).catch((error) => {
@@ -950,16 +953,20 @@ function resetFavicon() {
 async function fetchLibraryFileBlock(filePath, kind, label) {
   try {
     const res = await fetch(encodeURI(filePath));
+    if (!res.ok) return null;
     const blob = await res.blob();
+    if (!blob || blob.size === 0) return null;
     const resolvedKind = kind || fileKindFromExt(filePath);
     const name = filePath.split("/").pop();
     if (resolvedKind === "pdf" || resolvedKind === "image") {
+      if (/^text\/html/i.test(blob.type || "")) return null;
       const base64 = await new Promise((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(reader.result.split(",")[1]);
         reader.onerror = reject;
         reader.readAsDataURL(blob);
       });
+      if (!base64) return null;
       const mime = resolvedKind === "pdf" ? "application/pdf" : (blob.type || "image/png");
       return { type: resolvedKind === "pdf" ? "document" : "image", source: { type: "base64", media_type: mime, data: base64 } };
     }
@@ -1015,6 +1022,156 @@ function initTabs() {
   const requested = new URLSearchParams(location.search).get("tab");
   const initial = buttons.find((btn) => btn.dataset.tab === requested) || buttons.find((btn) => btn.classList.contains("active")) || buttons[0];
   if (initial) activateTab(initial.dataset.tab, { updateUrl: false });
+}
+
+let _missingBannerOnMutated = null;
+
+function openMissingFilesModal(items) {
+  const existing = document.getElementById("em-missing-files-modal");
+  if (existing) existing.remove();
+  if (!items.length) return;
+
+  const modal = document.createElement("div");
+  modal.id = "em-missing-files-modal";
+  modal.style.cssText = "position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,0.6);display:flex;align-items:center;justify-content:center;padding:16px;";
+
+  const box = document.createElement("div");
+  box.style.cssText = "background:var(--card,#181c28);color:var(--text,#f1f5f9);border:1px solid var(--border,#2c3347);border-radius:12px;max-width:640px;width:100%;max-height:80vh;display:flex;flex-direction:column;box-shadow:0 20px 50px rgba(0,0,0,0.45);";
+
+  const rowsHtml = items.map((item, idx) => {
+    const fileName = String(item.missingFile || "").split("/").pop();
+    return `
+      <div data-missing-row="${idx}" style="display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--border,#2c3347);flex-wrap:wrap;">
+        <div style="min-width:0;flex:1;">
+          <div style="font-size:13px;font-weight:600;">${escapeHtml(item.title)} <span style="font-weight:400;color:var(--muted,#94a3b8);">· ${escapeHtml(item.subjectName)}</span></div>
+          <div style="font-size:12px;color:var(--muted,#94a3b8);word-break:break-all;">${escapeHtml(fileName)}</div>
+        </div>
+        <div style="display:flex;gap:6px;flex-shrink:0;">
+          <button type="button" class="btn ghost sm" data-missing-keep="${idx}">Garder</button>
+          <button type="button" class="btn sm" style="background:#dc2626;color:#fff;border:none;" data-missing-del="${idx}">Supprimer</button>
+        </div>
+      </div>`;
+  }).join("");
+
+  box.innerHTML = `
+    <div style="padding:16px 20px;border-bottom:1px solid var(--border,#2c3347);display:flex;justify-content:space-between;align-items:center;">
+      <h3 style="margin:0;font-size:15px;">⚠️ ${items.length} fichier${items.length > 1 ? "s" : ""} de cours supprimé${items.length > 1 ? "s" : ""} du disque</h3>
+      <button type="button" class="btn ghost sm" id="em-missing-close-top" aria-label="Fermer">✕</button>
+    </div>
+    <div style="padding:12px 20px;overflow-y:auto;flex:1;">
+      <p style="margin:0 0 8px;font-size:12px;color:var(--muted,#94a3b8);">Les liens cassés ont déjà été détachés. Choisis pour chaque cours si tu veux le garder (sans fichier) ou le supprimer définitivement.</p>
+      ${rowsHtml}
+    </div>
+    <div style="padding:12px 20px;border-top:1px solid var(--border,#2c3347);display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;">
+      <button type="button" class="btn ghost sm" id="em-missing-keep-all">Tout garder</button>
+      <button type="button" class="btn sm" style="background:#dc2626;color:#fff;border:none;" id="em-missing-del-all">Tout supprimer</button>
+      <button type="button" class="btn primary sm" id="em-missing-close">Fermer</button>
+    </div>`;
+
+  modal.appendChild(box);
+  document.body.appendChild(modal);
+
+  const afterAction = async (deletedAny = false, deletedItems = []) => {
+    const remaining = await EM_DB.listMissingLibraryCourses();
+    if (_missingBannerOnMutated) await _missingBannerOnMutated();
+    document.dispatchEvent(new CustomEvent("em:missingfileschange"));
+    if (deletedAny && typeof location !== "undefined" && /cours\.html$/i.test(location.pathname)) {
+      const qs = new URLSearchParams(location.search);
+      const curSlug = qs.get("slug");
+      const curId = qs.get("id");
+      if (deletedItems.some((it) => it.slug === curSlug && it.courseId === curId)) {
+        location.href = `matiere.html?slug=${encodeURIComponent(curSlug)}`;
+        return;
+      }
+    }
+    if (remaining.length) openMissingFilesModal(remaining);
+    else modal.remove();
+  };
+
+  const closeModal = () => modal.remove();
+  modal.addEventListener("click", (e) => { if (e.target === modal) closeModal(); });
+  box.querySelector("#em-missing-close")?.addEventListener("click", closeModal);
+  box.querySelector("#em-missing-close-top")?.addEventListener("click", closeModal);
+
+  box.querySelectorAll("[data-missing-keep]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const item = items[Number(btn.dataset.missingKeep)];
+      if (!item) return;
+      await EM_DB.dismissMissingLibraryFile(item.slug, item.courseId);
+      toast(`Cours "${item.title}" conservé sans fichier ✅`);
+      await afterAction(false);
+    });
+  });
+
+  box.querySelectorAll("[data-missing-del]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const item = items[Number(btn.dataset.missingDel)];
+      if (!item) return;
+      await EM_DB.deleteCourseData(item.slug, item.courseId);
+      toast(`Cours "${item.title}" supprimé`);
+      await afterAction(true, [item]);
+    });
+  });
+
+  box.querySelector("#em-missing-keep-all")?.addEventListener("click", async () => {
+    for (const item of items) {
+      await EM_DB.dismissMissingLibraryFile(item.slug, item.courseId);
+    }
+    toast("Tous les cours ont été conservés sans fichier ✅");
+    await afterAction(false);
+  });
+
+  box.querySelector("#em-missing-del-all")?.addEventListener("click", async () => {
+    if (!confirm(`Supprimer définitivement ces ${items.length} cours ? Cette action est irréversible.`)) return;
+    for (const item of items) {
+      await EM_DB.deleteCourseData(item.slug, item.courseId);
+    }
+    toast(`${items.length} cours supprimé(s)`);
+    await afterAction(true, items);
+  });
+}
+
+async function refreshMissingFilesBanner({ onMutated } = {}) {
+  if (typeof document === "undefined" || typeof document.createElement !== "function") return;
+  if (!window.EM_DB || typeof EM_DB.listMissingLibraryCourses !== "function") return;
+  if (onMutated) _missingBannerOnMutated = onMutated;
+
+  let items = [];
+  try {
+    items = await EM_DB.listMissingLibraryCourses();
+  } catch (_) {
+    return;
+  }
+  const existing = document.getElementById("em-missing-files-banner");
+  if (!items.length) {
+    if (existing) existing.remove();
+    return;
+  }
+
+  const label = items.length === 1
+    ? `1 fichier de cours a été supprimé du disque (${String(items[0].missingFile || "").split("/").pop()})`
+    : `${items.length} fichiers de cours ont été supprimés du disque`;
+
+  const banner = existing || document.createElement("div");
+  banner.id = "em-missing-files-banner";
+  banner.setAttribute("role", "alert");
+  banner.style.cssText = "margin:10px 16px 0;padding:10px 14px;border-radius:10px;border:1px solid rgba(217,119,6,0.55);background:rgba(217,119,6,0.12);color:var(--text,#f1f5f9);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:13px;";
+  banner.innerHTML = `
+    <span>⚠️ ${escapeHtml(label)}</span>
+    <button type="button" class="btn sm primary" id="em-missing-files-manage-btn">Gérer (${items.length})</button>
+  `;
+
+  if (!existing) {
+    const target = document.querySelector("main") || document.body;
+    target.insertBefore(banner, target.firstChild);
+  }
+  banner.querySelector("#em-missing-files-manage-btn")?.addEventListener("click", () => openMissingFilesModal(items));
+}
+
+if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+  document.addEventListener("em:missingfileschange", () => {
+    refreshMissingFilesBanner();
+  });
 }
 
 window.EM_COMMON = {

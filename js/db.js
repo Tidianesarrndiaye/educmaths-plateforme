@@ -595,6 +595,7 @@ function ensureLibrarySynced() {
       subject.libraryAliases = [...new Set(subject.libraryAliases)].filter((alias) => alias !== targetSlug);
       subject.sourceFolders = [...new Set([subject.sourceFolder, ...ownFolders, ...(subject.sourceFolders || []), ...folders].filter(Boolean))];
       const excluded = new Set(subject.excludedLibraryIds || []);
+      const chapterFiles = new Set((entry.chapters || []).map((chapter) => chapter.file).filter(Boolean));
       for (const chapter of entry.chapters || []) {
         if (excluded.has(chapter.id)) continue;
         const existing = subject.courses.find((course) => course.id === chapter.id);
@@ -608,6 +609,20 @@ function ensureLibrarySynced() {
           existing.libraryFile = chapter.file;
           existing.libraryKind = chapter.kind;
           existing.libraryOrder = chapter.order;
+          delete existing.missingLibraryFile;
+          delete existing.missingLibraryDetectedAt;
+        }
+      }
+      // Si un fichier officiel du dossier local (S7-2026-2027/) a été supprimé du disque,
+      // on conserve le cours mais on détache le lien cassé et on mémorise l'ancien chemin
+      // pour afficher un avertissement et permettre à l'étudiant de garder, remplacer ou supprimer.
+      for (const course of subject.courses || []) {
+        if (course.libraryFile && course.libraryFile.startsWith("S7-2026-2027/") && !chapterFiles.has(course.libraryFile)) {
+          course.missingLibraryFile = course.libraryFile;
+          course.missingLibraryDetectedAt = course.missingLibraryDetectedAt || new Date().toISOString();
+          delete course.libraryFile;
+          delete course.libraryKind;
+          delete course.libraryOrder;
         }
       }
       subjects.set(targetSlug, subject);
@@ -834,6 +849,54 @@ async function excludeLibraryFile(slug, field, file) {
   if (!subject) return;
   subject[field] = Array.from(new Set([...(subject[field] || []), file]));
   await DB.put("subjects", subject);
+}
+
+// Liste tous les cours dont le fichier officiel local (S7-2026-2027/...) a disparu du disque
+// et qui n'ont pas encore été traités (gardés sans fichier, remplacés ou supprimés).
+async function listMissingLibraryCourses() {
+  const subjects = await DB.getAll("subjects");
+  const missing = [];
+  for (const subject of subjects || []) {
+    for (const course of subject.courses || []) {
+      if (course.missingLibraryFile && !course.libraryFile) {
+        missing.push({
+          slug: subject.slug,
+          subjectName: subject.shortName || subject.name || subject.slug,
+          subjectColor: subject.color || "",
+          courseId: course.id,
+          title: course.title || course.id,
+          missingFile: course.missingLibraryFile,
+          detectedAt: course.missingLibraryDetectedAt || null,
+        });
+      }
+    }
+  }
+  return missing;
+}
+
+// Retire l'avertissement de fichier manquant (l'utilisateur choisit de garder le cours sans fichier).
+async function dismissMissingLibraryFile(slug, courseId) {
+  const subject = await DB.get("subjects", slug);
+  if (!subject) return;
+  const course = (subject.courses || []).find((item) => item.id === courseId);
+  if (!course) return;
+  delete course.missingLibraryFile;
+  delete course.missingLibraryDetectedAt;
+  await DB.put("subjects", subject);
+}
+
+// Associe un nouveau fichier local (ex. uploadé sous data/attachments/...) comme contenu officiel du cours.
+async function replaceCourseLibraryFile(slug, courseId, { file, kind }) {
+  const subject = await DB.get("subjects", slug);
+  if (!subject) return null;
+  const course = (subject.courses || []).find((item) => item.id === courseId);
+  if (!course) return null;
+  course.libraryFile = file;
+  course.libraryKind = kind || "pdf";
+  delete course.missingLibraryFile;
+  delete course.missingLibraryDetectedAt;
+  await DB.put("subjects", subject);
+  return course;
 }
 
 /* ---------- Emploi du temps (bootstrap depuis data-schedule.js puis remplaçable) ---------- */
@@ -1111,6 +1174,7 @@ window.EM_DB = {
   exportAllData, importAllData, clearAllData,
   getScheduleWeeks, getScheduleMeta, setScheduleWeeks,
   ensureLibrarySynced, syncLibrary, getSubjectLibrary, resolveSubjectSlug, resolveCourseId, removeLibraryCourse, deleteCourseData, deleteSubjectData, removeTdStatementLink, excludeLibraryFile,
+  listMissingLibraryCourses, dismissMissingLibraryFile, replaceCourseLibraryFile,
   putViewerTransfer, getViewerTransfer, deleteViewerTransfer,
   getLatestTest, saveTest,
   listCourseNotes, readCourseNote, saveCourseNote, deleteCourseNote, uploadCourseNoteImage,
