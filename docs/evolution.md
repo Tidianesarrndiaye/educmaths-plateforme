@@ -48,6 +48,8 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
 | `EV-19` | Simulateur d'examen chronométré et score prédictif | `À l'étude` | `P2` | `js/quiz-history.js`, `js/stats.js`, `cours.html` |
 | `EV-20` | Mode tuteur socratique dans l'assistant | `À l'étude` | `P2` | `js/context-chat.js`, `js/app-assistant.js`, `js/ai-providers.js` |
 | `EV-21` | PWA installable et synthèse vocale locale | `À l'étude` | `P3` | `index.html`, `js/common.js`, `js/ai-providers.js`, `docs/modeles-locaux.md` |
+| `EV-22` | Tester la validité des clés API et afficher l’état des fournisseurs IA | `À l'étude` | `P2` | `assistant.html`, `js/app-assistant.js`, `js/ai-*.js` |
+| `EV-23` | Indicateurs visuels de sauvegarde et synchronisation des autres réglages locaux | `À l'étude` | `P3` | `assistant.html`, `js/app-assistant.js`, `js/common.js`, `outils/serveur.py` |
 
 > [!NOTE]
 > `EV-15` à `EV-20` forment une **boucle d'apprentissage actif** complémentaire de `EV-03` (priorisation) et `EV-13` (RAG) : mesurer (`EV-19`), diagnostiquer (`EV-16`), ancrer (`EV-15`), réciter (`EV-17`) et guider (`EV-20`). `EV-21` prolonge les pistes locales `EV-07` et `EV-14`.
@@ -251,6 +253,24 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
   - Relais TTS local optionnel dans `outils/serveur.py` (Piper ou équivalent), avec détection gracieuse si le moteur est absent, et configuration documentée dans `docs/modeles-locaux.md`.
   - Aucune donnée personnelle ni clé API dans le cache du service worker.
 - **Critères de validation** : Installation et ouverture hors ligne après une première visite avec le serveur lancé ; désactivation du service worker documentée dans `docs/maintenance.md` avec des commandes exactes pour vérifier, retirer et réactiver ; tests JS sur la stratégie de cache.
+
+### `EV-22` — Tester la validité des clés API et afficher l’état des fournisseurs IA
+- **Statut** : `À l'étude` · **Priorité** : `P2`
+- **Contexte / besoin** : Dans `assistant.html?tab=reglages`, les cinq fournisseurs IA (Claude, Gemini, Mistral, NVIDIA NIM, Groq) sont masqués ou affichés un par un, sans indicateur global permettant de savoir d’un coup d’œil quelles clés sont renseignées, expirées ou fonctionnelles (notamment pour la bascule automatique `ai_auto_fallback`).
+- **Objectif** : Ajouter un bouton « Tester » par fournisseur (requête légère ou vérification de la liste des modèles) et une pastille d’état synthétique (`Configuré`, `Invalide`, `Non configuré`, `Quota atteint`) à côté du sélecteur de fournisseur.
+- **Pistes techniques** :
+  - Appel de test léger côté `js/ai-*.js` (ou via le proxy local existant pour NVIDIA/Groq) sans jamais journaliser la clé.
+  - Résumé visuel des fournisseurs actifs dans la chaîne de bascule automatique (`s-ai-auto-fallback`).
+- **Critères de validation** : Aucun blocage hors ligne, messages d’erreur clairs en cas de clé invalide (`401`/`403`) ou de quota (`429`), et tests unitaires JS mockés.
+
+### `EV-23` — Indicateurs visuels de sauvegarde et synchronisation des autres réglages locaux
+- **Statut** : `À l'étude` · **Priorité** : `P3`
+- **Contexte / besoin** : Les clés API sont désormais synchronisées dans les deux sens entre IndexedDB et `js/config.local.js`, avec bandeau d’alerte en cas d’écart. D’autres réglages de `assistant.html?tab=reglages` (modèles par tâche, fournisseur actif, `ai_auto_fallback`, date de rentrée S7, nombre de TD par défaut) n’ont pas de rappel de modifications non enregistrées ni de vue synthétique d’état d’indexation/sauvegarde (ex. dernière sauvegarde JSON, dernière réindexation RAG, dernier import EDT).
+- **Objectif** : Signaler les champs modifiés mais non encore enregistrés dans Réglages, proposer un bouton de réinitialisation par section vers les valeurs par défaut, et afficher une synthèse horodatée (dernière sauvegarde, dernière synchro EDT/bibliothèque/RAG).
+- **Pistes techniques** :
+  - Suivi léger `dirty` sur le formulaire des réglages dans `js/app-assistant.js` (désactivation/surlignage du bouton Enregistrer).
+  - Enregistrement de métadonnées d’horodatage dans `settings` (`last_export_at`, `last_rag_reindex_at`, `last_library_import_at`).
+- **Critères de validation** : Absence de perte silencieuse lors du changement d’onglet, tests JS sur la détection de modifications non enregistrées.
 
 ---
 

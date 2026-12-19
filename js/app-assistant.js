@@ -131,7 +131,26 @@ async function saveSettings() {
       entries.ai_auto_fallback = Boolean(aiAutoFallback.checked);
     }
     await EM_DB.setSettings(entries);
-    EM_COMMON.toast("Réglages enregistrés ✅");
+    const keyUpdates = {
+      claude: entries.claude_api_key,
+      gemini: entries.gemini_api_key,
+      mistral: entries.mistral_api_key,
+      nvidia: entries.nvidia_api_key,
+      groq: entries.groq_api_key,
+    };
+    const syncRes = typeof EM_COMMON.saveConfigLocalKeys === "function"
+      ? await EM_COMMON.saveConfigLocalKeys(keyUpdates)
+      : { ok: false, offline: true };
+    if (typeof document !== "undefined") {
+      document.dispatchEvent(new CustomEvent("em:apikeyschange"));
+    }
+    if (syncRes.ok) {
+      EM_COMMON.toast("Réglages enregistrés et clés synchronisées avec js/config.local.js ✅");
+    } else if (syncRes.offline) {
+      EM_COMMON.toast("Réglages enregistrés dans le navigateur (serveur local arrêté : js/config.local.js non mis à jour) ⚠️", 5000);
+    } else {
+      EM_COMMON.toast(`Réglages enregistrés, mais échec de synchro js/config.local.js : ${syncRes.error || "erreur"}`, 5000);
+    }
   } catch (err) {
     EM_COMMON.toast("Échec de l'enregistrement des réglages : " + (err?.message || err), 5000);
   } finally {
@@ -143,22 +162,60 @@ async function saveSettings() {
   }
 }
 
-// La clé de js/config.local.js n'est utilisée qu'une seule fois, au tout premier chargement
-// (si aucune clé n'est encore enregistrée dans IndexedDB) : la modifier ensuite dans ce fichier
-// n'a aucun effet, IndexedDB garde la priorité indéfiniment (voir mistralApiKey() et équivalents
-// dans js/ai-*.js). Ce bouton "↻" permet de forcer la resynchronisation depuis ce fichier après
-// l'avoir édité, sans avoir à recopier la clé à la main dans les réglages.
+// Synchronisation bidirectionnelle avec js/config.local.js :
+// - Enregistrer dans le navigateur écrit aussi les clés dans js/config.local.js via /api/config/keys.
+// - Ce bouton "↻" (et "↻ Actualiser les clés") relit le fichier sur disque à jour sans cache
+//   et aligne IndexedDB + le champ affiché.
 const RELOAD_KEY_SETTING = { claude: "claude_api_key", gemini: "gemini_api_key", mistral: "mistral_api_key", nvidia: "nvidia_api_key", groq: "groq_api_key" };
 const RELOAD_KEY_INPUT = { claude: "s-apikey", gemini: "s-gemini-apikey", mistral: "s-mistral-apikey", nvidia: "s-nvidia-apikey", groq: "s-groq-apikey" };
 async function reloadKeyFromConfig(provider) {
-  const value = window.EM_DEFAULT_KEYS?.[provider] || "";
+  const fresh = typeof EM_COMMON.fetchConfigLocalKeys === "function"
+    ? await EM_COMMON.fetchConfigLocalKeys()
+    : { keys: window.EM_DEFAULT_KEYS || {} };
+  const value = String(fresh.keys?.[provider] || "").trim();
   if (!value) {
     EM_COMMON.toast(`⚠️ Aucune clé ${provider} dans js/config.local.js`);
     return;
   }
   await EM_DB.setSetting(RELOAD_KEY_SETTING[provider], value);
-  document.getElementById(RELOAD_KEY_INPUT[provider]).value = value;
-  EM_COMMON.toast(`Clé ${provider} rechargée depuis config.local.js ✅`);
+  const input = document.getElementById(RELOAD_KEY_INPUT[provider]);
+  if (input) input.value = value;
+  document.dispatchEvent(new CustomEvent("em:apikeyschange"));
+  EM_COMMON.toast(`Clé ${provider} synchronisée depuis js/config.local.js ✅`);
+}
+
+async function reloadAllKeysFromConfig() {
+  const fresh = typeof EM_COMMON.fetchConfigLocalKeys === "function"
+    ? await EM_COMMON.fetchConfigLocalKeys()
+    : { ok: false, keys: window.EM_DEFAULT_KEYS || {} };
+  const entries = {};
+  const updated = [];
+  for (const [provider, settingKey] of Object.entries(RELOAD_KEY_SETTING)) {
+    const fileVal = String(fresh.keys?.[provider] || "").trim();
+    const curVal = String((await EM_DB.getSetting(settingKey, "")) || "").trim();
+    if (fileVal !== curVal) {
+      entries[settingKey] = fileVal;
+      updated.push(provider);
+    }
+    const input = document.getElementById(RELOAD_KEY_INPUT[provider]);
+    if (input) input.value = fileVal;
+  }
+  if (Object.keys(entries).length) {
+    await EM_DB.setSettings(entries);
+    document.dispatchEvent(new CustomEvent("em:apikeyschange"));
+    EM_COMMON.toast(`Clés synchronisées depuis js/config.local.js (${updated.join(", ")}) ✅`);
+  } else {
+    document.dispatchEvent(new CustomEvent("em:apikeyschange"));
+    EM_COMMON.toast("Les clés sont déjà synchronisées avec js/config.local.js ✅");
+  }
+}
+
+async function refreshApiKeyInputsFromDb() {
+  for (const [provider, settingKey] of Object.entries(RELOAD_KEY_SETTING)) {
+    const input = document.getElementById(RELOAD_KEY_INPUT[provider]);
+    if (!input) continue;
+    input.value = String((await EM_DB.getSetting(settingKey, "")) || "").trim();
+  }
 }
 
 async function populateCourseSelect() {
@@ -783,9 +840,12 @@ async function mount() {
   });
   document.getElementById("s-provider").addEventListener("change", updateProviderFieldsVisibility);
   document.getElementById("save-settings-btn").addEventListener("click", saveSettings);
+  document.getElementById("reload-all-keys-btn")?.addEventListener("click", reloadAllKeysFromConfig);
   document.querySelectorAll("[data-reload-key]").forEach((btn) => {
     btn.addEventListener("click", () => reloadKeyFromConfig(btn.dataset.reloadKey));
   });
+  apiKeysChangeHandler = () => { refreshApiKeyInputsFromDb().catch(() => {}); };
+  document.addEventListener("em:apikeyschange", apiKeysChangeHandler);
   document.getElementById("send-btn").addEventListener("click", sendMessage);
   const chatInput = document.getElementById("chat-input");
   const resizeChatInput = () => {
@@ -881,6 +941,7 @@ async function mount() {
 }
 
 let applyAssistantTabViewFn = null;
+let apiKeysChangeHandler = null;
 
 function onSamePageNavigate(url, { historyMode = "push" } = {}) {
   if (historyMode === "push") history.pushState({ page: "assistant.html", url: url.href }, "", url);
@@ -891,6 +952,10 @@ function onSamePageNavigate(url, { historyMode = "push" } = {}) {
 function unmount() {
   MOUNT_SEQ++;
   applyAssistantTabViewFn = null;
+  if (apiKeysChangeHandler) {
+    document.removeEventListener("em:apikeyschange", apiKeysChangeHandler);
+    apiKeysChangeHandler = null;
+  }
   assistantDictation?.stop?.();
   assistantDictation = null;
   pendingChatAttachments = [];
