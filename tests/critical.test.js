@@ -2697,5 +2697,36 @@ const providerCtx = loadScript('js/ai-providers.js', {
     assert.match(assistantSrc, /em:apikeyschange/);
   }
 
+  // Test migration d'une sauvegarde legacy (main) vers l'espace multi-semestres actif
+  {
+    const dbWin = loadScript('js/db.js').window;
+    const existingSettings = new Map([
+      ['semesters', { key: 'semesters', value: [{ id: 'workspace-a-configurer', code: 'S7' }] }],
+      ['activeSemesterId', { key: 'activeSemesterId', value: 'workspace-a-configurer' }],
+      ['workspaceProfile', { key: 'workspaceProfile', value: { id: 'ecc-ingenieur' } }],
+      ['workspaceSetupComplete', { key: 'workspaceSetupComplete', value: true }],
+    ]);
+    const legacyDump = {
+      _app: 'educmaths',
+      _version: 4,
+      exportedAt: '2026-12-20T06:21:55.990Z',
+      stores: {
+        subjects: [{ slug: 'edp', name: 'EDP', color: '#0ea5a3', courses: [] }],
+        schedule: [{ id: 'current', weeks: [{ week: 1 }] }],
+        settings: [{ key: 'mon_groupe_td', value: '2' }],
+      },
+    };
+    const migrated = dbWin.EM_DB.normalizeBackupDumpForWorkspace(legacyDump, existingSettings, 'workspace-a-configurer');
+    assert.equal(migrated.stores.subjects[0].semesterId, 'workspace-a-configurer');
+    assert.equal(migrated.stores.schedule[0].id, 'semester::workspace-a-configurer');
+    assert.equal(migrated.stores.schedule[0].semesterId, 'workspace-a-configurer');
+    const migratedKeys = new Set(migrated.stores.settings.map((s) => s.key));
+    assert.ok(migratedKeys.has('semesters'));
+    assert.ok(migratedKeys.has('activeSemesterId'));
+    assert.ok(migratedKeys.has('workspaceProfile'));
+    assert.ok(migratedKeys.has('workspaceSetupComplete'));
+    assert.ok(migratedKeys.has('mon_groupe_td'));
+  }
+
   console.log('critical tests passed');
 })();

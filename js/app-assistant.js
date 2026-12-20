@@ -908,10 +908,17 @@ async function mount() {
     try {
       const text = await EM_DB.fileToText(file);
       const dump = JSON.parse(text);
-      await EM_DB.clearAllData();
-      await EM_DB.importAllData(dump);
-      EM_COMMON.toast("Sauvegarde importée ✅ — recharge la page pour tout voir à jour.");
-      setTimeout(() => window.location.reload(), 600);
+      if (!dump || dump._app !== "educmaths" || !dump.stores || typeof dump.stores !== "object") {
+        throw new Error("Fichier de sauvegarde invalide.");
+      }
+      await EM_DB.replaceAllData(dump);
+      const status = EM_DB.getServerStatus ? EM_DB.getServerStatus() : null;
+      if (status && status.pendingSync) {
+        EM_COMMON.toast("⚠️ Sauvegarde appliquée localement, mais non enregistrée sur le serveur local (vérifie outils/serveur.py).", 6000);
+      } else {
+        EM_COMMON.toast("Sauvegarde importée ✅ — rechargement…");
+        setTimeout(() => window.location.reload(), 600);
+      }
     } catch (err) {
       EM_COMMON.toast("Erreur d'import : " + err.message, 5000);
     }
