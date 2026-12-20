@@ -15,6 +15,7 @@ PORT="${EDUCMATHS_PORT:-8743}"
 OLLAMA_HOST_URL="${OLLAMA_HOST_URL:-http://127.0.0.1:11434}"
 EMBED_MODEL="${EDUCMATHS_EMBED_MODEL:-nomic-embed-text}"
 AUTO_OPEN=1
+KEEP_ALIVE=0
 ACTION="toggle"
 
 OLLAMA_PID_FILE="${DATA_DIR}/ollama.pid"
@@ -39,6 +40,7 @@ Options :
   -p, --port PORT     Port HTTP d'EducMaths (défaut : ${PORT}, ou variable EDUCMATHS_PORT)
   -m, --model MODEL   Modèle d'embedding Ollama requis (défaut : ${EMBED_MODEL})
       --no-open       Ne pas ouvrir automatiquement le navigateur au démarrage
+      --keep-alive    Garder le processus actif tant qu'un service tourne (utile pour PRoot)
   -h, --help          Afficher cette aide
 EOF
 }
@@ -72,6 +74,10 @@ while [ $# -gt 0 ]; do
       ;;
     --no-open)
       AUTO_OPEN=0
+      shift
+      ;;
+    --keep-alive)
+      KEEP_ALIVE=1
       shift
       ;;
     *)
@@ -337,10 +343,22 @@ show_status() {
   echo "  • EducMaths   : ${app_state}"
 }
 
+keep_alive_loop() {
+  if [ "$KEEP_ALIVE" -ne 1 ]; then
+    return 0
+  fi
+  echo "→ Mode persistant (--keep-alive) actif : PRoot reste ouvert tant qu'un service tourne."
+  trap 'stop_all; exit 0' INT TERM
+  while is_ollama_running || is_app_running; do
+    sleep 2
+  done
+}
+
 start_all() {
   start_ollama
   start_app
   open_app
+  keep_alive_loop
 }
 
 stop_all() {
