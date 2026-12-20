@@ -244,6 +244,45 @@ class TestRagIndex(unittest.TestCase):
             self.assertEqual(sent_q["obj"]["mode"], "bm25")
             self.assertGreaterEqual(len(sent_q["obj"]["results"]), 1)
 
+    def test_check_ollama_embed_ready_and_lock(self):
+        with mock.patch.object(rag_index, "_ollama_list_models", return_value=None):
+            ok, reason = rag_index.check_ollama_embed_ready()
+            self.assertFalse(ok)
+            self.assertIn("Ollama local inaccessible", reason)
+
+        with mock.patch.object(rag_index, "_ollama_list_models", return_value=["llama3:latest"]):
+            ok, reason = rag_index.check_ollama_embed_ready()
+            self.assertFalse(ok)
+            self.assertIn("nomic-embed-text", reason)
+
+        with mock.patch.object(rag_index, "_ollama_list_models", return_value=["nomic-embed-text:latest"]):
+            ok, reason = rag_index.check_ollama_embed_ready()
+            self.assertTrue(ok)
+            self.assertIsNone(reason)
+
+        rag_index._embed_lock.acquire()
+        try:
+            res = rag_index.compute_missing_embeddings(self.db_path, provider="ollama")
+            self.assertTrue(res.get("busy"))
+            self.assertEqual(res.get("computed"), 0)
+        finally:
+            rag_index._embed_lock.release()
+
+    def test_auto_embed_skips_when_ollama_unavailable_and_never_uses_gemini(self):
+        import serveur
+        with mock.patch.object(rag_index, "check_ollama_embed_ready", return_value=(False, "Ollama arrêté")), \
+             mock.patch.object(rag_index, "compute_missing_embeddings") as mock_embed:
+            res = serveur._run_ollama_auto_embed(self.db_path)
+            self.assertTrue(res.get("skipped"))
+            mock_embed.assert_not_called()
+
+        with mock.patch.object(rag_index, "check_ollama_embed_ready", return_value=(True, None)), \
+             mock.patch.object(rag_index, "compute_missing_embeddings", return_value={"computed": 2, "remaining": 0, "error": None}) as mock_embed:
+            res = serveur._run_ollama_auto_embed(self.db_path)
+            self.assertTrue(res.get("ok"))
+            self.assertEqual(res.get("computed"), 2)
+            mock_embed.assert_called_once_with(self.db_path, provider="ollama", log=serveur.logger.info)
+
 
 if __name__ == "__main__":
     unittest.main()
