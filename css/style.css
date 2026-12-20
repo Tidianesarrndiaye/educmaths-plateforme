@@ -2731,6 +2731,24 @@ a.rag-source-chip:hover { border-color: var(--primary); color: var(--primary); }
   }
 }
 
+/* ---------- Lignes cliquables TD / Corrections / Compléments ---------- */
+.doc-row-card {
+  transition: border-color .15s ease, box-shadow .15s ease;
+}
+
+.doc-row-card:hover {
+  border-color: var(--primary);
+}
+
+.doc-row-link {
+  border-radius: 6px;
+  outline: none;
+}
+
+.doc-row-link:focus-visible {
+  box-shadow: 0 0 0 2px rgba(79, 109, 245, 0.35);
+}
+
 /* ---------- Sélecteur de cours pour réviser les cartes ---------- */
 .fc-picker-item {
   display: flex;
