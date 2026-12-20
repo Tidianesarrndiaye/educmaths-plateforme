@@ -268,9 +268,11 @@
       <hr class="sep" />
       <h3 style="font-size:14px;">Sauvegarde de mes données</h3>
       <p style="font-size:12px; color:var(--muted);">
-        Toutes tes données (progression, résumés, TDs, corrections, résultats de tests, historique de chat) sont stockées
-        uniquement dans ce navigateur, sur cette machine. Si tu changes de navigateur/ordinateur ou si tu vides les données
-        de site, tu perds tout : exporte régulièrement une sauvegarde.
+        Tes données (progression, résumés, TDs, corrections, résultats de tests, historique de chat) sont stockées
+        localement sur ton ordinateur dans <code>data/educmaths.sqlite</code> (via <code>outils/serveur.py</code>) et
+        sont donc partagées entre tous les navigateurs de cette machine. Le cache du navigateur (IndexedDB) ne sert que
+        de relais hors-ligne. Exporte régulièrement une sauvegarde JSON pour conserver une archive ou transférer tes
+        données vers une autre machine ou branche.
       </p>
       <div style="display:flex; gap:8px;">
         <button class="btn sm" id="export-data-btn">⬇️ Exporter une sauvegarde</button>
