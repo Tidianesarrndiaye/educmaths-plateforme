@@ -65,6 +65,7 @@ _FR_STOPWORDS = frozenset({
 })
 
 _db_lock = threading.RLock()
+_embed_lock = threading.Lock()
 _indexing_state = {
     "indexing": False,
     "embedding": False,
@@ -720,12 +721,24 @@ def _ollama_embed_texts(texts, model=OLLAMA_EMBED_MODEL, is_query=False, base_ur
     return embeddings
 
 
+def check_ollama_embed_ready(model=OLLAMA_EMBED_MODEL, base_url=OLLAMA_BASE_URL, timeout=1.5):
+    """Vérifie qu'Ollama local est accessible et dispose du modèle d'embedding."""
+    models = _ollama_list_models(base_url=base_url, timeout=timeout)
+    if models is None:
+        return False, f"Ollama local inaccessible sur {base_url} (service arrêté ou non démarré)."
+    if not _ollama_has_model(models, model):
+        installed = ", ".join(models) if models else "aucun modèle installé"
+        return False, f"Modèle Ollama '{model}' introuvable localement ({installed})."
+    return True, None
+
+
 def compute_missing_embeddings(db_path, api_key=None, max_chunks=None, log=None, provider="gemini", model_name=None):
     """Calcule et met en cache uniquement les embeddings manquants (Gemini ou Ollama local).
 
     Ne recalcule jamais les extraits déjà présents dans la table `embeddings` pour ce modèle :
     on peut donc relancer autant de fois que nécessaire pour reprendre exactement là où
-    le calcul précédent s'était arrêté.
+    le calcul précédent s'était arrêté. Protégé par un verrou pour éviter deux calculs
+    parallèles sur le même index.
     """
     provider = (provider or "gemini").strip().lower()
     if provider not in ("gemini", "ollama"):
@@ -737,6 +750,15 @@ def compute_missing_embeddings(db_path, api_key=None, max_chunks=None, log=None,
 
     m_key = _model_key(provider, model_name)
     batch_size = OLLAMA_BATCH_SIZE if provider == "ollama" else EMBEDDING_BATCH_SIZE
+    if not _embed_lock.acquire(blocking=False):
+        return {
+            "computed": 0,
+            "remaining": 0,
+            "model": m_key,
+            "provider": provider,
+            "error": "Une vectorisation est déjà en cours.",
+            "busy": True,
+        }
     _indexing_state["embedding"] = True
     computed = 0
     remaining = 0
@@ -811,6 +833,7 @@ def compute_missing_embeddings(db_path, api_key=None, max_chunks=None, log=None,
         return {"computed": computed, "remaining": remaining, "model": m_key, "provider": provider, "error": error_msg}
     finally:
         _indexing_state["embedding"] = False
+        _embed_lock.release()
 
 
 def _tokenize_query(query):

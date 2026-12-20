@@ -340,30 +340,113 @@ def synchroniser_bibliotheque(library_dir=None, semester_id=None, allow_empty=Fa
     return result
 
 
-def start_background_rag_sync(force=False, library_dir=None, semester_id=None):
-    """Lance une synchronisation incrémentale de l'index RAG en arrière-plan."""
+_rag_bg_lock = threading.Lock()
+_rag_bg_running = False
+_rag_bg_pending = None
+
+
+def _run_ollama_auto_embed(db_path):
+    """Lance la vectorisation incrémentale via Ollama local uniquement (jamais de modèle en ligne)."""
+    ready, reason = rag_index.check_ollama_embed_ready()
+    if not ready:
+        logger.warning(
+            f"Vectorisation automatique impossible : {reason} "
+            "Aucun modèle en ligne n'est utilisé automatiquement ; démarrez Ollama ou lancez la vectorisation dans Réglages."
+        )
+        return {"ok": False, "skipped": True, "reason": reason}
+    try:
+        embed_res = rag_index.compute_missing_embeddings(
+            db_path,
+            provider="ollama",
+            log=logger.info,
+        )
+    except Exception as exc:
+        logger.warning(f"Vectorisation automatique Ollama échouée : {exc}")
+        return {"ok": False, "error": str(exc)}
+    if embed_res.get("busy"):
+        logger.info("Vectorisation automatique Ollama différée : une vectorisation est déjà en cours.")
+    elif embed_res.get("error"):
+        logger.warning(
+            f"Vectorisation automatique Ollama interrompue : {embed_res['error']} "
+            f"({embed_res.get('computed', 0)} calculé(s), {embed_res.get('remaining', 0)} restant(s))."
+        )
+    elif embed_res.get("computed", 0) > 0:
+        logger.info(
+            f"Vectorisation automatique Ollama terminée : {embed_res['computed']} nouvel(aux) extrait(s) vectorisé(s), "
+            f"{embed_res.get('remaining', 0)} restant(s)."
+        )
+    else:
+        logger.info("Vectorisation automatique Ollama : tous les extraits sont déjà vectorisés.")
+    return {"ok": not embed_res.get("error"), **embed_res}
+
+
+def start_background_ollama_embed():
+    """Lance uniquement la vectorisation des extraits manquants via Ollama local en arrière-plan."""
+    db_path = _get_rag_db_path()
+
+    def _worker():
+        _run_ollama_auto_embed(db_path)
+
+    t = threading.Thread(target=_worker, name="educmaths-rag-embed", daemon=True)
+    t.start()
+    return t
+
+
+def start_background_rag_sync(force=False, library_dir=None, semester_id=None, auto_embed_ollama=True):
+    """Lance une synchronisation incrémentale de l'index RAG en arrière-plan.
+
+    Si `auto_embed_ollama` est vrai, vérifie ensuite la disponibilité d'Ollama local
+    pour vectoriser uniquement les extraits manquants (sans jamais appeler de modèle en ligne).
+    Les demandes reçues pendant une exécution sont regroupées dans une passe suivante.
+    """
+    global _rag_bg_running, _rag_bg_pending
     repo_root = REPO_ROOT
     db_path = _get_rag_db_path()
     eff_dir = library_dir if library_dir is not None else _resolve_library_dir(semester_id=semester_id)
+    job = (bool(force), eff_dir, semester_id, bool(auto_embed_ollama))
 
-    def _worker():
+    with _rag_bg_lock:
+        if _rag_bg_running:
+            _rag_bg_pending = job
+            return None
+        _rag_bg_running = True
+
+    def _worker(initial_job):
+        global _rag_bg_running, _rag_bg_pending
+        current_job = initial_job
         try:
-            res = rag_index.sync_rag_index(
-                repo_root,
-                db_path,
-                force=force,
-                log=logger.debug,
-                library_dir=eff_dir,
-                semester_id=semester_id,
-            )
-            logger.info(
-                f"Index RAG synchronisé ({eff_dir}) : {res['indexed']} mis à jour, {res['skipped']} inchangé(s), "
-                f"{res['removed']} retiré(s) (total {res['totalFiles']} fichiers)"
-            )
-        except Exception as exc:
-            logger.warning(f"Synchronisation de l'index RAG impossible : {exc}")
+            while current_job is not None:
+                cur_force, cur_dir, cur_sem, cur_embed = current_job
+                try:
+                    res = rag_index.sync_rag_index(
+                        repo_root,
+                        db_path,
+                        force=cur_force,
+                        log=logger.debug,
+                        library_dir=cur_dir,
+                        semester_id=cur_sem,
+                    )
+                    logger.info(
+                        f"Index RAG synchronisé ({cur_dir}) : {res['indexed']} mis à jour, {res['skipped']} inchangé(s), "
+                        f"{res['removed']} retiré(s) (total {res['totalFiles']} fichiers)"
+                    )
+                except Exception as exc:
+                    logger.warning(f"Synchronisation de l'index RAG impossible : {exc}")
+                else:
+                    if cur_embed:
+                        _run_ollama_auto_embed(db_path)
+                with _rag_bg_lock:
+                    if _rag_bg_pending is not None:
+                        current_job = _rag_bg_pending
+                        _rag_bg_pending = None
+                    else:
+                        current_job = None
+                        _rag_bg_running = False
+        finally:
+            with _rag_bg_lock:
+                _rag_bg_running = False
 
-    t = threading.Thread(target=_worker, name="educmaths-rag-sync", daemon=True)
+    t = threading.Thread(target=_worker, args=(job,), name="educmaths-rag-sync", daemon=True)
     t.start()
     return t
 
@@ -850,6 +933,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
         logger.info(f"{self.address_string()} - Matière supprimée : {slug}; dossiers retirés : {', '.join(removed) or 'aucun'}")
         invalidate_search_cache()
+        start_background_rag_sync(force=False, library_dir=lib_dir, semester_id=req_sem_id, auto_embed_ollama=True)
         self._send_json(200, {"ok": True, "removed": removed})
 
     def _handle_post_state(self):
@@ -1135,6 +1219,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             f.write(text)
         try:
             rag_index.index_single_file(REPO_ROOT, _get_rag_db_path(), final_path)
+            start_background_ollama_embed()
         except Exception:
             pass
 
@@ -1261,6 +1346,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             f.write(text)
         try:
             rag_index.index_single_file(REPO_ROOT, _get_rag_db_path(), full)
+            start_background_ollama_embed()
         except Exception:
             pass
         stat = os.stat(full)
