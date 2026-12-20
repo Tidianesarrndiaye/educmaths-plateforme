@@ -142,8 +142,8 @@ function renderTds() {
   }
   tabBtn.hidden = false;
   list.innerHTML = statements.map((td) => `
-    <div class="card" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
-      <div style="flex:1; min-width:0;">
+    <div class="card doc-row-card" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
+      <div role="button" tabindex="0" class="doc-row-link" data-read-td="${EM_COMMON.escapeHtml(td.file)}" style="flex:1; min-width:0; cursor:pointer;">
         <div style="font-weight:600; font-size:14px;">${EM_COMMON.escapeHtml(td.title || `${td.label || "TD"}${td.number == null ? "" : " " + td.number}`)}</div>
         <div style="font-size:12px; color:var(--muted); margin-top:2px;">${EM_COMMON.escapeHtml(td.file.split("/").pop())}</div>
       </div>
@@ -153,8 +153,16 @@ function renderTds() {
       </div>
     </div>
   `).join("");
-  list.querySelectorAll("[data-read-td]").forEach((btn) => {
-    btn.addEventListener("click", () => EM_COMMON.openLibraryFile(btn.dataset.readTd, undefined, { slug: CURRENT_SLUG }));
+  list.querySelectorAll("[data-read-td]").forEach((el) => {
+    el.addEventListener("click", () => EM_COMMON.openLibraryFile(el.dataset.readTd, undefined, { slug: CURRENT_SLUG }));
+    if (el.getAttribute("role") === "button") {
+      el.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          EM_COMMON.openLibraryFile(el.dataset.readTd, undefined, { slug: CURRENT_SLUG });
+        }
+      });
+    }
   });
   list.querySelectorAll("[data-exclude-td]").forEach((btn) => {
     btn.addEventListener("click", async () => {
@@ -183,8 +191,8 @@ function renderComplements() {
   tabBtn.hidden = false;
   const readableKinds = new Set(["pdf", "image", "text"]);
   list.innerHTML = docs.map((doc) => `
-    <div class="card" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
-      <div style="flex:1; min-width:0;">
+    <div class="card doc-row-card" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
+      <div role="button" tabindex="0" class="doc-row-link" data-read-complement="${EM_COMMON.escapeHtml(doc.file)}" style="flex:1; min-width:0; cursor:pointer;">
         <div style="font-weight:600; font-size:14px;">${EM_COMMON.escapeHtml(doc.title)}</div>
         <div style="font-size:12px; color:var(--muted); margin-top:2px;">${EM_COMMON.escapeHtml(doc.file.split("/").pop())}</div>
       </div>
@@ -194,8 +202,16 @@ function renderComplements() {
       </div>
     </div>
   `).join("");
-  list.querySelectorAll("[data-read-complement]").forEach((btn) => {
-    btn.addEventListener("click", () => EM_COMMON.openLibraryFile(btn.dataset.readComplement, undefined, { slug: CURRENT_SLUG }));
+  list.querySelectorAll("[data-read-complement]").forEach((el) => {
+    el.addEventListener("click", () => EM_COMMON.openLibraryFile(el.dataset.readComplement, undefined, { slug: CURRENT_SLUG }));
+    if (el.getAttribute("role") === "button") {
+      el.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          EM_COMMON.openLibraryFile(el.dataset.readComplement, undefined, { slug: CURRENT_SLUG });
+        }
+      });
+    }
   });
   list.querySelectorAll("[data-exclude-complement]").forEach((btn) => {
     btn.addEventListener("click", async () => {
@@ -233,8 +249,8 @@ function renderTdCorrections() {
   }
   tabBtn.hidden = false;
   list.innerHTML = corrections.map((correction) => `
-    <div class="card" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
-      <div style="flex:1; min-width:0;">
+    <div class="card doc-row-card" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
+      <div role="button" tabindex="0" class="doc-row-link" data-read-correction="${EM_COMMON.escapeHtml(correction.file)}" style="flex:1; min-width:0; cursor:pointer;">
         <div style="font-weight:600; font-size:14px;">${correction.number == null ? "Tous les TDs" : `${correction.label || "TD"} ${correction.number}`}</div>
         <div style="font-size:12px; color:var(--muted); margin-top:2px;">${EM_COMMON.escapeHtml(correction.file.split("/").pop())}</div>
       </div>
@@ -244,8 +260,16 @@ function renderTdCorrections() {
       </div>
     </div>
   `).join("");
-  list.querySelectorAll("[data-read-correction]").forEach((btn) => {
-    btn.addEventListener("click", () => EM_COMMON.openLibraryFile(btn.dataset.readCorrection, undefined, { slug: CURRENT_SLUG }));
+  list.querySelectorAll("[data-read-correction]").forEach((el) => {
+    el.addEventListener("click", () => EM_COMMON.openLibraryFile(el.dataset.readCorrection, undefined, { slug: CURRENT_SLUG }));
+    if (el.getAttribute("role") === "button") {
+      el.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          EM_COMMON.openLibraryFile(el.dataset.readCorrection, undefined, { slug: CURRENT_SLUG });
+        }
+      });
+    }
   });
   list.querySelectorAll("[data-exclude-correction]").forEach((btn) => {
     btn.addEventListener("click", async () => {
