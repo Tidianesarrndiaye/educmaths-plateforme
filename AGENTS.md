@@ -8,6 +8,11 @@ This is a local-first educational web app. The page entry points (`index.html`, 
 
 - `python outils/serveur.py` starts the local app at `http://localhost:8743/index.html`; it also persists state and synchronizes course files.
 - `uv run python outils/serveur.py` runs the same server in the project’s managed Python environment.
+- **Branch/worktree port assignments** (always pass `--port <PORT>` when running or testing a server so profiles/databases never mix):
+  - `8743` → `main` (`educmathsplateforme-main`)
+  - `8744` → `developpement` (`educmathsplateforme`)
+  - `8745` → `feat/multi-semestres-profils` (`educmathsplateforme-multi-semestres`)
+  - Never run or test `developpement` or feature branches on `8743`.
 - `node tests/critical.test.js` runs the JavaScript non-regression checks.
 - `python -m unittest discover -s tests -p "test_*.py"` runs the Python server and importer tests.
 - `python outils/importer_cours.py` regenerates the course library index from local materials.
@@ -21,6 +26,7 @@ Keep browser code framework-free and compatible with the app’s static loading 
 ## Testing Guidelines
 
 Add JavaScript regression cases to `tests/critical.test.js`; Python tests use `unittest` and should be named `test_*.py`. Run the relevant commands above for changes to that area. Tests that touch persistence or course imports should use temporary directories and avoid modifying personal `data/` or `S7-2026-2027/` content.
+When running interactive browser tests against a local server, use the port assigned to the current branch (e.g., `python outils/serveur.py --port 8744` for `developpement`), and verify no duplicate process is already bound to that port on Windows (`SO_REUSEADDR`).
 
 ## Commit & Pull Request Guidelines
 
