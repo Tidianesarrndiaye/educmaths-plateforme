@@ -98,6 +98,7 @@ assert.equal(common.EM_COMMON.slugify('École Centrale'), 'ecole-centrale');
 assert.equal(common.EM_COMMON.escapeHtml('<script>hi</script> & "quotes"'), '&lt;script&gt;hi&lt;/script&gt; &amp; &quot;quotes&quot;');
 assert.equal(common.EM_COMMON.firstUnusedColor(['#4f6df5', '#0ea5a3'], ['#4F6DF5']), '#0ea5a3');
 assert.equal(common.EM_COMMON.firstUnusedColor(['#4f6df5', '#0ea5a3'], ['#4F6DF5', '#0EA5A3']), '#4f6df5');
+assert.equal(common.EM_COMMON.firstUnusedColor(['#4f6df5', '#0ea5a3'], ['#4F6DF5', '#4F6DF5', '#0EA5A3']), '#0ea5a3');
 
 // 1b) Aperçu des notes : l'italique *...* ne doit jamais être confondu avec le produit "*",
 // les macros LaTeX que l'éditeur insère hors $...$ (->) doivent être rendues, et le bloc $$ multi-lignes aussi
