@@ -1246,6 +1246,102 @@ async function importAllData(dump) {
   await DB.batch(changes);
 }
 
+const WORKSPACE_SETTING_KEYS = ["semesters", "activeSemesterId", "workspaceProfile", "workspaceSetupComplete"];
+
+function normalizeBackupDumpForWorkspace(dump, existingSettingsMap = new Map(), activeSemId = DEFAULT_SEMESTER_ID) {
+  if (!dump || dump._app !== "educmaths" || !dump.stores || typeof dump.stores !== "object") {
+    throw new Error("Fichier de sauvegarde invalide.");
+  }
+  const stores = {};
+  for (const [store, rows] of Object.entries(dump.stores)) {
+    if (!STORES[store] || !Array.isArray(rows)) continue;
+    stores[store] = rows.map((row) => (row && typeof row === "object" ? { ...row } : row));
+  }
+  const importedSettings = Array.isArray(stores.settings) ? stores.settings : [];
+  const importedSettingKeys = new Set(
+    importedSettings.map((item) => item?.key).filter((k) => typeof k === "string"),
+  );
+  const isLegacySingleSemester = !importedSettingKeys.has("semesters");
+
+  if (isLegacySingleSemester) {
+    const targetSemId = existingSettingsMap.get("activeSemesterId")?.value || activeSemId || DEFAULT_SEMESTER_ID;
+    for (const key of WORKSPACE_SETTING_KEYS) {
+      if (!importedSettingKeys.has(key) && existingSettingsMap.has(key)) {
+        importedSettings.push(existingSettingsMap.get(key));
+        importedSettingKeys.add(key);
+      }
+    }
+    stores.settings = importedSettings;
+
+    if (Array.isArray(stores.subjects)) {
+      stores.subjects = stores.subjects.map((subject) => (
+        subject && typeof subject === "object" && !subject.semesterId
+          ? { ...subject, semesterId: targetSemId }
+          : subject
+      ));
+    }
+
+    if (Array.isArray(stores.schedule) && targetSemId !== DEFAULT_SEMESTER_ID) {
+      const targetRecordId = _scheduleRecordId(targetSemId);
+      const hasTargetRecord = stores.schedule.some((rec) => rec?.id === targetRecordId);
+      if (!hasTargetRecord) {
+        stores.schedule = stores.schedule.map((rec) => (
+          rec && rec.id === "current" && !rec.semesterId
+            ? { ...rec, id: targetRecordId, semesterId: targetSemId }
+            : rec
+        ));
+      }
+    }
+  }
+
+  return {
+    _app: "educmaths",
+    _version: dump._version || DB_VERSION,
+    exportedAt: dump.exportedAt || new Date().toISOString(),
+    stores,
+  };
+}
+
+async function replaceAllData(dump) {
+  if (!dump || dump._app !== "educmaths" || !dump.stores || typeof dump.stores !== "object") {
+    throw new Error("Fichier de sauvegarde invalide.");
+  }
+  const existingSettingsRows = await DB.getAll("settings").catch(() => []);
+  const existingSettingsMap = new Map(
+    existingSettingsRows.filter((r) => r && typeof r.key === "string").map((r) => [r.key, r]),
+  );
+  const normalized = normalizeBackupDumpForWorkspace(dump, existingSettingsMap, getActiveSemesterId());
+
+  const changes = [];
+  for (const [store, rows] of Object.entries(normalized.stores)) {
+    if (!STORES[store] || !Array.isArray(rows)) continue;
+    for (const row of rows) {
+      changes.push({ store, value: row });
+    }
+  }
+
+  await clearAllData();
+  if (changes.length) {
+    const db = await openDB();
+    await new Promise((resolve, reject) => {
+      const transaction = db.transaction([...new Set(changes.map((c) => c.store))], "readwrite");
+      transaction.oncomplete = resolve;
+      transaction.onabort = () => reject(transaction.error || new Error("Impossible d'écrire la sauvegarde localement."));
+      transaction.onerror = () => reject(transaction.error);
+      for (const change of changes) {
+        transaction.objectStore(change.store).put(change.value);
+      }
+    });
+  }
+
+  // Remplacement atomique côté serveur (POST /api/state) et attente effective avant reload
+  if (!_isApplyingServerState) {
+    await scheduleServerPush();
+  }
+  resetSemesterCaches();
+  return normalized;
+}
+
 async function clearAllData() {
   const db = await openDB();
   await new Promise((resolve, reject) => {
@@ -1353,7 +1449,7 @@ window.EM_DB = {
   DB, getAllSubjects, getSubject, saveSubject,
   getProgress, saveProgress, getAllProgressForSubject, progressKey,
   getSetting, setSetting, setSettings, fileToBase64, fileToText,
-  exportAllData, importAllData, clearAllData,
+  exportAllData, importAllData, replaceAllData, clearAllData, normalizeBackupDumpForWorkspace,
   getScheduleWeeks, getScheduleMeta, setScheduleWeeks,
   ensureLibrarySynced, syncLibrary, getSubjectLibrary, resolveSubjectSlug, resolveCourseId, removeLibraryCourse, deleteCourseData, deleteSubjectData, removeTdStatementLink, excludeLibraryFile,
   listMissingLibraryCourses, dismissMissingLibraryFile, replaceCourseLibraryFile,
