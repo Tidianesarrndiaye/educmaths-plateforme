@@ -939,9 +939,12 @@ async function formatTranscriptWithAI(
     const styleInstruction = i === 0 && exampleBlocks.length
       ? `Reproduis fidèlement le style, le niveau de détail et la mise en forme des exemples de notes de l'étudiant fournis ci-dessous (titres, listes, mise en gras, usage du LaTeX).`
       : `Utilise une mise en forme claire et standard pour des notes de cours de maths ("## " pour les titres, "- " pour les listes, "**mot**" pour les termes clés).`;
-    const roleIntro = isNoteSource
-      ? `Tu aides un étudiant ingénieur (S7, École Centrale Casablanca) à restructurer et mettre en forme une note de cours existante (pouvant mêler passages issus de plusieurs dictées audio brutes, prises de notes rapides et Markdown/LaTeX partiel). `
-      : `Tu aides un étudiant ingénieur (S7, École Centrale Casablanca) à transformer une transcription orale brute d'une dictée en note de cours propre. `;
+    const ws = typeof window !== "undefined" ? window.EM_WORKSPACE : null;
+    const roleIntro = ws?.buildAiSystemIntro
+      ? ws.buildAiSystemIntro(isNoteSource ? "note-format" : "note-dictation")
+      : (isNoteSource
+        ? "Tu aides un étudiant à restructurer et mettre en forme une note de cours existante (pouvant mêler passages issus de plusieurs dictées audio brutes, prises de notes rapides et Markdown/LaTeX partiel). "
+        : "Tu aides un étudiant à transformer une transcription orale brute d'une dictée en note de cours propre. ");
     const sourceRules = isNoteSource
       ? `Corrige la ponctuation et l'orthographe, supprime les hésitations et répétitions orales, unifie et hiérarchise les sections, et convertis les formules mathématiques dites à voix haute ou écrites en texte brut (ex. "x au carré", "intégrale de zéro à l'infini de f de x dx") en notation LaTeX standard, tout en préservant les formules LaTeX déjà correctes. `
       : `La transcription vient d'une reconnaissance vocale : ponctuation quasi absente, hésitations et répétitions orales, formules mathématiques dites à voix haute (ex. "x au carré", "intégrale de zéro à l'infini de f de x dx") à convertir en notation standard. `;
@@ -2912,9 +2915,12 @@ function initResumeTab() {
     const btn = document.getElementById("gen-resume-btn");
     btn.disabled = true; btn.textContent = "Génération...";
     try {
+      const resumeIntro = window.EM_WORKSPACE?.buildAiSystemIntro
+        ? window.EM_WORKSPACE.buildAiSystemIntro("resume")
+        : "Tu es un enseignant qui aide un étudiant à réviser. ";
       const { text } = await EM_AI.callAI({
         system:
-          `Tu es un professeur de mathématiques qui aide un étudiant ingénieur (S7, École Centrale Casablanca) à réviser. ` +
+          resumeIntro +
           `Matière : ${SUBJECT.name}. Cours : "${COURSE.title}". ` +
           `À partir du contenu fourni, rédige un résumé de révision clair et structuré (définitions clés, théorèmes/résultats importants, ` +
           `méthodes de résolution, pièges classiques). Réponds en français. ` +
@@ -3077,9 +3083,12 @@ async function correctTd(i) {
   if (existingErr) existingErr.remove();
 
   try {
+    const tdIntro = window.EM_WORKSPACE?.buildAiSystemIntro
+      ? window.EM_WORKSPACE.buildAiSystemIntro("td-correction")
+      : "Tu es un enseignant qui corrige un travail dirigé ou exercice. ";
     const result = await EM_AI.callAI({
       system:
-        `Tu es un enseignant qui corrige un TD de mathématiques pour un étudiant ingénieur (S7, École Centrale Casablanca). ` +
+        tdIntro +
         `Matière : ${SUBJECT.name}. Cours : "${COURSE.title}". ` +
         `Corrige la réponse de l'étudiant comme le ferait un professeur : indique ce qui est correct, ce qui est faux ou incomplet et pourquoi, ` +
         `propose la méthode/solution correcte si besoin, et termine par une note indicative sur 20 (format "Note : X/20") ainsi que 2-3 conseils concrets. ` +
@@ -3281,14 +3290,17 @@ function initTestTab() {
     const targetCourseId = COURSE_ID;
     try {
       const contentBlocks = await courseContextBlocks();
+      const quizCtx = window.EM_WORKSPACE?.buildAiSystemIntro
+        ? window.EM_WORKSPACE.buildAiSystemIntro("quiz")
+        : "niveau supérieur";
       const promptText = contentBlocks.length
         ? "Génère le test à partir du contenu ci-dessus."
-        : `Aucun contenu de cours n'a été fourni : base-toi sur tes connaissances générales du sujet "${COURSE.title}" en ${SUBJECT.name} pour un étudiant ingénieur de S7.`;
+        : `Aucun contenu de cours n'a été fourni : base-toi sur tes connaissances générales du sujet "${COURSE.title}" en ${SUBJECT.name} (${quizCtx}).`;
 
       const quiz = await EM_QUIZ_GENERATOR.generate({
         system:
-          `Tu génères un QCM de 6 questions pour tester la maîtrise d'un cours de mathématiques (matière : ${SUBJECT.name}, cours : "${COURSE.title}"), ` +
-          `niveau ingénieur (École Centrale). ` +
+          `Tu génères un QCM de 6 questions pour tester la maîtrise d'un cours (matière : ${SUBJECT.name}, cours : "${COURSE.title}"), ` +
+          `${quizCtx}. ` +
           `4 options par question, une seule correcte, explication brève en français.`,
         messages: [{ role: "user", content: [...contentBlocks, { type: "text", text: promptText }] }],
         maxTokens: 8000,

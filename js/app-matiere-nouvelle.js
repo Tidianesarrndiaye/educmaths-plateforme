@@ -13,6 +13,9 @@
   async function mount() {
     const seq = ++MOUNT_SEQ;
     EM_COMMON.ensureSidebar("matiere");
+    const activeSem = window.EM_WORKSPACE ? await window.EM_WORKSPACE.getActiveSemester() : null;
+    const dirSpan = document.getElementById("new-subject-dir");
+    if (dirSpan && activeSem?.libraryDir) dirSpan.textContent = `${activeSem.libraryDir}/`;
     const colorInput = document.getElementById("f-color");
     let colorManuallyEdited = false;
     colorInput.addEventListener("input", () => { colorManuallyEdited = true; });
@@ -36,8 +39,14 @@
       const suggestedColor = await colorSuggestion;
       if (!suggestedColor) return;
       const color = colorInput.value.trim() || suggestedColor;
-      const slug = EM_COMMON.slugify(name) + "-" + Date.now().toString(36).slice(-4);
-      await EM_DB.saveSubject({ slug, name, shortName, prof, color, courses: [] });
+      const semId = activeSem?.id || (EM_DB.getActiveSemesterId ? EM_DB.getActiveSemesterId() : "s7-2026-2027");
+      const allExisting = await EM_DB.DB.getAll("subjects");
+      const usedSlugs = new Set(allExisting.map((s) => s.slug));
+      const baseSlug = EM_COMMON.slugify(name) + "-" + Date.now().toString(36).slice(-4);
+      const slug = window.EM_WORKSPACE?.makeSemesterSubjectSlug
+        ? window.EM_WORKSPACE.makeSemesterSubjectSlug(baseSlug, semId, usedSlugs)
+        : baseSlug;
+      await EM_DB.saveSubject({ slug, semesterId: semId, name, shortName, prof, color, courses: [] });
       const target = `matiere.html?slug=${encodeURIComponent(slug)}`;
       if (window.EM_ROUTER) {
         await EM_ROUTER.navigate(target, { historyMode: "push", reloadSidebarSubjects: true });

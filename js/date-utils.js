@@ -13,6 +13,12 @@
 const DEFAULT_SEMESTER_START = "2026-09-02"; // vraie date de rentrée (un mercredi)
 
 async function getSemesterStart() {
+  if (typeof window !== "undefined" && window.EM_WORKSPACE && typeof window.EM_WORKSPACE.getActiveSemester === "function") {
+    try {
+      const sem = await window.EM_WORKSPACE.getActiveSemester();
+      if (sem && sem.startDate) return sem.startDate;
+    } catch (_) { /* repli */ }
+  }
   const v = await EM_DB.getSetting("semestre_start", DEFAULT_SEMESTER_START);
   return v || DEFAULT_SEMESTER_START;
 }
@@ -83,8 +89,11 @@ async function buildFullScheduleContext(options = {}) {
   const todayLabel = now.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
   const gridStart = await getWeekGridStart();
   const currentIndex = await currentWeekIndex(weeks.length - 1);
+  const profile = typeof window !== "undefined" && window.EM_WORKSPACE?.getProfileSync ? window.EM_WORKSPACE.getProfileSync() : null;
+  const sem = typeof window !== "undefined" && window.EM_WORKSPACE?.getActiveSemesterSync ? window.EM_WORKSPACE.getActiveSemesterSync() : null;
+  const groupValues = options.groupValues || { td: tdGroup, langue: langGroup };
   let text = `Date du jour : ${todayLabel} (${todayIso}).\n`;
-  text += `Nous sommes dans la semaine ${currentIndex + 1} du semestre.\n`;
+  text += `Nous sommes dans la semaine ${currentIndex + 1}${sem?.label ? ` (${sem.label})` : " du semestre"}.\n`;
   text += "Emploi du temps complet du semestre, avec les vraies dates calculées :\n";
   for (let index = 0; index < weeks.length; index++) {
     const week = weeks[index];
@@ -95,15 +104,22 @@ async function buildFullScheduleContext(options = {}) {
       for (let dayIndex = 0; dayIndex < dayNames.length; dayIndex++) {
         const day = dayNames[dayIndex];
         const date = addDays(gridStart, index * 7 + dayIndex);
-        const entries = (slot.entries?.[day] || []).filter((entry) => {
+        let entries = (slot.entries?.[day] || []).filter((entry) => {
           const value = entry.trim();
-          if (!value || value.toLowerCase() === "pause") return false;
-          const td = /^GRPTD\s*(\d)/i.exec(value);
-          const lang = /^G\s*(\d{1,2})\s*(?:ANG|FR)\b/i.exec(value);
-          if (td && tdGroup && td[1] !== tdGroup) return false;
-          if (lang && langGroup && lang[1] !== langGroup) return false;
-          return true;
+          return Boolean(value) && value.toLowerCase() !== "pause";
         });
+        if (typeof window !== "undefined" && window.EM_WORKSPACE?.filterScheduleEntries && profile) {
+          entries = window.EM_WORKSPACE.filterScheduleEntries(entries, groupValues, profile);
+        } else {
+          entries = entries.filter((entry) => {
+            const value = entry.trim();
+            const td = /^GRPTD\s*(\d)/i.exec(value);
+            const lang = /^G\s*(\d{1,2})\s*(?:ANG|FR)\b/i.exec(value);
+            if (td && tdGroup && td[1] !== tdGroup) return false;
+            if (lang && langGroup && lang[1] !== langGroup) return false;
+            return true;
+          });
+        }
         if (entries.length) text += `- ${day} ${date}, ${slot.time} : ${entries.join(" | ")}\n`;
       }
     }

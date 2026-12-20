@@ -355,6 +355,89 @@ const DB = {
   },
 };
 
+/* ---------- Contexte multi-semestres & profils (EV-09 / EV-10) ---------- */
+const DEFAULT_SEMESTER_ID = "s7-2026-2027";
+const DEFAULT_LIBRARY_DIR = "S7-2026-2027";
+let _activeSemesterIdCache = null;
+let _activeLibraryDirCache = null;
+
+function _resolveActiveContextSync() {
+  if (typeof window !== "undefined" && window.EM_WORKSPACE && typeof window.EM_WORKSPACE.getActiveSemesterSync === "function") {
+    const sem = window.EM_WORKSPACE.getActiveSemesterSync();
+    if (sem && sem.id) {
+      return {
+        semesterId: sem.id,
+        libraryDir: sem.libraryDir || DEFAULT_LIBRARY_DIR,
+      };
+    }
+  }
+  return {
+    semesterId: _activeSemesterIdCache || DEFAULT_SEMESTER_ID,
+    libraryDir: _activeLibraryDirCache || (typeof window !== "undefined" && window.COURSE_LIBRARY_DIR) || DEFAULT_LIBRARY_DIR,
+  };
+}
+
+function getActiveSemesterId() {
+  return _resolveActiveContextSync().semesterId;
+}
+
+function getActiveLibraryDir() {
+  return _resolveActiveContextSync().libraryDir;
+}
+
+async function _loadActiveContextFromDB() {
+  await _initialSyncPromise;
+  if (typeof window !== "undefined" && window.EM_WORKSPACE && typeof window.EM_WORKSPACE.ensureInitialized === "function") {
+    await window.EM_WORKSPACE.ensureInitialized();
+  }
+  const activeIdRow = await DB.get("settings", "activeSemesterId");
+  const semestersRow = await DB.get("settings", "semesters");
+  const profileRow = await DB.get("settings", "workspaceProfile");
+  const semesters = Array.isArray(semestersRow?.value) ? semestersRow.value : null;
+  let semesterId = (activeIdRow && activeIdRow.value) || null;
+  if (!semesterId && semesters && semesters.length) {
+    semesterId = (semesters.find((s) => !s.archived) || semesters[0]).id;
+  }
+  semesterId = semesterId || DEFAULT_SEMESTER_ID;
+  const semObj = semesters ? semesters.find((s) => s.id === semesterId) : null;
+  const libraryDir = (semObj && semObj.libraryDir)
+    || (semesterId === DEFAULT_SEMESTER_ID ? DEFAULT_LIBRARY_DIR : ((typeof window !== "undefined" && window.COURSE_LIBRARY_DIR) || DEFAULT_LIBRARY_DIR));
+  _activeSemesterIdCache = semesterId;
+  _activeLibraryDirCache = libraryDir;
+  const profile = (profileRow && profileRow.value) || (typeof window !== "undefined" && window.EM_WORKSPACE?.getProfileSync?.()) || null;
+  const useLegacyEccSeed = (!profile || profile.useLegacyEccSeed !== false) && semesterId === DEFAULT_SEMESTER_ID;
+  return { semesterId, libraryDir, semesters, profile, useLegacyEccSeed };
+}
+
+function subjectBelongsToSemester(subject, semesterId = getActiveSemesterId()) {
+  if (!subject) return false;
+  return (subject.semesterId || DEFAULT_SEMESTER_ID) === semesterId;
+}
+
+function _makeSubjectSlugForSemester(baseSlug, semesterId, existingSlugs) {
+  if (typeof window !== "undefined" && window.EM_WORKSPACE?.makeSemesterSubjectSlug) {
+    return window.EM_WORKSPACE.makeSemesterSubjectSlug(baseSlug, semesterId, existingSlugs);
+  }
+  const clean = String(baseSlug || "matiere").toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/(^-|-$)/g, "") || "matiere";
+  const existing = existingSlugs instanceof Set ? existingSlugs : new Set(existingSlugs || []);
+  let candidate = semesterId === DEFAULT_SEMESTER_ID ? clean : `${semesterId.split("-")[0]}-${clean}`;
+  if (!existing.has(candidate)) return candidate;
+  let n = 2;
+  while (existing.has(`${candidate}-${n}`)) n += 1;
+  return `${candidate}-${n}`;
+}
+
+function resetSemesterCaches(nextSemesterId = null, nextLibraryDir = null) {
+  if (nextSemesterId) _activeSemesterIdCache = nextSemesterId;
+  if (nextLibraryDir) _activeLibraryDirCache = nextLibraryDir;
+  _bootstrapPromise = null;
+  _librarySyncPromise = null;
+  _scheduleBootstrapPromise = null;
+  _subjectAliases = new Map();
+  _courseAliases = new Map();
+  _subjectLibraries = new Map();
+}
+
 /* ---------- Bootstrap: copie SUBJECTS_SEED dans IndexedDB au 1er lancement ---------- */
 
 let _bootstrapPromise = null;
@@ -366,26 +449,36 @@ let _bootstrapPromise = null;
 function ensureSubjectsBootstrapped() {
   if (_bootstrapPromise) return _bootstrapPromise;
   _bootstrapPromise = (async () => {
-    await _initialSyncPromise;
-    const existing = await DB.getAll("subjects");
-    const seed = (window.SUBJECTS_SEED && window.SUBJECTS_SEED.subjects) || [];
-    const existingSlugs = new Set(existing.map((subject) => subject.slug));
-    const missing = seed.filter((subject) => !existingSlugs.has(subject.slug));
-    if (missing.length) {
-      await DB.batch(missing.map((subject) => ({ store: "subjects", value: subject })));
+    const ctx = await _loadActiveContextFromDB();
+    const existingAll = await DB.getAll("subjects");
+    if (!ctx.useLegacyEccSeed) {
+      return existingAll.filter((subject) => subjectBelongsToSemester(subject, ctx.semesterId));
     }
-    return DB.getAll("subjects");
+    const existingForSem = existingAll.filter((subject) => subjectBelongsToSemester(subject, ctx.semesterId));
+    const seed = (window.SUBJECTS_SEED && window.SUBJECTS_SEED.subjects) || [];
+    const existingSlugs = new Set(existingAll.map((subject) => subject.slug));
+    const missing = seed.filter((subject) => !existingSlugs.has(subject.slug) && !existingForSem.some((e) => e.slug === subject.slug));
+    if (missing.length) {
+      await DB.batch(missing.map((subject) => ({
+        store: "subjects",
+        value: subject.semesterId ? subject : { ...subject, semesterId: DEFAULT_SEMESTER_ID },
+      })));
+    }
+    const updatedAll = await DB.getAll("subjects");
+    return updatedAll.filter((subject) => subjectBelongsToSemester(subject, ctx.semesterId));
   })();
   return _bootstrapPromise;
 }
 
-async function getAllSubjects() {
+async function getAllSubjects({ allSemesters = false } = {}) {
   await ensureLibrarySynced();
   await ensureSubjectsBootstrapped();
+  const activeSemId = getActiveSemesterId();
   // Relit la base directement (plutôt que de réutiliser le tableau mémoïsé par
   // ensureSubjectsBootstrapped) : ensureLibrarySynced peut avoir ajouté une toute
   // nouvelle matière juste avant, qui doit apparaître dès ce chargement de page.
-  const subs = await DB.getAll("subjects");
+  const allSubs = await DB.getAll("subjects");
+  const subs = allSemesters ? allSubs : allSubs.filter((s) => subjectBelongsToSemester(s, activeSemId));
   return subs.sort((a, b) => (a.order || 0) - (b.order || 0) || a.name.localeCompare(b.name));
 }
 
@@ -450,8 +543,15 @@ function getSubjectLibrary(slug) {
 }
 
 function libraryFolder(file) {
-  const match = /^S7-2026-2027\/([^/]+)\//.exec(String(file || ""));
-  return match ? match[1] : null;
+  if (typeof window !== "undefined" && window.EM_WORKSPACE?.extractSubjectFolderFromPath) {
+    return window.EM_WORKSPACE.extractSubjectFolderFromPath(file);
+  }
+  const str = String(file || "").replace(/\\/g, "/").replace(/^\/+/, "");
+  const parts = str.split("/");
+  if (parts.length >= 3 && parts[0] && !parts[0].startsWith(".") && parts[0] !== "..") {
+    return parts[1] || null;
+  }
+  return null;
 }
 
 function subjectFolders(subject) {
@@ -461,8 +561,15 @@ function subjectFolders(subject) {
   ].filter(Boolean))];
 }
 
-async function getDeletedSubjectSlugs() {
-  const value = await getSetting("deletedSubjectSlugs", []);
+function _deletedSlugsKey(semesterId = getActiveSemesterId()) {
+  if (typeof window !== "undefined" && window.EM_WORKSPACE?.deletedSlugsSettingKey) {
+    return window.EM_WORKSPACE.deletedSlugsSettingKey(semesterId);
+  }
+  return semesterId === DEFAULT_SEMESTER_ID ? "deletedSubjectSlugs" : `deletedSubjectSlugs::${semesterId}`;
+}
+
+async function getDeletedSubjectSlugs(semesterId = getActiveSemesterId()) {
+  const value = await getSetting(_deletedSlugsKey(semesterId), []);
   return new Set(Array.isArray(value) ? value : []);
 }
 
@@ -490,8 +597,15 @@ function hasProgressContent(progress) {
 function ensureLibrarySynced() {
   if (_librarySyncPromise) return _librarySyncPromise;
   _librarySyncPromise = (async () => {
+    const ctx = await _loadActiveContextFromDB();
+    const activeSemId = ctx.semesterId;
+    const activeLibDir = ctx.libraryDir;
+    const activeLibPrefix = `${activeLibDir}/`;
+    const libDirOnWindow = (typeof window !== "undefined" && window.COURSE_LIBRARY_DIR) || DEFAULT_LIBRARY_DIR;
+    const canApplyWindowLibrary = !window.COURSE_LIBRARY_DIR || libDirOnWindow === activeLibDir;
+
     await ensureSubjectsBootstrapped();
-    const deletedSlugs = await getDeletedSubjectSlugs();
+    const deletedSlugs = await getDeletedSubjectSlugs(activeSemId);
     const storeNames = ["subjects", "progress", "tds", "tests", "attempts", "chat", "viewer_transfer"];
     const rows = {};
     const originals = {};
@@ -499,9 +613,18 @@ function ensureLibrarySynced() {
       rows[store] = new Map((await DB.getAll(store)).map((row) => [row[STORES[store]], JSON.parse(JSON.stringify(row))]));
       originals[store] = new Map([...rows[store]].map(([key, row]) => [key, JSON.stringify(row)]));
     }
-    const subjects = rows.subjects;
-    for (const slug of deletedSlugs) subjects.delete(slug);
-    const seedSlugs = new Set((window.SUBJECTS_SEED?.subjects || []).map((subject) => subject.slug));
+    const allSubjectsMap = rows.subjects;
+    const subjects = new Map(
+      [...allSubjectsMap.entries()].filter(([, sub]) => subjectBelongsToSemester(sub, activeSemId))
+    );
+    for (const slug of deletedSlugs) {
+      subjects.delete(slug);
+      allSubjectsMap.delete(slug);
+    }
+    const seedSlugs = ctx.useLegacyEccSeed
+      ? new Set((window.SUBJECTS_SEED?.subjects || []).map((subject) => subject.slug))
+      : new Set();
+    const allExistingSlugs = new Set(allSubjectsMap.keys());
     const aliases = new Map();
     const courseAliases = new Map();
     const libraries = new Map();
@@ -509,7 +632,8 @@ function ensureLibrarySynced() {
       for (const alias of subject.libraryAliases || []) aliases.set(alias, subject.slug);
       for (const [key, value] of Object.entries(subject.libraryCourseAliases || {})) courseAliases.set(key, value);
     }
-    for (const [slug, entry] of Object.entries(window.COURSE_LIBRARY || {})) {
+    const activeLibraryEntries = canApplyWindowLibrary ? Object.entries(window.COURSE_LIBRARY || {}) : [];
+    for (const [slug, entry] of activeLibraryEntries) {
       if (deletedSlugs.has(slug)) continue;
       const meta = entry.subjectMeta || {};
       const labels = new Set([meta.name, meta.shortName].map(normalizedSubjectLabel).filter(Boolean));
@@ -520,10 +644,15 @@ function ensureLibrarySynced() {
         subjectFolders(candidate).some((folder) => folders.has(folder)));
       candidates.sort((a, b) => Number(seedSlugs.has(b.slug)) - Number(seedSlugs.has(a.slug)) ||
         subjectMatchScore(b) - subjectMatchScore(a) || Number(b.slug === slug) - Number(a.slug === slug));
+      let newSlug = slug;
+      if (!candidates[0] && allExistingSlugs.has(slug)) {
+        newSlug = _makeSubjectSlugForSemester(slug, activeSemId, allExistingSlugs);
+      }
       const subject = candidates[0] || {
-        slug, name: meta.name || slug, shortName: meta.shortName || meta.name || slug,
+        slug: newSlug, semesterId: activeSemId, name: meta.name || slug, shortName: meta.shortName || meta.name || slug,
         prof: meta.prof || "", color: meta.color || "#4f6df5", exam: null, rattrapage: null, courses: [],
       };
+      allExistingSlugs.add(subject.slug);
       subject.courses ||= [];
       const targetSlug = subject.slug;
       const ownFolders = subjectFolders(subject);
@@ -592,6 +721,7 @@ function ensureLibrarySynced() {
           subject.libraryCourseAliases[key] = mapping.get(value) || value;
         }
         subjects.delete(duplicate.slug);
+        allSubjectsMap.delete(duplicate.slug);
       }
       subject.libraryAliases = [...new Set(subject.libraryAliases)].filter((alias) => alias !== targetSlug);
       subject.sourceFolders = [...new Set([subject.sourceFolder, ...ownFolders, ...(subject.sourceFolders || []), ...folders].filter(Boolean))];
@@ -627,6 +757,7 @@ function ensureLibrarySynced() {
         }
       }
       subjects.set(targetSlug, subject);
+      allSubjectsMap.set(targetSlug, subject);
       for (const alias of subject.libraryAliases) aliases.set(alias, targetSlug);
       for (const [key, value] of Object.entries(subject.libraryCourseAliases)) courseAliases.set(key, value);
       libraries.set(targetSlug, mergeLibraryEntries(libraries.get(targetSlug) || {}, entry));
@@ -642,7 +773,7 @@ function ensureLibrarySynced() {
       for (const progress of rows.progress.values()) {
         if (progress.slug !== slug) continue;
         for (const slot of progress.tds || []) {
-          if (slot.statementLibraryFile?.startsWith("S7-2026-2027/") && !statementFiles.has(slot.statementLibraryFile)) {
+          if (slot.statementLibraryFile?.startsWith(activeLibPrefix) && !statementFiles.has(slot.statementLibraryFile)) {
             delete slot.statementLibraryFile;
             delete slot.statementLibraryKind;
           }
@@ -683,7 +814,9 @@ function ensureLibrarySynced() {
     _subjectAliases = aliases;
     _courseAliases = courseAliases;
     _subjectLibraries = libraries;
-    await ensureQuizzesSeeded();
+    if (ctx.useLegacyEccSeed) {
+      await ensureQuizzesSeeded();
+    }
   })().catch((error) => { _librarySyncPromise = null; throw error; });
   return _librarySyncPromise;
 }
@@ -841,9 +974,10 @@ async function deleteSubjectData(slug) {
   const subject = await DB.get("subjects", slug);
   if (!subject) return null;
 
-  const deleted = await getDeletedSubjectSlugs();
+  const semId = subject.semesterId || getActiveSemesterId();
+  const deleted = await getDeletedSubjectSlugs(semId);
   deleted.add(slug);
-  await setSetting("deletedSubjectSlugs", [...deleted]);
+  await setSetting(_deletedSlugsKey(semId), [...deleted]);
 
   const changes = [{ store: "subjects", key: slug, delete: true }];
   const courseIds = new Set((subject.courses || []).map((course) => course.id));
@@ -935,14 +1069,22 @@ async function replaceCourseLibraryFile(slug, courseId, { file, kind }) {
 
 let _scheduleBootstrapPromise = null;
 
+function _scheduleRecordId(semesterId = getActiveSemesterId()) {
+  if (typeof window !== "undefined" && window.EM_WORKSPACE?.scheduleRecordId) {
+    return window.EM_WORKSPACE.scheduleRecordId(semesterId);
+  }
+  return semesterId === DEFAULT_SEMESTER_ID ? "current" : `semester::${semesterId}`;
+}
+
 function ensureScheduleBootstrapped() {
   if (_scheduleBootstrapPromise) return _scheduleBootstrapPromise;
   _scheduleBootstrapPromise = (async () => {
-    await _initialSyncPromise;
-    const existing = await DB.get("schedule", "current");
+    const ctx = await _loadActiveContextFromDB();
+    const recordId = _scheduleRecordId(ctx.semesterId);
+    const existing = await DB.get("schedule", recordId);
     if (existing) return existing;
-    const seedWeeks = window.EDT_WEEKS || [];
-    const record = { id: "current", weeks: seedWeeks, importedAt: null, fileName: null };
+    const seedWeeks = ctx.useLegacyEccSeed ? (window.EDT_WEEKS || []) : [];
+    const record = { id: recordId, semesterId: ctx.semesterId, weeks: seedWeeks, importedAt: null, fileName: null };
     await DB.put("schedule", record);
     return record;
   })();
@@ -960,13 +1102,21 @@ async function getScheduleMeta() {
 }
 
 async function setScheduleWeeks(weeks, meta = {}) {
-  const record = { id: "current", weeks, importedAt: meta.importedAt || new Date().toISOString(), fileName: meta.fileName || null };
+  const ctx = await _loadActiveContextFromDB();
+  const recordId = _scheduleRecordId(ctx.semesterId);
+  const record = { id: recordId, semesterId: ctx.semesterId, weeks, importedAt: meta.importedAt || new Date().toISOString(), fileName: meta.fileName || null };
   await DB.put("schedule", record);
   _scheduleBootstrapPromise = Promise.resolve(record); // garde le cache à jour sans re-déclencher le bootstrap
   return record;
 }
 
 async function saveSubject(subject) {
+  if (subject && !subject.semesterId) {
+    const activeSemId = getActiveSemesterId();
+    if (activeSemId && activeSemId !== DEFAULT_SEMESTER_ID) {
+      subject = { ...subject, semesterId: activeSemId };
+    }
+  }
   return DB.put("subjects", subject);
 }
 
@@ -1309,5 +1459,6 @@ window.EM_DB = {
   listCourseNotes, readCourseNote, saveCourseNote, deleteCourseNote, uploadCourseNoteImage,
   readCourseResume, saveCourseResume,
   uploadAttachment,
+  getActiveSemesterId, getActiveLibraryDir, resetSemesterCaches, getDeletedSubjectSlugs, subjectBelongsToSemester,
   getServerStatus, reportServerStatus, checkServerConnection,
 };

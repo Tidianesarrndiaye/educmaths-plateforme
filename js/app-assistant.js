@@ -6,6 +6,9 @@
 let MOUNT_SEQ = 0;
 
 function isMathEntryAssistant(text) {
+  if (typeof window !== "undefined" && window.EM_WORKSPACE?.isHighlightedScheduleEntry) {
+    return window.EM_WORKSPACE.isHighlightedScheduleEntry(text);
+  }
   const low = text.toLowerCase();
   return ["bifurcation", "dérivées partielles", "optimisation stochastique", "edp"].some((k) => low.includes(k));
 }
@@ -70,6 +73,157 @@ async function loadSettings() {
   updateProviderFieldsVisibility();
   document.getElementById("s-semester-start").value = await EM_DATE.getSemesterStart();
   document.getElementById("s-td-count").value = await EM_DB.getSetting("default_td_slots", 3);
+  await loadWorkspaceSettingsUI();
+}
+
+let draftGroupFilters = [];
+
+function renderGroupFiltersEditor() {
+  const box = document.getElementById("p-group-filters-list");
+  if (!box) return;
+  if (!draftGroupFilters.length) {
+    box.innerHTML = '<div style="font-size:12px; color:var(--muted); margin-top:4px;">Aucun filtre de groupe configuré (tous les créneaux sont affichés).</div>';
+    return;
+  }
+  box.innerHTML = draftGroupFilters.map((f, idx) => `
+    <div class="group-filter-row" data-gf-idx="${idx}">
+      <input type="text" data-gf-field="label" value="${EM_COMMON.escapeHtml(f.label || "")}" placeholder="Libellé (ex. TD/TP)" />
+      <input type="text" data-gf-field="pattern" value="${EM_COMMON.escapeHtml(f.pattern || "")}" placeholder="Regex avec groupe (ex. ^TD\\s*(\\d))" />
+      <input type="text" data-gf-field="options" value="${EM_COMMON.escapeHtml((f.options || []).map((o) => o.value ?? o).join(", "))}" placeholder="Options (ex. 1, 2, 3, A, B)" />
+      <button type="button" class="btn sm danger" data-gf-remove="${idx}" title="Supprimer ce filtre">✕</button>
+    </div>
+  `).join("");
+  box.querySelectorAll("[data-gf-idx]").forEach((row) => {
+    const idx = Number(row.dataset.gfIdx);
+    row.querySelectorAll("[data-gf-field]").forEach((inp) => {
+      inp.addEventListener("input", () => {
+        const field = inp.dataset.gfField;
+        if (field === "options") {
+          draftGroupFilters[idx].options = inp.value
+            .split(",")
+            .map((v) => v.trim())
+            .filter(Boolean)
+            .map((v) => ({ value: v, label: `Groupe ${v}` }));
+        } else {
+          draftGroupFilters[idx][field] = inp.value;
+        }
+      });
+    });
+  });
+  box.querySelectorAll("[data-gf-remove]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      draftGroupFilters.splice(Number(btn.dataset.gfRemove), 1);
+      renderGroupFiltersEditor();
+    });
+  });
+}
+
+function fillProfileFormFields(profile) {
+  if (!profile) return;
+  const setVal = (id, val) => { const el = document.getElementById(id); if (el) el.value = val ?? ""; };
+  setVal("p-app-name", profile.appName || "EducMaths");
+  setVal("p-student-name", profile.studentName || "");
+  setVal("p-institution", profile.institution || "");
+  setVal("p-institution-short", profile.institutionShort || "");
+  setVal("p-level", profile.level || "");
+  setVal("p-track", profile.track || "");
+  setVal("p-domain-label", profile.domainLabel || "Général");
+  setVal("p-edt-adapter", profile.edtAdapter || "generic");
+  setVal("p-ai-persona", profile.aiPersona || "");
+  setVal("p-highlight-keywords", (profile.highlightKeywords || []).join(", "));
+  const presetSel = document.getElementById("p-preset");
+  if (presetSel && window.EM_WORKSPACE?.BUILTIN_PROFILE_PRESETS) {
+    presetSel.innerHTML = Object.values(window.EM_WORKSPACE.BUILTIN_PROFILE_PRESETS)
+      .map((p) => `<option value="${EM_COMMON.escapeHtml(p.id)}">${EM_COMMON.escapeHtml(p.label)}</option>`)
+      .join("");
+    presetSel.value = window.EM_WORKSPACE.BUILTIN_PROFILE_PRESETS[profile.id] ? profile.id : "generique";
+  }
+  draftGroupFilters = JSON.parse(JSON.stringify(profile.groupFilters || []));
+  renderGroupFiltersEditor();
+}
+
+async function renderSemestersListUI() {
+  const box = document.getElementById("ws-semesters-list");
+  if (!box || !window.EM_WORKSPACE) return;
+  const semesters = await window.EM_WORKSPACE.getSemesters();
+  const active = await window.EM_WORKSPACE.getActiveSemester();
+  box.innerHTML = semesters.map((sem) => {
+    const isActive = sem.id === active.id;
+    return `
+      <div class="workspace-item ${isActive ? "is-active" : ""}" data-sem-id="${EM_COMMON.escapeHtml(sem.id)}">
+        <div class="workspace-item-main">
+          <div class="workspace-item-title">
+            <span>${EM_COMMON.escapeHtml(sem.label)} (${EM_COMMON.escapeHtml(sem.code)})</span>
+            ${isActive ? '<span class="profile-badge is-primary">Actif</span>' : ""}
+            ${sem.archived ? '<span class="profile-badge">📦 Archivé</span>' : ""}
+          </div>
+          <div class="workspace-item-meta">
+            ${[sem.cycle, sem.academicYear, `Rentrée : ${sem.startDate || "—"}`, `Dossier : ${sem.libraryDir}/`].filter(Boolean).map(EM_COMMON.escapeHtml).join(" · ")}
+          </div>
+        </div>
+        <div class="workspace-item-actions">
+          ${!isActive ? `<button type="button" class="btn sm primary" data-sem-activate="${EM_COMMON.escapeHtml(sem.id)}">Activer</button>` : ""}
+          <button type="button" class="btn sm" data-sem-archive="${EM_COMMON.escapeHtml(sem.id)}" data-sem-next-archived="${!sem.archived}">${sem.archived ? "Désarchiver" : "Archiver"}</button>
+          ${semesters.length > 1 ? `<button type="button" class="btn sm danger" data-sem-delete="${EM_COMMON.escapeHtml(sem.id)}">Supprimer</button>` : ""}
+        </div>
+      </div>
+    `;
+  }).join("");
+
+  box.querySelectorAll("[data-sem-activate]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      try {
+        await window.EM_WORKSPACE.switchSemester(btn.dataset.semActivate, { syncLibrary: true });
+        await loadWorkspaceSettingsUI();
+        await populateCourseSelect();
+        EM_COMMON.toast("Semestre activé ✅");
+      } catch (err) {
+        EM_COMMON.toast(`⚠️ ${err.message}`, 5000);
+      }
+    });
+  });
+  box.querySelectorAll("[data-sem-archive]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      try {
+        const nextVal = btn.dataset.semNextArchived === "true";
+        await window.EM_WORKSPACE.setSemesterArchived(btn.dataset.semArchive, nextVal);
+        await loadWorkspaceSettingsUI();
+        EM_COMMON.toast(nextVal ? "Semestre archivé 📦" : "Semestre désarchivé ✅");
+      } catch (err) {
+        EM_COMMON.toast(`⚠️ ${err.message}`, 5000);
+      }
+    });
+  });
+  box.querySelectorAll("[data-sem-delete]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!confirm("Supprimer ce semestre de la plateforme (les fichiers locaux sur disque ne sont pas supprimés) ?")) return;
+      try {
+        await window.EM_WORKSPACE.deleteSemester(btn.dataset.semDelete);
+        await loadWorkspaceSettingsUI();
+        await populateCourseSelect();
+        EM_COMMON.toast("Semestre supprimé ✅");
+      } catch (err) {
+        EM_COMMON.toast(`⚠️ ${err.message}`, 5000);
+      }
+    });
+  });
+}
+
+async function loadWorkspaceSettingsUI() {
+  if (!window.EM_WORKSPACE) return;
+  await window.EM_WORKSPACE.ensureInitialized();
+  const sem = await window.EM_WORKSPACE.getActiveSemester();
+  const profile = await window.EM_WORKSPACE.getProfile();
+  const startLabel = document.getElementById("s-semester-start-label");
+  if (startLabel) startLabel.textContent = `Date de rentrée (${sem.code || sem.label})`;
+  const startInput = document.getElementById("s-semester-start");
+  if (startInput && sem.startDate) startInput.value = sem.startDate;
+  const ragDirLabel = document.getElementById("rag-library-dir-label");
+  if (ragDirLabel) ragDirLabel.textContent = `${sem.libraryDir}/`;
+  const ragAllOpt = document.getElementById("ctx-rag-all-opt");
+  if (ragAllOpt) ragAllOpt.textContent = `🌐 Tout le ${sem.code || sem.label}`;
+  await renderSemestersListUI();
+  fillProfileFormFields(profile);
 }
 let isSavingSettings = false;
 
@@ -131,6 +285,12 @@ async function saveSettings() {
       entries.ai_auto_fallback = Boolean(aiAutoFallback.checked);
     }
     await EM_DB.setSettings(entries);
+    if (window.EM_WORKSPACE) {
+      const activeSem = await window.EM_WORKSPACE.getActiveSemester();
+      if (activeSem && entries.semestre_start && activeSem.startDate !== entries.semestre_start) {
+        await window.EM_WORKSPACE.updateSemester(activeSem.id, { startDate: entries.semestre_start });
+      }
+    }
     const keyUpdates = {
       claude: entries.claude_api_key,
       gemini: entries.gemini_api_key,
@@ -419,7 +579,8 @@ async function buildContextBlocks(userQuery = "", ragMetaOut = null) {
   if (userQuery && (ragScope === "subject" || ragScope === "all") && window.EM_RAG?.search) {
     const selectedSlug = courseVal ? courseVal.split("::")[0] : null;
     const effectiveScope = ragScope === "subject" && selectedSlug ? "subject" : "all";
-    let scopeLabel = "Tout le S7";
+    const sem = window.EM_WORKSPACE?.getActiveSemesterSync?.();
+    let scopeLabel = sem ? `Tout le ${sem.code || sem.label}` : "Tout le semestre";
     if (effectiveScope === "subject" && selectedSlug) {
       const sub = await EM_DB.getSubject(selectedSlug).catch(() => null);
       scopeLabel = sub?.name || selectedSlug;
@@ -564,14 +725,20 @@ async function executeChatTurn(userText, failedMsgId = null, attachedItems = nul
 
     const subjects = await EM_DB.getAllSubjects();
     const subjectList = subjects.map((s) => s.name).join(", ");
+    const systemIntro = window.EM_WORKSPACE?.buildAiSystemIntro
+      ? window.EM_WORKSPACE.buildAiSystemIntro("assistant", {
+          profile: window.EM_WORKSPACE.getProfileSync(),
+          semester: window.EM_WORKSPACE.getActiveSemesterSync(),
+          subjects,
+        })
+      : `Tu es un tuteur pédagogique spécialisé dans les matières suivantes : ${subjectList}. `;
 
     const result = await EM_AI.callAI({
       system:
-        "Tu es un tuteur de mathématiques pour un étudiant en cycle ingénieur (Semestre 7, École Centrale Casablanca), " +
-        `spécialisé dans les matières suivantes : ${subjectList}. ` +
+        systemIntro +
         "Si on te demande quelles matières tu couvres, cite-les TOUTES explicitement, sans en omettre ni en résumer certaines sous couvert d'autres : " +
         "chacune des matières listées ci-dessus mérite sa propre entrée, même celle avec peu de contenu pour l'instant. " +
-        "Explique les notions clairement, avec rigueur mathématique mais de façon pédagogique, des exemples si utile, en français. " +
+        "Explique les notions clairement, avec rigueur pédagogique et des exemples si utile, en français. " +
         "Si le contexte fourni contient un emploi du temps ou des statistiques, utilise-les pour personnaliser tes conseils. " +
         "Formatage : \"## \" pour les titres de section, \"- \" pour les listes, \"**mot**\" pour les termes clés. " +
         EM_COMMON.LATEX_INSTRUCTION,
@@ -840,6 +1007,92 @@ async function mount() {
   });
   document.getElementById("s-provider").addEventListener("change", updateProviderFieldsVisibility);
   document.getElementById("save-settings-btn").addEventListener("click", saveSettings);
+  document.getElementById("ws-new-semester-btn")?.addEventListener("click", () => {
+    EM_COMMON.openNewSemesterModal?.(async () => {
+      await loadWorkspaceSettingsUI();
+      await populateCourseSelect();
+      await refreshRagStatus();
+    });
+  });
+  document.getElementById("ws-wizard-btn")?.addEventListener("click", () => {
+    EM_COMMON.openProfileWizardModal?.(async () => {
+      await loadWorkspaceSettingsUI();
+      await populateCourseSelect();
+    });
+  });
+  document.getElementById("p-apply-preset-btn")?.addEventListener("click", async () => {
+    const presetId = document.getElementById("p-preset")?.value;
+    if (!presetId || !window.EM_WORKSPACE) return;
+    const createSubjects = confirm("Appliquer ce modèle de profil ? (OK pour appliquer aussi les matières modèles si le semestre actif est vide, Annuler pour annuler)");
+    if (!createSubjects) return;
+    const updated = await window.EM_WORKSPACE.applyPreset(presetId, { keepStudentName: true, createSubjectsIfEmpty: true });
+    fillProfileFormFields(updated);
+    await populateCourseSelect();
+    EM_COMMON.toast("Modèle de profil appliqué ✅");
+  });
+  document.getElementById("p-add-group-filter-btn")?.addEventListener("click", () => {
+    draftGroupFilters.push({
+      id: `grp-${draftGroupFilters.length + 1}`,
+      label: "Groupe",
+      pattern: "^Grp\\s*(\\d+)",
+      options: [{ value: "1", label: "Groupe 1" }, { value: "2", label: "Groupe 2" }],
+      defaultValue: "",
+    });
+    renderGroupFiltersEditor();
+  });
+  document.getElementById("p-save-profile-btn")?.addEventListener("click", async () => {
+    if (!window.EM_WORKSPACE) return;
+    try {
+      const keywords = (document.getElementById("p-highlight-keywords")?.value || "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const updated = await window.EM_WORKSPACE.saveProfile({
+        appName: document.getElementById("p-app-name")?.value.trim() || "EducMaths",
+        studentName: document.getElementById("p-student-name")?.value.trim() || "",
+        institution: document.getElementById("p-institution")?.value.trim() || "",
+        institutionShort: document.getElementById("p-institution-short")?.value.trim() || "",
+        level: document.getElementById("p-level")?.value.trim() || "",
+        track: document.getElementById("p-track")?.value.trim() || "",
+        domainLabel: document.getElementById("p-domain-label")?.value.trim() || "Général",
+        edtAdapter: document.getElementById("p-edt-adapter")?.value || "generic",
+        aiPersona: document.getElementById("p-ai-persona")?.value.trim() || "",
+        highlightKeywords: keywords,
+        groupFilters: draftGroupFilters,
+      });
+      fillProfileFormFields(updated);
+      EM_COMMON.toast("Profil enregistré ✅");
+    } catch (err) {
+      EM_COMMON.toast(`⚠️ ${err.message}`, 5000);
+    }
+  });
+  document.getElementById("p-export-pack-btn")?.addEventListener("click", async () => {
+    if (!window.EM_WORKSPACE) return;
+    const pack = await window.EM_WORKSPACE.exportProfilePack({ includeActiveSemesterTemplate: true });
+    const blob = new Blob([JSON.stringify(pack, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `educmaths-profil-${EM_COMMON.slugify(pack.profile?.institutionShort || pack.profile?.id || "pack")}.json`;
+    a.click();
+    EM_COMMON.toast("Pack de profil exporté (sans données personnelles ni clés API) ✅");
+  });
+  document.getElementById("p-import-pack-input")?.addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file || !window.EM_WORKSPACE) return;
+    try {
+      const text = await EM_DB.fileToText(file);
+      const rawPack = JSON.parse(text);
+      const createSem = Boolean(rawPack.semesterTemplate) && confirm("Créer aussi un nouveau semestre avec les matières de ce pack ? (Annuler = appliquer uniquement au profil)");
+      const res = await window.EM_WORKSPACE.importProfilePack(rawPack, { createSemester: createSem });
+      await loadWorkspaceSettingsUI();
+      await populateCourseSelect();
+      EM_COMMON.toast(res.createdSemester ? `Pack importé et semestre ${res.createdSemester.label} créé ✅` : "Pack de profil importé ✅");
+    } catch (err) {
+      EM_COMMON.toast(`⚠️ Import pack impossible : ${err.message}`, 5000);
+    }
+    e.target.value = "";
+  });
   document.getElementById("reload-all-keys-btn")?.addEventListener("click", reloadAllKeysFromConfig);
   document.querySelectorAll("[data-reload-key]").forEach((btn) => {
     btn.addEventListener("click", () => reloadKeyFromConfig(btn.dataset.reloadKey));
@@ -944,10 +1197,21 @@ async function mount() {
       const card = document.getElementById("settings-card");
       if (card) card.style.display = "block";
     }
+    if (!workspaceChangeHandler) {
+      workspaceChangeHandler = () => {
+        if (!document.getElementById("settings-card")) return;
+        loadWorkspaceSettingsUI().catch(() => {});
+        populateCourseSelect().catch(() => {});
+        refreshRagStatus().catch(() => {});
+      };
+      document.addEventListener("em:semesterchange", workspaceChangeHandler);
+      document.addEventListener("em:workspacechange", workspaceChangeHandler);
+    }
   }
 }
 
 let applyAssistantTabViewFn = null;
+let workspaceChangeHandler = null;
 let apiKeysChangeHandler = null;
 
 function onSamePageNavigate(url, { historyMode = "push" } = {}) {
@@ -959,6 +1223,11 @@ function onSamePageNavigate(url, { historyMode = "push" } = {}) {
 function unmount() {
   MOUNT_SEQ++;
   applyAssistantTabViewFn = null;
+  if (workspaceChangeHandler) {
+    document.removeEventListener("em:semesterchange", workspaceChangeHandler);
+    document.removeEventListener("em:workspacechange", workspaceChangeHandler);
+    workspaceChangeHandler = null;
+  }
   if (apiKeysChangeHandler) {
     document.removeEventListener("em:apikeyschange", apiKeysChangeHandler);
     apiKeysChangeHandler = null;

@@ -28,6 +28,11 @@
     const hasSubject = Boolean(currentPageSlug());
     const subjectOpt = sel.querySelector('option[value="subject"]');
     if (subjectOpt) subjectOpt.disabled = !hasSubject;
+    const allOpt = sel.querySelector('option[value="all"]');
+    if (allOpt) {
+      const sem = typeof window !== "undefined" && window.EM_WORKSPACE?.getActiveSemesterSync?.();
+      allOpt.textContent = sem ? `🌐 Tout le ${sem.code || sem.label} (RAG)` : "🌐 Tout le semestre (RAG)";
+    }
     if (ragScope === "subject" && !hasSubject) {
       ragScope = "course";
     }
@@ -41,6 +46,8 @@
     const weeks = options.weeks || [];
     const tdGroup = (options.tdGroup || "").trim();
     const langGroup = (options.langGroup || "").trim();
+    const profile = typeof window !== "undefined" && window.EM_WORKSPACE?.getProfileSync ? window.EM_WORKSPACE.getProfileSync() : null;
+    const groupValues = options.groupValues || { td: tdGroup, langue: langGroup };
     const start = await EM_DATE.getWeekGridStart();
     let text = "Emploi du temps complet du semestre :\n";
     for (let index = 0; index < weeks.length; index++) {
@@ -48,13 +55,20 @@
       for (const slot of weeks[index].slots || []) {
         for (let dayIndex = 0; dayIndex < DAYS.length; dayIndex++) {
           const day = DAYS[dayIndex];
-          const entries = (slot.entries?.[day] || []).filter((entry) => {
+          let entries = (slot.entries?.[day] || []).filter((entry) => {
             const value = entry.trim();
-            if (!value || value.toLowerCase() === "pause") return false;
-            const td = /^GRPTD\s*(\d)/i.exec(value);
-            const lang = /^G\s*(\d{1,2})\s*(?:ANG|FR)\b/i.exec(value);
-            return (!td || !tdGroup || td[1] === tdGroup) && (!lang || !langGroup || lang[1] === langGroup);
+            return Boolean(value) && value.toLowerCase() !== "pause";
           });
+          if (typeof window !== "undefined" && window.EM_WORKSPACE?.filterScheduleEntries && profile) {
+            entries = window.EM_WORKSPACE.filterScheduleEntries(entries, groupValues, profile);
+          } else {
+            entries = entries.filter((entry) => {
+              const value = entry.trim();
+              const td = /^GRPTD\s*(\d)/i.exec(value);
+              const lang = /^G\s*(\d{1,2})\s*(?:ANG|FR)\b/i.exec(value);
+              return (!td || !tdGroup || td[1] === tdGroup) && (!lang || !langGroup || lang[1] === langGroup);
+            });
+          }
           if (entries.length) {
             const date = EM_DATE.addDays ? await EM_DATE.addDays(start, index * 7 + dayIndex) : "";
             text += `- ${day}${date ? " " + date : ""} ${slot.time} : ${entries.join(" | ")}\n`;
@@ -758,7 +772,8 @@
         status.textContent = "Recherche dans les cours (RAG)…";
         const slug = ragScope === "subject" ? currentPageSlug() : null;
         const effectiveScope = ragScope === "subject" && slug ? "subject" : "all";
-        const scopeLabel = effectiveScope === "subject" ? (ctx.label || slug) : "Tout le S7";
+        const sem = typeof window !== "undefined" && window.EM_WORKSPACE?.getActiveSemesterSync?.();
+        const scopeLabel = effectiveScope === "subject" ? (ctx.label || slug) : (sem ? `Tout le ${sem.code || sem.label}` : "Tout le semestre");
         try {
           const ragRes = await window.EM_RAG.search({ query: text, scope: effectiveScope, slug, topK: 8 });
           ragMode = ragRes.mode || "bm25";
@@ -781,8 +796,11 @@
       history = currentSession.messages;
       renderHistory();
       status.textContent = "Réponse en cours…";
+      const chatIntro = typeof window !== "undefined" && window.EM_WORKSPACE?.buildAiSystemIntro
+        ? window.EM_WORKSPACE.buildAiSystemIntro("context-chat")
+        : "Tu es un assistant pédagogique. ";
       const result = await EM_AI.callAI({
-        system: "Tu es un assistant pédagogique pour un étudiant ingénieur. Réponds en français avec clarté et rigueur. Utilise le contexte transmis et indique si une information manque. Pour l'emploi du temps, ne propose pas de travail pendant les créneaux occupés. " + EM_COMMON.LATEX_INSTRUCTION,
+        system: chatIntro + "Réponds en français avec clarté et rigueur. Utilise le contexte transmis et indique si une information manque. Pour l'emploi du temps, ne propose pas de travail pendant les créneaux occupés. " + EM_COMMON.LATEX_INSTRUCTION,
         messages: [...prior, { role: "user", content: [...contextBlocks, { type: "text", text }] }],
         maxTokens: 8000,
         cacheKey: `context-chat::${ctx.key}::${ragScope}`,
@@ -890,7 +908,7 @@
               <select id="context-chat-rag-scope" class="context-chat-scope-select" aria-label="Portée du contexte">
                 <option value="course">📄 Page / cours actuel</option>
                 <option value="subject">📚 Cette matière (RAG)</option>
-                <option value="all">🌐 Tout le S7 (RAG)</option>
+                <option value="all">🌐 Tout le semestre (RAG)</option>
               </select>
             </div>
             <div class="context-chat-status" id="context-chat-status" role="status"></div>

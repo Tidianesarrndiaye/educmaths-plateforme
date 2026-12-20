@@ -14,7 +14,7 @@ dans le dossier js/ du site) en écrasant les anciens.
 Pour ajouter/modifier les matières détectées automatiquement, édite le
 dictionnaire SUBJECT_META et les motifs de correspondance ci-dessous.
 """
-import sys, os, json, re, datetime
+import sys, os, json, re, datetime, argparse
 import unicodedata
 
 try:
@@ -65,7 +65,12 @@ def clean(v):
     return s if s else None
 
 
-def is_relevant_elective(text):
+def is_relevant_elective(text, profile=None):
+    if isinstance(profile, dict):
+        adapter = profile.get("edtAdapter")
+        elective_cfg = profile.get("electiveFilter")
+        if adapter == "generic" or (isinstance(elective_cfg, dict) and elective_cfg.get("enabled") is False):
+            return True
     match = re.match(r'^\s*(CR|DR|DI)\s*[-–]?\s*(\d+)', text, re.IGNORECASE)
     if not match:
         return True
@@ -89,7 +94,7 @@ def extract_room(text):
     return m.group(1) if m else None
 
 
-def extract_weeks(path):
+def extract_weeks(path, profile=None):
     wb = openpyxl.load_workbook(path, data_only=True)
     weeks = []
     for sheetname in wb.sheetnames:
@@ -143,7 +148,7 @@ def extract_weeks(path):
                     val = clean(ws.cell(row=r, column=c).value)
                     if not val or val.strip().lower() in SKIP_TEXT:
                         continue
-                    if not is_relevant_elective(val):
+                    if not is_relevant_elective(val, profile=profile):
                         continue
                     day = col_to_day(c)
                     if not day:
@@ -164,9 +169,27 @@ def extract_weeks(path):
     return weeks
 
 
-def build_subjects(weeks):
+def build_subjects(weeks, profile=None):
+    subject_meta = SUBJECT_META
+    if isinstance(profile, dict) and isinstance(profile.get("subjectPatterns"), dict) and profile["subjectPatterns"]:
+        custom = {}
+        for slug, pat in profile["subjectPatterns"].items():
+            if not pat:
+                continue
+            custom[slug] = {
+                'pattern': pat,
+                'name': slug,
+                'shortName': slug,
+                'prof': '',
+                'color': '#4f6df5',
+            }
+        if custom:
+            subject_meta = custom
+    elif isinstance(profile, dict) and profile.get("edtAdapter") == "generic":
+        subject_meta = {}
+
     subjects = []
-    for slug, meta in SUBJECT_META.items():
+    for slug, meta in subject_meta.items():
         rx = re.compile(meta['pattern'], re.IGNORECASE)
         cm_list, exam, rattrapage = [], None, None
         for w in weeks:
@@ -203,12 +226,25 @@ def build_subjects(weeks):
     return {'subjects': subjects}
 
 
+def load_profile_file(profile_path):
+    if not profile_path:
+        return None
+    with open(profile_path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+    if isinstance(data, dict) and isinstance(data.get("profile"), dict):
+        return data["profile"]
+    return data if isinstance(data, dict) else None
+
+
 def main():
-    if len(sys.argv) < 2:
-        sys.exit("Usage : python3 regenerer_donnees.py chemin/vers/EDT.xlsx")
-    xlsx_path = sys.argv[1]
-    weeks = extract_weeks(xlsx_path)
-    subjects = build_subjects(weeks)
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("xlsx_path", help="Chemin vers le fichier Excel d'emploi du temps (.xlsx)")
+    parser.add_argument("--profile", dest="profile_path", default=None, help="Chemin vers un profil/pack JSON optionnel")
+    args = parser.parse_args()
+
+    profile = load_profile_file(args.profile_path)
+    weeks = extract_weeks(args.xlsx_path, profile=profile)
+    subjects = build_subjects(weeks, profile=profile)
 
     js_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "js")
     with open(os.path.join(js_dir, "data-schedule.js"), "w", encoding="utf-8") as f:

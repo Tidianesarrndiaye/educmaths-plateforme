@@ -1,11 +1,13 @@
-# EducMaths — plateforme de suivi S7
+# EducMaths — plateforme d'étude multi-profils
 
-EducMaths permet d’organiser les matières du S7 de l’École Centrale Casablanca, de prendre des notes en Markdown et de travailler à partir de ses propres supports. Le serveur Python enregistre les notes sur l’ordinateur. Une connexion Internet et une clé personnelle donnent accès aux fonctions d’IA.
+EducMaths permet d’organiser ses matières, de prendre des notes en Markdown et de travailler à partir de ses propres supports, quel que soit l’établissement ou le niveau. Le serveur Python enregistre les notes sur l’ordinateur. Une connexion Internet et une clé personnelle donnent accès aux fonctions d’IA.
 
 ## Démarrage rapide
 
-1. Décompresse le projet si tu as reçu un ZIP. Ouvre un terminal dans le dossier qui contient `index.html` et `outils/`.
-2. Avec Python 3.12 ou plus récent, lance la commande de ton environnement. Le serveur et l’éditeur de notes utilisent la bibliothèque standard de Python.
+1. Décompresse le projet si tu as reçu un ZIP.
+2. Sur Windows, double-clique sur `lancer.bat`. Sur macOS ou Linux, lance `./lancer.sh` depuis le dossier du projet.
+3. Le lanceur utilise `uv` s’il est installé (et synchronise `.venv` depuis `uv.lock`); sinon, il crée `.venv` avec Python 3.12 ou plus récent et installe `requirements.txt`. Il ouvre ensuite le site dans le navigateur. Garde la fenêtre du serveur ouverte; **Ctrl+C** l’arrête. Le projet n’a actuellement pas de dépendances npm; si un `package.json` est ajouté, le lanceur installera ses dépendances avec npm.
+4. Tu peux aussi démarrer le serveur manuellement avec les commandes ci-dessous.
 
    | Environnement | Commande |
    |---|---|
@@ -13,14 +15,14 @@ EducMaths permet d’organiser les matières du S7 de l’École Centrale Casabl
    | macOS ou Linux | `python3 outils/serveur.py` |
    | Avec uv | `uv run python outils/serveur.py` |
 
-3. Garde le terminal ouvert et ouvre l’[accueil local](http://localhost:8743/index.html). Pour reprendre plus tard, relance le serveur depuis le même dossier. **Ctrl+C** l’arrête.
+5. Si tu as lancé le serveur manuellement, garde le terminal ouvert et ouvre l’[accueil local](http://localhost:8743/index.html). Au premier lancement, l’assistant te demande ton établissement, ton niveau et ta première période avant de charger une bibliothèque de cours.
 
 ### Créer ta première note
 
 1. Dans le menu latéral, clique sur le **＋** à côté de **Matières**. Renseigne **Nom complet**, par exemple « Forum », puis clique sur **Créer la matière**.
 2. Clique sur **＋ Ajouter un cours**, saisis « Conférences » et valide avec **Ajouter**. Ouvre ce cours dans la liste.
 3. Dans l’onglet **Cours**, clique sur **＋ Nouvelle note**, donne-lui le titre « Ouverture » et écris quelques lignes. Attends **Sauvegardé à…** après ta dernière frappe, puis recharge la page et rouvre la note pour vérifier ton installation.
-4. Avec ces noms, ton fichier se trouve dans `S7-2026-2027/Forum/notes/Conférences — Ouverture.md`. Tu peux continuer à écrire au clavier hors ligne tant que le serveur local tourne.
+4. Ton fichier se trouve dans le dossier de bibliothèque choisi lors de la configuration, sous `Forum/notes/Conférences — Ouverture.md`. Tu peux continuer à écrire au clavier tant que le serveur local tourne.
 
 ## Configurer l’IA pour les notes
 
@@ -45,7 +47,7 @@ Les réglages proposent également Claude et Mistral. Les fonctions d’IA trans
 
 ## Sauvegarder ou partager
 
-Pour sauvegarder l’installation, conserve **`data/state.json` et `S7-2026-2027/`**. Le premier contient l’état du profil, le second les notes Markdown et les supports. Le JSON exporté dans les réglages sauvegarde les données de la base du navigateur. Les fichiers Markdown et les supports de bibliothèque se copient séparément.
+Pour sauvegarder l’installation, conserve **`data/state.json` et le dossier de bibliothèque choisi dans le profil**. Le premier contient l’état du profil, le second les notes Markdown et les supports. Le JSON exporté dans les réglages sauvegarde les données de la base du navigateur. Les fichiers Markdown et les supports de bibliothèque se copient séparément.
 
 Pour donner le code à quelqu’un, partage une archive du dépôt. Garde privés les dossiers de données, les exports JSON, les journaux et `js/config.local.js`. Le serveur écoute strictement sur cet ordinateur (`localhost`). [Sauvegarde, maintenance et dépannage](docs/maintenance.md)
 

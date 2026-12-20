@@ -11,6 +11,7 @@ Ce registre recense les fonctionnalités ajoutées, les améliorations d’ergon
 
 | Date | Version / Cycle | Évolution | Type | Fichiers clés |
 |---|---|---|---|---|
+| 2026-12-18 | `3.9.0` | Architecture multi-semestres & cycles (`EV-09`) et plateforme modulaire multi-niveaux / multi-établissements avec profils, packs JSON et import EDT `.xlsx`/`.csv`/`.ics` (`EV-10`) | Fonctionnalité | `js/workspace-config.js`, `outils/workspace_config.py`, `js/db.js`, `js/common.js`, `js/edt-import.js`, `js/app-*.js`, `outils/serveur.py`, `outils/importer_cours.py`, `outils/search_index.py`, `outils/rag_index.py`, `tests/test_workspace_multi_semester.py`, `tests/critical.test.js` |
 | 2026-12-17 | `3.8.0` | Plan de révision ciblé avant examens (`EV-03`) ; détection des examens/rattrapages de toutes les matières (ACSP...) ; échéances enrichies | Fonctionnalité | `js/stats.js`, `js/app-dashboard.js`, `js/edt-import.js`, `index.html` |
 | 2026-12-17 | `3.7.1` | Fiabilisation mise en forme IA : plafond des exemples de style (2 500 / 5 000 car.), timeout Gemini 90 s (`408` → bascule auto) et traces console `[EducMaths IA]` | Correctif | `js/app-cours.js`, `js/ai-gemini.js`, `js/ai-providers.js`, `tests/critical.test.js` |
 | 2026-12-17 | `3.7.0` | Export imprimable / PDF (mode clair + formules KaTeX) et export Markdown `.md` autonome des notes et résumés (`EV-04`) | Fonctionnalité | `js/export-doc.js`, `js/app-cours.js`, `cours.html`, `css/style.css`, `tests/critical.test.js` |
@@ -41,6 +42,20 @@ Ce registre recense les fonctionnalités ajoutées, les améliorations d’ergon
 ---
 
 ## Journal détaillé
+
+### Version 3.9.0 (`2026-12-18`)
+
+#### 1. Architecture multi-semestres et gestion des cycles / années (`EV-09`) & Plateforme modulaire multi-niveaux / multi-établissements (`EV-10`)
+- **Date & référence** : `2026-12-18` · `3.9.0`
+- **Contexte** : Le dossier `S7-2026-2027/`, les libellés d'interface, le filtrage des groupes/électifs d'emploi du temps, les matières de départ et les prompts IA étaient liés au Semestre 7 de l'École Centrale Casablanca.
+- **Solution mise en place** :
+  - **Moteur multi-semestres & profils (`js/workspace-config.js`, `outils/workspace_config.py`)** : gestion des semestres/cycles (`semesters`, `activeSemesterId`), migration transparente sans perte de l'existant S7, création/bascule/archivage/suppression de semestres, 5 modèles d'établissements intégrés (`ecc-ingenieur`, `universite-licence-master`, `cpge-prepa`, `lycee-general`, `generique`), assistant de configuration initiale et export/import de packs JSON expurgés de toute donnée personnelle ou clé API.
+  - **Isolation des données (`js/db.js`, `js/date-utils.js`)** : séparation des matières (`semesterId`, slugs uniques inter-semestres), des emplois du temps (`current` vs `semester::<id>`), des plans hebdomadaires et des exclusions sans incrémenter `DB_VERSION`, tout en gardant la compatibilité complète sans `EM_WORKSPACE`.
+  - **Backend dynamique (`outils/serveur.py`, `outils/importer_cours.py`, `outils/search_index.py`, `outils/rag_index.py`, `outils/regenerer_donnees.py`)** : résolution dynamique du dossier racine par semestre, endpoints `GET /api/library` et `POST /api/semesters/init-dir`, recherche globale et index RAG SQLite isolés par semestre (avec `semester=all` optionnel).
+  - **Import EDT modulaire (`js/edt-import.js`) & interface (`js/common.js`, `assistant.html`, `planning.html`, contrôleurs `app-*.js`)** : parseurs `.csv`, `.ics` (RFC 5545) et `.xlsx` tabulaire/grille, filtres de groupes configurables par regex, sélecteur de semestre et bandeau d'archive dans la barre supérieure, et prompts IA générés dynamiquement depuis le profil et le semestre actifs.
+- **Vérification / Garde-fous** : Tests unitaires et HTTP dédiés dans `tests/test_workspace_multi_semester.py` et `tests/critical.test.js` (aucune modification de `data/` ou `S7-2026-2027/`).
+
+---
 
 ### Version 3.7.0 (`2026-12-17`)
 

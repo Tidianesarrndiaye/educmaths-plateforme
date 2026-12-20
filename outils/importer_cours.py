@@ -41,6 +41,8 @@ car le site sert les fichiers directement depuis là — un dossier ailleurs sur
 """
 import sys, os, re, json, argparse, unicodedata, hashlib, filecmp
 
+import workspace_config
+
 # Certaines consoles Windows (cp1252) plantent sur les emoji/accents utilisés dans
 # les messages ci-dessous : on force stdout/stderr en UTF-8 quand c'est possible.
 for _stream in (sys.stdout, sys.stderr):
@@ -232,15 +234,36 @@ def iter_correction_files(subject_dir):
                 yield os.path.join(current, entry)
 
 
-def detect_known_subject(folder_name):
+def detect_known_subject(folder_name, use_legacy_ecc=True, custom_patterns=None):
     folder_slug = slugify(folder_name)
+    if isinstance(custom_patterns, dict):
+        for slug, pattern in custom_patterns.items():
+            if not pattern:
+                continue
+            try:
+                if re.search(str(pattern), folder_name, re.IGNORECASE) or folder_slug == slugify(str(slug)):
+                    if use_legacy_ecc:
+                        for meta in KNOWN_SUBJECTS:
+                            if meta["slug"] == slug or re.search(meta["pattern"], folder_name, re.IGNORECASE) or folder_slug == meta["slug"]:
+                                return {**meta, "slug": slug}
+                    return {
+                        "slug": slug,
+                        "name": folder_name,
+                        "shortName": folder_name,
+                        "prof": "",
+                        "color": "",
+                    }
+            except re.error:
+                continue
+    if not use_legacy_ecc:
+        return None
     for meta in KNOWN_SUBJECTS:
         if re.search(meta["pattern"], folder_name, re.IGNORECASE) or folder_slug == meta["slug"]:
             return meta
     return None
 
 
-def subject_source_folders(subject):
+def subject_source_folders(subject, library_dir=None):
     """Dossiers explicitement associés à une matière, sans accéder au disque."""
     folders = []
     for folder in [subject.get("sourceFolder"), *(subject.get("sourceFolders") or [])]:
@@ -248,9 +271,15 @@ def subject_source_folders(subject):
             folders.append(folder)
     for course in subject.get("courses", []):
         path = course.get("libraryFile") or ""
-        if path.startswith("S7-2026-2027/"):
-            folder = path.split("/", 2)[1]
-            if folder not in folders:
+        if library_dir:
+            prefix = library_dir.rstrip("/") + "/"
+            if path.startswith(prefix):
+                folder = path[len(prefix):].split("/", 1)[0]
+                if folder and folder not in folders:
+                    folders.append(folder)
+        else:
+            _lib_dir, folder = workspace_config.extract_library_parts(path)
+            if folder and folder not in folders:
                 folders.append(folder)
     return folders
 
@@ -260,9 +289,9 @@ def subject_labels(subject):
             if isinstance(value := subject.get(key), str) and value.strip()}
 
 
-def resolve_folder_meta(folder, subjects, previous_library=None, used_colors=None):
+def resolve_folder_meta(folder, subjects, previous_library=None, use_legacy_ecc=True, custom_patterns=None, used_colors=None):
     """Réutilise l'identité enregistrée sur la plateforme avant d'en inventer une."""
-    known = detect_known_subject(folder)
+    known = detect_known_subject(folder, use_legacy_ecc=use_legacy_ecc, custom_patterns=custom_patterns)
     labels = {slugify(folder)} | (subject_labels(known) if known else set())
     candidates = []
     for subject in subjects:
@@ -452,6 +481,20 @@ def collect_td_corrections(subject_dir):
     return corrections
 
 
+def load_existing_library_dir(js_path):
+    if not os.path.exists(js_path):
+        return None
+    with open(js_path, encoding="utf-8") as library_file:
+        text = library_file.read()
+    m = re.search(r"window\.COURSE_LIBRARY_DIR\s*=\s*(\".*?\");", text)
+    if not m:
+        return None
+    try:
+        return json.loads(m.group(1))
+    except Exception:
+        return None
+
+
 def load_existing_library(js_path):
     if not os.path.exists(js_path):
         return {}
@@ -466,15 +509,21 @@ def load_existing_library(js_path):
         return {}
 
 
-def write_library(js_path, library):
+def write_library(js_path, library, library_dir=None):
     # Écriture atomique : le serveur peut la déclencher pendant qu'une page charge
     # js/data-library.js, qui ne doit jamais être servi à moitié écrit.
+    # IMPORTANT : window.COURSE_LIBRARY_DIR est écrit AVANT window.COURSE_LIBRARY = {...};
+    # pour préserver la structure JSON après le marqueur "window.COURSE_LIBRARY = ".
     tmp_path = js_path + ".tmp"
+    eff_dir = library_dir or workspace_config.DEFAULT_LIBRARY_DIR
     with open(tmp_path, "w", encoding="utf-8") as f:
         f.write("// Régénéré par outils/importer_cours.py — NE PAS éditer à la main.\n")
-        f.write("// Bibliothèque des chapitres/documents de cours trouvés dans S7-2026-2027/.\n")
+        f.write(f"// Bibliothèque des chapitres/documents de cours trouvés dans {eff_dir}/.\n")
         f.write("// js/db.js fusionne ce contenu dans les matières existantes à chaque\n")
         f.write("// chargement du site (sans jamais toucher tes notes/TDs/tests déjà faits).\n")
+        f.write("window.COURSE_LIBRARY_DIR = ")
+        json.dump(eff_dir, f, ensure_ascii=False)
+        f.write(";\n")
         f.write("window.COURSE_LIBRARY = ")
         json.dump(library, f, ensure_ascii=False, indent=1)
         f.write(";\n")
@@ -492,7 +541,7 @@ def to_repo_relative(src, repo_root):
     return rel_path
 
 
-def import_subject(subject_dir, slug, meta, repo_root, library, log=print):
+def import_subject(subject_dir, slug, meta, repo_root, library, log=print, library_dir=None):
     log(f"-> {meta.get('name', slug)} ({slug})")
     files = collect_eligible_files(subject_dir, log)
 
@@ -585,7 +634,9 @@ def import_subject(subject_dir, slug, meta, repo_root, library, log=print):
         existing["sourceFolders"].append(folder)
     for section in ("chapters", "tdStatements", "correctionStatements", "complements"):
         records = existing.setdefault(section, [])
-        prefix = "S7-2026-2027/" + folder + "/"
+        rel_subject_dir = os.path.relpath(subject_dir, repo_root).replace(os.sep, "/").strip("/")
+        effective_lib_dir = library_dir or (rel_subject_dir.split("/", 1)[0] if "/" in rel_subject_dir else workspace_config.DEFAULT_LIBRARY_DIR)
+        prefix = f"{effective_lib_dir}/{folder}/"
         records[:] = [record for record in records if not record["file"].startswith(prefix)]
         for record in incoming[section]:
             # Les copies identiques dans les deux dossiers n'apparaissent qu'une
@@ -620,31 +671,48 @@ def library_files(library):
     return files
 
 
-def sync_library(repo_root=REPO_ROOT, log=print):
-    """Rescanne tout S7-2026-2027/ et régénère js/data-library.js (cas par défaut du script,
-    sans argument) : les dossiers connus gardent leurs métadonnées, un nouveau dossier
-    devient automatiquement une matière. Appelée aussi par le serveur (au démarrage et via
-    le bouton d'import du site). Retourne {"files": total, "added": [{"subject", "label",
-    "file"}, ...]} où "added" liste les fichiers apparus depuis la synchronisation précédente."""
-    src_root = os.path.join(repo_root, "S7-2026-2027")
+def sync_library(repo_root=REPO_ROOT, log=print, library_dir=None, semester_id=None, allow_empty=False, write_js=True):
+    """Rescanne le dossier de bibliothèque actif (ou spécifié) et régénère js/data-library.js.
+    Les dossiers connus gardent leurs métadonnées, un nouveau dossier devient automatiquement une matière.
+    Retourne {"files", "added", "removed", "changed", "subjectsAdded", "library", "libraryDir", "semesterId"}."""
+    settings_map = workspace_config.load_settings_map(repo_root)
+    active_sem = workspace_config.get_active_semester(repo_root, semester_id=semester_id, settings_map=settings_map)
+    resolved_semester_id = semester_id or active_sem["id"]
+    if library_dir is None:
+        library_dir = active_sem.get("libraryDir") or workspace_config.DEFAULT_LIBRARY_DIR
+    if not workspace_config.is_safe_library_dir(library_dir):
+        raise ValueError(f"Nom de dossier de bibliothèque invalide : {library_dir!r}")
+
+    src_root = os.path.join(repo_root, library_dir)
     if not os.path.isdir(src_root):
         raise FileNotFoundError(f"Dossier introuvable : {src_root}")
     js_path = os.path.join(repo_root, "js", "data-library.js")
-    previous_library = load_existing_library(js_path)
+    prev_dir = load_existing_library_dir(js_path)
+    previous_library = load_existing_library(js_path) if (prev_dir is None and library_dir == workspace_config.DEFAULT_LIBRARY_DIR) or prev_dir == library_dir else {}
     previous = library_files(previous_library)
-    subjects = load_saved_subjects(repo_root)
+    all_subjects = load_saved_subjects(repo_root)
+    subjects = workspace_config.filter_subjects_for_semester(all_subjects, resolved_semester_id)
+    profile = workspace_config.get_workspace_profile(repo_root, settings_map=settings_map)
+    use_legacy_ecc = (
+        profile.get("useLegacyEccSeed", True) is not False
+        and (not profile or profile.get("edtAdapter", "ecc") == "ecc" or library_dir == workspace_config.DEFAULT_LIBRARY_DIR)
+    )
+    if profile and profile.get("useLegacyEccSeed") is False:
+        use_legacy_ecc = False
+    custom_patterns = profile.get("subjectPatterns") if isinstance(profile.get("subjectPatterns"), dict) else None
 
     # Conserve en priorité les chemins déjà utilisés afin de garder les liens des
     # cours et leurs notes, même si un deuxième dossier synonyme a été ajouté.
     preferred_folders = []
     for subject in subjects:
-        preferred_folders.extend(subject_source_folders(subject))
+        preferred_folders.extend(subject_source_folders(subject, library_dir=library_dir))
+    lib_prefix = library_dir + "/"
     for entry in previous_library.values():
         if entry.get("subjectMeta", {}).get("sourceFolder"):
             preferred_folders.append(entry["subjectMeta"]["sourceFolder"])
         for section in ("chapters", "tdStatements", "correctionStatements", "complements"):
             preferred_folders.extend(record["file"].split("/", 2)[1] for record in entry.get(section, [])
-                                     if record.get("file", "").startswith("S7-2026-2027/"))
+                                     if record.get("file", "").startswith(lib_prefix))
     preferred_folders = list(dict.fromkeys(preferred_folders))
 
     def folder_order(folder):
@@ -656,29 +724,42 @@ def sync_library(repo_root=REPO_ROOT, log=print):
         full = os.path.join(src_root, entry)
         if not os.path.isdir(full) or entry.startswith((".", "_")):
             continue
-        meta = resolve_folder_meta(entry, subjects, previous_library, used_colors=used_colors)
+        meta = resolve_folder_meta(
+            entry, subjects, previous_library,
+            use_legacy_ecc=use_legacy_ecc,
+            custom_patterns=custom_patterns,
+            used_colors=used_colors,
+        )
         if meta.get("color"):
             used_colors.append(meta["color"])
-        import_subject(full, meta["slug"], meta, repo_root, library, log=log)
-    if not library:
-        raise ValueError("Aucun sous-dossier de matière trouvé dans S7-2026-2027/.")
+        import_subject(full, meta["slug"], meta, repo_root, library, log=log, library_dir=library_dir)
+    if not library and not allow_empty:
+        raise ValueError(f"Aucun sous-dossier de matière trouvé dans {library_dir}/.")
 
-    write_library(js_path, library)
+    if write_js:
+        os.makedirs(os.path.dirname(js_path), exist_ok=True)
+        write_library(js_path, library, library_dir=library_dir)
     current = library_files(library)
     added = [{"subject": subject, "label": label, "file": file}
              for file, (subject, label) in current.items() if file not in previous]
     removed = [{"subject": subject, "label": label, "file": file}
                for file, (subject, label) in previous.items() if file not in current]
     return {"files": len(current), "added": added, "removed": removed,
-            "changed": library != previous_library,
+            "changed": library != previous_library or prev_dir != library_dir,
             "subjectsAdded": [slug for slug in library if slug not in previous_library],
-            "library": library}
+            "library": library,
+            "libraryDir": library_dir,
+            "semesterId": resolved_semester_id}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("dossier", nargs="?", default=None,
-                         help="Dossier d'une matière, ou dossier racine (par défaut : S7-2026-2027/ à la racine du projet)")
+                         help="Dossier d'une matière, ou dossier racine (par défaut : dossier du semestre actif)")
+    parser.add_argument("--library-dir", dest="library_dir", default=None,
+                        help="Dossier racine de bibliothèque du semestre (ex: S8-2026-2027)")
+    parser.add_argument("--semester", dest="semester_id", default=None,
+                        help="Identifiant du semestre cible (ex: s8-2026-2027)")
     parser.add_argument("--slug", help="Identifiant de la matière (obligatoire si non reconnue automatiquement)")
     parser.add_argument("--name", help="Nom complet de la matière")
     parser.add_argument("--short", dest="short_name", help="Nom court de la matière")
@@ -687,18 +768,19 @@ def main():
     args = parser.parse_args()
 
     repo_root = REPO_ROOT
-    src_root = os.path.abspath(args.dossier) if args.dossier else os.path.join(repo_root, "S7-2026-2027")
+    active_lib_dir = args.library_dir or workspace_config.get_active_library_dir(repo_root, semester_id=args.semester_id)
+    src_root = os.path.abspath(args.dossier) if args.dossier else os.path.join(repo_root, active_lib_dir)
 
     if not os.path.isdir(src_root):
         sys.exit(
             f"Dossier introuvable : {src_root}\n"
-            "Crée le dossier S7-2026-2027/ à la racine du projet et organise-le par matière\n"
-            "(ex: S7-2026-2027/Bifurcation/Cours/...), puis relance ce script."
+            f"Crée le dossier {active_lib_dir}/ à la racine du projet et organise-le par matière\n"
+            f"(ex: {active_lib_dir}/Algebre/Cours/...), puis relance ce script."
         )
 
     if not args.dossier and not args.slug:
         try:
-            result = sync_library(repo_root)
+            result = sync_library(repo_root, library_dir=args.library_dir, semester_id=args.semester_id)
         except ValueError as exc:
             sys.exit(f"{exc}\nPointe vers le dossier d'une matière, ou précise --slug et --name.")
         print(f"\nOK : js/data-library.js mis à jour ({len(result['added'])} nouveau(x) fichier(s)). Recharge le site dans ton navigateur pour voir le contenu.")

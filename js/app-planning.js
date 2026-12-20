@@ -5,61 +5,70 @@
 (function () {
 const DAY_NAMES = ["Lun", "Mar", "Mer", "Jeu", "Ven"];
 let CURRENT_WEEK_IDX = 0;
-let MY_GROUP = "";
-let MY_LANG_GROUP = "";
+let ACTIVE_PROFILE = null;
+let ACTIVE_GROUP_VALUES = {};
 let MOUNT_SEQ = 0;
-
-// Une ligne d'EDT propre à un groupe TD/TP commence par "GRPTD<n>" (parfois "GRPTD3EDP..."
-// sans tiret, ou "GRPTD2 -..." avec un espace). Les cours de langues utilisent un tout autre
-// système, indépendant, numéroté 1 à 12 : "G1 ANG : ...", "G12  FR :...". Les CM/examens/
-// rattrapages n'ont aucun de ces préfixes et concernent tout le monde : toujours affichés.
-const GRPTD_RE = /^GRPTD\s*(\d)/i;
-const GLANG_RE = /^G\s*(\d{1,2})\s*(?:ANG|FR)\b/i;
+let WORKSPACE_HANDLER = null;
 
 function filterEntriesForMyGroup(entries) {
-  return entries.filter((t) => {
-    const trimmed = t.trim();
-    const mTd = GRPTD_RE.exec(trimmed);
-    if (mTd) return !MY_GROUP || mTd[1] === MY_GROUP;
-    const mLang = GLANG_RE.exec(trimmed);
-    if (mLang) return !MY_LANG_GROUP || mLang[1] === MY_LANG_GROUP;
-    return true;
-  });
+  if (typeof window !== "undefined" && window.EM_WORKSPACE?.filterScheduleEntries) {
+    return window.EM_WORKSPACE.filterScheduleEntries(entries, ACTIVE_GROUP_VALUES, ACTIVE_PROFILE);
+  }
+  return entries;
+}
+
+function weekPlanKey(idx) {
+  if (typeof window !== "undefined" && window.EM_WORKSPACE?.weekPlanSettingKey) {
+    return window.EM_WORKSPACE.weekPlanSettingKey(idx);
+  }
+  return `weekplan::${idx}`;
 }
 
 async function populateWeekSelect() {
   const weeks = await EM_DB.getScheduleWeeks();
   const sel = document.getElementById("week-select");
-  // Le détail des dates de la semaine est déjà affiché juste en-dessous (#week-range) :
-  // ici on garde le texte court pour que toute la barre d'outils tienne sur une ligne.
+  if (!weeks.length) {
+    sel.innerHTML = '<option value="0">Aucune semaine</option>';
+    return;
+  }
   sel.innerHTML = weeks.map((w, i) => `<option value="${i}">Semaine ${i + 1}</option>`).join("");
 }
 
 async function renderImportInfo() {
   const meta = await EM_DB.getScheduleMeta();
+  const weeks = await EM_DB.getScheduleWeeks();
   const box = document.getElementById("import-info");
   if (meta.importedAt) {
     box.textContent = `Dernier EDT importé : "${meta.fileName}" le ${new Date(meta.importedAt).toLocaleString("fr-FR")}.`;
+  } else if (weeks.length) {
+    box.textContent = "Trame par défaut affichée — importe ton fichier (.xlsx, .csv ou .ics) pour la remplacer.";
   } else {
-    box.textContent = "Aucun EDT importé pour l'instant — le site affiche encore la trame du fichier exemple de l'année dernière.";
+    box.textContent = "Aucun emploi du temps importé pour cette période — choisis un fichier (.xlsx, .csv ou .ics).";
   }
 }
 
 async function renderWeek(idx) {
   const weeks = await EM_DB.getScheduleWeeks();
+  const table = document.getElementById("edt-table");
+  const rangeEl = document.getElementById("week-range");
+  if (!weeks.length) {
+    CURRENT_WEEK_IDX = 0;
+    rangeEl.textContent = "Aucun emploi du temps chargé pour ce semestre";
+    table.innerHTML = '<tbody><tr><td style="padding:20px; color:var(--muted); text-align:center;">Importe un emploi du temps (.xlsx, .csv ou .ics) ci-dessus pour afficher la grille hebdomadaire.</td></tr></tbody>';
+    await loadSavedPlan(0);
+    return;
+  }
   CURRENT_WEEK_IDX = Math.max(0, Math.min(idx, weeks.length - 1));
   document.getElementById("week-select").value = String(CURRENT_WEEK_IDX);
 
   const week = weeks[CURRENT_WEEK_IDX];
   const start = await EM_DATE.getWeekGridStart();
   const dates = DAY_NAMES.map((_, d) => EM_DATE.addDays(start, CURRENT_WEEK_IDX * 7 + d));
-  document.getElementById("week-range").textContent =
-    `Semaine ${CURRENT_WEEK_IDX + 1} — du ${EM_COMMON.fmtDate(dates[0])} au ${EM_COMMON.fmtDate(dates[4])}`;
+  rangeEl.textContent = `Semaine ${CURRENT_WEEK_IDX + 1} — du ${EM_COMMON.fmtDate(dates[0])} au ${EM_COMMON.fmtDate(dates[4])}`;
 
   const todayIso = new Date().toISOString().slice(0, 10);
   const todayIdx = dates.indexOf(todayIso);
 
-  const table = document.getElementById("edt-table");
   let html = "<thead><tr><th>Horaire</th>" +
     DAY_NAMES.map((d, i) => `<th class="${i === todayIdx ? "today-col" : ""}">${d}<br>${EM_COMMON.fmtDate(dates[i])}</th>`).join("") +
     "</tr></thead><tbody>";
@@ -80,7 +89,7 @@ async function renderWeek(idx) {
 }
 
 async function loadSavedPlan(idx) {
-  const saved = await EM_DB.getSetting(`weekplan::${idx}`, null);
+  const saved = await EM_DB.getSetting(weekPlanKey(idx), null);
   const box = document.getElementById("plan-box");
   if (saved) {
     box.innerHTML = `<div style="color:var(--muted); font-size:12px; margin-bottom:8px;">Généré le ${new Date(saved.generatedAt).toLocaleString("fr-FR")}</div><div class="markdown-body" id="plan-text"></div>`;
@@ -96,6 +105,7 @@ async function generatePlan() {
   btn.textContent = "Génération en cours...";
   try {
     const weeks = await EM_DB.getScheduleWeeks();
+    if (!weeks.length) throw new Error("Importe d'abord un emploi du temps ou ajoute des matières.");
     const week = weeks[CURRENT_WEEK_IDX];
     const start = await EM_DATE.getWeekGridStart();
     const dates = DAY_NAMES.map((_, d) => EM_DATE.addDays(start, CURRENT_WEEK_IDX * 7 + d));
@@ -111,16 +121,23 @@ async function generatePlan() {
     }
 
     const overall = await EM_STATS.computeOverallStats();
-    let statsText = "État d'avancement actuel en mathématiques :\n";
+    let statsText = "État d'avancement actuel :\n";
     for (const s of overall.perSubject) {
       statsText += `- ${s.subject.shortName} : ${s.completionPct}% des cours terminés, niveau ${s.level.label}` +
         (s.avgTestScore !== null ? `, moyenne tests ${s.avgTestScore}%` : ", pas encore de test") + "\n";
     }
 
+    const intro = window.EM_WORKSPACE?.buildAiSystemIntro
+      ? window.EM_WORKSPACE.buildAiSystemIntro("planning", {
+          profile: ACTIVE_PROFILE,
+          semester: window.EM_WORKSPACE.getActiveSemesterSync(),
+          subjects: overall.perSubject.map((p) => p.subject),
+        })
+      : "Tu es un assistant pédagogique. ";
+
     const { text } = await EM_AI.callAI({
       system:
-        "Tu es un assistant pédagogique pour un étudiant ingénieur en cycle Centrale (S7), spécialisé en mathématiques appliquées " +
-        "(bifurcation de structures, équations aux dérivées partielles, optimisation stochastique). " +
+        intro +
         "Tu proposes des plannings de travail personnel réalistes, concis, avec des créneaux concrets (jour + heure) qui tiennent " +
         "compte des cours déjà présents à l'emploi du temps (ne propose rien pendant les créneaux occupés). " +
         "Réponds en français, de façon structurée, style clair et direct. " +
@@ -138,7 +155,7 @@ async function generatePlan() {
       maxTokens: 1200,
     });
 
-    await EM_DB.setSetting(`weekplan::${CURRENT_WEEK_IDX}`, { text, generatedAt: new Date().toISOString() });
+    await EM_DB.setSetting(weekPlanKey(CURRENT_WEEK_IDX), { text, generatedAt: new Date().toISOString() });
     await loadSavedPlan(CURRENT_WEEK_IDX);
     EM_COMMON.toast("Planning généré ✅");
   } catch (err) {
@@ -163,7 +180,13 @@ async function handleImportFile(file) {
   btn.disabled = true;
   label.textContent = "Lecture du fichier...";
   try {
-    const { weeks, updatedSlugs } = await EM_EDT_IMPORT.importEdtFile(file);
+    const { weeks, updatedSlugs, detectedStartDate } = await EM_EDT_IMPORT.importEdtFile(file);
+    if (detectedStartDate && window.EM_WORKSPACE) {
+      const activeSem = await window.EM_WORKSPACE.getActiveSemester();
+      if (activeSem && !activeSem.isLegacyDefault && !activeSem.endDate) {
+        await window.EM_WORKSPACE.updateSemester(activeSem.id, { startDate: detectedStartDate });
+      }
+    }
     await populateWeekSelect();
     await renderImportInfo();
     await renderWeek(0);
@@ -175,59 +198,94 @@ async function handleImportFile(file) {
     EM_COMMON.toast("Erreur d'import : " + err.message, 6000);
   } finally {
     btn.disabled = false;
-    label.textContent = "Choisir un fichier .xlsx";
+    label.textContent = "Choisir un fichier (.xlsx, .csv, .ics)";
+  }
+}
+
+async function renderDynamicGroupFilters(seq) {
+  const container = document.getElementById("edt-group-filters");
+  if (!container) return;
+  const filters = Array.isArray(ACTIVE_PROFILE?.groupFilters) ? ACTIVE_PROFILE.groupFilters : [];
+  if (!filters.length) {
+    container.innerHTML = "";
+    return;
+  }
+  container.innerHTML = filters.map((f, idx) => {
+    const selectId = f.domId || `group-filter-select-${f.id || idx}`;
+    const opts = [
+      '<option value="">Tous</option>',
+      ...(f.options || []).map((o) => `<option value="${EM_COMMON.escapeHtml(o.value)}">${EM_COMMON.escapeHtml(o.label || o.value)}</option>`),
+    ].join("");
+    return `<label>${EM_COMMON.escapeHtml(f.label)} <select id="${EM_COMMON.escapeHtml(selectId)}" data-group-filter-id="${EM_COMMON.escapeHtml(f.id)}">${opts}</select></label>`;
+  }).join("");
+
+  if (seq !== MOUNT_SEQ) return;
+  for (const f of filters) {
+    const selectId = f.domId || `group-filter-select-${f.id}`;
+    const sel = document.getElementById(selectId);
+    if (!sel) continue;
+    const key = f.settingKey || `group_filter::${f.id}`;
+    const val = ACTIVE_GROUP_VALUES[f.id] ?? "";
+    sel.value = val;
+    sel.addEventListener("change", async (e) => {
+      ACTIVE_GROUP_VALUES[f.id] = e.target.value;
+      await EM_DB.setSetting(key, ACTIVE_GROUP_VALUES[f.id]);
+      await renderWeek(CURRENT_WEEK_IDX);
+    });
   }
 }
 
 async function mount() {
   const seq = ++MOUNT_SEQ;
   EM_COMMON.ensureSidebar("planning");
+  if (window.EM_WORKSPACE) {
+    await window.EM_WORKSPACE.ensureInitialized();
+    ACTIVE_PROFILE = await window.EM_WORKSPACE.getProfile();
+    ACTIVE_GROUP_VALUES = await window.EM_WORKSPACE.getGroupFilterValues(ACTIVE_PROFILE);
+  }
+  if (seq !== MOUNT_SEQ) return;
+  await renderDynamicGroupFilters(seq);
+  if (seq !== MOUNT_SEQ) return;
   await populateWeekSelect();
   if (seq !== MOUNT_SEQ) return;
   await renderImportInfo();
   if (seq !== MOUNT_SEQ) return;
 
-  MY_GROUP = await EM_DB.getSetting("mon_groupe_td", "2");
-  if (seq !== MOUNT_SEQ) return;
-  document.getElementById("my-group-select").value = MY_GROUP;
-
-  const langSelect = document.getElementById("my-lang-group-select");
-  langSelect.innerHTML = '<option value="">Tous</option>' +
-    Array.from({ length: 12 }, (_, i) => i + 1).map((n) => `<option value="${n}">Groupe ${n}</option>`).join("");
-  MY_LANG_GROUP = await EM_DB.getSetting("mon_groupe_langue", "12");
-  if (seq !== MOUNT_SEQ) return;
-  langSelect.value = MY_LANG_GROUP;
-
   const weeks = await EM_DB.getScheduleWeeks();
-  const defaultIdx = await EM_DATE.currentWeekIndex(weeks.length - 1);
+  const defaultIdx = weeks.length ? await EM_DATE.currentWeekIndex(weeks.length - 1) : 0;
   if (seq !== MOUNT_SEQ) return;
   await renderWeek(defaultIdx);
   if (seq !== MOUNT_SEQ) return;
 
-  document.getElementById("week-select").addEventListener("change", (e) => renderWeek(Number(e.target.value)));
-  document.getElementById("prev-week").addEventListener("click", () => renderWeek(CURRENT_WEEK_IDX - 1));
-  document.getElementById("next-week").addEventListener("click", () => renderWeek(CURRENT_WEEK_IDX + 1));
-  document.getElementById("gen-plan-btn").addEventListener("click", generatePlan);
-  document.getElementById("my-group-select").addEventListener("change", async (e) => {
-    MY_GROUP = e.target.value;
-    await EM_DB.setSetting("mon_groupe_td", MY_GROUP);
-    await renderWeek(CURRENT_WEEK_IDX);
-  });
-  document.getElementById("my-lang-group-select").addEventListener("change", async (e) => {
-    MY_LANG_GROUP = e.target.value;
-    await EM_DB.setSetting("mon_groupe_langue", MY_LANG_GROUP);
-    await renderWeek(CURRENT_WEEK_IDX);
-  });
+  document.getElementById("week-select").onchange = (e) => renderWeek(Number(e.target.value));
+  document.getElementById("prev-week").onclick = () => renderWeek(CURRENT_WEEK_IDX - 1);
+  document.getElementById("next-week").onclick = () => renderWeek(CURRENT_WEEK_IDX + 1);
+  document.getElementById("gen-plan-btn").onclick = generatePlan;
 
-  document.getElementById("import-edt-input").addEventListener("change", (e) => {
+  document.getElementById("import-edt-input").onchange = (e) => {
     const file = e.target.files[0];
     if (file) handleImportFile(file);
     e.target.value = "";
-  });
+  };
+  EM_COMMON.renderArchiveBanner?.();
+  if (!WORKSPACE_HANDLER) {
+    WORKSPACE_HANDLER = () => {
+      if (document.getElementById("edt-table")) {
+        mount();
+      }
+    };
+    document.addEventListener("em:semesterchange", WORKSPACE_HANDLER);
+    document.addEventListener("em:workspacechange", WORKSPACE_HANDLER);
+  }
 }
 
 function unmount() {
   MOUNT_SEQ++;
+  if (WORKSPACE_HANDLER) {
+    document.removeEventListener("em:semesterchange", WORKSPACE_HANDLER);
+    document.removeEventListener("em:workspacechange", WORKSPACE_HANDLER);
+    WORKSPACE_HANDLER = null;
+  }
 }
 
 if (window.EM_ROUTER) {

@@ -223,7 +223,7 @@
 
       <div class="grid cols-2" style="margin-top:14px;">
         <div class="field">
-          <label class="field-label">Date de rentrée S7</label>
+          <label class="field-label" id="s-semester-start-label">Date de rentrée du semestre actif</label>
           <input type="text" id="s-semester-start" placeholder="AAAA-MM-JJ" />
         </div>
         <div class="field">
@@ -248,9 +248,99 @@
       </div>
 
       <hr class="sep" />
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <div>
+          <h3 style="font-size:14px; margin:0;">Semestres &amp; Cycles (EV-09)</h3>
+          <p style="font-size:12px; color:var(--muted); margin:4px 0 0;">
+            Crée, active, modifie ou archive tes semestres et années académiques sans perdre les données précédentes.
+          </p>
+        </div>
+        <button class="btn sm primary" id="ws-new-semester-btn" type="button">＋ Nouveau semestre / cycle</button>
+      </div>
+      <div id="ws-semesters-list" class="workspace-list"></div>
+
+      <hr class="sep" />
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <div>
+          <h3 style="font-size:14px; margin:0;">Profil d’établissement &amp; Niveau (EV-10)</h3>
+          <p style="font-size:12px; color:var(--muted); margin:4px 0 0;">
+            Adapte les libellés, les filtres d’emploi du temps et le contexte IA à ton établissement, niveau ou filière.
+          </p>
+        </div>
+        <button class="btn sm" id="ws-wizard-btn" type="button">🧭 Assistant de configuration</button>
+      </div>
+      <div class="grid cols-2" style="margin-top:10px;">
+        <div class="field">
+          <label class="field-label" for="p-preset">Modèle prédéfini</label>
+          <div style="display:flex; gap:6px;">
+            <select id="p-preset" style="flex:1;"></select>
+            <button type="button" class="btn sm" id="p-apply-preset-btn">Appliquer</button>
+          </div>
+        </div>
+        <div class="field">
+          <label class="field-label" for="p-edt-adapter">Adaptateur d’emploi du temps</label>
+          <select id="p-edt-adapter">
+            <option value="generic">Générique (tout établissement — CSV / ICS / Excel)</option>
+            <option value="ecc">ECC Casablanca (groupes TD/Langues &amp; électifs DI-3)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label class="field-label" for="p-app-name">Nom de la plateforme</label>
+          <input type="text" id="p-app-name" placeholder="EducMaths" />
+        </div>
+        <div class="field">
+          <label class="field-label" for="p-student-name">Prénom / Nom (accueil)</label>
+          <input type="text" id="p-student-name" placeholder="Ex. Prénom Nom" />
+        </div>
+        <div class="field">
+          <label class="field-label" for="p-institution">Établissement</label>
+          <input type="text" id="p-institution" placeholder="Ex. Université, Lycée, École..." />
+        </div>
+        <div class="field">
+          <label class="field-label" for="p-institution-short">Libellé court (barre supérieure)</label>
+          <input type="text" id="p-institution-short" placeholder="Ex. L3 Maths" />
+        </div>
+        <div class="field">
+          <label class="field-label" for="p-level">Niveau / Cycle</label>
+          <input type="text" id="p-level" placeholder="Ex. Cycle ingénieur, Licence 3, Terminale" />
+        </div>
+        <div class="field">
+          <label class="field-label" for="p-track">Filière / Spécialité</label>
+          <input type="text" id="p-track" placeholder="Ex. Mathématiques appliquées" />
+        </div>
+        <div class="field">
+          <label class="field-label" for="p-domain-label">Libellé indicateur principal</label>
+          <input type="text" id="p-domain-label" placeholder="Ex. Maths, Cours, Sciences" />
+        </div>
+        <div class="field">
+          <label class="field-label" for="p-highlight-keywords">Mots-clés mis en valeur dans l’EDT (virgules)</label>
+          <input type="text" id="p-highlight-keywords" placeholder="Ex. maths, analyse, algèbre" />
+        </div>
+      </div>
+      <div class="field">
+        <label class="field-label" for="p-ai-persona">Contexte pédagogique envoyé à l’IA</label>
+        <input type="text" id="p-ai-persona" placeholder="Ex. un étudiant en Licence 3 de mathématiques" />
+      </div>
+      <div class="field">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+          <label class="field-label" style="margin:0;">Filtres de groupes EDT</label>
+          <button type="button" class="btn sm ghost" id="p-add-group-filter-btn">＋ Ajouter un filtre</button>
+        </div>
+        <div id="p-group-filters-list"></div>
+      </div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;">
+        <button class="btn primary sm" id="p-save-profile-btn" type="button">Enregistrer le profil</button>
+        <button class="btn sm" id="p-export-pack-btn" type="button">⬇️ Exporter un pack de profil (.json)</button>
+        <label class="btn sm" style="cursor:pointer;">
+          ⬆️ Importer un pack de profil (.json)
+          <input type="file" id="p-import-pack-input" accept=".json" style="display:none;" />
+        </label>
+      </div>
+
+      <hr class="sep" />
       <h3 style="font-size:14px;">Index RAG (recherche dans les cours)</h3>
       <p style="font-size:12px; color:var(--muted); line-height:1.5;">
-        Recherche hybride locale (SQLite FTS5 BM25 + embeddings Ollama local ou Gemini mis en cache dans <code>data/rag_index.sqlite</code>) sur tes PDF, notes et résumés de <code>S7-2026-2027/</code>. Les extraits déjà vectorisés ne sont jamais recalculés.
+        Recherche hybride locale (SQLite FTS5 BM25 + embeddings Ollama local ou Gemini mis en cache dans <code>data/rag_index.sqlite</code>) sur tes PDF, notes et résumés de <code id="rag-library-dir-label">dossier actif</code>. Les extraits déjà vectorisés ne sont jamais recalculés.
       </p>
       <div id="rag-status-text" style="font-size:12px; color:var(--muted); margin-bottom:8px;">Vérification de l’index RAG…</div>
       <div class="field" style="max-width:340px; margin-bottom:8px;">
@@ -335,7 +425,7 @@
             <select id="ctx-rag-scope">
               <option value="none">Désactivé (cours seul)</option>
               <option value="subject">📚 Toute la matière du cours</option>
-              <option value="all">🌐 Tout le semestre S7</option>
+              <option value="all" id="ctx-rag-all-opt">🌐 Tout le semestre actif</option>
             </select>
           </div>
           <hr class="sep" />
@@ -351,6 +441,7 @@
 <script src="js/data-library.js"></script>
 <script src="js/data-quizzes.js"></script>
 <script src="js/db.js"></script>
+<script src="js/workspace-config.js"></script>
 <script src="js/date-utils.js"></script>
 <script src="js/config.local.js"></script>
 <script src="js/claude-api.js"></script>

@@ -3,59 +3,58 @@
    ============================================================ */
 
 (function () {
-const FIRST_NAME = "Ahmed Tidiane Sarr";
-const LAST_NAME = "NDIAYE";
-const MATH_KEYWORDS = ["bifurcation", "dérivées partielles", "optimisation stochastique", "edp"];
 let MOUNT_SEQ = 0;
-
-// Même logique que dans app-planning.js : une ligne d'EDT propre à un groupe TD/TP
-// commence par "GRPTD<n>" ; les cours de langues utilisent leur propre numérotation
-// 1 à 12 ("G1 ANG : ...", "G12 FR : ..."). Sans ce filtre, la carte "Aujourd'hui"
-// affiche les créneaux de TOUS les groupes au lieu de ceux de l'utilisateur.
-const GRPTD_RE = /^GRPTD\s*(\d)/i;
-const GLANG_RE = /^G\s*(\d{1,2})\s*(?:ANG|FR)\b/i;
-let MY_GROUP = "2";
-let MY_LANG_GROUP = "12";
+let ACTIVE_GROUP_VALUES = {};
+let ACTIVE_PROFILE = null;
+let WORKSPACE_HANDLER = null;
+let INITIAL_SETUP_PROMPTED = false;
 
 function filterEntriesForMyGroup(entries) {
-  return entries.filter((t) => {
-    const trimmed = t.trim();
-    const mTd = GRPTD_RE.exec(trimmed);
-    if (mTd) return !MY_GROUP || mTd[1] === MY_GROUP;
-    const mLang = GLANG_RE.exec(trimmed);
-    if (mLang) return !MY_LANG_GROUP || mLang[1] === MY_LANG_GROUP;
-    return true;
-  });
+  if (typeof window !== "undefined" && window.EM_WORKSPACE?.filterScheduleEntries) {
+    return window.EM_WORKSPACE.filterScheduleEntries(entries, ACTIVE_GROUP_VALUES, ACTIVE_PROFILE);
+  }
+  return entries;
 }
 
-function isMathEntry(text) {
-  const low = text.toLowerCase();
-  return MATH_KEYWORDS.some((k) => low.includes(k));
+function isHighlightedEntry(text) {
+  if (typeof window !== "undefined" && window.EM_WORKSPACE?.isHighlightedScheduleEntry) {
+    return window.EM_WORKSPACE.isHighlightedScheduleEntry(text, ACTIVE_PROFILE);
+  }
+  return false;
 }
 
 async function renderGreeting() {
+  const ws = typeof window !== "undefined" ? window.EM_WORKSPACE : null;
+  const profile = ACTIVE_PROFILE || (ws ? await ws.getProfile() : null) || {};
+  const semester = (ws ? await ws.getActiveSemester() : null) || { code: "S7", label: "Semestre 7", startDate: EM_DATE.DEFAULT_SEMESTER_START, archived: false };
   const start = await EM_DATE.getSemesterStart();
   const diff = EM_DATE.daysUntil(start);
-  document.getElementById("greeting").textContent = `Bonjour ${FIRST_NAME} ${LAST_NAME} 👋`;
+  const studentName = String(profile.studentName || "").trim();
+  document.getElementById("greeting").textContent = studentName ? `Bonjour ${studentName} 👋` : "Bonjour 👋";
   const today = new Date().toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
-  document.getElementById("subheading").textContent = `${today[0].toUpperCase() + today.slice(1)} — Semestre 7, École Centrale Casablanca`;
+  const instPart = profile.institution || profile.institutionShort || profile.level || "";
+  const periodLabel = [semester.label || semester.code, semester.cycle, instPart].filter(Boolean).join(" — ");
+  document.getElementById("subheading").textContent = `${today[0].toUpperCase() + today.slice(1)}${periodLabel ? " — " + periodLabel : ""}`;
 
   const box = document.getElementById("countdown-box");
-  if (diff > 0) {
-    box.innerHTML = `<div class="label">Rentrée S7</div><div class="value">J-${diff}</div><div class="hint">${EM_COMMON.fmtDate(start)}</div>`;
+  if (semester.archived) {
+    box.innerHTML = `<div class="label">Archive (${EM_COMMON.escapeHtml(semester.code || semester.label)})</div><div class="value">📦 Archivé</div><div class="hint">${EM_COMMON.escapeHtml(semester.academicYear || EM_COMMON.fmtDate(start))}</div>`;
+  } else if (diff > 0) {
+    box.innerHTML = `<div class="label">Rentrée ${EM_COMMON.escapeHtml(semester.code || semester.label)}</div><div class="value">J-${diff}</div><div class="hint">${EM_COMMON.fmtDate(start)}</div>`;
   } else if (diff === 0) {
     box.innerHTML = `<div class="label">Aujourd'hui</div><div class="value">🎉 Rentrée !</div>`;
   } else {
-    box.innerHTML = `<div class="label">Semestre en cours</div><div class="value">Semaine ${Math.floor(-diff / 7) + 1}</div><div class="hint">Rentrée le ${EM_COMMON.fmtDate(start)}</div>`;
+    box.innerHTML = `<div class="label">${EM_COMMON.escapeHtml(semester.label || "Semestre")} en cours</div><div class="value">Semaine ${Math.floor(-diff / 7) + 1}</div><div class="hint">Rentrée le ${EM_COMMON.fmtDate(start)}</div>`;
   }
 }
 
 async function renderOverallStats() {
   const stats = await EM_STATS.computeOverallStats();
+  const domainLabel = ACTIVE_PROFILE?.domainLabel || "Général";
   const box = document.getElementById("overall-stats");
   box.innerHTML = `
     <div class="stat-tile">
-      <div class="label">Niveau général — Maths</div>
+      <div class="label">Niveau général — ${EM_COMMON.escapeHtml(domainLabel)}</div>
       <div class="value" style="color:${stats.level.color}">${stats.level.label}</div>
       <div class="progress-bar"><span style="width:${stats.avgGlobal}%; background:${stats.level.color}"></span></div>
       <div class="hint">${stats.avgGlobal}% de maîtrise globale</div>
@@ -135,7 +134,7 @@ async function renderTodayBox() {
     if (!entries.length) continue;
     html += `<div style="margin-bottom:10px;"><b style="font-size:12px;">${slot.time}</b>`;
     for (const e of entries) {
-      html += `<div class="edt-entry ${isMathEntry(e) ? "math" : ""}">${EM_COMMON.escapeHtml(e)}</div>`;
+      html += `<div class="edt-entry ${isHighlightedEntry(e) ? "math" : ""}">${EM_COMMON.escapeHtml(e)}</div>`;
     }
     html += `</div>`;
   }
@@ -322,9 +321,13 @@ function openFlashcardsReview() {
 async function mount({ reloadSidebarSubjects = false } = {}) {
   const seq = ++MOUNT_SEQ;
   EM_COMMON.ensureSidebar("dashboard", { reloadSubjects: reloadSidebarSubjects });
+  if (window.EM_WORKSPACE) {
+    await window.EM_WORKSPACE.ensureInitialized();
+    ACTIVE_PROFILE = await window.EM_WORKSPACE.getProfile();
+    ACTIVE_GROUP_VALUES = await window.EM_WORKSPACE.getGroupFilterValues(ACTIVE_PROFILE);
+  }
+  if (seq !== MOUNT_SEQ) return;
   await migrateExamDetection();
-  MY_GROUP = await EM_DB.getSetting("mon_groupe_td", "2");
-  MY_LANG_GROUP = await EM_DB.getSetting("mon_groupe_langue", "12");
   if (seq !== MOUNT_SEQ) return;
   await renderGreeting();
   if (seq !== MOUNT_SEQ) return;
@@ -340,12 +343,36 @@ async function mount({ reloadSidebarSubjects = false } = {}) {
   await renderFlashcardsBox();
   const fullBtn = document.getElementById("revision-full-btn");
   if (fullBtn) fullBtn.onclick = openFullPlan;
+  EM_COMMON.renderArchiveBanner?.();
+  if (!WORKSPACE_HANDLER) {
+    WORKSPACE_HANDLER = () => {
+      if (document.getElementById("greeting")) {
+        mount({ reloadSidebarSubjects: false });
+      }
+    };
+    document.addEventListener("em:semesterchange", WORKSPACE_HANDLER);
+    document.addEventListener("em:workspacechange", WORKSPACE_HANDLER);
+  }
   const flashBtn = document.getElementById("flashcards-review-btn");
   if (flashBtn) flashBtn.onclick = openFlashcardsReview;
+  if (!INITIAL_SETUP_PROMPTED && window.EM_WORKSPACE && EM_COMMON.openProfileWizardModal) {
+    const setupComplete = await window.EM_WORKSPACE.isInitialSetupComplete();
+    if (!setupComplete) {
+      INITIAL_SETUP_PROMPTED = true;
+      EM_COMMON.openProfileWizardModal(async () => {
+        await mount({ reloadSidebarSubjects: true });
+      }, { initialSetup: true });
+    }
+  }
 }
 
 function unmount() {
   MOUNT_SEQ++;
+  if (WORKSPACE_HANDLER) {
+    document.removeEventListener("em:semesterchange", WORKSPACE_HANDLER);
+    document.removeEventListener("em:workspacechange", WORKSPACE_HANDLER);
+    WORKSPACE_HANDLER = null;
+  }
 }
 
 if (window.EM_ROUTER) {
