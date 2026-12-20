@@ -7,6 +7,8 @@
 
 set -euo pipefail
 
+export PATH="/data/data/com.termux/files/usr/bin:${PATH:-}"
+
 DISTRO="${EDUCMATHS_PROOT_DISTRO:-fedora}"
 PORT="${EDUCMATHS_PORT:-8743}"
 OLLAMA_HOST_URL="${OLLAMA_HOST_URL:-http://127.0.0.1:11434}"

@@ -68,14 +68,14 @@ ln -sf /root/projets/educmaths-plateforme/outils/educmaths-tel.sh /usr/local/bin
 Un simple `alias educmaths='proot-distro login fedora -- educmaths'` ne persiste pas car PRoot se referme à la fin de la commande. Le script [outils/educmaths-termux.sh](../outils/educmaths-termux.sh) lance PRoot en arrière-plan avec `--keep-alive` pour garder Ollama et EducMaths actifs jusqu'à l'arrêt explicite :
 
 ```bash
-# Dans Termux (hors PRoot) :
-cp "$PREFIX/var/lib/proot-distro/installed-rootfs/fedora/root/projets/educmaths-plateforme/outils/educmaths-termux.sh" "$PREFIX/bin/educmaths"
-chmod +x "$PREFIX/bin/educmaths"
+# Depuis PRoot Fedora (installe directement dans Termux et Termux:Widget) :
+cp /root/projets/educmaths-plateforme/outils/educmaths-termux.sh /data/data/com.termux/files/usr/bin/educmaths
+chmod +x /data/data/com.termux/files/usr/bin/educmaths
 
-# Optionnel — raccourci sur l'écran d'accueil via Termux:Widget :
-mkdir -p ~/.shortcuts
-cp "$PREFIX/bin/educmaths" ~/.shortcuts/EducMaths
-chmod +x ~/.shortcuts/EducMaths
+# Raccourci sur l'écran d'accueil via Termux:Widget :
+mkdir -p /data/data/com.termux/files/home/.shortcuts
+cp /root/projets/educmaths-plateforme/outils/educmaths-termux.sh /data/data/com.termux/files/home/.shortcuts/EducMaths
+chmod +x /data/data/com.termux/files/home/.shortcuts/EducMaths
 ```
 
 > Si tu avais ajouté un `alias educmaths=...` dans `~/.bashrc` de Termux, retire-le (`sed -i '/alias educmaths=/d' ~/.bashrc && unalias educmaths 2>/dev/null || true`) pour que `$PREFIX/bin/educmaths` soit utilisé.
