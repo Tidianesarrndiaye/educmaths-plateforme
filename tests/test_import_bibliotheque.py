@@ -217,10 +217,25 @@ class TestImportEndpoint(unittest.TestCase):
             colors = [library[slug]["subjectMeta"]["color"] for slug in ("chimie", "physique", "philosophie", "anglais", "histoire")]
             self.assertEqual(len(colors), len(set(colors)), f"Couleurs dupliquées détectées : {colors}")
 
-    def test_resolve_folder_meta_assigns_distinct_color_when_default_is_used(self):
+    def test_custom_pattern_preserves_known_subject_color_or_assigns_distinct(self):
+        meta_edp = importer_cours.detect_known_subject(
+            "edp",
+            use_legacy_ecc=True,
+            custom_patterns={"edp": r"\bedp\b"},
+        )
+        self.assertEqual(meta_edp["color"], "#0ea5a3")
+
+        meta_custom = importer_cours.detect_known_subject(
+            "Chimie organique",
+            use_legacy_ecc=False,
+            custom_patterns={"chimie-orga": r"chimie"},
+        )
+        self.assertEqual(meta_custom["color"], "")
         resolved = importer_cours.resolve_folder_meta(
             "Chimie organique",
             [],
+            use_legacy_ecc=False,
+            custom_patterns={"chimie-orga": r"chimie"},
             used_colors=["#4f6df5"],
         )
         self.assertNotEqual(resolved["color"].lower(), "#4f6df5")

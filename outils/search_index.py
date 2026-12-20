@@ -16,6 +16,7 @@ import urllib.parse
 
 import importer_cours  # outils/importer_cours.py
 import state_store  # outils/state_store.py
+import workspace_config  # outils/workspace_config.py
 
 LIBRARY_DIR_NAME = "S7-2026-2027"
 LIBRARY_PREFIX = LIBRARY_DIR_NAME + "/"
@@ -263,33 +264,59 @@ def _safe_mtime(path):
         return 0.0
 
 
-def _build_search_corpus(repo_root, db_path, state_path=None, log=None):
+def _build_search_corpus(repo_root, db_path, state_path=None, log=None, semester_id=None):
     """Construit le corpus normalisé en mémoire (matières, cours, notes .md, résumés, supports)."""
     if state_path:
         state_store.migrate_json_if_needed(db_path, state_path, repo_root=repo_root, log=log)
 
     settings_rows = state_store.load_store_items(db_path, "settings") if os.path.exists(db_path) else []
-    deleted_slugs = set()
+    settings_map = {}
     for row in settings_rows:
-        if isinstance(row, dict) and row.get("key") == "deletedSubjectSlugs" and isinstance(row.get("value"), list):
-            deleted_slugs.update(str(s) for s in row["value"])
+        if isinstance(row, dict) and row.get("key") is not None:
+            settings_map[str(row["key"])] = row.get("value")
+
+    semesters = workspace_config.get_semesters(repo_root, settings_map=settings_map)
+    semester_by_id = {sem["id"]: sem for sem in semesters}
+    include_all_semesters = semester_id == "all"
+    target_sem = None if include_all_semesters else workspace_config.get_active_semester(
+        repo_root, semester_id=semester_id, settings_map=settings_map
+    )
+    target_sem_id = target_sem["id"] if target_sem else None
+
+    deleted_by_sem = {
+        sem_id: workspace_config.deleted_slugs_for_semester(settings_map, sem_id)
+        for sem_id in semester_by_id
+    }
+    default_deleted = workspace_config.deleted_slugs_for_semester(settings_map, workspace_config.DEFAULT_SEMESTER_ID)
 
     raw_subjects = state_store.load_store_items(db_path, "subjects") if os.path.exists(db_path) else []
-    subjects = [
-        s for s in raw_subjects
-        if isinstance(s, dict) and s.get("slug") and s.get("slug") not in deleted_slugs
-    ]
+    subjects = []
+    for s in raw_subjects:
+        if not isinstance(s, dict) or not s.get("slug"):
+            continue
+        sem_id = workspace_config.subject_semester_id(s)
+        if not include_all_semesters and sem_id != target_sem_id:
+            continue
+        deleted_set = deleted_by_sem.get(sem_id, default_deleted)
+        if s.get("slug") in deleted_set:
+            continue
+        subjects.append(s)
 
     library_js_path = os.path.join(repo_root, "js", "data-library.js")
+    library_dir_js = importer_cours.load_existing_library_dir(library_js_path) or LIBRARY_DIR_NAME
     library = importer_cours.load_existing_library(library_js_path)
+    active_lib_dir = target_sem["libraryDir"] if target_sem else LIBRARY_DIR_NAME
 
-    if not subjects and library:
+    if not subjects and library and (include_all_semesters or library_dir_js == active_lib_dir):
+        fallback_sem_id = target_sem_id or workspace_config.DEFAULT_SEMESTER_ID
+        deleted_set = deleted_by_sem.get(fallback_sem_id, default_deleted)
         for lib_slug, entry in library.items():
-            if lib_slug in deleted_slugs or not isinstance(entry, dict):
+            if lib_slug in deleted_set or not isinstance(entry, dict):
                 continue
             meta = entry.get("subjectMeta") or {}
             subjects.append({
                 "slug": lib_slug,
+                "semesterId": fallback_sem_id,
                 "name": meta.get("name") or lib_slug,
                 "shortName": meta.get("shortName") or meta.get("name") or lib_slug,
                 "prof": meta.get("prof") or "",
@@ -315,10 +342,15 @@ def _build_search_corpus(repo_root, db_path, state_path=None, log=None):
             progress_by_key[entry["key"]] = entry
 
     corpus = []
-    library_root = os.path.join(repo_root, LIBRARY_DIR_NAME)
 
     for subject in subjects:
         slug = subject["slug"]
+        subj_sem_id = workspace_config.subject_semester_id(subject)
+        subj_sem = semester_by_id.get(subj_sem_id)
+        subj_sem_code = subj_sem["code"] if subj_sem else ""
+        lib_dir_name = (subj_sem["libraryDir"] if subj_sem and workspace_config.is_safe_library_dir(subj_sem.get("libraryDir")) else LIBRARY_DIR_NAME)
+        library_root = os.path.join(repo_root, lib_dir_name)
+        library_prefix = lib_dir_name + "/"
         subj_name = subject.get("name") or slug
         subj_short = subject.get("shortName") or subj_name
         subj_color = subject.get("color") or "#4f6df5"
@@ -343,6 +375,8 @@ def _build_search_corpus(repo_root, db_path, state_path=None, log=None):
                 "subjectName": subj_name,
                 "subjectShortName": subj_short,
                 "subjectColor": subj_color,
+                "semesterId": subj_sem_id,
+                "semesterCode": subj_sem_code,
                 "title": subj_name,
                 "subtitle": subj_prof or f"{len(courses)} cours",
                 "snippet": "",
@@ -373,6 +407,8 @@ def _build_search_corpus(repo_root, db_path, state_path=None, log=None):
                     "subjectName": subj_name,
                     "subjectShortName": subj_short,
                     "subjectColor": subj_color,
+                    "semesterId": subj_sem_id,
+                    "semesterCode": subj_sem_code,
                     "courseId": cid,
                     "courseTitle": ctitle,
                     "title": ctitle,
@@ -399,6 +435,8 @@ def _build_search_corpus(repo_root, db_path, state_path=None, log=None):
                         "subjectName": subj_name,
                         "subjectShortName": subj_short,
                         "subjectColor": subj_color,
+                        "semesterId": subj_sem_id,
+                        "semesterCode": subj_sem_code,
                         "courseId": cid,
                         "courseTitle": ctitle,
                         "file": lib_file,
@@ -410,7 +448,7 @@ def _build_search_corpus(repo_root, db_path, state_path=None, log=None):
                     },
                 })
 
-        subject_folders = list(importer_cours.subject_source_folders(subject))
+        subject_folders = list(importer_cours.subject_source_folders(subject, library_dir=lib_dir_name))
         for course in courses:
             sf = course.get("sourceFolder")
             if sf and sf not in subject_folders:
@@ -459,7 +497,7 @@ def _build_search_corpus(repo_root, db_path, state_path=None, log=None):
                     )
                     open_new = False
                 else:
-                    rel_path = f"{LIBRARY_PREFIX}{safe_folder}/notes/{filename}"
+                    rel_path = f"{library_prefix}{safe_folder}/notes/{filename}"
                     url = _build_viewer_url(rel_path, note_title, slug=slug)
                     open_new = True
 
@@ -480,6 +518,8 @@ def _build_search_corpus(repo_root, db_path, state_path=None, log=None):
                         "subjectName": subj_name,
                         "subjectShortName": subj_short,
                         "subjectColor": subj_color,
+                        "semesterId": subj_sem_id,
+                        "semesterCode": subj_sem_code,
                         "courseId": cid,
                         "courseTitle": ctitle,
                         "noteName": filename,
@@ -549,6 +589,8 @@ def _build_search_corpus(repo_root, db_path, state_path=None, log=None):
                     "subjectName": subj_name,
                     "subjectShortName": subj_short,
                     "subjectColor": subj_color,
+                    "semesterId": subj_sem_id,
+                    "semesterCode": subj_sem_code,
                     "courseId": cid,
                     "courseTitle": ctitle,
                     "title": f"Résumé — {ctitle}",
@@ -561,7 +603,9 @@ def _build_search_corpus(repo_root, db_path, state_path=None, log=None):
 
         # 5. Supports de bibliothèque (TD/TP, Corrections, Compléments) en respectant les exclusions
         seen_support_files = set(seen_course_support_files)
-        lib_entries = _resolve_subject_library_entries(subject, library)
+        lib_entries = _resolve_subject_library_entries(subject, library) if (library_dir_js == lib_dir_name or not library_js_path) else []
+        if not lib_entries and not include_all_semesters:
+            lib_entries = _resolve_subject_library_entries(subject, library) if library_dir_js == lib_dir_name else []
         support_specs = [
             ("tdStatements", excluded_td_files, "td", "Support · TD/TP", "TD/TP"),
             ("correctionStatements", excluded_corr_files, "correction", "Support · Correction", "Corrections"),
@@ -591,6 +635,8 @@ def _build_search_corpus(repo_root, db_path, state_path=None, log=None):
                             "subjectName": subj_name,
                             "subjectShortName": subj_short,
                             "subjectColor": subj_color,
+                            "semesterId": subj_sem_id,
+                            "semesterCode": subj_sem_code,
                             "file": file_path,
                             "title": label,
                             "subtitle": f"{section_label} · {basename}",
@@ -603,8 +649,8 @@ def _build_search_corpus(repo_root, db_path, state_path=None, log=None):
     return corpus
 
 
-def _get_search_corpus(repo_root, db_path, state_path=None, log=None):
-    key = (os.path.abspath(repo_root), os.path.abspath(db_path))
+def _get_search_corpus(repo_root, db_path, state_path=None, log=None, semester_id=None):
+    key = (os.path.abspath(repo_root), os.path.abspath(db_path), str(semester_id or ""))
     lib_path = os.path.join(repo_root, "js", "data-library.js")
     sig = (state_store.get_state_revision(db_path, json_path=state_path), _safe_mtime(lib_path))
     now = time.monotonic()
@@ -612,13 +658,13 @@ def _get_search_corpus(repo_root, db_path, state_path=None, log=None):
         cached = _search_corpus_cache.get(key)
         if cached and cached["sig"] == sig and (now - cached["builtAt"]) < _SEARCH_CACHE_TTL_SEC:
             return cached["corpus"]
-    corpus = _build_search_corpus(repo_root, db_path, state_path=state_path, log=log)
+    corpus = _build_search_corpus(repo_root, db_path, state_path=state_path, log=log, semester_id=semester_id)
     with _search_cache_lock:
         _search_corpus_cache[key] = {"sig": sig, "builtAt": now, "corpus": corpus}
     return corpus
 
 
-def global_search(query, type_filter="all", slug_filter=None, limit=80, repo_root=None, db_path=None, state_path=None, log=None):
+def global_search(query, type_filter="all", slug_filter=None, limit=80, repo_root=None, db_path=None, state_path=None, semester_id=None, log=None):
     """Recherche transversale locale : matières, cours, notes .md, résumés et supports."""
     if not repo_root:
         raise ValueError("repo_root requis")
@@ -632,7 +678,7 @@ def global_search(query, type_filter="all", slug_filter=None, limit=80, repo_roo
     token_patterns = _compile_token_patterns(tokens)
     phrase_pat = re.compile(rf"(?<![a-z0-9]){re.escape(norm_query)}(?![a-z0-9])") if len(norm_query) >= 3 else None
     phrase_prefix_pat = re.compile(rf"(?<![a-z0-9]){re.escape(norm_query)}") if len(norm_query) >= 3 else None
-    corpus = _get_search_corpus(repo_root, db_path, state_path=state_path, log=log)
+    corpus = _get_search_corpus(repo_root, db_path, state_path=state_path, log=log, semester_id=semester_id)
     scored_entries = []
 
     for entry in corpus:

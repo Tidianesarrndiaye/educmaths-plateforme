@@ -18,6 +18,9 @@ class TestServeurLogging(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.log_path = os.path.join(self.temp_dir.name, "test_serveur.log")
+        patcher = mock.patch.object(serveur, "start_background_ollama_embed", return_value=None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def tearDown(self):
         # Sur Windows, il faut fermer les handlers pour libérer le fichier avant le cleanup
