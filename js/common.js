@@ -574,6 +574,10 @@ function renderSidebar(activeId, options = {}) {
           </button>
           <span class="sidebar-nav-title">Menu</span>
         </div>
+        <div class="sidebar-semester-row">
+          <span class="sidebar-semester-label">Semestre</span>
+          <select id="sidebar-semester-switcher" class="semester-switcher sidebar-semester-switcher" aria-label="Semestre ou cycle actif" title="Changer de semestre / cycle"></select>
+        </div>
         <a class="nav-link ${activeId === "dashboard" ? "active" : ""}" href="index.html" title="Accueil" ${activeId === "dashboard" ? 'aria-current="page"' : ""}>
           <span class="ic" aria-hidden="true">⌂</span><span class="label">Accueil</span>
         </a>
@@ -591,7 +595,10 @@ function renderSidebar(activeId, options = {}) {
       <aside class="subject-sidebar" id="subject-sidebar" aria-label="Sections de la matière" hidden></aside>
     </div>
   `;
-  const semesterSwitcher = document.getElementById("semester-switcher");
+  const semesterSwitchers = [
+    document.getElementById("semester-switcher"),
+    document.getElementById("sidebar-semester-switcher"),
+  ].filter(Boolean);
   const refreshWorkspaceChrome = () => {
     const meta = getWorkspaceBrandMeta();
     const nameEl = document.getElementById("brand-name");
@@ -600,55 +607,60 @@ function renderSidebar(activeId, options = {}) {
     if (nameEl) nameEl.textContent = meta.appName;
     if (subEl) subEl.textContent = meta.subText;
     if (importBtn) importBtn.title = `Synchroniser les fichiers déposés dans ${meta.sem.libraryDir}/`;
-    if (semesterSwitcher) {
+    if (semesterSwitchers.length) {
       const ws = typeof window !== "undefined" ? window.EM_WORKSPACE : null;
       const list = meta.semesters || [];
-      semesterSwitcher.innerHTML = [
+      const optionsHtml = [
         ...list.map((s) => `<option value="${escapeHtml(s.id)}">${s.archived ? "📦 " : ""}${escapeHtml(s.code || s.label)}${s.academicYear ? ` (${escapeHtml(s.academicYear)})` : ""}</option>`),
         ws ? '<option value="__new__">＋ Nouveau semestre…</option>' : "",
         '<option value="__manage__">⚙️ Profil &amp; semestres…</option>',
       ].join("");
-      semesterSwitcher.value = meta.sem.id;
+      semesterSwitchers.forEach((sel) => {
+        sel.innerHTML = optionsHtml;
+        sel.value = meta.sem.id;
+      });
     }
     renderArchiveBanner();
   };
   refreshWorkspaceChrome();
-  if (semesterSwitcher) {
-    semesterSwitcher.addEventListener("change", async (e) => {
-      const val = e.target.value;
-      const meta = getWorkspaceBrandMeta();
-      if (val === "__new__") {
-        semesterSwitcher.value = meta.sem.id;
-        openNewSemesterModal();
-        return;
-      }
-      if (val === "__manage__") {
-        semesterSwitcher.value = meta.sem.id;
-        const target = "assistant.html?tab=reglages";
-        if (window.EM_ROUTER) await window.EM_ROUTER.navigate(target, { historyMode: "push" });
-        else location.href = target;
-        return;
-      }
-      if (!window.EM_WORKSPACE) return;
-      try {
-        await window.EM_WORKSPACE.switchSemester(val, { syncLibrary: true });
-        const curPage = window.EM_ROUTER?.getCurrentPage?.() || location.pathname.split("/").pop() || "index.html";
-        if (curPage === "matiere.html" || curPage === "cours.html") {
-          if (window.EM_ROUTER) {
-            await window.EM_ROUTER.navigate("index.html", { historyMode: "replace", reloadSidebarSubjects: true });
-          } else {
-            location.href = "index.html";
-          }
-          return;
+  const handleSemesterSelectChange = async (e) => {
+    const val = e.target.value;
+    const meta = getWorkspaceBrandMeta();
+    const syncValue = (id) => semesterSwitchers.forEach((sel) => { sel.value = id; });
+    if (val === "__new__") {
+      syncValue(meta.sem.id);
+      openNewSemesterModal();
+      return;
+    }
+    if (val === "__manage__") {
+      syncValue(meta.sem.id);
+      const target = "assistant.html?tab=reglages";
+      if (window.EM_ROUTER) await window.EM_ROUTER.navigate(target, { historyMode: "push" });
+      else location.href = target;
+      return;
+    }
+    if (!window.EM_WORKSPACE) return;
+    try {
+      await window.EM_WORKSPACE.switchSemester(val, { syncLibrary: true });
+      const curPage = window.EM_ROUTER?.getCurrentPage?.() || location.pathname.split("/").pop() || "index.html";
+      if (curPage === "matiere.html" || curPage === "cours.html") {
+        if (window.EM_ROUTER) {
+          await window.EM_ROUTER.navigate("index.html", { historyMode: "replace", reloadSidebarSubjects: true });
+        } else {
+          location.href = "index.html";
         }
-        await loadAndRender({ reloadSubjects: true, centerActive: true });
-        refreshWorkspaceChrome();
-      } catch (err) {
-        toast(`⚠️ ${err?.message || "Impossible de changer de semestre."}`);
-        semesterSwitcher.value = meta.sem.id;
+        return;
       }
-    });
-  }
+      await loadAndRender({ reloadSubjects: true, centerActive: true });
+      refreshWorkspaceChrome();
+    } catch (err) {
+      toast(`⚠️ ${err?.message || "Impossible de changer de semestre."}`);
+      syncValue(meta.sem.id);
+    }
+  };
+  semesterSwitchers.forEach((sel) => {
+    sel.addEventListener("change", handleSemesterSelectChange);
+  });
   const handleWorkspaceChange = () => {
     refreshWorkspaceChrome();
     loadAndRender({ reloadSubjects: true, centerActive: false }).catch(() => {});
