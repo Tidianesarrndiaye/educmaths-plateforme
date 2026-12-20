@@ -47,6 +47,62 @@ Les fonctions `ollama-start` (avec option `-EnsureModel`) et `ollama-stop` dans 
 - **Désactiver temporairement** : exécuter `ollama-stop`, ou retirer la ligne `ollama-start | Out-Null` dans `function server` de `$PROFILE` et les lignes `ollama-start`/`ollama-stop` dans `Desktop\EducMaths.bat`.
 - **Réactiver** : remettre `ollama-start | Out-Null` dans `function server` et `ollama-start -EnsureModel` / `ollama-stop` dans `Desktop\EducMaths.bat`.
 
+### Linux / Téléphone (Termux + PRoot-Distro Fedora)
+
+Sous PRoot-Distro (sans `systemd`), Ollama se gère via `dnf` et un processus `ollama serve` en arrière-plan, et le script [outils/educmaths-tel.sh](../outils/educmaths-tel.sh) (exposé via la commande globale `educmaths`) permet d’allumer/éteindre ensemble Ollama et la plateforme puis d’ouvrir l’application.
+
+#### Installer Ollama et activer `nomic-embed-text`
+```bash
+dnf install -y ollama
+nohup ollama serve >/var/log/ollama.log 2>&1 </dev/null &
+ollama pull nomic-embed-text
+```
+
+#### Installer la commande globale `educmaths`
+```bash
+chmod +x /root/projets/educmaths-plateforme/outils/educmaths-tel.sh
+ln -sf /root/projets/educmaths-plateforme/outils/educmaths-tel.sh /usr/local/bin/educmaths
+```
+
+#### Utilisation de la commande `educmaths`
+- `educmaths` *(ou `educmaths toggle`)* :
+  - si **Ollama et EducMaths sont éteints** → démarre Ollama (vérifie/télécharge `nomic-embed-text`), démarre le serveur EducMaths (`http://127.0.0.1:8743/index.html`) et ouvre la plateforme dans le navigateur du téléphone ;
+  - si **les deux sont allumés** → éteint EducMaths puis Ollama ;
+  - en **cas de conflit** (un seul des deux est allumé) → affiche l’état des deux services et demande le comportement voulu : `[1]` allumer le service manquant + ouvrir, `[2]` tout éteindre, `[3]` tout redémarrer + ouvrir, `[4]` annuler.
+- `educmaths start` / `educmaths stop` / `educmaths restart` / `educmaths status` / `educmaths open`
+- Options : `--port <PORT>` (défaut `8743`), `--no-open`, `--model <nom>`, `--help`.
+
+#### Vérifier
+```bash
+which educmaths
+educmaths status
+curl -s http://127.0.0.1:11434/api/tags
+ollama list
+ollama ps
+```
+
+#### Arrêter / désactiver / supprimer
+```bash
+# Éteindre les deux serveurs (EducMaths + Ollama) :
+educmaths stop
+
+# Retirer la commande globale 'educmaths' :
+rm -f /usr/local/bin/educmaths
+
+# Supprimer uniquement le modèle d'embedding (libère ~274 Mo) :
+ollama rm nomic-embed-text
+
+# Désinstaller complètement Ollama :
+dnf remove -y ollama
+```
+
+#### Réactiver / restaurer
+```bash
+dnf install -y ollama
+ln -sf /root/projets/educmaths-plateforme/outils/educmaths-tel.sh /usr/local/bin/educmaths
+educmaths start
+```
+
 ## Choisir un modèle pour commencer
 
 Les tailles ci-dessous sont celles des variantes publiées par Ollama et indiquent surtout l’espace de téléchargement. La mémoire nécessaire pendant l’exécution est supérieure : le contexte, le système et le cache du modèle en utilisent aussi. Les variantes et tailles peuvent changer.
