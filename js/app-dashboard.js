@@ -165,6 +165,7 @@ async function renderDeadlines(stats) {
       const diff = EM_DATE.daysUntil(iso);
       if (diff >= -1) {
         items.push({
+          slug: s.slug,
           kind: key === "exam" ? "Examen" : "Rattrapage",
           name: s.subject.shortName || s.subject.name,
           iso, diff, color: s.subject.color, room: ev.room, time: ev.time,
@@ -177,20 +178,20 @@ async function renderDeadlines(stats) {
     box.innerHTML = `<span style="color:var(--muted)">Aucune échéance à venir.</span>`;
     return;
   }
-  const VISIBLE = 6;
+  const VISIBLE = 3;
   const row = (it) => {
     const { wd, dm } = fmtDayShort(it.iso);
     const meta = [it.time, it.room].filter(Boolean).join(" · ");
-    return `<div style="display:flex; align-items:center; gap:10px; padding:7px 0; border-bottom:1px solid var(--border);">
-        <div style="min-width:54px; text-align:center; border-left:3px solid ${it.color}; padding-left:8px; line-height:1.2;">
-          <div style="font-size:11px; color:var(--muted);">${wd}</div><b style="font-size:13px;">${dm}</b>
+    return `<a href="matiere.html?slug=${encodeURIComponent(it.slug)}" style="display:flex; align-items:center; gap:8px; padding:6px 0; border-bottom:1px solid var(--border); color:inherit; text-decoration:none;">
+        <div style="min-width:50px; text-align:center; border-left:3px solid ${it.color}; padding-left:7px; line-height:1.15;">
+          <div style="font-size:10.5px; color:var(--muted);">${wd}</div><b style="font-size:12px;">${dm}</b>
         </div>
         <div style="flex:1; min-width:0;">
-          <div style="font-weight:600;">${EM_COMMON.escapeHtml(it.name)}</div>
-          <div style="color:var(--muted); font-size:12px;">${it.kind}${meta ? " · " + EM_COMMON.escapeHtml(meta) : ""}</div>
+          <div style="font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${EM_COMMON.escapeHtml(it.name)}</div>
+          <div style="color:var(--muted); font-size:11.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${it.kind}${meta ? " · " + EM_COMMON.escapeHtml(meta) : ""}</div>
         </div>
-        <span style="color:${diffTone(it.diff)}; font-size:12px; font-weight:600; white-space:nowrap;">${it.diff <= 0 ? "aujourd'hui" : "J-" + it.diff}</span>
-      </div>`;
+        <span style="color:${diffTone(it.diff)}; font-size:11.5px; font-weight:600; white-space:nowrap;">${it.diff <= 0 ? "aujourd'hui" : "J-" + it.diff}</span>
+      </a>`;
   };
   const head = items.slice(0, VISIBLE).map(row).join("");
   const rest = items.slice(VISIBLE);
@@ -269,7 +270,7 @@ async function renderRevisionPlan() {
   if (!box) return;
   let plan = [];
   try {
-    plan = await EM_STATS.computeRevisionPlan({ limit: 5 });
+    plan = await EM_STATS.computeRevisionPlan({ limit: 3 });
   } catch (e) {
     console.warn("Plan de révision indisponible", e);
   }
@@ -278,12 +279,12 @@ async function renderRevisionPlan() {
     return;
   }
   box.innerHTML = plan
-    .map((it) => `<a href="cours.html?slug=${encodeURIComponent(it.slug)}&id=${encodeURIComponent(it.courseId)}" style="display:block; padding:6px 0; border-bottom:1px solid var(--border); color:inherit; text-decoration:none;">
-        <div style="display:flex; justify-content:space-between; gap:8px;">
-          <span><span class="badge-dot" style="background:${it.color}"></span>${EM_COMMON.escapeHtml(it.courseTitle)}</span>
-          <span style="color:${it.reminder ? "#dc2626" : "var(--muted)"}; font-size:12px; white-space:nowrap;">${it.reminder ? "⏰ " : ""}${it.examLabel} J-${it.daysToExam}</span>
+    .map((it) => `<a href="cours.html?slug=${encodeURIComponent(it.slug)}&id=${encodeURIComponent(it.courseId)}" style="display:block; padding:6px 0; border-bottom:1px solid var(--border); color:inherit; text-decoration:none; min-width:0;">
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; min-width:0;">
+          <span style="flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;"><span class="badge-dot" style="background:${it.color}"></span>${EM_COMMON.escapeHtml(it.courseTitle)}</span>
+          <span style="color:${it.reminder ? "#dc2626" : "var(--muted)"}; font-size:11.5px; white-space:nowrap; flex-shrink:0;">${it.reminder ? "⏰ " : ""}${it.examLabel} J-${it.daysToExam}</span>
         </div>
-        <div style="color:var(--muted); font-size:12px;">${EM_COMMON.escapeHtml(it.subjectName)} · ${EM_COMMON.escapeHtml(it.reason)}</div>
+        <div style="color:var(--muted); font-size:11.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${EM_COMMON.escapeHtml(it.subjectName)} · ${EM_COMMON.escapeHtml(it.reason)}</div>
       </a>`)
     .join("");
 }
@@ -297,25 +298,111 @@ async function renderFlashcardsBox() {
   } catch (_) { /* IndexedDB indisponible */ }
   const due = EM_FLASHCARDS.dueCount(cards);
   if (!cards.length) {
-    box.innerHTML = `<span style="color:var(--muted)">Aucune carte. Ouvre un cours, onglet Résumé, pour en générer avec l'IA.</span>`;
+    box.innerHTML = `<span style="color:var(--muted)">Aucune carte. Ouvre un cours, onglet Cartes mémoire, pour en générer avec l'IA.</span>`;
     return;
   }
-  box.innerHTML = `<div style="display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; align-items:center;">
+  const courseKeys = new Set(cards.map((c) => `${c.slug || ""}::${c.courseId || ""}`));
+  box.innerHTML = `<div style="display:flex; flex-direction:column; gap:4px;">
       <span><b>${cards.length}</b> carte(s) · <b style="color:${due ? "#d97706" : "#16a34a"}">${due}</b> à réviser aujourd'hui</span>
-      <span style="color:var(--muted); font-size:12px;">répétition espacée SM-2</span>
+      <span style="color:var(--muted); font-size:11.5px;">${courseKeys.size} cours · répétition espacée SM-2</span>
     </div>`;
 }
 
-function openFlashcardsReview() {
+function closeFlashcardsPicker() {
+  const m = document.getElementById("flashcards-picker-modal");
+  if (m) m.remove();
+}
+
+function fmtNextDueShort(iso) {
+  if (!iso) return "";
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return "";
+  const diffDays = Math.ceil((t - Date.now()) / (24 * 60 * 60 * 1000));
+  if (diffDays <= 0) return "à réviser aujourd'hui";
+  if (diffDays === 1) return "prochain rappel demain";
+  return `prochain rappel dans ${diffDays} j`;
+}
+
+async function openFlashcardsReview() {
   if (!EM_FLASHCARDS || !EM_DB.getAllFlashcards) return;
-  EM_DB.getAllFlashcards().then((cards) => {
-    const due = cards.filter((c) => EM_FLASHCARDS.isDue(c));
-    if (!due.length) {
-      EM_COMMON.toast("Aucune carte à réviser aujourd'hui ✅");
-      return;
+  closeFlashcardsPicker();
+  const cards = await EM_DB.getAllFlashcards();
+  if (!cards.length) {
+    EM_COMMON.toast("Aucune carte mémoire pour l'instant. Ouvre un cours, onglet Cartes mémoire, pour en générer.");
+    return;
+  }
+  const subjects = await EM_DB.getSubjects();
+  const subjectBySlug = new Map((subjects || []).map((s) => [s.slug, s]));
+  const groupsMap = new Map();
+  for (const c of cards) {
+    const slug = String(c.slug || "").trim();
+    const courseId = String(c.courseId || "").trim();
+    const key = `${slug}::${courseId}`;
+    if (!groupsMap.has(key)) {
+      const subj = subjectBySlug.get(slug);
+      const course = subj?.courses?.find((cr) => String(cr.id) === courseId);
+      groupsMap.set(key, {
+        slug,
+        courseId,
+        subjectName: subj?.shortName || subj?.name || slug || "Matière",
+        subjectColor: subj?.color || "var(--primary)",
+        courseTitle: course?.title || courseId || "Cours",
+        total: 0,
+        due: 0,
+        nextDueMs: Infinity,
+        nextDueIso: null,
+      });
     }
-    location.href = `cours.html?slug=${encodeURIComponent(due[0].slug || "")}&id=${encodeURIComponent(due[0].courseId || "")}&tab=resume`;
+    const g = groupsMap.get(key);
+    g.total += 1;
+    if (EM_FLASHCARDS.isDue(c)) {
+      g.due += 1;
+    } else if (c.dueAt) {
+      const ms = Date.parse(c.dueAt);
+      if (!Number.isNaN(ms) && ms < g.nextDueMs) {
+        g.nextDueMs = ms;
+        g.nextDueIso = c.dueAt;
+      }
+    }
+  }
+  const groups = [...groupsMap.values()].sort((a, b) => {
+    if ((b.due > 0) !== (a.due > 0)) return b.due > 0 ? 1 : -1;
+    if (b.due !== a.due) return b.due - a.due;
+    return a.subjectName.localeCompare(b.subjectName) || a.courseTitle.localeCompare(b.courseTitle);
   });
+
+  const body = groups.map((g) => {
+    const statusText = g.due > 0
+      ? `<span style="color:#d97706; font-weight:600;">${g.due} à réviser</span> / ${g.total} carte(s)`
+      : `<span style="color:#16a34a; font-weight:600;">✓ À jour</span> · ${g.total} carte(s)${g.nextDueIso ? ` · ${fmtNextDueShort(g.nextDueIso)}` : ""}`;
+    return `<a href="cours.html?slug=${encodeURIComponent(g.slug)}&id=${encodeURIComponent(g.courseId)}&tab=cartes" class="fc-picker-item">
+        <span class="fc-picker-dot" style="background:${EM_COMMON.escapeHtml(g.subjectColor)}"></span>
+        <div class="fc-picker-info">
+          <div class="fc-picker-course">${EM_COMMON.escapeHtml(g.courseTitle)}</div>
+          <div class="fc-picker-meta">${EM_COMMON.escapeHtml(g.subjectName)} · ${statusText}</div>
+        </div>
+        <span class="fc-picker-arrow" aria-hidden="true">→</span>
+      </a>`;
+  }).join("");
+
+  const totalDue = groups.reduce((acc, g) => acc + g.due, 0);
+  const modal = document.createElement("div");
+  modal.id = "flashcards-picker-modal";
+  modal.setAttribute("data-page-modal", "");
+  modal.style.cssText = "position:fixed; inset:0; z-index:1000; background:rgba(0,0,0,.55); display:flex; align-items:center; justify-content:center; padding:16px;";
+  modal.innerHTML = `<div role="dialog" aria-label="Choisir un cours à réviser" style="background:var(--surface); color:var(--text); border:1px solid var(--border); border-radius:var(--radius); box-shadow:var(--shadow); width:min(560px,100%); max-height:85vh; display:flex; flex-direction:column; overflow:hidden;">
+      <div style="display:flex; justify-content:space-between; align-items:center; padding:14px 18px; border-bottom:1px solid var(--border);">
+        <div>
+          <h3 style="margin:0; font-size:15px;">🃏 Réviser mes cartes mémoire</h3>
+          <div style="font-size:12px; color:var(--muted); margin-top:2px;">${groups.length} cours avec cartes · ${totalDue} carte(s) à réviser aujourd'hui</div>
+        </div>
+        <button type="button" class="btn sm ghost" id="flashcards-picker-close" aria-label="Fermer">✕</button>
+      </div>
+      <div style="padding:10px 14px; overflow:auto; display:flex; flex-direction:column; gap:8px;">${body}</div>
+    </div>`;
+  modal.addEventListener("click", (e) => { if (e.target === modal) closeFlashcardsPicker(); });
+  document.body.appendChild(modal);
+  document.getElementById("flashcards-picker-close")?.addEventListener("click", closeFlashcardsPicker);
 }
 
 async function mount({ reloadSidebarSubjects = false } = {}) {

@@ -38,6 +38,7 @@
       <button data-tab="resume">📝 Résumé</button>
       <button data-tab="tds">🧮 TD/TP</button>
       <button data-tab="test">✅ Test de maîtrise</button>
+      <button data-tab="cartes">🃏 Cartes mémoire</button>
     </div>
 
     <!-- CONTENU -->
@@ -198,18 +199,6 @@
           <button type="button" class="btn sm" id="save-resume-btn">Enregistrer le résumé</button>
         </div>
       </div>
-
-      <div class="card" id="flashcards-card" style="margin-top:14px;">
-        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
-          <label class="field-label" style="margin:0;">🃏 Cartes mémoire</label>
-          <span style="display:flex; gap:8px; flex-wrap:wrap;">
-            <button type="button" class="btn sm" id="gen-flashcards-btn">🤖 Générer des cartes</button>
-            <button type="button" class="btn sm ghost" id="review-flashcards-btn">▶ Réviser</button>
-          </span>
-        </div>
-        <div id="flashcards-meta" style="font-size:12px; color:var(--muted); margin:6px 0;"></div>
-        <div id="flashcards-list"></div>
-      </div>
     </div>
 
     <!-- TDs -->
@@ -234,6 +223,30 @@
         <h3 style="font-size:14px;">Historique des tentatives</h3>
         <p class="desc" style="margin-top:6px;">Ouvre une tentative pour revoir les questions, tes réponses et le corrigé.</p>
         <div id="attempts-list" style="margin-top:8px;"></div>
+      </div>
+    </div>
+
+    <!-- CARTES MÉMOIRE (style NotebookLM) -->
+    <div class="tab-panel" id="panel-cartes">
+      <div class="card" id="flashcards-card">
+        <div class="fc-header">
+          <div>
+            <h3 style="margin:0; font-size:15px;">🃏 Cartes mémoire</h3>
+            <div id="flashcards-meta" class="fc-meta"></div>
+          </div>
+          <div class="fc-header-actions">
+            <button type="button" class="btn sm ghost" id="shuffle-flashcards-btn" title="Mélanger l'ordre des cartes">🔀 Mélanger</button>
+            <button type="button" class="btn sm" id="gen-flashcards-btn">🤖 Générer des cartes</button>
+            <button type="button" class="btn primary sm" id="review-flashcards-btn">▶ Réviser (SM-2)</button>
+          </div>
+        </div>
+
+        <div id="flashcards-deck" class="fc-deck-wrap"></div>
+
+        <details class="fc-manage-details" id="flashcards-manage-details">
+          <summary class="fc-manage-summary">Gérer les cartes (<span id="flashcards-manage-count">0</span>)</summary>
+          <div id="flashcards-list" class="fc-manage-list"></div>
+        </details>
       </div>
     </div>
   </main>
