@@ -558,7 +558,7 @@ function renderSidebar(activeId, options = {}) {
         <kbd class="topbar-search-kbd">Ctrl K</kbd>
       </button>
       <nav class="topbar-links" aria-label="Outils">
-        ${NAV_ITEMS.map((item) => `<a class="topbar-link ${item.id === effectiveActiveId ? "active" : ""}" data-nav-id="${item.id}" href="${item.href}" ${item.id === effectiveActiveId ? 'aria-current="page"' : ""}><span aria-hidden="true">${item.icon}</span><span>${item.label}</span></a>`).join("")}
+        ${NAV_ITEMS.map((item) => `<a class="topbar-link ${item.id === effectiveActiveId ? "active" : ""}" data-nav-id="${item.id}" href="${item.href}" aria-label="${item.label}" title="${item.label}" ${item.id === effectiveActiveId ? 'aria-current="page"' : ""}><span aria-hidden="true">${item.icon}</span><span>${item.label}</span></a>`).join("")}
       </nav>
       <button type="button" class="server-status-pill is-checking" id="server-status-pill" aria-live="polite" title="Vérification du serveur local (127.0.0.1)…">
         <span class="server-status-dot" aria-hidden="true"></span>

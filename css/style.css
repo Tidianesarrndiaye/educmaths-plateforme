@@ -3151,3 +3151,122 @@ a.rag-source-chip:hover { border-color: var(--primary); color: var(--primary); }
     font-size: 15px;
   }
 }
+
+@media (max-width: 540px) {
+  .app-topbar {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    grid-template-rows: 36px 32px;
+    gap: 6px 8px;
+    height: auto;
+    min-height: 91px;
+    padding: 8px 9px;
+  }
+  .app-topbar > .sidebar-toggle-btn {
+    grid-area: 1 / 1;
+  }
+  .app-topbar > .brand {
+    grid-area: 1 / 2;
+    min-width: 0;
+  }
+  .app-topbar > .semester-switcher {
+    grid-area: 2 / 1 / 3 / 4;
+    width: 100%;
+    max-width: none;
+    min-width: 0;
+  }
+  .app-topbar > .topbar-search-btn {
+    grid-area: 2 / 4;
+    width: 36px;
+    min-width: 36px;
+    margin: 0;
+    padding: 0;
+    justify-content: center;
+  }
+  .app-topbar .topbar-search-label,
+  .app-topbar .topbar-search-kbd {
+    display: none;
+  }
+  .app-topbar > .topbar-links {
+    grid-area: 1 / 3;
+    gap: 2px;
+    margin: 0;
+  }
+  .app-topbar .topbar-link {
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    padding: 6px;
+  }
+  .app-topbar .topbar-link > span:first-child {
+    display: inline;
+  }
+  .app-topbar .topbar-link > span:last-child {
+    display: none;
+  }
+  .app-topbar > .server-status-pill {
+    grid-area: 1 / 4;
+    width: 28px;
+    min-width: 28px;
+    height: 28px;
+    margin: 0;
+    padding: 0;
+    justify-content: center;
+    overflow: hidden;
+  }
+  .app-topbar .server-status-text {
+    display: none;
+  }
+  .app-shell {
+    padding-top: 91px;
+  }
+  .navigation-panels {
+    top: 91px;
+  }
+  .navigation-open .sidebar-backdrop {
+    inset: 91px 0 0;
+  }
+  .main {
+    padding: 20px 14px calc(88px + env(safe-area-inset-bottom));
+  }
+  .context-chat {
+    right: 12px;
+    bottom: calc(12px + env(safe-area-inset-bottom));
+  }
+  .context-chat-launcher {
+    padding: 10px 14px;
+    font-size: 13px;
+  }
+}
+
+@media (min-width: 541px) and (max-width: 760px) {
+  .app-topbar .topbar-link {
+    justify-content: center;
+    width: 36px;
+    padding: 6px;
+  }
+  .app-topbar .topbar-link > span:first-child {
+    display: inline;
+  }
+  .app-topbar .topbar-link > span:last-child {
+    display: none;
+  }
+  .app-topbar .topbar-search-btn {
+    width: 36px;
+    min-width: 36px;
+    margin-left: 0;
+    padding: 0;
+    justify-content: center;
+  }
+  .app-topbar .topbar-search-label,
+  .app-topbar .topbar-search-kbd,
+  .app-topbar .server-status-text {
+    display: none;
+  }
+  .app-topbar .server-status-pill {
+    width: 28px;
+    min-width: 28px;
+    padding: 0;
+    justify-content: center;
+  }
+}
