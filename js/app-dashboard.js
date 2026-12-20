@@ -7,6 +7,8 @@ let MOUNT_SEQ = 0;
 let ACTIVE_GROUP_VALUES = {};
 let ACTIVE_PROFILE = null;
 let WORKSPACE_HANDLER = null;
+let MODAL_ESC_HANDLER = null;
+let ALL_DEADLINES = [];
 let INITIAL_SETUP_PROMPTED = false;
 
 function filterEntriesForMyGroup(entries) {
@@ -154,8 +156,53 @@ function diffTone(diff) {
   return "var(--muted)";
 }
 
+function renderDeadlineRow(it) {
+  const { wd, dm } = fmtDayShort(it.iso);
+  const meta = [it.time, it.room].filter(Boolean).join(" · ");
+  return `<a href="matiere.html?slug=${encodeURIComponent(it.slug)}" style="display:flex; align-items:center; gap:8px; padding:6px 0; border-bottom:1px solid var(--border); color:inherit; text-decoration:none; min-width:0;">
+      <div style="min-width:50px; text-align:center; border-left:3px solid ${it.color}; padding-left:7px; line-height:1.15; flex-shrink:0;">
+        <div style="font-size:10.5px; color:var(--muted);">${wd}</div><b style="font-size:12px;">${dm}</b>
+      </div>
+      <div style="flex:1; min-width:0;">
+        <div style="font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${EM_COMMON.escapeHtml(it.name)}</div>
+        <div style="color:var(--muted); font-size:11.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${it.kind}${meta ? " · " + EM_COMMON.escapeHtml(meta) : ""}</div>
+      </div>
+      <span style="color:${diffTone(it.diff)}; font-size:11.5px; font-weight:600; white-space:nowrap; flex-shrink:0;">${it.diff <= 0 ? "aujourd'hui" : "J-" + it.diff}</span>
+    </a>`;
+}
+
+function closeDeadlinesModal() {
+  const m = document.getElementById("deadlines-modal");
+  if (m) m.remove();
+}
+
+function openDeadlinesModal() {
+  closeDeadlinesModal();
+  const body = ALL_DEADLINES.length
+    ? ALL_DEADLINES.map(renderDeadlineRow).join("")
+    : `<span style="color:var(--muted)">Aucune échéance à venir.</span>`;
+  const modal = document.createElement("div");
+  modal.id = "deadlines-modal";
+  modal.setAttribute("data-page-modal", "");
+  modal.style.cssText = "position:fixed; inset:0; z-index:1000; background:rgba(0,0,0,.55); display:flex; align-items:center; justify-content:center; padding:16px;";
+  modal.innerHTML = `<div role="dialog" aria-label="Toutes les prochaines échéances" style="background:var(--surface); color:var(--text); border:1px solid var(--border); border-radius:var(--radius); box-shadow:var(--shadow); width:min(580px,100%); max-height:85vh; display:flex; flex-direction:column; overflow:hidden;">
+      <div style="display:flex; justify-content:space-between; align-items:center; padding:14px 18px; border-bottom:1px solid var(--border);">
+        <div>
+          <h3 style="margin:0; font-size:15px;">⏰ Toutes les prochaines échéances</h3>
+          <div style="font-size:12px; color:var(--muted); margin-top:2px;">${ALL_DEADLINES.length} examen(s) / rattrapage(s) à venir</div>
+        </div>
+        <button type="button" class="btn sm ghost" id="deadlines-close" aria-label="Fermer">✕</button>
+      </div>
+      <div style="padding:10px 18px 16px; overflow:auto;">${body}</div>
+    </div>`;
+  modal.addEventListener("click", (e) => { if (e.target === modal) closeDeadlinesModal(); });
+  document.body.appendChild(modal);
+  document.getElementById("deadlines-close")?.addEventListener("click", closeDeadlinesModal);
+}
+
 async function renderDeadlines(stats) {
   const box = document.getElementById("deadlines-box");
+  const allBtn = document.getElementById("deadlines-all-btn");
   const items = [];
   for (const s of stats.perSubject) {
     for (const key of ["exam", "rattrapage"]) {
@@ -174,38 +221,19 @@ async function renderDeadlines(stats) {
     }
   }
   items.sort((a, b) => a.diff - b.diff || a.name.localeCompare(b.name));
+  ALL_DEADLINES = items;
   if (!items.length) {
     box.innerHTML = `<span style="color:var(--muted)">Aucune échéance à venir.</span>`;
+    if (allBtn) allBtn.hidden = true;
     return;
   }
   const VISIBLE = 3;
-  const row = (it) => {
-    const { wd, dm } = fmtDayShort(it.iso);
-    const meta = [it.time, it.room].filter(Boolean).join(" · ");
-    return `<a href="matiere.html?slug=${encodeURIComponent(it.slug)}" style="display:flex; align-items:center; gap:8px; padding:6px 0; border-bottom:1px solid var(--border); color:inherit; text-decoration:none;">
-        <div style="min-width:50px; text-align:center; border-left:3px solid ${it.color}; padding-left:7px; line-height:1.15;">
-          <div style="font-size:10.5px; color:var(--muted);">${wd}</div><b style="font-size:12px;">${dm}</b>
-        </div>
-        <div style="flex:1; min-width:0;">
-          <div style="font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${EM_COMMON.escapeHtml(it.name)}</div>
-          <div style="color:var(--muted); font-size:11.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${it.kind}${meta ? " · " + EM_COMMON.escapeHtml(meta) : ""}</div>
-        </div>
-        <span style="color:${diffTone(it.diff)}; font-size:11.5px; font-weight:600; white-space:nowrap;">${it.diff <= 0 ? "aujourd'hui" : "J-" + it.diff}</span>
-      </a>`;
-  };
-  const head = items.slice(0, VISIBLE).map(row).join("");
-  const rest = items.slice(VISIBLE);
-  box.innerHTML = head + (rest.length
-    ? `<div id="deadlines-more" hidden>${rest.map(row).join("")}</div>
-       <button type="button" id="deadlines-toggle" class="btn sm ghost" style="margin-top:8px;">Afficher tout (+${rest.length})</button>`
-    : "");
-  const toggle = document.getElementById("deadlines-toggle");
-  if (toggle) {
-    toggle.addEventListener("click", () => {
-      const more = document.getElementById("deadlines-more");
-      more.hidden = !more.hidden;
-      toggle.textContent = more.hidden ? `Afficher tout (+${rest.length})` : "Réduire";
-    });
+  box.innerHTML = items.slice(0, VISIBLE).map(renderDeadlineRow).join("");
+  if (allBtn) {
+    const restCount = items.length - VISIBLE;
+    allBtn.hidden = false;
+    allBtn.textContent = restCount > 0 ? `⏰ Afficher tout (+${restCount})` : `⏰ Voir les échéances (${items.length})`;
+    allBtn.onclick = openDeadlinesModal;
   }
 }
 
@@ -326,13 +354,14 @@ function fmtNextDueShort(iso) {
 async function openFlashcardsReview() {
   if (!EM_FLASHCARDS || !EM_DB.getAllFlashcards) return;
   closeFlashcardsPicker();
-  const cards = await EM_DB.getAllFlashcards();
-  if (!cards.length) {
-    EM_COMMON.toast("Aucune carte mémoire pour l'instant. Ouvre un cours, onglet Cartes mémoire, pour en générer.");
-    return;
-  }
-  const subjects = await EM_DB.getSubjects();
-  const subjectBySlug = new Map((subjects || []).map((s) => [s.slug, s]));
+  try {
+    const cards = await EM_DB.getAllFlashcards();
+    if (!cards.length) {
+      EM_COMMON.toast("Aucune carte mémoire pour l'instant. Ouvre un cours, onglet Cartes mémoire, pour en générer.");
+      return;
+    }
+    const subjects = EM_DB.getAllSubjects ? await EM_DB.getAllSubjects() : [];
+    const subjectBySlug = new Map((subjects || []).map((s) => [s.slug, s]));
   const groupsMap = new Map();
   for (const c of cards) {
     const slug = String(c.slug || "").trim();
@@ -403,6 +432,10 @@ async function openFlashcardsReview() {
   modal.addEventListener("click", (e) => { if (e.target === modal) closeFlashcardsPicker(); });
   document.body.appendChild(modal);
   document.getElementById("flashcards-picker-close")?.addEventListener("click", closeFlashcardsPicker);
+  } catch (err) {
+    console.error("Impossible d'ouvrir le sélecteur de cartes mémoire", err);
+    EM_COMMON.toast("Erreur lors du chargement des cartes mémoire.", 4000);
+  }
 }
 
 async function mount({ reloadSidebarSubjects = false } = {}) {
@@ -440,6 +473,15 @@ async function mount({ reloadSidebarSubjects = false } = {}) {
     document.addEventListener("em:semesterchange", WORKSPACE_HANDLER);
     document.addEventListener("em:workspacechange", WORKSPACE_HANDLER);
   }
+  if (!MODAL_ESC_HANDLER) {
+    MODAL_ESC_HANDLER = (e) => {
+      if (e.key !== "Escape") return;
+      closeDeadlinesModal();
+      closeFullPlan();
+      closeFlashcardsPicker();
+    };
+    document.addEventListener("keydown", MODAL_ESC_HANDLER);
+  }
   const flashBtn = document.getElementById("flashcards-review-btn");
   if (flashBtn) flashBtn.onclick = openFlashcardsReview;
   if (!INITIAL_SETUP_PROMPTED && window.EM_WORKSPACE && EM_COMMON.openProfileWizardModal) {
@@ -460,6 +502,13 @@ function unmount() {
     document.removeEventListener("em:workspacechange", WORKSPACE_HANDLER);
     WORKSPACE_HANDLER = null;
   }
+  if (MODAL_ESC_HANDLER) {
+    document.removeEventListener("keydown", MODAL_ESC_HANDLER);
+    MODAL_ESC_HANDLER = null;
+  }
+  closeDeadlinesModal();
+  closeFullPlan();
+  closeFlashcardsPicker();
 }
 
 if (window.EM_ROUTER) {

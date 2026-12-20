@@ -2644,10 +2644,12 @@ a.rag-source-chip:hover { border-color: var(--primary); color: var(--primary); }
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 16px;
-  align-items: start;
+  align-items: stretch;
 }
 
 .dashboard-overview-col {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
   padding-right: 16px;
   border-right: 1px solid var(--border);
@@ -2668,22 +2670,27 @@ a.rag-source-chip:hover { border-color: var(--primary); color: var(--primary); }
 
 .dashboard-overview-body {
   font-size: 12.5px;
-  max-height: 240px;
-  overflow-y: auto;
+  flex: 1;
+  min-width: 0;
 }
 
 .dashboard-overview-body a:hover {
   color: var(--primary);
 }
 
-.dashboard-overview-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 14px;
+.dashboard-overview-col-foot {
+  margin-top: auto;
   padding-top: 12px;
-  border-top: 1px solid var(--border);
-  justify-content: flex-end;
+}
+
+.dashboard-overview-btn {
+  width: 100%;
+  justify-content: center;
+  white-space: nowrap;
+}
+
+.dashboard-overview-btn[hidden] {
+  display: none;
 }
 
 @media (max-width: 1180px) {

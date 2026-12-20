@@ -338,7 +338,11 @@ const providerCtx = loadScript('js/ai-providers.js', {
   const dashSrc = fs.readFileSync('js/app-dashboard.js', 'utf8');
   assert.match(dashSrc, /const VISIBLE = 3;/);
   assert.match(dashSrc, /computeRevisionPlan\(\{ limit: 3 \}\)/);
+  assert.match(dashSrc, /deadlines-modal/);
+  assert.match(dashSrc, /deadlines-all-btn/);
   assert.match(dashSrc, /flashcards-picker-modal/);
+  assert.match(dashSrc, /EM_DB\.getAllSubjects/);
+  assert.doesNotMatch(dashSrc, /EM_DB\.getSubjects\(/);
   assert.match(dashSrc, /tab=cartes/);
   const appCoursSrc = fs.readFileSync('js/app-cours.js', 'utf8');
   assert.match(appCoursSrc, /renderFlashcardText/);
