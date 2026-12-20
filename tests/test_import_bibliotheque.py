@@ -208,6 +208,38 @@ class TestImportEndpoint(unittest.TestCase):
                     httpd.shutdown()
                     httpd.server_close()
 
+    def test_multiple_new_folders_receive_distinct_colors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = make_repo(tmp)
+            for folder in ("Chimie", "Physique", "Philosophie", "Anglais", "Histoire"):
+                touch(repo, f"S7-2026-2027/{folder}/Cours.pdf")
+            library = importer_cours.sync_library(repo, log=lambda *_: None)["library"]
+            colors = [library[slug]["subjectMeta"]["color"] for slug in ("chimie", "physique", "philosophie", "anglais", "histoire")]
+            self.assertEqual(len(colors), len(set(colors)), f"Couleurs dupliquées détectées : {colors}")
+
+    def test_custom_pattern_preserves_known_subject_color_or_assigns_distinct(self):
+        meta_edp = importer_cours.detect_known_subject(
+            "edp",
+            use_legacy_ecc=True,
+            custom_patterns={"edp": r"\bedp\b"},
+        )
+        self.assertEqual(meta_edp["color"], "#0ea5a3")
+
+        meta_custom = importer_cours.detect_known_subject(
+            "Chimie organique",
+            use_legacy_ecc=False,
+            custom_patterns={"chimie-orga": r"chimie"},
+        )
+        self.assertEqual(meta_custom["color"], "")
+        resolved = importer_cours.resolve_folder_meta(
+            "Chimie organique",
+            [],
+            use_legacy_ecc=False,
+            custom_patterns={"chimie-orga": r"chimie"},
+            used_colors=["#4f6df5"],
+        )
+        self.assertNotEqual(resolved["color"].lower(), "#4f6df5")
+
     def test_post_importer_returns_new_files_and_library_is_never_cached(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(serveur, "REPO_ROOT", make_repo(tmp)):
             httpd = serveur.ThreadingHTTPServer(("127.0.0.1", 0), serveur.Handler)

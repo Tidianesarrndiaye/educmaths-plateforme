@@ -746,14 +746,16 @@
       } else if (Array.isArray(initialSubjects) && initialSubjects.length) {
         templates = initialSubjects
           .map((item) => typeof item === "string"
-            ? { name: item.trim(), shortName: item.trim(), prof: "", color: "#4f6df5" }
+            ? { name: item.trim(), shortName: item.trim(), prof: "", color: "" }
             : item)
           .filter((item) => item && (item.name || item.shortName));
       }
 
       const palette = [
-        "#4f6df5", "#0ea5a3", "#8b5cf6", "#e0704f", "#2e9c5c",
-        "#f59e0b", "#0891b2", "#ec4899", "#0d9488", "#e2711d",
+        "#4f6df5", "#e11d48", "#10b981", "#f59e0b", "#8b5cf6", "#06b6d4",
+        "#f97316", "#ec4899", "#84cc16", "#0ea5e9", "#dc2626", "#14b8a6",
+        "#a855f7", "#eab308", "#2563eb", "#22c55e", "#d946ef", "#fb7185",
+        "#0891b2", "#ca8a04", "#6366f1", "#059669", "#c026d3", "#64748b",
       ];
       const batchChanges = [];
       templates.forEach((tpl, idx) => {
@@ -920,6 +922,12 @@
           const activeSem = getActiveSemesterSync();
           const allExisting = await db.DB.getAll("subjects");
           const used = new Set(allExisting.map((s) => s.slug));
+          const palette = [
+            "#4f6df5", "#e11d48", "#10b981", "#f59e0b", "#8b5cf6", "#06b6d4",
+            "#f97316", "#ec4899", "#84cc16", "#0ea5e9", "#dc2626", "#14b8a6",
+            "#a855f7", "#eab308", "#2563eb", "#22c55e", "#d946ef", "#fb7185",
+            "#0891b2", "#ca8a04", "#6366f1", "#059669", "#c026d3", "#64748b",
+          ];
           const changes = nextProfile.defaultSubjects.map((tpl, idx) => {
             const slug = makeSemesterSubjectSlug(tpl.slug || tpl.shortName || tpl.name, activeSem.id, used);
             used.add(slug);
@@ -931,7 +939,7 @@
                 name: tpl.name,
                 shortName: tpl.shortName || tpl.name,
                 prof: tpl.prof || "",
-                color: tpl.color || "#4f6df5",
+                color: String(tpl.color || "").trim() || palette[idx % palette.length],
                 order: idx,
                 exam: null,
                 rattrapage: null,

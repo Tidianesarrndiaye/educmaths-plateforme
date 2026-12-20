@@ -9,10 +9,25 @@ const NAV_ITEMS = [
 ];
 
 function firstUnusedColor(palette, usedColors) {
-  const normalizedUsedColors = new Set(
-    usedColors.filter((color) => typeof color === "string").map((color) => color.trim().toLowerCase()),
-  );
-  return palette.find((color) => !normalizedUsedColors.has(color.toLowerCase())) || palette[0] || "";
+  if (!Array.isArray(palette) || !palette.length) return "";
+  const counts = new Map(palette.map((color) => [color.toLowerCase(), 0]));
+  for (const color of usedColors || []) {
+    if (typeof color !== "string") continue;
+    const norm = color.trim().toLowerCase();
+    if (counts.has(norm)) counts.set(norm, counts.get(norm) + 1);
+  }
+  const unused = palette.find((color) => counts.get(color.toLowerCase()) === 0);
+  if (unused) return unused;
+  let best = palette[0];
+  let bestCount = counts.get(best.toLowerCase());
+  for (const color of palette.slice(1)) {
+    const c = counts.get(color.toLowerCase());
+    if (c < bestCount) {
+      best = color;
+      bestCount = c;
+    }
+  }
+  return best;
 }
 
 function isPlainPrimaryClick(event) {

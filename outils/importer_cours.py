@@ -55,6 +55,51 @@ REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file_
 # métadonnées par le nom de leur sous-dossier (slug ou nom complet) quand on pointe le
 # script sur S7-2026-2027/. Les nouveaux dossiers sont aussi détectés automatiquement ;
 # ajoute une entrée ici uniquement pour personnaliser leurs métadonnées par défaut.
+SUBJECT_COLOR_PALETTE = [
+    "#4f6df5",  # indigo / bleu
+    "#e11d48",  # rouge framboise
+    "#10b981",  # émeraude
+    "#f59e0b",  # ambre
+    "#8b5cf6",  # violet
+    "#06b6d4",  # cyan
+    "#f97316",  # orange
+    "#ec4899",  # rose
+    "#84cc16",  # vert lime
+    "#0ea5e9",  # bleu ciel
+    "#dc2626",  # rouge
+    "#14b8a6",  # sarcelle
+    "#a855f7",  # pourpre
+    "#eab308",  # jaune doré
+    "#2563eb",  # bleu roi
+    "#22c55e",  # vert franc
+    "#d946ef",  # fuchsia
+    "#fb7185",  # corail rosé
+    "#0891b2",  # cyan foncé
+    "#ca8a04",  # ocre
+    "#6366f1",  # indigo vif
+    "#059669",  # vert forêt
+    "#c026d3",  # magenta
+    "#64748b",  # ardoise
+]
+
+
+def pick_distinct_color(used_colors, palette=None):
+    """Choisit une couleur non utilisée dans la palette, ou la moins utilisée si la palette est épuisée."""
+    colors = palette or SUBJECT_COLOR_PALETTE
+    if not colors:
+        return "#4f6df5"
+    counts = {c.lower(): 0 for c in colors}
+    for color in used_colors or []:
+        if isinstance(color, str):
+            norm = color.strip().lower()
+            if norm in counts:
+                counts[norm] += 1
+    for c in colors:
+        if counts[c.lower()] == 0:
+            return c
+    return min(colors, key=lambda c: counts[c.lower()])
+
+
 KNOWN_SUBJECTS = [
     {"pattern": r"bifurcation", "slug": "bifurcation",
      "name": "Instabilité et bifurcation de structures minces",
@@ -197,12 +242,16 @@ def detect_known_subject(folder_name, use_legacy_ecc=True, custom_patterns=None)
                 continue
             try:
                 if re.search(str(pattern), folder_name, re.IGNORECASE) or folder_slug == slugify(str(slug)):
+                    if use_legacy_ecc:
+                        for meta in KNOWN_SUBJECTS:
+                            if meta["slug"] == slug or re.search(meta["pattern"], folder_name, re.IGNORECASE) or folder_slug == meta["slug"]:
+                                return {**meta, "slug": slug}
                     return {
                         "slug": slug,
                         "name": folder_name,
                         "shortName": folder_name,
                         "prof": "",
-                        "color": "#4f6df5",
+                        "color": "",
                     }
             except re.error:
                 continue
@@ -240,7 +289,7 @@ def subject_labels(subject):
             if isinstance(value := subject.get(key), str) and value.strip()}
 
 
-def resolve_folder_meta(folder, subjects, previous_library=None, use_legacy_ecc=True, custom_patterns=None):
+def resolve_folder_meta(folder, subjects, previous_library=None, use_legacy_ecc=True, custom_patterns=None, used_colors=None):
     """Réutilise l'identité enregistrée sur la plateforme avant d'en inventer une."""
     known = detect_known_subject(folder, use_legacy_ecc=use_legacy_ecc, custom_patterns=custom_patterns)
     labels = {slugify(folder)} | (subject_labels(known) if known else set())
@@ -253,12 +302,27 @@ def resolve_folder_meta(folder, subjects, previous_library=None, use_legacy_ecc=
             score = (100 if explicit else 0) + (20 if known and subject["slug"] == known["slug"] else 0)
             candidates.append((score, subject))
     if candidates:
-        return max(candidates, key=lambda pair: pair[0])[1]
+        best = max(candidates, key=lambda pair: pair[0])[1]
+        if best.get("color"):
+            return best
+        return {**best, "color": pick_distinct_color(used_colors)}
     for slug, entry in (previous_library or {}).items():
         meta = entry.get("subjectMeta", {})
         if folder in entry.get("sourceFolders", []) or meta.get("sourceFolder") == folder:
-            return {**meta, "slug": slug}
-    return known or {"slug": slugify(folder), "name": folder, "shortName": folder, "prof": "", "color": "#4f6df5"}
+            if meta.get("color"):
+                return {**meta, "slug": slug}
+            return {**meta, "slug": slug, "color": pick_distinct_color(used_colors)}
+    if known:
+        if known.get("color"):
+            return known
+        return {**known, "color": pick_distinct_color(used_colors)}
+    return {
+        "slug": slugify(folder),
+        "name": folder,
+        "shortName": folder,
+        "prof": "",
+        "color": pick_distinct_color(used_colors),
+    }
 
 
 def load_saved_subjects(repo_root):
@@ -655,6 +719,7 @@ def sync_library(repo_root=REPO_ROOT, log=print, library_dir=None, semester_id=N
         return (preferred_folders.index(folder) if folder in preferred_folders else len(preferred_folders), folder)
 
     library = {}
+    used_colors = [s.get("color") for s in subjects if isinstance(s.get("color"), str) and s.get("color").strip()]
     for entry in sorted(os.listdir(src_root), key=folder_order):
         full = os.path.join(src_root, entry)
         if not os.path.isdir(full) or entry.startswith((".", "_")):
@@ -663,7 +728,10 @@ def sync_library(repo_root=REPO_ROOT, log=print, library_dir=None, semester_id=N
             entry, subjects, previous_library,
             use_legacy_ecc=use_legacy_ecc,
             custom_patterns=custom_patterns,
+            used_colors=used_colors,
         )
+        if meta.get("color"):
+            used_colors.append(meta["color"])
         import_subject(full, meta["slug"], meta, repo_root, library, log=log, library_dir=library_dir)
     if not library and not allow_empty:
         raise ValueError(f"Aucun sous-dossier de matière trouvé dans {library_dir}/.")
@@ -732,12 +800,17 @@ def main():
         else:
             folder_name = os.path.basename(src_root)
             folder_slug = slugify(folder_name)
+            used_colors = [
+                entry.get("subjectMeta", {}).get("color", "")
+                for entry in library.values()
+                if entry.get("subjectMeta", {}).get("color")
+            ]
             meta = {
                 "slug": folder_slug,
                 "name": folder_name,
                 "shortName": folder_name,
                 "prof": "",
-                "color": "#4f6df5",
+                "color": pick_distinct_color(used_colors),
             }
             import_subject(src_root, folder_slug, meta, repo_root, library)
 
