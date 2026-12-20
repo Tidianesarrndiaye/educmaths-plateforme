@@ -23,31 +23,36 @@
 
     <div class="grid cols-3" id="overall-stats" style="margin-bottom:22px;"></div>
 
-    <div class="two-col">
-      <div>
-        <h2 style="font-size:16px; margin-bottom:12px;">Mes matières</h2>
-        <div class="grid cols-3" id="subjects-grid"></div>
-      </div>
-
-      <div class="card">
-        <h3 style="font-size:14px;">📅 Aujourd'hui / cette semaine</h3>
-        <div id="today-box" style="margin-top:10px; font-size:13px;"></div>
-        <hr class="sep" />
-        <h3 style="font-size:14px;">⏰ Prochaines échéances</h3>
-        <div id="deadlines-box" style="margin-top:10px; font-size:13px;"></div>
-        <hr class="sep" />
-        <h3 style="font-size:14px;">🎯 À réviser en priorité</h3>
-        <div id="revision-box" style="margin-top:10px; font-size:13px;"></div>
-        <hr class="sep" />
-        <h3 style="font-size:14px;">🃏 Cartes mémoire</h3>
-        <div id="flashcards-box" style="margin-top:10px; font-size:13px;"></div>
-        <div style="display:flex; gap:8px; margin-top:14px; flex-wrap:wrap;">
-          <button type="button" id="revision-full-btn" class="btn sm" style="flex:1; justify-content:center;">🎯 Toutes les priorités</button>
-          <button type="button" id="flashcards-review-btn" class="btn sm" style="flex:1; justify-content:center;">🃏 Réviser mes cartes</button>
-          <a href="planning.html" class="btn sm" style="flex:1; justify-content:center;">📅 Emploi du temps complet</a>
+    <section class="card dashboard-overview-card" aria-label="Vue d'ensemble et révisions" style="margin-bottom:22px;">
+      <div class="dashboard-overview-grid">
+        <div class="dashboard-overview-col">
+          <h3 class="dashboard-overview-title">📅 Aujourd'hui / cette semaine</h3>
+          <div id="today-box" class="dashboard-overview-body"></div>
+        </div>
+        <div class="dashboard-overview-col">
+          <h3 class="dashboard-overview-title">⏰ Prochaines échéances</h3>
+          <div id="deadlines-box" class="dashboard-overview-body"></div>
+        </div>
+        <div class="dashboard-overview-col">
+          <h3 class="dashboard-overview-title">🎯 À réviser en priorité</h3>
+          <div id="revision-box" class="dashboard-overview-body"></div>
+        </div>
+        <div class="dashboard-overview-col">
+          <h3 class="dashboard-overview-title">🃏 Cartes mémoire</h3>
+          <div id="flashcards-box" class="dashboard-overview-body"></div>
         </div>
       </div>
-    </div>
+      <div class="dashboard-overview-actions">
+        <button type="button" id="revision-full-btn" class="btn sm">🎯 Toutes les priorités</button>
+        <button type="button" id="flashcards-review-btn" class="btn sm">🃏 Réviser mes cartes</button>
+        <a href="planning.html" class="btn sm">📅 Emploi du temps complet</a>
+      </div>
+    </section>
+
+    <section aria-label="Mes matières">
+      <h2 style="font-size:16px; margin-bottom:12px;">Mes matières</h2>
+      <div class="grid cols-3" id="subjects-grid"></div>
+    </section>
   </main>
 </div>
 

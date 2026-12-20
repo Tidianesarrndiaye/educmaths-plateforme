@@ -324,8 +324,26 @@ const providerCtx = loadScript('js/ai-providers.js', {
   assert.match(dbSrc, /flashcards: "id"/);
   assert.match(fs.readFileSync('outils/state_store.py', 'utf8'), /"flashcards": "id"/);
   const coursSrc = fs.readFileSync('cours.html', 'utf8');
+  assert.match(coursSrc, /data-tab="cartes"/);
+  assert.match(coursSrc, /id="panel-cartes"/);
+  assert.match(coursSrc, /id="flashcards-deck"/);
   assert.match(coursSrc, /gen-flashcards-btn/);
-  assert.match(fs.readFileSync('index.html', 'utf8'), /flashcards-review-btn/);
+  assert.ok(coursSrc.indexOf('id="panel-cartes"') > coursSrc.indexOf('id="panel-resume"'), 'flashcards should be in its own panel outside resume');
+  const indexSrc = fs.readFileSync('index.html', 'utf8');
+  assert.match(indexSrc, /flashcards-review-btn/);
+  assert.ok(
+    indexSrc.indexOf('id="deadlines-box"') < indexSrc.indexOf('id="subjects-grid"'),
+    'overview block should appear above Mes matières'
+  );
+  const dashSrc = fs.readFileSync('js/app-dashboard.js', 'utf8');
+  assert.match(dashSrc, /const VISIBLE = 3;/);
+  assert.match(dashSrc, /computeRevisionPlan\(\{ limit: 3 \}\)/);
+  assert.match(dashSrc, /flashcards-picker-modal/);
+  assert.match(dashSrc, /tab=cartes/);
+  const appCoursSrc = fs.readFileSync('js/app-cours.js', 'utf8');
+  assert.match(appCoursSrc, /renderFlashcardText/);
+  assert.match(appCoursSrc, /EM_COMMON\.renderMath/);
+  assert.match(appCoursSrc, /fc-card/);
 }
 
 (async () => {
