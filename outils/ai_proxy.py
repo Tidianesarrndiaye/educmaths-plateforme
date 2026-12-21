@@ -17,7 +17,31 @@ import wave
 NVIDIA_ENDPOINT = "https://integrate.api.nvidia.com/v1/chat/completions"
 GROQ_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions"
 GROQ_AUDIO_ENDPOINT = "https://api.groq.com/openai/v1/audio/transcriptions"
+GROQ_AUDIO_TIMEOUT_SEC = 60
 NVIDIA_RIVA_URI = "grpc.nvcf.nvidia.com:443"
+
+_GROQ_AUDIO_FORMATS = {
+    "audio/webm": ("audio.webm", "audio/webm"),
+    "video/webm": ("audio.webm", "audio/webm"),
+    "audio/ogg": ("audio.ogg", "audio/ogg"),
+    "audio/opus": ("audio.ogg", "audio/ogg"),
+    "audio/mp4": ("audio.m4a", "audio/mp4"),
+    "audio/x-m4a": ("audio.m4a", "audio/mp4"),
+    "audio/m4a": ("audio.m4a", "audio/mp4"),
+    "audio/mpeg": ("audio.mp3", "audio/mpeg"),
+    "audio/mp3": ("audio.mp3", "audio/mpeg"),
+    "audio/mpga": ("audio.mp3", "audio/mpeg"),
+    "audio/flac": ("audio.flac", "audio/flac"),
+    "audio/x-flac": ("audio.flac", "audio/flac"),
+    "audio/wav": ("audio.wav", "audio/wav"),
+    "audio/x-wav": ("audio.wav", "audio/wav"),
+    "audio/wave": ("audio.wav", "audio/wav"),
+}
+
+
+def _resolve_groq_audio_format(mime_type):
+    base_mime = (mime_type or "").split(";", 1)[0].strip().lower()
+    return _GROQ_AUDIO_FORMATS.get(base_mime, ("audio.wav", "audio/wav"))
 
 NVIDIA_ASR_FUNCTION_IDS = {
     "openai/whisper-large-v3": "b702f636-f60c-4a3d-a6f4-f3568c13bd7d",
@@ -96,11 +120,12 @@ def relay_api_request(handler, target_url, content_type, logger, timeout=180, co
 
 
 def handle_groq_audio_proxy(handler, logger):
-    """Transcrit un extrait audio WAV en base64 via Groq Whisper (multipart/form-data)
-    sans journaliser la clé Authorization."""
+    """Transcrit un extrait audio (WAV/WebM/OGG/M4A...) en base64 via Groq Whisper
+    (multipart/form-data) sans journaliser la clé Authorization."""
     try:
         body = handler._read_json_body()
         audio_b64 = body.get("audioBase64") or ""
+        mime_type = body.get("mimeType") or "audio/wav"
         model = (body.get("model") or "whisper-large-v3-turbo").strip()
         language = (body.get("language") or "fr-FR").strip()
         prompt = (body.get("prompt") or "").strip()
@@ -112,6 +137,7 @@ def handle_groq_audio_proxy(handler, logger):
         handler._send_json(400, {"error": {"message": f"Requête audio Groq invalide : {exc}"}})
         return
 
+    filename, content_type = _resolve_groq_audio_format(mime_type)
     lang_iso = language.split("-")[0].split("_")[0].lower() or "fr"
     boundary = f"----EducMathsGroqBoundary{int(time.time() * 1000)}"
     parts = []
@@ -126,8 +152,8 @@ def handle_groq_audio_proxy(handler, logger):
     parts.append(
         (
             f"--{boundary}\r\n"
-            f'Content-Disposition: form-data; name="file"; filename="audio.wav"\r\n'
-            f"Content-Type: audio/wav\r\n\r\n"
+            f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'
+            f"Content-Type: {content_type}\r\n\r\n"
         ).encode("utf-8")
         + audio_bytes
         + b"\r\n"
@@ -152,7 +178,7 @@ def handle_groq_audio_proxy(handler, logger):
         },
     )
     try:
-        with urllib.request.urlopen(req, timeout=180) as resp:
+        with urllib.request.urlopen(req, timeout=GROQ_AUDIO_TIMEOUT_SEC) as resp:
             status, payload = resp.status, resp.read()
     except urllib.error.HTTPError as exc:
         status, payload = exc.code, exc.read()

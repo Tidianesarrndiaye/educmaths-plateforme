@@ -1348,6 +1348,10 @@ hr.sep { border: none; border-top: 1px solid var(--border); margin: 20px 0; }
 
 @media (prefers-reduced-motion: reduce) {
   .navigation-panels { transition: none; }
+  .yt-transcript-timer.is-recording::before,
+  .note-transcribe-status.recording::before {
+    animation: none;
+  }
   ::view-transition-group(*),
   ::view-transition-old(*),
   ::view-transition-new(*) {

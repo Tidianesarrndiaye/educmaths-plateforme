@@ -210,17 +210,37 @@ async function pickAvailableAudioEngine(exclude = []) {
  */
 async function transcribeAudioWithFallback({
   engine = "groq",
-  base64,
+  base64 = "",
   mimeType = "audio/wav",
+  getAudioPayload = null,
   language = "fr-FR",
   subjectName = "",
   courseTitle = "",
 }) {
   const primaryId = AUDIO_ENGINES[engine] ? engine : AUDIO_FALLBACK_ORDER[0];
   const primary = AUDIO_ENGINES[primaryId];
-  const payload = { base64, mimeType, language, subjectName, courseTitle };
+  const payloadCache = new Map();
+  const buildPayloadFor = async (engineId) => {
+    const cleanDefaultMime = String(mimeType || "audio/wav").split(";")[0].trim() || "audio/wav";
+    if (typeof getAudioPayload === "function") {
+      if (!payloadCache.has(engineId)) {
+        const resolved = await getAudioPayload(engineId);
+        const cleanMime = String((resolved && resolved.mimeType) || cleanDefaultMime).split(";")[0].trim() || "audio/wav";
+        payloadCache.set(engineId, {
+          base64: (resolved && resolved.base64) || "",
+          mimeType: cleanMime,
+          language,
+          subjectName,
+          courseTitle,
+        });
+      }
+      return payloadCache.get(engineId);
+    }
+    return { base64, mimeType: cleanDefaultMime, language, subjectName, courseTitle };
+  };
 
   try {
+    const payload = await buildPayloadFor(primaryId);
     const res = await primary.transcribe(payload);
     return { ...res, engine: primaryId, fallbackFrom: null };
   } catch (firstErr) {
@@ -245,6 +265,7 @@ async function transcribeAudioWithFallback({
 
       triedAnyFallback = true;
       try {
+        const payload = await buildPayloadFor(candidateId);
         const res = await candidate.transcribe(payload);
         notifyFallback(`⚠️ ${primary.label} indisponible → dictée basculée sur ${candidate.label}`);
         return { ...res, engine: candidateId, fallbackFrom: primaryId };

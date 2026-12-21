@@ -1107,12 +1107,44 @@ function initTranscription() {
   );
   const AI_AUDIO_MIN_MS = 15000;
   const AI_AUDIO_MAX_MS = 30000;
+  const AI_AUDIO_BG_CHUNK_MS = 60000;
   const AI_AUDIO_FALLBACK_MS = 25000;
   const AI_SILENCE_HOLD_MS = 350;
+  const AI_SILENCE_POLL_MS = 500;
+  const AI_TIMER_TICK_MS = 1000;
+  const AI_AUDIO_BITS_PER_SECOND = 24000;
   const AI_SILENCE_RMS_THRESHOLD = 0.012;
   const AI_CHUNK_SILENT_RMS_THRESHOLD = 0.005;
   const LIVE_AUDIO_BACKLOG_MAX = 180;
   const ENGINE_LABELS = { browser: "Navigateur", "gemini-live": "Gemini Live", groq: "Groq Whisper", gemini: "Gemini Audio", nvidia: "NVIDIA NIM" };
+
+  const pickMediaRecorderMimeType = () => {
+    if (typeof MediaRecorder === "undefined" || typeof MediaRecorder.isTypeSupported !== "function") return "";
+    const candidates = [
+      "audio/webm;codecs=opus",
+      "audio/webm",
+      "audio/ogg;codecs=opus",
+      "audio/mp4",
+    ];
+    for (const candidate of candidates) {
+      try {
+        if (MediaRecorder.isTypeSupported(candidate)) return candidate;
+      } catch (_) { /* ignore */ }
+    }
+    return "";
+  };
+
+  const createLowPowerAudioContext = () => {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return null;
+    try {
+      return new AudioCtx({ sampleRate: 16000 });
+    } catch (_) {
+      return new AudioCtx();
+    }
+  };
+
+  const normalizeAudioMime = (mime) => String(mime || "audio/wav").split(";")[0].trim().toLowerCase() || "audio/wav";
 
   let aiStream = null;
   let aiRecorder = null;
@@ -1121,6 +1153,9 @@ function initTranscription() {
   let aiAudioContext = null;
   let aiAnalyser = null;
   let aiAnalyserData = null;
+  let activeAiCycleStartedAt = 0;
+  let activeAiChunkMaxRms = -1;
+  let activeAiChunkFullyMonitored = false;
   let aiPendingCount = 0;
   let aiTranscribeChain = Promise.resolve();
   let liveSession = null;
@@ -1189,6 +1224,7 @@ function initTranscription() {
   };
 
   const updateTimerUi = () => {
+    if (document.hidden) return;
     const secs = currentElapsedSec();
     if (timerBadge) {
       timerBadge.textContent = EM_DICTATION.formatDuration(secs);
@@ -1227,6 +1263,7 @@ function initTranscription() {
   };
 
   const renderTranscriptSegments = ({ preserveInlineEdit = false } = {}) => {
+    if (document.hidden) return;
     const segments = sessionStore.getSegments();
     const uninsertedCount = sessionStore.getUninsertedSegments().length;
     const existingIds = new Set(segments.map((s) => s.id));
@@ -1654,7 +1691,11 @@ function initTranscription() {
       }
     }
     statusEl.classList.remove("recording");
-    if (!statusEl.textContent.startsWith("⚠️") && !statusEl.textContent.startsWith("✓")) {
+    if (
+      !statusEl.textContent.startsWith("⚠️") &&
+      !statusEl.textContent.startsWith("✓") &&
+      !statusEl.textContent.startsWith("⏸")
+    ) {
       statusEl.textContent = aiPendingCount > 0
         ? "⏳ Finalisation de la transcription IA…"
         : (hasSegments ? "Dictée en pause." : "");
@@ -1663,9 +1704,7 @@ function initTranscription() {
     renderTranscriptSegments({ preserveInlineEdit: true });
   };
 
-  const releaseAiMedia = () => {
-    clearTimeout(aiChunkTimer);
-    aiChunkTimer = null;
+  const closeAiAudioContext = () => {
     clearInterval(aiSilencePollTimer);
     aiSilencePollTimer = null;
     if (aiAudioContext) {
@@ -1674,6 +1713,12 @@ function initTranscription() {
     }
     aiAnalyser = null;
     aiAnalyserData = null;
+  };
+
+  const releaseAiMedia = () => {
+    clearTimeout(aiChunkTimer);
+    aiChunkTimer = null;
+    closeAiAudioContext();
     if (aiStream) {
       try { aiStream.getTracks().forEach((track) => track.stop()); } catch (_) { /* ignore */ }
       aiStream = null;
@@ -1681,17 +1726,50 @@ function initTranscription() {
     aiRecorder = null;
   };
 
-  const enqueueAiAudioChunk = ({ blob, offsetSec, iso, courseKey, generation, engine, lang }) => {
+  const enqueueAiAudioChunk = ({ blob, rms = null, offsetSec, iso, courseKey, generation, engine, lang }) => {
     if (!blob || blob.size < 256) return;
+    // Saute immédiatement les tranches purement silencieuses (mesurées par l'AnalyserNode actif)
+    // sans décoder l'audio ni créer de second AudioContext.
+    if (rms !== null && rms < AI_CHUNK_SILENT_RMS_THRESHOLD) return;
     aiPendingCount++;
     renderTranscriptSegments({ preserveInlineEdit: true });
     aiTranscribeChain = aiTranscribeChain.then(async () => {
       try {
-        const { wavBlob, rms } = await EM_DICTATION.prepareAudioChunk(blob);
-        if (!wavBlob || wavBlob.size < 64) return;
-        // Saute les tranches purement silencieuses pour économiser tokens et requêtes RPD.
-        if (rms !== null && rms < AI_CHUNK_SILENT_RMS_THRESHOLD) return;
-        const base64 = await EM_DICTATION.blobToBase64(wavBlob);
+        if (generation !== sessionGeneration || `${SUBJECT.slug}::${COURSE.id}` !== courseKey) return;
+        const rawMime = normalizeAudioMime(blob.type || "audio/webm");
+        let cachedCompressed = null;
+        let cachedWav = null;
+        const getCompressedPayload = async () => {
+          if (!cachedCompressed) {
+            cachedCompressed = {
+              base64: await EM_DICTATION.blobToBase64(blob),
+              mimeType: rawMime,
+            };
+          }
+          return cachedCompressed;
+        };
+        const getWavPayload = async () => {
+          if (!cachedWav) {
+            const { wavBlob, rms: decodedRms } = await EM_DICTATION.prepareAudioChunk(blob);
+            if (!wavBlob || wavBlob.size < 64) {
+              cachedWav = { base64: "", mimeType: "audio/wav", rms: decodedRms };
+            } else if (decodedRms !== null && decodedRms < AI_CHUNK_SILENT_RMS_THRESHOLD) {
+              cachedWav = { base64: "", mimeType: "audio/wav", rms: decodedRms };
+            } else {
+              cachedWav = {
+                base64: await EM_DICTATION.blobToBase64(wavBlob),
+                mimeType: normalizeAudioMime(wavBlob.type || "audio/wav"),
+                rms: decodedRms,
+              };
+            }
+          }
+          return cachedWav;
+        };
+        // Groq Whisper et Gemini Audio acceptent nativement webm/ogg/mp4 compressé :
+        // seule la bascule vers NVIDIA Riva gRPC convertit paresseusement en WAV 16 kHz.
+        const getAudioPayload = async (engineId) => (
+          engineId === "nvidia" ? getWavPayload() : getCompressedPayload()
+        );
         const activeEngine = (recordingEngineMode && recordingEngineMode !== "browser" && recordingEngineMode !== "gemini-live")
           ? recordingEngineMode
           : engine;
@@ -1699,8 +1777,8 @@ function initTranscription() {
         if (window.EM_AI && typeof EM_AI.transcribeAudioWithFallback === "function") {
           result = await EM_AI.transcribeAudioWithFallback({
             engine: activeEngine,
-            base64,
-            mimeType: wavBlob.type || "audio/wav",
+            mimeType: rawMime,
+            getAudioPayload,
             language: lang,
             subjectName: SUBJECT ? SUBJECT.name : "",
             courseTitle: COURSE ? COURSE.title : "",
@@ -1710,23 +1788,28 @@ function initTranscription() {
             if (statusEl) statusEl.textContent = `Enregistrement (${ENGINE_LABELS[result.engine] || result.engine})…`;
           }
         } else if (activeEngine === "groq" && window.EM_GROQ) {
+          const payload = await getCompressedPayload();
           result = await EM_GROQ.transcribeAudio({
-            base64,
+            base64: payload.base64,
+            mimeType: payload.mimeType,
             language: lang,
             subjectName: SUBJECT ? SUBJECT.name : "",
             courseTitle: COURSE ? COURSE.title : "",
           });
         } else if (activeEngine === "gemini") {
+          const payload = await getCompressedPayload();
           result = await EM_GEMINI.transcribeAudio({
-            base64,
-            mimeType: wavBlob.type || "audio/wav",
+            base64: payload.base64,
+            mimeType: payload.mimeType,
             language: lang,
             subjectName: SUBJECT ? SUBJECT.name : "",
             courseTitle: COURSE ? COURSE.title : "",
           });
         } else {
+          const payload = await getWavPayload();
+          if (!payload.base64) return;
           result = await EM_NVIDIA.transcribeAudio({
-            base64,
+            base64: payload.base64,
             language: lang,
           });
         }
@@ -1748,17 +1831,85 @@ function initTranscription() {
     });
   };
 
+  const ensureAiAnalyser = () => {
+    if (aiAudioContext || !aiStream) return Boolean(aiAnalyser && aiAnalyserData);
+    try {
+      aiAudioContext = createLowPowerAudioContext();
+      if (!aiAudioContext) return false;
+      if (aiAudioContext.state === "suspended") {
+        aiAudioContext.resume?.().catch?.(() => {});
+      }
+      const source = aiAudioContext.createMediaStreamSource(aiStream);
+      aiAnalyser = aiAudioContext.createAnalyser();
+      aiAnalyser.fftSize = 256;
+      aiAnalyserData = new Float32Array(aiAnalyser.fftSize);
+      source.connect(aiAnalyser);
+      return true;
+    } catch (_) {
+      closeAiAudioContext();
+      return false;
+    }
+  };
+
+  const startAiSilencePolling = (recorder, cycleStartedAt) => {
+    clearInterval(aiSilencePollTimer);
+    aiSilencePollTimer = null;
+    if (!recorder || !aiAnalyser || !aiAnalyserData || document.hidden || !recordingShouldContinue) return;
+    let silentSinceMs = 0;
+    aiSilencePollTimer = setInterval(() => {
+      if (recorder.state !== "recording" || document.hidden) return;
+      try {
+        aiAnalyser.getFloatTimeDomainData(aiAnalyserData);
+        const rms = EM_DICTATION.computePcmRms(aiAnalyserData);
+        if (rms > activeAiChunkMaxRms) activeAiChunkMaxRms = rms;
+        if (Date.now() - cycleStartedAt < AI_AUDIO_MIN_MS) return;
+        if (rms < AI_SILENCE_RMS_THRESHOLD) {
+          if (!silentSinceMs) silentSinceMs = Date.now();
+          else if (Date.now() - silentSinceMs >= AI_SILENCE_HOLD_MS) {
+            clearInterval(aiSilencePollTimer);
+            aiSilencePollTimer = null;
+            recorder.stop();
+          }
+        } else {
+          silentSinceMs = 0;
+        }
+      } catch (_) { /* ignore */ }
+    }, AI_SILENCE_POLL_MS);
+  };
+
+  const scheduleAiChunkTimeout = (recorder, cycleStartedAt) => {
+    clearTimeout(aiChunkTimer);
+    aiChunkTimer = null;
+    if (!recorder || recorder.state !== "recording") return;
+    const targetMs = document.hidden
+      ? AI_AUDIO_BG_CHUNK_MS
+      : (aiAnalyser ? AI_AUDIO_MAX_MS : AI_AUDIO_FALLBACK_MS);
+    const remainingMs = Math.max(0, targetMs - Math.max(0, Date.now() - cycleStartedAt));
+    aiChunkTimer = setTimeout(() => {
+      if (recorder.state === "recording") {
+        try { recorder.stop(); } catch (_) { /* ignore */ }
+      }
+    }, remainingMs);
+  };
+
   const startAiChunkCycle = (courseKey, generation, engine, lang) => {
     if (!recordingShouldContinue || !aiStream) return;
     const chunkOffsetSec = currentElapsedSec();
     const chunkIso = new Date().toISOString();
     const chunks = [];
+    activeAiChunkMaxRms = -1;
+    activeAiChunkFullyMonitored = false;
     let recorder;
     try {
-      const mimeCandidate = MediaRecorder.isTypeSupported?.("audio/webm;codecs=opus")
-        ? "audio/webm;codecs=opus"
-        : (MediaRecorder.isTypeSupported?.("audio/webm") ? "audio/webm" : "");
-      recorder = mimeCandidate ? new MediaRecorder(aiStream, { mimeType: mimeCandidate }) : new MediaRecorder(aiStream);
+      const mimeCandidate = pickMediaRecorderMimeType();
+      const opts = mimeCandidate
+        ? { mimeType: mimeCandidate, audioBitsPerSecond: AI_AUDIO_BITS_PER_SECOND }
+        : { audioBitsPerSecond: AI_AUDIO_BITS_PER_SECOND };
+      try {
+        recorder = new MediaRecorder(aiStream, opts);
+      } catch (_) {
+        recorder = mimeCandidate ? new MediaRecorder(aiStream, { mimeType: mimeCandidate }) : new MediaRecorder(aiStream);
+      }
     } catch (err) {
       recordingShouldContinue = false;
       releaseAiMedia();
@@ -1775,10 +1926,14 @@ function initTranscription() {
       aiSilencePollTimer = null;
       clearTimeout(aiChunkTimer);
       aiChunkTimer = null;
+      const chunkMaxRms = activeAiChunkFullyMonitored ? activeAiChunkMaxRms : -1;
+      activeAiChunkMaxRms = -1;
+      activeAiChunkFullyMonitored = false;
       const blob = chunks.length ? new Blob(chunks, { type: recorder.mimeType || "audio/webm" }) : null;
       if (blob && blob.size > 0) {
         enqueueAiAudioChunk({
           blob,
+          rms: chunkMaxRms >= 0 ? chunkMaxRms : null,
           offsetSec: chunkOffsetSec,
           iso: chunkIso,
           courseKey,
@@ -1787,6 +1942,8 @@ function initTranscription() {
           lang,
         });
       }
+      // Enregistrement continu : tant que l'utilisateur n'a pas mis en pause, on enchaîne
+      // la tranche suivante même si l'écran est éteint ou l'app en arrière-plan.
       if (recordingShouldContinue && aiStream) {
         startAiChunkCycle(courseKey, generation, engine, lang);
       } else {
@@ -1795,44 +1952,32 @@ function initTranscription() {
       }
     };
     recorder.start();
-    const cycleStartedAt = Date.now();
-    let silentSinceMs = 0;
-    clearInterval(aiSilencePollTimer);
-    aiSilencePollTimer = null;
-    if (aiAnalyser && aiAnalyserData) {
-      aiSilencePollTimer = setInterval(() => {
-        if (recorder.state !== "recording") return;
-        if (Date.now() - cycleStartedAt < AI_AUDIO_MIN_MS) return;
-        try {
-          aiAnalyser.getFloatTimeDomainData(aiAnalyserData);
-          const rms = EM_DICTATION.computePcmRms(aiAnalyserData);
-          if (rms < AI_SILENCE_RMS_THRESHOLD) {
-            if (!silentSinceMs) silentSinceMs = Date.now();
-            else if (Date.now() - silentSinceMs >= AI_SILENCE_HOLD_MS) {
-              clearInterval(aiSilencePollTimer);
-              aiSilencePollTimer = null;
-              recorder.stop();
-            }
-          } else {
-            silentSinceMs = 0;
-          }
-        } catch (_) { /* ignore */ }
-      }, 100);
+    activeAiCycleStartedAt = Date.now();
+    if (!document.hidden) {
+      activeAiChunkFullyMonitored = ensureAiAnalyser();
+      startAiSilencePolling(recorder, activeAiCycleStartedAt);
+    } else {
+      activeAiChunkFullyMonitored = false;
+      closeAiAudioContext();
     }
-    clearTimeout(aiChunkTimer);
-    aiChunkTimer = setTimeout(() => {
-      if (recorder.state === "recording") {
-        try { recorder.stop(); } catch (_) { /* ignore */ }
-      }
-    }, aiAnalyser ? AI_AUDIO_MAX_MS : AI_AUDIO_FALLBACK_MS);
+    scheduleAiChunkTimeout(recorder, activeAiCycleStartedAt);
   };
 
-  const stopAiAudioRecording = () => {
+  const stopAiAudioRecording = ({ immediate = false } = {}) => {
     recordingShouldContinue = false;
     clearTimeout(aiChunkTimer);
     aiChunkTimer = null;
-    clearInterval(aiSilencePollTimer);
-    aiSilencePollTimer = null;
+    if (immediate) {
+      const rec = aiRecorder;
+      aiRecorder = null;
+      if (rec && rec.state === "recording") {
+        try { rec.stop(); } catch (_) { /* ignore */ }
+      }
+      releaseAiMedia();
+      finishRecordingUi();
+      return;
+    }
+    closeAiAudioContext();
     if (aiRecorder && aiRecorder.state === "recording") {
       clearTimeout(stopFallbackTimer);
       stopFallbackTimer = setTimeout(() => {
@@ -1840,7 +1985,7 @@ function initTranscription() {
           releaseAiMedia();
           finishRecordingUi();
         }
-      }, 800);
+      }, 250);
       try { aiRecorder.stop(); } catch (_) { releaseAiMedia(); finishRecordingUi(); }
     } else {
       releaseAiMedia();
@@ -1879,26 +2024,15 @@ function initTranscription() {
     let stream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true },
+        audio: { sampleRate: 16000, channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: true },
       });
     } catch (err) {
       statusEl.textContent = `⚠️ Accès micro refusé : ${err.message}`;
       return;
     }
     aiStream = stream;
-    try {
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (AudioCtx) {
-        aiAudioContext = new AudioCtx();
-        const source = aiAudioContext.createMediaStreamSource(stream);
-        aiAnalyser = aiAudioContext.createAnalyser();
-        aiAnalyser.fftSize = 1024;
-        aiAnalyserData = new Float32Array(aiAnalyser.fftSize);
-        source.connect(aiAnalyser);
-      }
-    } catch (_) {
-      aiAnalyser = null;
-      aiAnalyserData = null;
+    if (!document.hidden) {
+      ensureAiAnalyser();
     }
     runStartedAtMs = Date.now();
     baseElapsedMs = sessionStore.getElapsedMs();
@@ -1910,7 +2044,9 @@ function initTranscription() {
     statusEl.textContent = `Enregistrement (${ENGINE_LABELS[engine] || engine})…`;
     statusEl.classList.add("recording");
     clearInterval(timerInterval);
-    timerInterval = setInterval(updateTimerUi, 500);
+    if (!document.hidden) {
+      timerInterval = setInterval(updateTimerUi, AI_TIMER_TICK_MS);
+    }
     updateTimerUi();
     renderTranscriptSegments();
     startAiChunkCycle(activeRunCourseKey, generation, engine, lang);
@@ -2011,7 +2147,10 @@ function initTranscription() {
     let sessionRef = null;
     let lastWsError = null;
     const scheduleLiveReconnect = (nextModel, delayMs, nextIncludeVad = includeVadConfig) => {
+      if (!recordingShouldContinue || generation !== sessionGeneration) return;
+      const effectiveDelay = document.hidden ? Math.max(delayMs, 1500) : delayMs;
       liveReconnectTimer = setTimeout(() => {
+        if (!recordingShouldContinue || generation !== sessionGeneration) return;
         openGeminiLiveWs({
           courseKey,
           generation,
@@ -2023,7 +2162,7 @@ function initTranscription() {
           statusEl.textContent = `⚠️ ${err.message}`;
           finishRecordingUi();
         });
-      }, delayMs);
+      }, effectiveDelay);
     };
     const session = await EM_GEMINI.openLiveTranscribeSession({
       model: modelOverride || undefined,
@@ -2159,28 +2298,36 @@ function initTranscription() {
     liveSession = session;
   };
 
-  const stopGeminiLiveRecording = () => {
+  const stopGeminiLiveRecording = ({ immediate = false } = {}) => {
     recordingShouldContinue = false;
     clearTimeout(liveReconnectTimer);
     liveReconnectTimer = null;
     if (liveProcessor) {
       try { liveProcessor.onaudioprocess = null; } catch (_) { /* ignore */ }
     }
-    try { liveSession?.sendAudioStreamEnd(); } catch (_) { /* ignore */ }
     const courseKey = activeRunCourseKey;
     const generation = sessionGeneration;
+    const flushLiveAndRelease = () => {
+      if (liveInterimChunk && liveInterimChunk.trim()) {
+        liveWsText = EM_DICTATION.mergeLiveTranscriptText(liveWsText, liveInterimChunk).text;
+        liveInterimChunk = "";
+      }
+      freezeCurrentLiveWsText();
+      syncGlobalLiveSegment(courseKey, generation);
+      sessionStore.setInterim("", currentElapsedSec(), new Date().toISOString());
+      releaseLiveMedia();
+      finishRecordingUi();
+    };
+    if (immediate) {
+      try { liveSession?.sendAudioStreamEnd(); } catch (_) { /* ignore */ }
+      flushLiveAndRelease();
+      return;
+    }
+    try { liveSession?.sendAudioStreamEnd(); } catch (_) { /* ignore */ }
     clearTimeout(stopFallbackTimer);
     stopFallbackTimer = setTimeout(() => {
       if (recordingEngineMode === "gemini-live") {
-        if (liveInterimChunk && liveInterimChunk.trim()) {
-          liveWsText = EM_DICTATION.mergeLiveTranscriptText(liveWsText, liveInterimChunk).text;
-          liveInterimChunk = "";
-        }
-        freezeCurrentLiveWsText();
-        syncGlobalLiveSegment(courseKey, generation);
-        sessionStore.setInterim("", currentElapsedSec(), new Date().toISOString());
-        releaseLiveMedia();
-        finishRecordingUi();
+        flushLiveAndRelease();
       }
     }, 300);
   };
@@ -2203,7 +2350,7 @@ function initTranscription() {
     let stream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true },
+        audio: { sampleRate: 16000, channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: true },
       });
     } catch (err) {
       statusEl.textContent = `⚠️ Accès micro refusé : ${err.message}`;
@@ -2236,7 +2383,12 @@ function initTranscription() {
     liveAudioBacklog.length = 0;
 
     try {
-      liveAudioContext = new AudioCtx();
+      liveAudioContext = createLowPowerAudioContext();
+      if (!liveAudioContext) {
+        releaseLiveMedia();
+        statusEl.textContent = unsupportedEngineMessage();
+        return;
+      }
       if (liveAudioContext.state === "suspended") {
         await liveAudioContext.resume();
       }
@@ -2279,7 +2431,9 @@ function initTranscription() {
     statusEl.textContent = "Connexion à Gemini Live…";
     statusEl.classList.add("recording");
     clearInterval(timerInterval);
-    timerInterval = setInterval(updateTimerUi, 500);
+    if (!document.hidden) {
+      timerInterval = setInterval(updateTimerUi, AI_TIMER_TICK_MS);
+    }
     updateTimerUi();
     renderTranscriptSegments();
 
@@ -2359,6 +2513,91 @@ function initTranscription() {
     updateTranscriptTargetSelectLabel();
   };
 
+  // Mode économie arrière-plan : garde l'enregistrement CONTINU actif tout en coupant
+  // tout traitement non essentiel (AudioContext/AnalyserNode, polling silence, timer UI, DOM)
+  // pour minimiser la chauffe et la batterie écran éteint ou en changeant d'app.
+  const enterBackgroundMode = () => {
+    clearInterval(timerInterval);
+    timerInterval = null;
+    persistTranscriptSession(sessionStore);
+    if (!isRecording) return;
+    if (recordingEngineMode !== "browser" && recordingEngineMode !== "gemini-live") {
+      // Une partie de la tranche va être enregistrée sans AnalyserNode : on désactive
+      // l'élimination de silence pour ne jamais jeter de parole captée écran éteint.
+      activeAiChunkFullyMonitored = false;
+      activeAiChunkMaxRms = -1;
+      closeAiAudioContext();
+      if (aiRecorder && aiRecorder.state === "recording") {
+        scheduleAiChunkTimeout(aiRecorder, activeAiCycleStartedAt || Date.now());
+      }
+    }
+  };
+
+  const exitBackgroundMode = () => {
+    if (isRecording) {
+      clearInterval(timerInterval);
+      timerInterval = setInterval(updateTimerUi, AI_TIMER_TICK_MS);
+      if (recordingEngineMode === "gemini-live") {
+        if (liveAudioContext && liveAudioContext.state === "suspended") {
+          liveAudioContext.resume?.().catch?.(() => {});
+        }
+      } else if (recordingEngineMode !== "browser") {
+        if (aiStream) ensureAiAnalyser();
+        if (aiRecorder && aiRecorder.state === "recording") {
+          const cycleElapsed = Date.now() - (activeAiCycleStartedAt || Date.now());
+          if (cycleElapsed >= AI_AUDIO_MAX_MS) {
+            clearTimeout(aiChunkTimer);
+            aiChunkTimer = null;
+            try { aiRecorder.stop(); } catch (_) { /* ignore */ }
+          } else {
+            startAiSilencePolling(aiRecorder, activeAiCycleStartedAt || Date.now());
+            scheduleAiChunkTimeout(aiRecorder, activeAiCycleStartedAt || Date.now());
+          }
+        }
+      }
+    }
+    updateTimerUi();
+    renderTranscriptSegments({ preserveInlineEdit: true });
+  };
+
+  const handleVisibilityChange = () => {
+    if (document.hidden) enterBackgroundMode();
+    else exitBackgroundMode();
+  };
+
+  const handlePageHide = (event) => {
+    persistTranscriptSession(sessionStore);
+    if (event && event.persisted) {
+      enterBackgroundMode();
+      return;
+    }
+    // Fermeture / déchargement réel de la page : libère proprement le matériel.
+    clearInterval(timerInterval);
+    timerInterval = null;
+    if (!isRecording) {
+      releaseLiveMedia();
+      releaseAiMedia();
+      return;
+    }
+    pendingEndSessionAfterStop = false;
+    recordingShouldContinue = false;
+    if (recordingEngineMode === "browser") {
+      sessionStore.flushInterimOnEnd(currentElapsedSec(), new Date().toISOString());
+      try {
+        if (typeof speechRecognizer?.abort === "function") speechRecognizer.abort();
+        else speechRecognizer?.stop();
+      } catch (_) { /* déjà arrêté */ }
+      finishRecordingUi();
+    } else if (recordingEngineMode === "gemini-live") {
+      stopGeminiLiveRecording({ immediate: true });
+    } else {
+      stopAiAudioRecording({ immediate: true });
+    }
+  };
+
+  document.addEventListener("visibilitychange", handleVisibilityChange);
+  window.addEventListener("pagehide", handlePageHide);
+
   const onBeforeCourseLeave = () => {
     if (isRecording) {
       if (recordingEngineMode === "browser") {
@@ -2367,12 +2606,13 @@ function initTranscription() {
         try { speechRecognizer?.stop(); } catch (_) { /* déjà arrêté */ }
         finishRecordingUi();
       } else if (recordingEngineMode === "gemini-live") {
-        stopGeminiLiveRecording();
+        stopGeminiLiveRecording({ immediate: true });
       } else {
         stopAiAudioRecording();
       }
     } else {
       releaseLiveMedia();
+      releaseAiMedia();
       persistTranscriptSession(sessionStore);
     }
     activeRunCourseKey = null;
@@ -2385,12 +2625,15 @@ function initTranscription() {
   const destroy = () => {
     onBeforeCourseLeave();
     releaseLiveMedia();
+    releaseAiMedia();
     activeStopRecordingHandler = null;
     clearTimeout(stopFallbackTimer);
     stopFallbackTimer = null;
     clearInterval(timerInterval);
     timerInterval = null;
     window.removeEventListener("beforeunload", handleBeforeUnload);
+    document.removeEventListener("visibilitychange", handleVisibilityChange);
+    window.removeEventListener("pagehide", handlePageHide);
   };
 
   if (engineSelect) {
@@ -2464,7 +2707,7 @@ function initTranscription() {
         if (sessionMs >= 3000) restartAttemptsInARow = 0;
         restartAttemptsInARow++;
         if (restartAttemptsInARow <= 20) {
-          statusEl.textContent = "🔄 Relance du micro…";
+          if (!document.hidden) statusEl.textContent = "🔄 Relance du micro…";
           const restart = (retriesLeft) => {
             if (!recordingShouldContinue) return;
             try {
@@ -2472,13 +2715,17 @@ function initTranscription() {
               speechRecognizer.start();
             } catch (_) {
               speechRecognizerRunning = false;
-              if (retriesLeft > 0) { setTimeout(() => restart(retriesLeft - 1), 150); return; }
+              if (retriesLeft > 0) {
+                setTimeout(() => restart(retriesLeft - 1), document.hidden ? 1500 : 150);
+                return;
+              }
               recordingShouldContinue = false;
               statusEl.textContent = "⚠️ Le micro n'a pas pu être relancé : clique sur « Reprendre ».";
               finishRecordingUi();
             }
           };
-          if (sessionMs < 1000) setTimeout(() => restart(10), 300); else restart(10);
+          const initialDelay = document.hidden ? 1500 : (sessionMs < 1000 ? 300 : 0);
+          if (initialDelay > 0) setTimeout(() => restart(10), initialDelay); else restart(10);
           return;
         }
         recordingShouldContinue = false;
@@ -2529,7 +2776,7 @@ function initTranscription() {
       statusEl.textContent = "Enregistrement en cours…";
       statusEl.classList.add("recording");
       clearInterval(timerInterval);
-      timerInterval = setInterval(updateTimerUi, 500);
+      timerInterval = setInterval(updateTimerUi, AI_TIMER_TICK_MS);
       updateTimerUi();
       renderTranscriptSegments();
       try {

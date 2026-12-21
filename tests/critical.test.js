@@ -441,9 +441,31 @@ const providerCtx = loadScript('js/ai-providers.js', {
   const groqFbChat = await groqFbCtx.callGroq({ messages: [{ role: 'user', content: 'Salut' }] });
   assert.strictEqual(groqFbChat.text, 'fallback-qwen');
   assert.strictEqual(groqFbChat.model, 'qwen/qwen3.8-27b');
-  const groqFbAudio = await groqFbCtx.transcribeAudio({ base64: 'UklGRg==', language: 'fr-FR' });
+  const groqFbAudio = await groqFbCtx.transcribeAudio({
+    base64: 'GkXfoQ==',
+    mimeType: 'audio/webm;codecs=opus',
+    language: 'fr-FR',
+  });
   assert.strictEqual(groqFbAudio.text, 'transcription groq v3');
   assert.strictEqual(groqFbAudio.model, 'whisper-large-v3');
+
+  // Groq audio : envoie le mimeType normalisé (audio/webm sans ;codecs=...)
+  const groqAudioPayloads = [];
+  const groqMimeCtx = loadScript('js/ai-groq.js', {
+    EM_DB: groqFakeDb,
+    fetch: async (url, init) => {
+      groqAudioPayloads.push({ url, body: JSON.parse(init.body) });
+      return { ok: true, json: async () => ({ text: 'ok-webm' }) };
+    },
+  }).window.EM_GROQ;
+  const groqMimeRes = await groqMimeCtx.transcribeAudio({
+    base64: 'GkXfoQ==',
+    mimeType: 'audio/webm;codecs=opus',
+    language: 'fr-FR',
+  });
+  assert.strictEqual(groqMimeRes.text, 'ok-webm');
+  assert.strictEqual(groqAudioPayloads[0].url, '/api/groq/audio');
+  assert.strictEqual(groqAudioPayloads[0].body.mimeType, 'audio/webm');
 
   // Chaîne de secours inter-IA globale (texte, PDF et audio)
   const chainDb = {
@@ -500,6 +522,81 @@ const providerCtx = loadScript('js/ai-providers.js', {
   assert.strictEqual(crossAudio.text, 'dictée groq');
   assert.strictEqual(crossAudio.engine, 'groq');
   assert.strictEqual(crossAudio.fallbackFrom, 'gemini');
+
+  // Audio paresseux : ne convertit en WAV (nvidia) que lors d'une bascule effective vers nvidia
+  const lazyRequested = [];
+  const lazyReceived = [];
+  const lazyChainCtx = loadScript('js/ai-providers.js', {
+    EM_DB: {
+      _settings: { ai_auto_fallback: true },
+      getSetting(key, fallback = null) { return key in this._settings ? this._settings[key] : fallback; },
+      setSetting(key, value) { this._settings[key] = value; },
+    },
+    EM_GROQ: {
+      groqApiKey: async () => 'gsk_key',
+      transcribeAudio: async (p) => { lazyReceived.push(['groq', p.mimeType]); return { text: 'ok-opus' }; },
+    },
+    EM_GEMINI: {
+      geminiApiKey: async () => '',
+      transcribeAudio: async (p) => { lazyReceived.push(['gemini', p.mimeType]); return { text: 'ok-gemini' }; },
+    },
+    EM_NVIDIA: {
+      nvidiaApiKey: async () => 'nv_key',
+      transcribeAudio: async (p) => { lazyReceived.push(['nvidia', p.mimeType]); return { text: 'ok-wav' }; },
+    },
+  }).window.EM_AI;
+  const lazyOk = await lazyChainCtx.transcribeAudioWithFallback({
+    engine: 'groq',
+    mimeType: 'audio/webm;codecs=opus',
+    getAudioPayload: async (engineId) => {
+      lazyRequested.push(engineId);
+      return engineId === 'nvidia'
+        ? { base64: 'V0FW', mimeType: 'audio/wav' }
+        : { base64: 'T1BVUw==', mimeType: 'audio/webm;codecs=opus' };
+    },
+    language: 'fr-FR',
+  });
+  assert.strictEqual(lazyOk.text, 'ok-opus');
+  assert.deepStrictEqual(lazyRequested, ['groq']);
+  assert.deepStrictEqual(lazyReceived, [['groq', 'audio/webm']]);
+
+  // Si Groq échoue en 429, nvidia reçoit bien le payload WAV converti paresseusement
+  const lazyFallbackRequested = [];
+  const lazyFallbackReceived = [];
+  const lazyFallbackCtx = loadScript('js/ai-providers.js', {
+    EM_DB: {
+      _settings: { ai_auto_fallback: true },
+      getSetting(key, fallback = null) { return key in this._settings ? this._settings[key] : fallback; },
+      setSetting(key, value) { this._settings[key] = value; },
+    },
+    EM_GROQ: {
+      groqApiKey: async () => 'gsk_key',
+      transcribeAudio: async () => { const e = new Error('429'); e.status = 429; throw e; },
+    },
+    EM_GEMINI: {
+      geminiApiKey: async () => '',
+      transcribeAudio: async () => ({ text: '' }),
+    },
+    EM_NVIDIA: {
+      nvidiaApiKey: async () => 'nv_key',
+      transcribeAudio: async (p) => { lazyFallbackReceived.push([p.mimeType, p.base64]); return { text: 'ok-nv-wav' }; },
+    },
+  }).window.EM_AI;
+  const lazyFbRes = await lazyFallbackCtx.transcribeAudioWithFallback({
+    engine: 'groq',
+    mimeType: 'audio/webm;codecs=opus',
+    getAudioPayload: async (engineId) => {
+      lazyFallbackRequested.push(engineId);
+      return engineId === 'nvidia'
+        ? { base64: 'V0FW', mimeType: 'audio/wav' }
+        : { base64: 'T1BVUw==', mimeType: 'audio/webm;codecs=opus' };
+    },
+    language: 'fr-FR',
+  });
+  assert.strictEqual(lazyFbRes.text, 'ok-nv-wav');
+  assert.strictEqual(lazyFbRes.engine, 'nvidia');
+  assert.deepStrictEqual(lazyFallbackRequested, ['groq', 'nvidia']);
+  assert.deepStrictEqual(lazyFallbackReceived, [['audio/wav', 'V0FW']]);
 
   // Si ai_auto_fallback est désactivé, aucune bascule inter-IA ne doit avoir lieu
   await chainCtx.setAutoFallbackEnabled(false);

@@ -130,7 +130,7 @@
       }
     };
     recognizer.onend = () => {
-      if (!active || stopping) { finish(); return; }
+      if (!active || stopping || document.hidden) { finish(); return; }
       if (Date.now() - startedAt >= 3000) attempts = 0;
       if (++attempts > 20) {
         status.textContent = "⚠️ La dictée s’est interrompue. Vérifie ta connexion puis reprends.";
@@ -139,17 +139,32 @@
       }
       status.textContent = "Relance du micro…";
       setTimeout(() => {
-        if (!active || stopping) return;
+        if (!active || stopping || document.hidden) return;
         try { recognizer.start(); status.textContent = "Dictée en cours…"; }
         catch (_) { status.textContent = "⚠️ Le micro n’a pas pu redémarrer. Reprends la dictée."; finish(); }
       }, Date.now() - startedAt < 1000 ? 300 : 0);
     };
-    const stop = () => {
+    const stop = ({ immediate = false } = {}) => {
       if (!active || stopping) return;
       stopping = true;
       status.textContent = "Arrêt du micro…";
-      try { recognizer.stop(); } catch (_) { finish(); }
+      try {
+        if (immediate && typeof recognizer.abort === "function") recognizer.abort();
+        else recognizer.stop();
+      } catch (_) { finish(); }
     };
+    const onBackground = () => {
+      if (!active || stopping) return;
+      status.textContent = "⏸ Dictée mise en pause (arrière-plan).";
+      stop({ immediate: true });
+    };
+    const onVisibilityChange = () => { if (document.hidden) onBackground(); };
+    if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    }
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener("pagehide", onBackground);
+    }
     button.addEventListener("click", () => {
       if (active) { stop(); return; }
       active = true;

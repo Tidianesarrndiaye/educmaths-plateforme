@@ -30,6 +30,43 @@ const GROQ_ASR_FALLBACK_CHAIN = [
 ];
 const GROQ_PROXY_URL = "/api/groq";
 const GROQ_AUDIO_PROXY_URL = "/api/groq/audio";
+const GROQ_CHAT_TIMEOUT_MS = 90000;
+const GROQ_AUDIO_TIMEOUT_MS = 45000;
+
+function normalizeGroqAudioMime(mimeType) {
+  const clean = String(mimeType || "audio/wav").split(";")[0].trim().toLowerCase();
+  return clean || "audio/wav";
+}
+
+async function fetchGroqWithTimeout(url, init, timeoutMs) {
+  const hasAbort = typeof AbortController === "function" && Number(timeoutMs) > 0;
+  const controller = hasAbort ? new AbortController() : null;
+  let timedOut = false;
+  const timer = controller
+    ? setTimeout(() => {
+        timedOut = true;
+        try { controller.abort(); } catch (_) { /* ignore */ }
+      }, timeoutMs)
+    : null;
+  try {
+    const fetchOpts = controller ? { ...init, signal: controller.signal } : init;
+    return await fetch(url, fetchOpts);
+  } catch (networkErr) {
+    if (timedOut || networkErr?.name === "AbortError") {
+      const secs = Math.round(timeoutMs / 1000);
+      const err = new Error(`Délai dépassé (${secs} s) sur Groq. Réessaie dans un instant.`);
+      err.status = 408;
+      err.isRetryable = true;
+      throw err;
+    }
+    const err = new Error(groqFriendlyMessage(0, networkErr.message) + " Détail : " + networkErr.message);
+    err.status = 0;
+    err.isRetryable = true;
+    throw err;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 function groqFriendlyMessage(status, detail) {
   const msg = String(detail || "");
@@ -106,19 +143,15 @@ function blockToGroqPart(block) {
 }
 
 async function requestGroqChatOnce(apiKey, model, outMessages, maxTokens) {
-  let res;
-  try {
-    res = await fetch(GROQ_PROXY_URL, {
+  const res = await fetchGroqWithTimeout(
+    GROQ_PROXY_URL,
+    {
       method: "POST",
       headers: { "content-type": "application/json", "authorization": `Bearer ${apiKey}` },
       body: JSON.stringify({ model, messages: outMessages, max_tokens: maxTokens }),
-    });
-  } catch (networkErr) {
-    const err = new Error(groqFriendlyMessage(0, networkErr.message) + " Détail : " + networkErr.message);
-    err.status = 0;
-    err.isRetryable = true;
-    throw err;
-  }
+    },
+    GROQ_CHAT_TIMEOUT_MS,
+  );
 
   if (!res.ok) {
     throw await buildGroqHttpError(res);
@@ -179,23 +212,20 @@ async function callGroq({ system, messages, maxTokens = 2048 }) {
   }
 }
 
-async function requestGroqAudioOnce(apiKey, model, base64, language, prompt) {
-  let res;
-  try {
-    res = await fetch(GROQ_AUDIO_PROXY_URL, {
+async function requestGroqAudioOnce(apiKey, model, base64, language, prompt, mimeType = "audio/wav") {
+  const cleanMime = normalizeGroqAudioMime(mimeType);
+  const res = await fetchGroqWithTimeout(
+    GROQ_AUDIO_PROXY_URL,
+    {
       method: "POST",
       headers: {
         "content-type": "application/json",
         "authorization": `Bearer ${apiKey}`,
       },
-      body: JSON.stringify({ audioBase64: base64, model, language, prompt }),
-    });
-  } catch (networkErr) {
-    const err = new Error(groqFriendlyMessage(0, networkErr.message) + " Détail : " + networkErr.message);
-    err.status = 0;
-    err.isRetryable = true;
-    throw err;
-  }
+      body: JSON.stringify({ audioBase64: base64, mimeType: cleanMime, model, language, prompt }),
+    },
+    GROQ_AUDIO_TIMEOUT_MS,
+  );
 
   if (!res.ok) {
     throw await buildGroqHttpError(res);
@@ -206,10 +236,10 @@ async function requestGroqAudioOnce(apiKey, model, base64, language, prompt) {
 }
 
 /**
- * Transcrit un extrait audio (WAV en base64) via Groq Whisper (/api/groq/audio),
+ * Transcrit un extrait audio (WebM/OGG/M4A/WAV en base64) via Groq Whisper (/api/groq/audio),
  * avec reprise rapide sur 5xx et bascule automatique whisper-large-v3-turbo → whisper-large-v3.
  */
-async function transcribeAudio({ base64, language = "fr-FR", subjectName = "", courseTitle = "" }) {
+async function transcribeAudio({ base64, mimeType = "audio/wav", language = "fr-FR", subjectName = "", courseTitle = "" }) {
   if (!base64) return { text: "", raw: null };
   const apiKey = await groqApiKey();
   if (!apiKey) {
@@ -222,7 +252,7 @@ async function transcribeAudio({ base64, language = "fr-FR", subjectName = "", c
   const prompt = promptParts.join(" ");
 
   try {
-    return await requestGroqAudioOnce(apiKey, primaryModel, base64, language, prompt);
+    return await requestGroqAudioOnce(apiKey, primaryModel, base64, language, prompt, mimeType);
   } catch (firstErr) {
     if ((!firstErr.isRetryable && firstErr.status !== 404) || firstErr.status === 0) {
       throw firstErr;
@@ -232,7 +262,7 @@ async function transcribeAudio({ base64, language = "fr-FR", subjectName = "", c
     if (firstErr.status >= 500 && firstErr.status !== 501) {
       await new Promise((resolve) => setTimeout(resolve, 1000));
       try {
-        return await requestGroqAudioOnce(apiKey, primaryModel, base64, language, prompt);
+        return await requestGroqAudioOnce(apiKey, primaryModel, base64, language, prompt, mimeType);
       } catch (retryErr) {
         lastErr = retryErr;
         if ((!retryErr.isRetryable && retryErr.status !== 404) || retryErr.status === 0) {
@@ -246,7 +276,7 @@ async function transcribeAudio({ base64, language = "fr-FR", subjectName = "", c
       if (tried.has(fallbackModel)) continue;
       tried.add(fallbackModel);
       try {
-        const result = await requestGroqAudioOnce(apiKey, fallbackModel, base64, language, prompt);
+        const result = await requestGroqAudioOnce(apiKey, fallbackModel, base64, language, prompt, mimeType);
         if (typeof window !== "undefined" && typeof window.EM_COMMON?.toast === "function") {
           window.EM_COMMON.toast(`⚠️ Groq ${primaryModel} indisponible (${lastErr.status}) → transcription via ${fallbackModel}`, 4000);
         }

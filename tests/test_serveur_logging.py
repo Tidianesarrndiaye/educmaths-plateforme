@@ -473,6 +473,55 @@ class TestServeurLogging(unittest.TestCase):
         self.assertIn(audio_raw, captured["data"])
         self.assertEqual(h.wfile.getvalue(), response_bytes)
 
+    def test_groq_audio_proxy_preserves_compressed_webm_format(self):
+        import base64
+        import json
+
+        webm_raw = b"\x1a\x45\xdf\xa3fake-opus-webm"
+        payload = json.dumps({
+            "audioBase64": base64.b64encode(webm_raw).decode("ascii"),
+            "mimeType": "audio/webm;codecs=opus",
+            "model": "whisper-large-v3-turbo",
+            "language": "fr-FR",
+        }).encode("utf-8")
+        response_bytes = json.dumps({"text": "ok webm"}).encode("utf-8")
+
+        fake_resp = mock.MagicMock()
+        fake_resp.status = 200
+        fake_resp.read.return_value = response_bytes
+        fake_resp.__enter__.return_value = fake_resp
+        fake_resp.__exit__.return_value = False
+
+        captured = {}
+
+        def fake_urlopen(req, timeout=None):
+            captured["timeout"] = timeout
+            captured["data"] = req.data
+            return fake_resp
+
+        h = serveur.Handler.__new__(serveur.Handler)
+        h.client_address = ("127.0.0.1", 0)
+        h.headers = {
+            "Content-Length": str(len(payload)),
+            "Authorization": "Bearer gsk_audio_token",
+        }
+        h.rfile = io.BytesIO(payload)
+        h.wfile = io.BytesIO()
+        status_box = {}
+        h.send_response = lambda code, *a: status_box.setdefault("code", code)
+        h.send_header = lambda *a: None
+        h.end_headers = lambda: None
+
+        with mock.patch.object(serveur.urllib.request, "urlopen", side_effect=fake_urlopen):
+            serveur.Handler._handle_groq_audio_proxy(h)
+
+        self.assertEqual(status_box.get("code"), 200)
+        self.assertEqual(captured["timeout"], 60)
+        self.assertIn(b'filename="audio.webm"', captured["data"])
+        self.assertIn(b"Content-Type: audio/webm", captured["data"])
+        self.assertIn(webm_raw, captured["data"])
+        self.assertEqual(h.wfile.getvalue(), response_bytes)
+
 
 if __name__ == "__main__":
     unittest.main()
