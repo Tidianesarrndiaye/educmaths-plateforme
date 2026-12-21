@@ -27,6 +27,7 @@ Keep browser code framework-free and compatible with the app’s static loading 
 
 Add JavaScript regression cases to `tests/critical.test.js`; Python tests use `unittest` and should be named `test_*.py`. Run the relevant commands above for changes to that area. Tests that touch persistence or course imports should use temporary directories and avoid modifying personal `data/` or `S7-2026-2027/` content.
 When running interactive browser tests against a local server, use the port assigned to the current branch (e.g., `python outils/serveur.py --port 8744` for `developpement`), and verify no duplicate process is already bound to that port on Windows (`SO_REUSEADDR`).
+Always isolate interactive/automated browser tests in a **new, separate window or tab** so the user's active browsing session is never resized, navigated, or disrupted. Explicitly instruct the browser subagent to **close the test window/tab** as soon as the test and verification pass is complete.
 
 ## Commit & Pull Request Guidelines
 

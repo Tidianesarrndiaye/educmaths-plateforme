@@ -1,0 +1,133 @@
+/* EducMaths — Variables, thèmes, reset, scrollbars et préférences de mouvement */
+
+/* ============================================================
+   EducMaths — plateforme de suivi S7 — design system
+   ============================================================ */
+
+:root {
+  color-scheme: light;
+  --bg: #f5f6fb;
+  --surface: #ffffff;
+  --surface-2: #f0f1f8;
+  --text: #1a1d29;
+  --muted: #666c80;
+  --border: #e3e5ef;
+  --primary: #4f6df5;
+  --primary-dark: #3a53d6;
+  --success: #16a34a;
+  --warning: #d97706;
+  --danger: #dc2626;
+  --shadow: 0 1px 2px rgba(20,22,40,.04), 0 4px 16px rgba(20,22,40,.06);
+  --radius: 14px;
+  --radius-sm: 8px;
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, Helvetica, Arial, sans-serif;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #14151c;
+  --surface: #1c1e28;
+  --surface-2: #23252f;
+  --text: #eef0f7;
+  --muted: #9297ab;
+  --border: #2d2f3b;
+  --shadow: 0 1px 2px rgba(0,0,0,.3), 0 4px 20px rgba(0,0,0,.35);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #14151c;
+    --surface: #1c1e28;
+    --surface-2: #23252f;
+    --text: #eef0f7;
+    --muted: #9297ab;
+    --border: #2d2f3b;
+    --shadow: 0 1px 2px rgba(0,0,0,.3), 0 4px 20px rgba(0,0,0,.35);
+  }
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  min-height: 100vh;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+}
+
+/* ---------- Scrollbars fines et discrètes, partout sur le site ---------- */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+*::-webkit-scrollbar { width: 9px; height: 9px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb { background: var(--border); border-radius: 8px; border: 2px solid transparent; background-clip: padding-box; }
+*::-webkit-scrollbar-thumb:hover { background: var(--muted); background-clip: padding-box; }
+*::-webkit-scrollbar-corner { background: transparent; }
+
+a { color: inherit; text-decoration: none; }
+
+h1, h2, h3, h4 { margin: 0 0 .4em 0; line-height: 1.2; }
+p { line-height: 1.55; }
+
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition {
+    navigation: auto;
+  }
+  .app-topbar { view-transition-name: app-topbar; }
+  .navigation-panels { view-transition-name: app-sidebar; }
+  .main { view-transition-name: page-main; }
+  .context-chat-root { view-transition-name: context-chat; }
+
+  ::view-transition-old(app-topbar),
+  ::view-transition-new(app-topbar),
+  ::view-transition-old(app-sidebar),
+  ::view-transition-new(app-sidebar),
+  ::view-transition-old(context-chat),
+  ::view-transition-new(context-chat) {
+    animation: none;
+  }
+
+  ::view-transition-old(page-main) {
+    animation: em-page-fade-out 140ms ease-in both;
+  }
+  ::view-transition-new(page-main) {
+    animation: em-page-fade-in 180ms ease-out both;
+  }
+}
+
+@keyframes em-page-fade-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes em-page-fade-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .navigation-panels { transition: none; }
+  .yt-transcript-timer.is-recording::before,
+  .note-transcribe-status.recording::before {
+    animation: none;
+  }
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+}

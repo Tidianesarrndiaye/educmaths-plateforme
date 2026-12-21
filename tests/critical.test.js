@@ -2429,7 +2429,12 @@ const providerCtx = loadScript('js/ai-providers.js', {
     assert.match(commonSrc, /em:serverstatus/);
     assert.match(commonSrc, /removeEventListener\("em:serverstatus"/);
     assert.match(commonSrc, /aria-label="\$\{item\.label\}" title="\$\{item\.label\}"/);
-    const cssSrc = fs.readFileSync('css/style.css', 'utf8');
+    const readCssBundle = (entryPath = 'css/style.css') => {
+      const entry = fs.readFileSync(entryPath, 'utf8');
+      const imports = [...entry.matchAll(/@import\s+url\(["']([^"']+)["']\);/g)].map((m) => m[1]);
+      return [entry, ...imports.map((rel) => fs.readFileSync(path.join(path.dirname(entryPath), rel), 'utf8'))].join('\n');
+    };
+    const cssSrc = readCssBundle('css/style.css');
     assert.match(cssSrc, /\.server-status-pill\.is-offline/);
     assert.match(cssSrc, /@media \(max-width: 760px\)/);
     assert.match(commonSrc, /id="sidebar-semester-switcher"/);
@@ -2609,7 +2614,12 @@ const providerCtx = loadScript('js/ai-providers.js', {
     assert.match(coursHtml, /id="note-print-header"/);
     assert.match(coursHtml, /id="resume-print-header"/);
 
-    const cssSrc = fs.readFileSync('css/style.css', 'utf8');
+    const readCssBundle = (entryPath = 'css/style.css') => {
+      const entry = fs.readFileSync(entryPath, 'utf8');
+      const imports = [...entry.matchAll(/@import\s+url\(["']([^"']+)["']\);/g)].map((m) => m[1]);
+      return [entry, ...imports.map((rel) => fs.readFileSync(path.join(path.dirname(entryPath), rel), 'utf8'))].join('\n');
+    };
+    const cssSrc = readCssBundle('css/style.css');
     assert.match(cssSrc, /@media print/);
     assert.match(cssSrc, /color-scheme:\s*light !important/);
     assert.match(cssSrc, /body\[data-print-target="note"\]/);
