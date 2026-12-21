@@ -136,6 +136,49 @@ L’installateur ouvre la page de l’extension dans le **navigateur par défaut
 > [!WARNING]
 > L’extension browse peut lire et piloter les onglets connectés du navigateur. Ne la jumelle qu’avec un profil dont tu acceptes que l’agent voie les sessions ouvertes. Après une suppression (`browse uninstall`), vérifie aussi que l’extension a été retirée du navigateur (`chrome://extensions` ou `edge://extensions`) et que `browse status` ne renvoie plus de navigateur connecté.
 
+## Sécurité GitHub (rulesets, CODEOWNERS et PR externes)
+
+Le dépôt `Tidianesarrndiaye/educmaths-plateforme` est public mais configuré pour n’accepter aucun changement non approuvé :
+
+| Protection | Identifiant / emplacement | Règle appliquée |
+|---|---|---|
+| Actions sur PR de forks | `fork-pr-contributor-approval` | `all_external_contributors` (approbation manuelle requise avant chaque exécution CI d’une PR externe). |
+| Ruleset `Main protection` | `30004002` (`~DEFAULT_BRANCH`) | Suppression/force-push/création/update directs bloqués, historique linéaire, check `tests`, PR requise (1 approbation, `dismiss_stale_reviews_on_push`, `require_code_owner_review`, `require_last_push_approval`, résolution des fils). Bypass admin limité à `pull_request`. |
+| Ruleset `Developpement protection` | `30024925` (`refs/heads/developpement`) | Suppression et force-push bloqués, PR requise avec les mêmes règles d’approbation. Bypass admin `always` pour le travail solo direct. |
+| Ruleset `Working branches protection` | `30162879` (`telephone`, `feat/**`, `fix/**`) | Suppression et force-push bloqués, PR requise avec les mêmes règles d’approbation. Bypass admin `always`. |
+| Propriété du code | `.github/CODEOWNERS` | `@Tidianesarrndiaye` requis sur tout le dépôt (et explicitement sur `/outils/`, `/.github/` et `/AGENTS.md`). |
+
+**Vérifier l’état actuel** (nécessite `gh` authentifié) :
+
+```powershell
+gh api repos/Tidianesarrndiaye/educmaths-plateforme/actions/permissions/fork-pr-contributor-approval
+gh api repos/Tidianesarrndiaye/educmaths-plateforme/rulesets --jq '.[] | {id, name, enforcement}'
+gh api repos/Tidianesarrndiaye/educmaths-plateforme/collaborators --jq '.[].login'
+```
+
+**Désactiver temporairement ou retirer une protection** :
+
+```powershell
+# Revenir à l’approbation uniquement pour les nouveaux contributeurs
+'{"approval_policy":"first_time_contributors"}' | gh api --method PUT repos/Tidianesarrndiaye/educmaths-plateforme/actions/permissions/fork-pr-contributor-approval --input -
+
+# Supprimer le ruleset des branches de travail (telephone, feat/**, fix/**)
+gh api --method DELETE repos/Tidianesarrndiaye/educmaths-plateforme/rulesets/30162879
+```
+
+**Réactiver / restaurer** :
+
+```powershell
+# Réactiver l’approbation systématique de toutes les PR externes
+'{"approval_policy":"all_external_contributors"}' | gh api --method PUT repos/Tidianesarrndiaye/educmaths-plateforme/actions/permissions/fork-pr-contributor-approval --input -
+
+# Recréer ou ajuster un ruleset depuis l’interface GitHub :
+# Settings → Rules → Rulesets (ou via gh api --method PUT/POST)
+```
+
+> [!NOTE]
+> Tant que tu es seul collaborateur, GitHub t’empêche d’approuver ta propre PR : le bypass admin (`pull_request` sur `main`, `always` sur `developpement` et les branches de travail) te permet de continuer à travailler normalement sans déverrouiller l’accès aux autres comptes.
+
 ## Dépannage
 
 | Symptôme | Vérification |
