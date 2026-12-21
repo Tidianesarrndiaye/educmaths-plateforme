@@ -439,6 +439,13 @@ p { line-height: 1.55; }
 
 /* ---------- Tables / schedule grid ---------- */
 
+.edt-scroll-wrap {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  max-width: 100%;
+  border-radius: 6px;
+}
+
 table.edt {
   width: 100%;
   min-width: 720px;
@@ -476,6 +483,7 @@ table.edt td.time-col {
   position: sticky;
   left: 0;
   z-index: 2;
+  box-shadow: 1px 0 0 var(--border);
 }
 table.edt th:first-child {
   z-index: 3;
