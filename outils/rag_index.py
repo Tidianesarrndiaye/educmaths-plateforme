@@ -32,7 +32,7 @@ EMBEDDING_DIM = 768
 EMBEDDING_BATCH_SIZE = 25
 OLLAMA_BASE_URL = "http://127.0.0.1:11434"
 OLLAMA_EMBED_MODEL = "nomic-embed-text"
-OLLAMA_BATCH_SIZE = 32
+OLLAMA_BATCH_SIZE = 8
 GEMINI_EMBED_URL = f"https://generativelanguage.googleapis.com/v1beta/models/{EMBEDDING_MODEL}:embedContent"
 GEMINI_BATCH_EMBED_URL = f"https://generativelanguage.googleapis.com/v1beta/models/{EMBEDDING_MODEL}:batchEmbedContents"
 
@@ -701,7 +701,7 @@ def _ollama_has_model(models, target=OLLAMA_EMBED_MODEL):
     return any(m.lower() == target.lower() or m.lower().startswith(base + ":") or m.lower() == base for m in models)
 
 
-def _ollama_embed_texts(texts, model=OLLAMA_EMBED_MODEL, is_query=False, base_url=OLLAMA_BASE_URL, timeout=90):
+def _ollama_embed_texts(texts, model=OLLAMA_EMBED_MODEL, is_query=False, base_url=OLLAMA_BASE_URL, timeout=180):
     """Appelle POST /api/embed d'Ollama en local (100 % hors-ligne, sans quota)."""
     clean_model = model[len("ollama:"):] if model.startswith("ollama:") else model
     prefix = "search_query: " if is_query else "search_document: "
@@ -781,8 +781,10 @@ def compute_missing_embeddings(db_path, api_key=None, max_chunks=None, log=None,
         if max_chunks is not None:
             pending = pending[:max_chunks]
 
-        for i in range(0, len(pending), batch_size):
-            batch = pending[i:i + batch_size]
+        i = 0
+        cur_batch_size = batch_size
+        while i < len(pending):
+            batch = pending[i:i + cur_batch_size]
             texts = [
                 f"{r['subject_name']} — {r['title']}\n{r['heading']}\n{r['content']}".strip()
                 for r in batch
@@ -798,6 +800,12 @@ def compute_missing_embeddings(db_path, api_key=None, max_chunks=None, log=None,
                     log(f"RAG embeddings ({provider}) interrompus ({error_msg}) après {computed} extraits.")
                 break
             except Exception as exc:
+                if provider == "ollama" and cur_batch_size > 1 and "timed out" in str(exc).lower():
+                    next_size = max(1, cur_batch_size // 2)
+                    if log:
+                        log(f"RAG embeddings (ollama) : lot de {cur_batch_size} expiré, nouvel essai par lots de {next_size}.")
+                    cur_batch_size = next_size
+                    continue
                 error_msg = str(exc)
                 if log:
                     log(f"RAG embeddings ({provider}) interrompus ({error_msg}) après {computed} extraits.")
@@ -817,7 +825,8 @@ def compute_missing_embeddings(db_path, api_key=None, max_chunks=None, log=None,
                 finally:
                     conn.close()
             computed += len(batch)
-            if provider == "gemini" and i + batch_size < len(pending):
+            i += len(batch)
+            if provider == "gemini" and i < len(pending):
                 time.sleep(0.05)
 
         with _db_lock:

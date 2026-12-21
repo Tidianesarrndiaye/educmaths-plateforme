@@ -915,9 +915,30 @@ async function mount() {
     }
   });
 
+  let ragPollTimer = null;
+  let ragWasEmbedding = false;
+  const stopRagPolling = () => {
+    if (ragPollTimer) {
+      clearInterval(ragPollTimer);
+      ragPollTimer = null;
+    }
+  };
+  const ensureRagPolling = () => {
+    if (ragPollTimer) return;
+    ragPollTimer = setInterval(() => {
+      if (!document.getElementById("rag-status-text")) {
+        stopRagPolling();
+        return;
+      }
+      refreshRagStatus();
+    }, 3000);
+  };
+
   async function refreshRagStatus() {
     const statusEl = document.getElementById("rag-status-text");
     const providerSel = document.getElementById("rag-embed-provider");
+    const embedBtn = document.getElementById("rag-embed-btn");
+    const reindexBtn = document.getElementById("rag-reindex-btn");
     if (!statusEl || !window.EM_RAG?.getStatus) return;
     try {
       const st = await window.EM_RAG.getStatus();
@@ -930,12 +951,34 @@ async function mount() {
       const selected = providerSel ? providerSel.value : (st.ollamaAvailable ? "ollama" : "gemini");
       const activeCount = selected === "ollama" ? ollamaCount : geminiCount;
       const embPct = st.totalChunks ? Math.round((activeCount / st.totalChunks) * 100) : 0;
-      const stateTag = st.indexing ? "Indexation en cours…" : st.embedding ? "Calcul des embeddings…" : st.ready ? "Prêt" : "Non indexé";
+      const stateTag = st.indexing ? "Indexation en cours…" : st.embedding ? "Calcul des embeddings en arrière-plan…" : st.ready ? "Prêt" : "Non indexé";
       const ollamaTag = st.ollamaAvailable
         ? (st.ollamaHasModel ? "Ollama prêt (nomic-embed-text)" : "Ollama détecté (modèle nomic-embed-text à télécharger)")
         : "Ollama non détecté";
       statusEl.textContent = `${stateTag} — ${st.indexedFiles} fichier(s) · ${st.totalChunks} extrait(s) · ${activeCount} vecteur(s) ${selected === "ollama" ? "Ollama" : "Gemini"} (${embPct} %) · ${ollamaTag}.`;
+
+      if (st.embedding || st.indexing) {
+        if (embedBtn) {
+          embedBtn.disabled = true;
+          embedBtn.textContent = "⏳ Vectorisation en cours…";
+        }
+        if (reindexBtn) reindexBtn.disabled = true;
+        ragWasEmbedding = Boolean(st.embedding);
+        ensureRagPolling();
+      } else {
+        stopRagPolling();
+        if (embedBtn) {
+          embedBtn.disabled = false;
+          embedBtn.textContent = "✨ Calculer les embeddings manquants";
+        }
+        if (reindexBtn) reindexBtn.disabled = false;
+        if (ragWasEmbedding) {
+          ragWasEmbedding = false;
+          EM_COMMON.toast(`Embeddings ${selected === "ollama" ? "Ollama" : "Gemini"} : ${activeCount} / ${st.totalChunks} vecteur(s) (${embPct} %) ✅`, 4500);
+        }
+      }
     } catch (_) {
+      stopRagPolling();
       statusEl.textContent = "Index RAG indisponible (lance python outils/serveur.py).";
     }
   }
@@ -969,25 +1012,34 @@ async function mount() {
     const statusEl = document.getElementById("rag-status-text");
     const provider = document.getElementById("rag-embed-provider")?.value || "ollama";
     ragEmbedBtn.disabled = true;
+    ragEmbedBtn.textContent = "⏳ Démarrage…";
     if (ragReindexBtn) ragReindexBtn.disabled = true;
     if (statusEl) {
       statusEl.textContent = provider === "ollama"
-        ? "Calcul des embeddings Ollama local en cours (reprise automatique des extraits manquants)…"
-        : "Calcul des embeddings Gemini en cours (reprise automatique des extraits manquants)…";
+        ? "Lancement de la vectorisation Ollama en arrière-plan (continue même si tu quittes les Réglages)…"
+        : "Lancement de la vectorisation Gemini en arrière-plan (continue même si tu quittes les Réglages)…";
     }
     try {
-      const res = await window.EM_RAG.reindex({ force: false, embed: true, embeddingProvider: provider });
-      const computed = res.embeddings?.computed || 0;
-      const remaining = res.embeddings?.remaining || 0;
-      const note = res.embeddings?.error ? ` (interrompu : ${res.embeddings.error}, ${remaining} restant(s))` : "";
-      EM_COMMON.toast(`Embeddings ${provider === "ollama" ? "Ollama" : "Gemini"} : +${computed} extrait(s) vectorisé(s)${note} ✅`, 4500);
+      const res = await window.EM_RAG.reindex({
+        force: false,
+        embed: true,
+        background: true,
+        embeddingProvider: provider,
+      });
+      if (res.alreadyRunning) {
+        EM_COMMON.toast("Une vectorisation est déjà en cours en arrière-plan sur le serveur.", 4000);
+      } else {
+        EM_COMMON.toast(
+          `Vectorisation ${provider === "ollama" ? "Ollama" : "Gemini"} lancée en arrière-plan — tu peux quitter les Réglages, le calcul continue ✅`,
+          5000,
+        );
+      }
+      ragWasEmbedding = true;
+      ensureRagPolling();
       await refreshRagStatus();
     } catch (err) {
       EM_COMMON.toast(`Échec embeddings : ${err.message}`, 5000);
       await refreshRagStatus();
-    } finally {
-      ragEmbedBtn.disabled = false;
-      if (ragReindexBtn) ragReindexBtn.disabled = false;
     }
   });
 

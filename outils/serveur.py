@@ -1450,6 +1450,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             body = self._read_json_body()
             force = bool(body.get("force", False))
             embed = bool(body.get("embed", False))
+            background = bool(body.get("background", False))
             embedding_provider = str(body.get("embeddingProvider") or "gemini").strip().lower()
             semester_id = str(body.get("semesterId") or "").strip() or None
             raw_lib_dir = str(body.get("libraryDir") or "").strip() or None
@@ -1467,6 +1468,66 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         api_key = (self.headers.get("X-Gemini-Api-Key") or "").strip() or None
         db_path = _get_rag_db_path()
         try:
+            if embed and background:
+                if embedding_provider not in ("gemini", "ollama"):
+                    raise ValueError(f"Fournisseur d'embeddings inconnu : {embedding_provider}")
+                if embedding_provider == "gemini" and not api_key:
+                    raise ValueError("Clé API Gemini requise pour calculer les embeddings Gemini.")
+                if embedding_provider == "ollama":
+                    ready, reason = rag_index.check_ollama_embed_ready()
+                    if not ready:
+                        raise ValueError(reason or "Ollama local inaccessible.")
+
+                if rag_index._indexing_state.get("embedding"):
+                    status = rag_index.get_rag_status(db_path, semester_id=semester_id, library_dir=lib_dir)
+                    self._send_json(200, {
+                        "ok": True,
+                        "background": True,
+                        "started": False,
+                        "alreadyRunning": True,
+                        "status": status,
+                    })
+                    return
+
+                def _bg_embed_worker():
+                    try:
+                        rag_index.sync_rag_index(
+                            REPO_ROOT, db_path, force=force, log=logger.debug,
+                            library_dir=lib_dir, semester_id=semester_id,
+                        )
+                        res = rag_index.compute_missing_embeddings(
+                            db_path,
+                            api_key=api_key,
+                            max_chunks=max_chunks,
+                            log=logger.warning,
+                            provider=embedding_provider,
+                        )
+                        if res.get("error"):
+                            logger.warning(
+                                f"Vectorisation arrière-plan ({embedding_provider}) interrompue : "
+                                f"{res['error']} ({res.get('computed', 0)} calculé(s), {res.get('remaining', 0)} restant(s))."
+                            )
+                        else:
+                            logger.info(
+                                f"Vectorisation arrière-plan ({embedding_provider}) terminée : "
+                                f"{res.get('computed', 0)} calculé(s), {res.get('remaining', 0)} restant(s)."
+                            )
+                    except Exception as bg_exc:
+                        logger.error(f"Vectorisation arrière-plan ({embedding_provider}) échouée : {bg_exc}", exc_info=True)
+
+                t = threading.Thread(target=_bg_embed_worker, name="educmaths-rag-embed-bg", daemon=True)
+                t.start()
+                status = rag_index.get_rag_status(db_path, semester_id=semester_id, library_dir=lib_dir)
+                status["embedding"] = True
+                self._send_json(200, {
+                    "ok": True,
+                    "background": True,
+                    "started": True,
+                    "alreadyRunning": False,
+                    "status": status,
+                })
+                return
+
             sync_res = rag_index.sync_rag_index(
                 REPO_ROOT, db_path, force=force, log=logger.debug,
                 library_dir=lib_dir, semester_id=semester_id,

@@ -283,6 +283,52 @@ class TestRagIndex(unittest.TestCase):
             self.assertEqual(res.get("computed"), 2)
             mock_embed.assert_called_once_with(self.db_path, provider="ollama", log=serveur.logger.info)
 
+    def test_ollama_timeout_splits_batch_and_completes(self):
+        rag_index.sync_rag_index(self.repo_root, self.db_path)
+        calls = []
+
+        def fake_embed(texts, **kwargs):
+            calls.append(len(texts))
+            if len(texts) > 1:
+                raise TimeoutError("timed out")
+            return [[0.25] * 8 for _ in texts]
+
+        with mock.patch.object(rag_index, "_ollama_embed_texts", side_effect=fake_embed):
+            res = rag_index.compute_missing_embeddings(self.db_path, provider="ollama")
+        self.assertIsNone(res["error"])
+        self.assertGreater(res["computed"], 0)
+        self.assertEqual(res["remaining"], 0)
+        self.assertIn(1, calls)
+
+    def test_reindex_background_embed_returns_immediately(self):
+        import threading
+        done_evt = threading.Event()
+
+        def fake_compute(*args, **kwargs):
+            done_evt.set()
+            return {"computed": 1, "remaining": 0, "error": None}
+
+        payload = json.dumps({"force": False, "embed": True, "background": True, "embeddingProvider": "ollama"}).encode("utf-8")
+        h_re = serveur.Handler.__new__(serveur.Handler)
+        h_re.client_address = ("127.0.0.1", 0)
+        h_re.path = "/api/rag/reindex"
+        h_re.headers = {"Content-Length": str(len(payload))}
+        h_re.rfile = io.BytesIO(payload)
+        sent = {}
+        h_re._send_json = lambda status, obj: sent.update(status=status, obj=obj)
+
+        with mock.patch.object(serveur, "REPO_ROOT", self.repo_root), \
+             mock.patch.object(serveur, "RAG_DB_PATH", self.db_path), \
+             mock.patch.object(rag_index, "check_ollama_embed_ready", return_value=(True, None)), \
+             mock.patch.object(rag_index, "compute_missing_embeddings", side_effect=fake_compute):
+            serveur.Handler.do_POST(h_re)
+            done_evt.wait(timeout=5)
+
+        self.assertEqual(sent.get("status"), 200)
+        self.assertTrue(sent["obj"]["ok"])
+        self.assertTrue(sent["obj"]["background"])
+        self.assertTrue(sent["obj"]["started"])
+
 
 if __name__ == "__main__":
     unittest.main()

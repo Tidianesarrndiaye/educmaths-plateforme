@@ -65,7 +65,7 @@
     return res.json();
   }
 
-  async function reindex({ force = false, embed = false, maxChunks = null, embeddingProvider = "gemini", semesterId = null, libraryDir = null } = {}) {
+  async function reindex({ force = false, embed = false, background = false, maxChunks = null, embeddingProvider = "gemini", semesterId = null, libraryDir = null } = {}) {
     const active = getActiveSemesterParams();
     const effSem = semesterId ?? active.semesterId;
     const effLib = libraryDir ?? active.libraryDir;
@@ -79,7 +79,7 @@
       method: "POST",
       headers,
       body: JSON.stringify({
-        force, embed, maxChunks, embeddingProvider,
+        force, embed, background, maxChunks, embeddingProvider,
         semesterId: effSem, libraryDir: effLib,
       }),
     });
