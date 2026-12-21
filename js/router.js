@@ -11,6 +11,7 @@
     "cours.html",
     "planning.html",
     "assistant.html",
+    "reglages.html",
     "matiere-nouvelle.html",
   ]);
 

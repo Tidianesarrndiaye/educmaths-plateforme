@@ -1003,7 +1003,7 @@
               <div class="context-chat-footer-left">
                 <span id="context-chat-session-actions-slot"></span>
               </div>
-              <a href="assistant.html">Réglages et assistant complet ↗</a>
+              <a href="assistant.html">Assistant IA ↗</a> · <a href="reglages.html">Réglages</a>
             </div>
           </div>
         </div>

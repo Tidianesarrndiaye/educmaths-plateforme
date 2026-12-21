@@ -5,7 +5,7 @@
 const NAV_ITEMS = [
   { id: "assistant", href: "assistant.html", icon: "💬", label: "Assistant IA" },
   { id: "planning", href: "planning.html", icon: "🗓️", label: "Emploi du temps" },
-  { id: "settings", href: "assistant.html?tab=reglages", icon: "⚙️", label: "Réglages" },
+  { id: "settings", href: "reglages.html", icon: "⚙️", label: "Réglages" },
 ];
 
 function firstUnusedColor(palette, usedColors) {
@@ -634,7 +634,7 @@ function renderSidebar(activeId, options = {}) {
     }
     if (val === "__manage__") {
       syncValue(meta.sem.id);
-      const target = "assistant.html?tab=reglages";
+      const target = "reglages.html";
       if (window.EM_ROUTER) await window.EM_ROUTER.navigate(target, { historyMode: "push" });
       else location.href = target;
       return;
@@ -1602,35 +1602,35 @@ function openMissingFilesModal(items) {
   modal.style.cssText = "position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,0.6);display:flex;align-items:center;justify-content:center;padding:16px;";
 
   const box = document.createElement("div");
-  box.style.cssText = "background:var(--card,#181c28);color:var(--text,#f1f5f9);border:1px solid var(--border,#2c3347);border-radius:12px;max-width:640px;width:100%;max-height:80vh;display:flex;flex-direction:column;box-shadow:0 20px 50px rgba(0,0,0,0.45);";
+  box.style.cssText = "background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:12px;max-width:640px;width:100%;max-height:80vh;display:flex;flex-direction:column;box-shadow:0 20px 50px rgba(0,0,0,0.45);";
 
   const rowsHtml = items.map((item, idx) => {
     const fileName = String(item.missingFile || "").split("/").pop();
     return `
-      <div data-missing-row="${idx}" style="display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--border,#2c3347);flex-wrap:wrap;">
+      <div data-missing-row="${idx}" style="display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--border);flex-wrap:wrap;">
         <div style="min-width:0;flex:1;">
-          <div style="font-size:13px;font-weight:600;">${escapeHtml(item.title)} <span style="font-weight:400;color:var(--muted,#94a3b8);">· ${escapeHtml(item.subjectName)}</span></div>
-          <div style="font-size:12px;color:var(--muted,#94a3b8);word-break:break-all;">${escapeHtml(fileName)}</div>
+          <div style="font-size:13px;font-weight:600;">${escapeHtml(item.title)} <span style="font-weight:400;color:var(--muted);">· ${escapeHtml(item.subjectName)}</span></div>
+          <div style="font-size:12px;color:var(--muted);word-break:break-all;">${escapeHtml(fileName)}</div>
         </div>
         <div style="display:flex;gap:6px;flex-shrink:0;">
           <button type="button" class="btn ghost sm" data-missing-keep="${idx}">Garder</button>
-          <button type="button" class="btn sm" style="background:#dc2626;color:#fff;border:none;" data-missing-del="${idx}">Supprimer</button>
+          <button type="button" class="btn sm" style="background:var(--danger);color:#fff;border:none;" data-missing-del="${idx}">Supprimer</button>
         </div>
       </div>`;
   }).join("");
 
   box.innerHTML = `
-    <div style="padding:16px 20px;border-bottom:1px solid var(--border,#2c3347);display:flex;justify-content:space-between;align-items:center;">
+    <div style="padding:16px 20px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;">
       <h3 style="margin:0;font-size:15px;">⚠️ ${items.length} fichier${items.length > 1 ? "s" : ""} de cours supprimé${items.length > 1 ? "s" : ""} du disque</h3>
       <button type="button" class="btn ghost sm" id="em-missing-close-top" aria-label="Fermer">✕</button>
     </div>
     <div style="padding:12px 20px;overflow-y:auto;flex:1;">
-      <p style="margin:0 0 8px;font-size:12px;color:var(--muted,#94a3b8);">Les liens cassés ont déjà été détachés. Choisis pour chaque cours si tu veux le garder (sans fichier) ou le supprimer définitivement.</p>
+      <p style="margin:0 0 8px;font-size:12px;color:var(--muted);">Les liens cassés ont déjà été détachés. Choisis pour chaque cours si tu veux le garder (sans fichier) ou le supprimer définitivement.</p>
       ${rowsHtml}
     </div>
-    <div style="padding:12px 20px;border-top:1px solid var(--border,#2c3347);display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;">
+    <div style="padding:12px 20px;border-top:1px solid var(--border);display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;">
       <button type="button" class="btn ghost sm" id="em-missing-keep-all">Tout garder</button>
-      <button type="button" class="btn sm" style="background:#dc2626;color:#fff;border:none;" id="em-missing-del-all">Tout supprimer</button>
+      <button type="button" class="btn sm" style="background:var(--danger);color:#fff;border:none;" id="em-missing-del-all">Tout supprimer</button>
       <button type="button" class="btn primary sm" id="em-missing-close">Fermer</button>
     </div>`;
 
@@ -1721,7 +1721,7 @@ async function refreshMissingFilesBanner({ onMutated } = {}) {
   const banner = existing || document.createElement("div");
   banner.id = "em-missing-files-banner";
   banner.setAttribute("role", "alert");
-  banner.style.cssText = "margin:10px 16px 0;padding:10px 14px;border-radius:10px;border:1px solid rgba(217,119,6,0.55);background:rgba(217,119,6,0.12);color:var(--text,#f1f5f9);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:13px;";
+  banner.style.cssText = "margin:10px 16px 0;padding:10px 14px;border-radius:10px;border:1px solid rgba(217,119,6,0.55);background:rgba(217,119,6,0.12);color:var(--text);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:13px;";
   banner.innerHTML = `
     <span>⚠️ ${escapeHtml(label)}</span>
     <button type="button" class="btn sm primary" id="em-missing-files-manage-btn">Gérer (${items.length})</button>
@@ -1862,7 +1862,7 @@ function openApiKeysSyncModal(diffs) {
   modal.style.cssText = "position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,0.6);display:flex;align-items:center;justify-content:center;padding:16px;";
 
   const box = document.createElement("div");
-  box.style.cssText = "background:var(--card,#181c28);color:var(--text,#f1f5f9);border:1px solid var(--border,#2c3347);border-radius:12px;max-width:680px;width:100%;max-height:80vh;display:flex;flex-direction:column;box-shadow:0 20px 50px rgba(0,0,0,0.45);";
+  box.style.cssText = "background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:12px;max-width:680px;width:100%;max-height:80vh;display:flex;flex-direction:column;box-shadow:0 20px 50px rgba(0,0,0,0.45);";
 
   const statusLabel = (d) => {
     if (d.status === "only_config") return "Présente uniquement dans js/config.local.js";
@@ -1871,11 +1871,11 @@ function openApiKeysSyncModal(diffs) {
   };
 
   const rowsHtml = diffs.map((d, idx) => `
-    <div data-key-sync-row="${idx}" style="display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--border,#2c3347);flex-wrap:wrap;">
+    <div data-key-sync-row="${idx}" style="display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--border);flex-wrap:wrap;">
       <div style="min-width:200px;flex:1;">
         <div style="font-size:13px;font-weight:600;">${escapeHtml(d.label)}</div>
-        <div style="font-size:11.5px;color:var(--muted,#94a3b8);margin-top:2px;">${escapeHtml(statusLabel(d))}</div>
-        <div style="font-size:12px;color:var(--muted,#94a3b8);margin-top:4px;font-family:monospace;">
+        <div style="font-size:11.5px;color:var(--muted);margin-top:2px;">${escapeHtml(statusLabel(d))}</div>
+        <div style="font-size:12px;color:var(--muted);margin-top:4px;font-family:monospace;">
           Navigateur : <strong>${escapeHtml(maskApiKey(d.dbValue))}</strong> · Fichier : <strong>${escapeHtml(maskApiKey(d.configValue))}</strong>
         </div>
       </div>
@@ -1886,17 +1886,17 @@ function openApiKeysSyncModal(diffs) {
     </div>`).join("");
 
   box.innerHTML = `
-    <div style="padding:16px 20px;border-bottom:1px solid var(--border,#2c3347);display:flex;justify-content:space-between;align-items:center;">
+    <div style="padding:16px 20px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;">
       <h3 style="margin:0;font-size:15px;">⚠️ ${diffs.length} clé${diffs.length > 1 ? "s" : ""} API non synchronisée${diffs.length > 1 ? "s" : ""}</h3>
       <button type="button" class="btn ghost sm" id="em-apikeys-close-top" aria-label="Fermer">✕</button>
     </div>
     <div style="padding:12px 20px;overflow-y:auto;flex:1;">
-      <p style="margin:0 0 8px;font-size:12px;color:var(--muted,#94a3b8);">
+      <p style="margin:0 0 8px;font-size:12px;color:var(--muted);">
         La base du navigateur (IndexedDB) et le fichier <code>js/config.local.js</code> n’ont pas les mêmes clés. Choisis la bonne valeur pour les aligner.
       </p>
       ${rowsHtml}
     </div>
-    <div style="padding:12px 20px;border-top:1px solid var(--border,#2c3347);display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;">
+    <div style="padding:12px 20px;border-top:1px solid var(--border);display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;">
       <button type="button" class="btn ghost sm" id="em-apikeys-use-all-file">Tout prendre du fichier</button>
       <button type="button" class="btn ghost sm" id="em-apikeys-use-all-browser">Tout prendre du navigateur</button>
       <button type="button" class="btn primary sm" id="em-apikeys-close">Fermer</button>
@@ -1986,7 +1986,7 @@ async function refreshApiKeysSyncBanner() {
   const banner = existing || document.createElement("div");
   banner.id = "em-apikeys-sync-banner";
   banner.setAttribute("role", "alert");
-  banner.style.cssText = "margin:10px 16px 0;padding:10px 14px;border-radius:10px;border:1px solid rgba(217,119,6,0.55);background:rgba(217,119,6,0.12);color:var(--text,#f1f5f9);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:13px;";
+  banner.style.cssText = "margin:10px 16px 0;padding:10px 14px;border-radius:10px;border:1px solid rgba(217,119,6,0.55);background:rgba(217,119,6,0.12);color:var(--text);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:13px;";
   banner.innerHTML = `
     <span>⚠️ ${escapeHtml(label)}</span>
     <button type="button" class="btn sm primary" id="em-apikeys-sync-manage-btn">Synchroniser (${diffs.length})</button>
