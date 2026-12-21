@@ -112,7 +112,7 @@
       language.disabled = false;
       button.textContent = "🎙";
       button.setAttribute("aria-pressed", "false");
-      if (!status.textContent.startsWith("⚠️")) status.textContent = "Dictée arrêtée. Tu peux modifier le texte avant de l’envoyer.";
+      if (!status.textContent.startsWith("⚠️")) status.textContent = "";
     };
     recognizer.onstart = () => { startedAt = Date.now(); base = input.value.trim(); current = ""; };
     recognizer.onresult = (event) => {
@@ -144,14 +144,22 @@
         catch (_) { status.textContent = "⚠️ Le micro n’a pas pu redémarrer. Reprends la dictée."; finish(); }
       }, Date.now() - startedAt < 1000 ? 300 : 0);
     };
-    const stop = ({ immediate = false } = {}) => {
+    const stop = ({ immediate = false, silent = false } = {}) => {
+      if (!active && !stopping) {
+        if (silent && !status.textContent.startsWith("⚠️")) status.textContent = "";
+        return;
+      }
       if (!active || stopping) return;
       stopping = true;
-      status.textContent = "Arrêt du micro…";
+      if (silent) status.textContent = "";
+      else status.textContent = "Arrêt du micro…";
       try {
         if (immediate && typeof recognizer.abort === "function") recognizer.abort();
         else recognizer.stop();
       } catch (_) { finish(); }
+      if (immediate && (active || stopping)) {
+        finish();
+      }
     };
     const onBackground = () => {
       if (!active || stopping) return;
@@ -181,7 +189,15 @@
     return { isActive: () => active || stopping, stop };
   }
 
-  async function context({ includeBlocks = true } = {}) {
+  const SCHEDULE_QUERY_RE = /\b(emploi\s+du\s+temps|edt|planning|horaire|horaires|cr[eé]neau|cr[eé]neaux|demain|aujourd['’]?hui|hier|semaine|prochain\s+cours|prochaine\s+s[eé]ance|s[eé]ance|examen|examens|partiel|partiels|contr[oô]le|vacances|r[eé]viser|r[eé]vision|r[eé]visions|quand|date|dates|lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche|groupe|grptd|salle)\b/i;
+
+  function needsScheduleContext(text) {
+    const value = String(text || "").trim();
+    if (!value) return false;
+    return SCHEDULE_QUERY_RE.test(value);
+  }
+
+  async function context({ includeBlocks = true, includeSchedule = true } = {}) {
     const page = location.pathname.split("/").pop();
     const params = new URLSearchParams(location.search);
     if (page === "planning.html") {
@@ -233,12 +249,17 @@
           }
         }
       }
-      const scheduleWeeks = await EM_DB.getScheduleWeeks();
-      blocks.push({ type: "text", text: await buildScheduleContextForChat({ weeks: scheduleWeeks }) });
+      if (includeSchedule) {
+        const scheduleWeeks = await EM_DB.getScheduleWeeks();
+        blocks.push({ type: "text", text: await buildScheduleContextForChat({ weeks: scheduleWeeks }) });
+      }
       return { key, label, blocks };
     }
     if (!includeBlocks) {
       return { key: "general", label: "Contexte général", blocks: null };
+    }
+    if (!includeSchedule) {
+      return { key: "general", label: "Contexte général", blocks: [{ type: "text", text: "Contexte général : aucun cours précis ouvert." }] };
     }
     const scheduleWeeks = await EM_DB.getScheduleWeeks();
     return { key: "general", label: "Contexte général", blocks: [{ type: "text", text: await buildScheduleContextForChat({ weeks: scheduleWeeks }) }] };
@@ -659,6 +680,13 @@
           const sourcesEl = window.EM_RAG.renderSourcesElement(item.sources, item.ragMode || null);
           if (sourcesEl) message.appendChild(sourcesEl);
         }
+        const metaLabel = item.modelLabel || [item.providerLabel, item.model].filter(Boolean).join(" · ");
+        if (metaLabel) {
+          const metaEl = document.createElement("div");
+          metaEl.className = "context-chat-message-meta";
+          metaEl.textContent = item.fallbackFrom ? `Modèle : ${metaLabel} (bascule auto)` : `Modèle : ${metaLabel}`;
+          message.appendChild(metaEl);
+        }
       }
       list.appendChild(message);
     }
@@ -694,7 +722,7 @@
     const button = document.getElementById("context-chat-regenerate");
     if (button) button.disabled = true;
     try {
-      const fullCtx = Array.isArray(ctx.blocks) ? ctx : await context({ includeBlocks: true });
+      const fullCtx = Array.isArray(ctx.blocks) ? ctx : await context({ includeBlocks: true, includeSchedule: true });
       const settingKey = `context_ai_suggestions::${fullCtx.key}`;
       const existing = await EM_DB.getSetting(settingKey, []);
       const recentHistory = (currentSession ? currentSession.messages : [])
@@ -753,11 +781,14 @@
       return;
     }
     const input = document.getElementById("context-chat-input");
-    const text = input.value.trim();
+    const voiceStatusEl = document.getElementById("context-chat-voice-status");
     if (dictation?.isActive()) {
-      document.getElementById("context-chat-voice-status").textContent = "Arrête la dictée avant d’envoyer ta question.";
-      return;
+      dictation.stop({ immediate: true, silent: true });
     }
+    if (voiceStatusEl && !voiceStatusEl.textContent.startsWith("⚠️")) {
+      voiceStatusEl.textContent = "";
+    }
+    const text = input.value.trim();
     if (!text || busy) return;
     busy = true;
     const button = document.getElementById("context-chat-send");
@@ -772,8 +803,10 @@
     let ragSources = [];
     let ragMode = null;
     try {
+      const page = location.pathname.split("/").pop();
+      const includeSchedule = page === "planning.html" || needsScheduleContext(text);
       const useRag = (ragScope === "subject" || ragScope === "all") && window.EM_RAG && typeof window.EM_RAG.search === "function";
-      ctx = await context({ includeBlocks: !useRag });
+      ctx = await context({ includeBlocks: !useRag, includeSchedule });
       await selectContext(ctx, true); // crée la session si nécessaire car l'utilisateur envoie un message
 
       // Titrage automatique dès la première question
@@ -797,7 +830,7 @@
         } catch (ragErr) {
           // Si le serveur local ou l'index RAG est indisponible, on bascule proprement sur le contexte normal
           console.warn("EducMaths RAG indisponible, repli sur le contexte direct :", ragErr);
-          ctx = await context({ includeBlocks: true });
+          ctx = await context({ includeBlocks: true, includeSchedule });
           contextBlocks = Array.isArray(ctx.blocks) ? ctx.blocks : [];
         }
       }
@@ -814,17 +847,34 @@
       const chatIntro = typeof window !== "undefined" && window.EM_WORKSPACE?.buildAiSystemIntro
         ? window.EM_WORKSPACE.buildAiSystemIntro("context-chat")
         : "Tu es un assistant pédagogique. ";
+      const scheduleRule = includeSchedule
+        ? "Pour l'emploi du temps, ne propose pas de travail pendant les créneaux occupés. "
+        : "Ne mentionne ni la date du jour, ni la semaine, ni l'emploi du temps sauf si la question porte explicitement dessus. ";
+      const systemPrompt = chatIntro
+        + "Réponds en français avec clarté et rigueur. "
+        + "Va directement à la réponse : pas de « Bonjour », pas de « En tant qu'assistant pédagogique », ni de formule de politesse répétitive en introduction ou conclusion. "
+        + "Adapte la longueur à la question (explique en détail quand on te demande d'approfondir une notion, reste concis sinon). "
+        + "Utilise le contexte transmis et indique si une information manque. "
+        + scheduleRule
+        + EM_COMMON.LATEX_INSTRUCTION;
       const result = await EM_AI.callAI({
-        system: chatIntro + "Réponds en français avec clarté et rigueur. Utilise le contexte transmis et indique si une information manque. Pour l'emploi du temps, ne propose pas de travail pendant les créneaux occupés. " + EM_COMMON.LATEX_INSTRUCTION,
+        system: systemPrompt,
         messages: [...prior, { role: "user", content: [...contextBlocks, { type: "text", text }] }],
         maxTokens: 8000,
         cacheKey: `context-chat::${ctx.key}::${ragScope}`,
       });
+      const modelLabel = [result.providerLabel, result.model].filter(Boolean).join(" · ") || result.model || result.providerLabel || "";
       const assistantEntry = {
         role: "assistant",
         text: result.truncated ? `${result.text}\n\n> La réponse a atteint la limite de sortie. Demande à l'assistant de continuer.` : result.text,
         timestamp: Date.now(),
       };
+      if (modelLabel) {
+        assistantEntry.model = result.model || "";
+        assistantEntry.providerLabel = result.providerLabel || "";
+        assistantEntry.modelLabel = modelLabel;
+        if (result.fallbackFrom) assistantEntry.fallbackFrom = result.fallbackFrom;
+      }
       if (ragSources.length) {
         assistantEntry.sources = ragSources;
         assistantEntry.ragMode = ragMode;
@@ -935,16 +985,18 @@
             </div>
             <form class="context-chat-form" id="context-chat-form">
               <label class="context-chat-sr" for="context-chat-input">Votre question</label>
-              <div class="context-chat-input-tools">
-                <select id="context-chat-language" aria-label="Langue de la dictée" title="Langue de la dictée">
-                  <option value="fr-FR">FR</option>
-                  <option value="en-US">EN</option>
-                  <option value="ar-SA">AR</option>
-                </select>
-                <button type="button" id="context-chat-mic" aria-label="Activer la dictée" title="Dicter" aria-pressed="false">🎙</button>
-              </div>
               <textarea id="context-chat-input" rows="2" placeholder="Pose ta question…"></textarea>
-              <button type="submit" id="context-chat-send" aria-label="Envoyer la question">➤</button>
+              <div class="context-chat-form-toolbar">
+                <div class="context-chat-input-tools">
+                  <select id="context-chat-language" aria-label="Langue de la dictée" title="Langue de la dictée">
+                    <option value="fr-FR">FR</option>
+                    <option value="en-US">EN</option>
+                    <option value="ar-SA">AR</option>
+                  </select>
+                  <button type="button" id="context-chat-mic" aria-label="Activer la dictée" title="Dicter" aria-pressed="false">🎙</button>
+                </div>
+                <button type="submit" id="context-chat-send" aria-label="Envoyer la question">➤</button>
+              </div>
             </form>
             <div class="context-chat-voice-status" id="context-chat-voice-status" role="status"></div>
             <div class="context-chat-footer">
@@ -1101,7 +1153,7 @@
     document.addEventListener("em:coursechange", refreshOnContextNavigation);
     document.addEventListener("em:pagechange", refreshOnContextNavigation);
   }
-  window.EM_CONTEXT_CHAT = { context, createDictation, loadAllSessions, saveAllSessions, createNewSession };
+  window.EM_CONTEXT_CHAT = { context, needsScheduleContext, createDictation, loadAllSessions, saveAllSessions, createNewSession };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
   else init();
 })();
