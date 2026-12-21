@@ -212,7 +212,7 @@ def _file_kind_from_path(file_path):
     ext = os.path.splitext(str(file_path or ""))[1].lower().lstrip(".")
     if ext == "pdf":
         return "pdf"
-    if ext in ("png", "jpg", "jpeg", "gif", "webp"):
+    if ext in ("png", "jpg", "jpeg", "gif", "webp", "svg"):
         return "image"
     if ext in ("md", "txt"):
         return "text"
@@ -220,9 +220,12 @@ def _file_kind_from_path(file_path):
 
 
 def _build_viewer_url(file_path, name, slug=None, course_id=None):
+    kind = _file_kind_from_path(file_path)
+    if kind in ("pdf", "image", "text"):
+        return "/".join(urllib.parse.quote(seg, safe="") for seg in str(file_path).split("/"))
     params = {
         "src": file_path,
-        "kind": _file_kind_from_path(file_path),
+        "kind": kind,
         "name": name or os.path.basename(file_path),
     }
     if slug:

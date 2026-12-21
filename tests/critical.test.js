@@ -2133,10 +2133,10 @@ const providerCtx = loadScript('js/ai-providers.js', {
   {
     const commonWin = loadScript('js/common.js').window;
     const imgHtml = commonWin.EM_COMMON.renderMarkdown('![Exo 1](S7-2026-2027/EDP/notes/assets/exo%201.png)');
-    assert.match(imgHtml, /lecteur\.html\?src=S7-2026-2027%2FEDP%2Fnotes%2Fassets%2Fexo%201\.png&kind=image/);
+    assert.match(imgHtml, /href="S7-2026-2027\/EDP\/notes\/assets\/exo%201\.png"/);
     assert.match(imgHtml, /<img class="md-inline-img" src="S7-2026-2027\/EDP\/notes\/assets\/exo%201\.png"/);
     const linkHtml = commonWin.EM_COMMON.renderMarkdown('[Sujet TD1](S7-2026-2027/EDP/TD1.pdf)');
-    assert.match(linkHtml, /lecteur\.html\?src=S7-2026-2027%2FEDP%2FTD1\.pdf&kind=pdf/);
+    assert.match(linkHtml, /href="S7-2026-2027\/EDP\/TD1\.pdf"/);
     const badHtml = commonWin.EM_COMMON.renderMarkdown('![Bad](../secret.png)');
     assert.doesNotMatch(badHtml, /<img/);
 
@@ -2782,9 +2782,11 @@ const providerCtx = loadScript('js/ai-providers.js', {
     assert.deepStrictEqual(genericSheetWeeks[0].slots[0].entries.Lun, ['CR1 - Cours générique']);
     assert.deepStrictEqual(genericSheetWeeks[0].slots[0].entries.Mar, ['DR2 - Séminaire']);
 
-    // Validation des chemins multi-semestres dans common.js
+    // Validation des chemins multi-semestres dans common.js (lecteur natif en priorité, lecteur.html en repli)
     const commonWin = loadScript('js/common.js').window;
-    assert.ok(commonWin.EM_COMMON.renderMarkdown('[Cours S8](S8-2026-2027/Algebre/cours.pdf)').includes('lecteur.html?src=S8-2026-2027%2FAlgebre%2Fcours.pdf'));
+    assert.ok(commonWin.EM_COMMON.renderMarkdown('[Cours S8](S8-2026-2027/Algebre/cours.pdf)').includes('href="S8-2026-2027/Algebre/cours.pdf"'));
+    assert.ok(commonWin.EM_COMMON.renderMarkdown('![Schema](S7-2026-2027/EDP/notes/assets/fig%201.png)').includes('href="S7-2026-2027/EDP/notes/assets/fig%201.png"'));
+    assert.ok(commonWin.EM_COMMON.renderMarkdown('[Doc](S8-2026-2027/Algebre/fiche.docx)').includes('lecteur.html?src=S8-2026-2027%2FAlgebre%2Ffiche.docx'));
     assert.doesNotMatch(commonWin.EM_COMMON.renderMarkdown('![Bad](data/state.json)'), /<img/);
     assert.doesNotMatch(commonWin.EM_COMMON.renderMarkdown('![Bad](js/db.js)'), /<img/);
     assert.ok(commonWin.EM_COMMON.renderMarkdown('[Ext](https://example.com/cours.pdf)').includes('href="https://example.com/cours.pdf"'));

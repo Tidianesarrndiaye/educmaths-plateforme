@@ -240,6 +240,9 @@
 
   function buildViewerUrl(filePath, name, slug, courseId) {
     const kind = window.EM_COMMON?.fileKindFromExt ? window.EM_COMMON.fileKindFromExt(filePath) : "other";
+    if (kind === "pdf" || kind === "image" || kind === "text") {
+      return String(filePath || "").split("/").map((seg) => encodeURIComponent(seg)).join("/");
+    }
     const params = new URLSearchParams({ src: filePath, kind, name: name || filePath.split("/").pop() || "Document" });
     if (slug) params.set("slug", slug);
     if (slug && courseId) params.set("cid", courseId);

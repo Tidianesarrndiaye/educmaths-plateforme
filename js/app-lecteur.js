@@ -24,20 +24,47 @@ function showError(msg) {
     `<div style="padding:40px; text-align:center; color:var(--muted);">${EM_COMMON.escapeHtml(msg)}</div>`;
 }
 
+function encodePathSegments(src) {
+  return String(src || "").split("/").map((seg) => encodeURIComponent(seg)).join("/");
+}
+
 function renderViewer(url, kind, name) {
   const box = document.getElementById("viewer-box");
+  const nativeBtn = document.getElementById("native-open-btn");
+  if (nativeBtn && url) {
+    nativeBtn.href = url;
+    nativeBtn.hidden = false;
+  }
+  const safeUrl = EM_COMMON.escapeHtml(url);
+  const safeName = EM_COMMON.escapeHtml(name);
   if (kind === "pdf") {
-    box.innerHTML = `<embed src="${url}" type="application/pdf" />`;
+    box.innerHTML = `<embed src="${safeUrl}" type="application/pdf" />`;
   } else if (kind === "image") {
-    box.innerHTML = `<div style="width:100%; height:100%; display:flex; align-items:center; justify-content:center; overflow:auto;"><img src="${url}" style="max-width:100%; max-height:100%;" /></div>`;
+    box.innerHTML = "";
+    const wrap = document.createElement("div");
+    wrap.style.cssText = "width:100%; height:100%; display:flex; align-items:center; justify-content:center; overflow:auto; padding:12px; box-sizing:border-box;";
+    const img = document.createElement("img");
+    img.src = url;
+    img.alt = name;
+    img.style.cssText = "max-width:100%; max-height:100%; object-fit:contain; display:block;";
+    img.onerror = () => {
+      box.innerHTML =
+        `<div style="padding:40px; text-align:center; color:var(--muted);">Impossible d’afficher l’image « ${safeName} » dans le lecteur.<br>` +
+        `<a class="btn sm" href="${safeUrl}" target="_blank" rel="noopener noreferrer" style="margin-top:12px; display:inline-flex;">↗ Ouvrir dans le navigateur</a></div>`;
+    };
+    wrap.appendChild(img);
+    box.appendChild(wrap);
   } else if (kind === "text") {
-    fetch(url).then((r) => r.text()).then((txt) => {
+    fetch(url).then((r) => {
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return r.text();
+    }).then((txt) => {
       box.innerHTML = `<pre style="width:100%; height:100%; margin:0; padding:24px; overflow:auto; white-space:pre-wrap; font-size:14px; box-sizing:border-box;">${EM_COMMON.escapeHtml(txt)}</pre>`;
     }).catch(() => showError(`Impossible de lire "${name}".`));
   } else {
     box.innerHTML =
       `<div style="padding:40px; text-align:center;">Format non prévisualisable dans le navigateur.<br>` +
-      `<a class="btn sm" href="${url}" download="${name}" style="margin-top:12px; display:inline-flex;">Télécharger "${EM_COMMON.escapeHtml(name)}"</a></div>`;
+      `<a class="btn sm" href="${safeUrl}" download="${safeName}" style="margin-top:12px; display:inline-flex;">Télécharger "${safeName}"</a></div>`;
   }
 }
 
@@ -65,14 +92,14 @@ function renderViewer(url, kind, name) {
     else document.exitFullscreen();
   });
 
-  // Fichier du dossier local : servi tel quel par le site, on l'embarque ici pour garder notre titre.
+  // Fichier du dossier local : encodage par segment pour gérer espaces, accents et caractères spéciaux.
   const src = qsl("src");
   if (src) {
     if (src.startsWith("/") || /^[a-z][a-z0-9+.-]*:/i.test(src) || src.includes("..")) {
       showError("Chemin de fichier non autorisé.");
       return;
     }
-    renderViewer(encodeURI(src), kind, name);
+    renderViewer(encodePathSegments(src), kind, name);
     return;
   }
 

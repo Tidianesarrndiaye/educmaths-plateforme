@@ -1228,14 +1228,27 @@ function isSafeLibraryPath(url) {
   return Boolean(top && !top.startsWith(".") && !/[\\/:*?"<>|\x00]/.test(top) && !reserved.has(top.toLowerCase()));
 }
 
+function encodeLibraryPath(filePath) {
+  let decoded = String(filePath || "");
+  try { decoded = decodeURI(decoded); } catch (_) {}
+  return decoded.split("/").map((seg) => encodeURIComponent(seg)).join("/");
+}
+
+function isBrowserNativeKind(kind) {
+  return kind === "pdf" || kind === "image" || kind === "text";
+}
+
 function libraryViewerHref(url, fallbackKind = "image", label = "") {
   let decoded = url;
   try { decoded = decodeURI(url); } catch (_) {}
   const ext = (decoded.split(".").pop() || "").toLowerCase();
   const kind = ext === "pdf" ? "pdf"
-    : ["png", "jpg", "jpeg", "gif", "webp"].includes(ext) ? "image"
+    : ["png", "jpg", "jpeg", "gif", "webp", "svg"].includes(ext) ? "image"
     : ["md", "txt"].includes(ext) ? "text"
     : fallbackKind;
+  if (isBrowserNativeKind(kind)) {
+    return encodeLibraryPath(decoded);
+  }
   const name = label || decoded.split("/").pop() || "Document";
   return `lecteur.html?src=${encodeURIComponent(decoded)}&kind=${encodeURIComponent(kind)}&name=${encodeURIComponent(name)}`;
 }
@@ -1438,18 +1451,23 @@ function renderAiText(el, raw) {
 function fileKindFromExt(name) {
   const ext = (name.split(".").pop() || "").toLowerCase();
   if (ext === "pdf") return "pdf";
-  if (["png", "jpg", "jpeg", "gif", "webp"].includes(ext)) return "image";
+  if (["png", "jpg", "jpeg", "gif", "webp", "svg"].includes(ext)) return "image";
   if (["txt", "md"].includes(ext)) return "text";
   return "other";
 }
 
-/* ---------- Ouverture d'un fichier du dossier local dans le lecteur de la plateforme ----------
-   Ouvert directement, un PDF affiche dans l'onglet son titre interne (métadonnée "Title" du
-   fichier : souvent un nom d'outil ou de document source sans rapport). On passe donc par
-   lecteur.html, qui fixe lui-même le titre (nom du fichier sans extension) et embarque le fichier. */
+/* ---------- Ouverture d'un fichier du dossier local ----------
+   Priorité au lecteur natif du navigateur (URL directe du fichier) pour tous les formats
+   pris en charge (images, PDF, texte) ; lecteur.html ne sert qu'en second lieu (repli
+   pour les formats non natifs ou les pièces jointes stockées en base64 dans IndexedDB). */
 function openLibraryFile(filePath, title, ctx) {
+  const kind = fileKindFromExt(filePath);
+  if (isBrowserNativeKind(kind)) {
+    window.open(encodeLibraryPath(filePath), "_blank");
+    return;
+  }
   const name = title || filePath.split("/").pop().replace(/\.[^.]+$/, "");
-  const params = new URLSearchParams({ src: filePath, kind: fileKindFromExt(filePath), name });
+  const params = new URLSearchParams({ src: filePath, kind, name });
   // Matière (et cours si précisé) : le lecteur en tire son favicon.
   if (ctx && ctx.slug) params.set("slug", ctx.slug);
   if (ctx && ctx.slug && ctx.courseId) params.set("cid", ctx.courseId);
