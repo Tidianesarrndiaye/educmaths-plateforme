@@ -528,6 +528,155 @@ def resolve_course_resume_location(slug, course_id, state=None):
     return resumes_dir, f"{course_title}.md"
 
 
+def _migrate_renamed_course_files(old_subjects, new_subjects, settings=None):
+    """Préserve les notes .md et résumés sur disque lorsqu'un cours (ou une matière) est renommé."""
+    if not old_subjects or not new_subjects:
+        return 0
+    old_by_slug = {
+        s.get("slug"): s for s in old_subjects
+        if isinstance(s, dict) and s.get("slug")
+    }
+    if not old_by_slug:
+        return 0
+
+    old_state = {"stores": {"subjects": list(old_subjects), "settings": list(settings or [])}}
+    migrated = 0
+    for new_subj in new_subjects:
+        if not isinstance(new_subj, dict):
+            continue
+        slug = new_subj.get("slug")
+        old_subj = old_by_slug.get(slug)
+        if not old_subj:
+            continue
+
+        try:
+            _s, lib_dir, old_folder = resolve_subject_folder_with_dir(old_state, slug)
+        except ValueError:
+            continue
+
+        # Si le nom / sigle de la matière change, conserver l'ancien dossier dans libraryAliases
+        # afin que la matière reste liée à son dossier sur disque (notes, assets, supports).
+        old_name = (old_subj.get("shortName") or old_subj.get("name") or "").strip()
+        new_name = (new_subj.get("shortName") or new_subj.get("name") or "").strip()
+        if old_name and new_name and old_name != new_name and old_folder:
+            aliases = list(new_subj.get("libraryAliases") or [])
+            if old_folder not in aliases:
+                aliases.append(old_folder)
+                new_subj["libraryAliases"] = aliases
+
+        old_courses = {
+            c.get("id"): c for c in (old_subj.get("courses") or [])
+            if isinstance(c, dict) and c.get("id")
+        }
+        for new_c in (new_subj.get("courses") or []):
+            if not isinstance(new_c, dict) or not new_c.get("id"):
+                continue
+            old_c = old_courses.get(new_c["id"])
+            if not old_c:
+                continue
+            old_title = _slugify_note_title(old_c.get("title") or old_c["id"])
+            new_title = _slugify_note_title(new_c.get("title") or new_c["id"])
+            if old_title == new_title:
+                continue
+
+            folder = _safe_segment(new_c["sourceFolder"]) if new_c.get("sourceFolder") else old_folder
+            notes_dir = os.path.join(REPO_ROOT, lib_dir, folder, "notes")
+            old_prefix = f"{old_title} — "
+            if os.path.isdir(notes_dir):
+                for fname in sorted(os.listdir(notes_dir)):
+                    if not (fname.startswith(old_prefix) and fname.lower().endswith(".md")):
+                        continue
+                    src_path = os.path.join(notes_dir, fname)
+                    if not os.path.isfile(src_path):
+                        continue
+                    note_suffix = fname[len(old_prefix):-3]
+                    new_fname = _unique_note_filename(notes_dir, f"{new_title} — {note_suffix}", exclude=fname)
+                    dst_path = os.path.join(notes_dir, new_fname)
+                    try:
+                        os.rename(src_path, dst_path)
+                        migrated += 1
+                        logger.info(f"Note renommée suite au renommage du cours : {fname} -> {new_fname}")
+                        try:
+                            rag_index.remove_single_file(REPO_ROOT, _get_rag_db_path(), src_path)
+                            rag_index.index_single_file(REPO_ROOT, _get_rag_db_path(), dst_path)
+                        except Exception:
+                            pass
+                    except OSError as exc:
+                        logger.warning(f"Impossible de renommer la note {fname} -> {new_fname} : {exc}")
+
+            resumes_dir = os.path.join(REPO_ROOT, lib_dir, folder, "resumes")
+            old_res = os.path.join(resumes_dir, f"{old_title}.md")
+            new_res = os.path.join(resumes_dir, f"{new_title}.md")
+            if os.path.isfile(old_res) and not os.path.exists(new_res):
+                try:
+                    os.rename(old_res, new_res)
+                    migrated += 1
+                    logger.info(f"Résumé renommé suite au renommage du cours : {old_title}.md -> {new_title}.md")
+                    try:
+                        rag_index.remove_single_file(REPO_ROOT, _get_rag_db_path(), old_res)
+                        rag_index.index_single_file(REPO_ROOT, _get_rag_db_path(), new_res)
+                    except Exception:
+                        pass
+                except OSError as exc:
+                    logger.warning(f"Impossible de renommer le résumé {old_title}.md -> {new_title}.md : {exc}")
+    return migrated
+
+
+def _normalize_uploaded_image(raw_bytes, raw_name="image.png", mime=""):
+    """Détecte le format réel d'une image uploadée et convertit HEIC/HEIF en JPEG compatible navigateur."""
+    allowed_exts = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
+    mime_to_ext = {
+        "image/png": ".png",
+        "image/jpeg": ".jpg",
+        "image/jpg": ".jpg",
+        "image/gif": ".gif",
+        "image/webp": ".webp",
+    }
+    ext_part = os.path.splitext(os.path.basename(raw_name or ""))[1].lower()
+    mime_l = str(mime or "").lower().strip()
+
+    is_heic = (
+        ext_part in (".heic", ".heif")
+        or mime_l in ("image/heic", "image/heif")
+        or (
+            len(raw_bytes) >= 12
+            and raw_bytes[4:8] == b"ftyp"
+            and any(tag in raw_bytes[8:24] for tag in (b"heic", b"heix", b"hevc", b"hevx", b"mif1", b"msf1"))
+        )
+    )
+    if is_heic:
+        try:
+            import io as _io
+            from PIL import Image, ImageOps
+            import pillow_heif
+            pillow_heif.register_heif_opener()
+            with Image.open(_io.BytesIO(raw_bytes)) as img:
+                img = ImageOps.exif_transpose(img)
+                if img.mode not in ("RGB", "L"):
+                    img = img.convert("RGB")
+                out = _io.BytesIO()
+                img.save(out, format="JPEG", quality=88, optimize=True)
+                return out.getvalue(), ".jpg"
+        except ImportError as exc:
+            raise ValueError(
+                "Format photo HEIC non pris en charge nativement par le navigateur : "
+                "installe pillow et pillow-heif pour la conversion automatique."
+            ) from exc
+
+    # Détection par magic bytes pour éviter une extension mensongère (ex. JPEG nommé .png)
+    if raw_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+        return raw_bytes, ".png"
+    if raw_bytes.startswith(b"\xff\xd8\xff"):
+        return raw_bytes, ".jpg"
+    if raw_bytes.startswith((b"GIF87a", b"GIF89a")):
+        return raw_bytes, ".gif"
+    if len(raw_bytes) >= 12 and raw_bytes[:4] == b"RIFF" and raw_bytes[8:12] == b"WEBP":
+        return raw_bytes, ".webp"
+
+    ext = ext_part if ext_part in allowed_exts else mime_to_ext.get(mime_l, ".png")
+    return raw_bytes, ext
+
+
 def sync_resumes_to_disk(state=None):
     """Matérialise en .md dans <Matière>/resumes/ les résumés non vides de la base locale sans écraser les fichiers existants."""
     if state is None:
@@ -950,8 +1099,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
         try:
             with _state_write_lock, _library_sync_lock:
-                ensure_subject_folders(dump)
                 db_path = _get_state_db_path()
+                old_subjects = state_store.load_store_items(db_path, "subjects") if os.path.exists(db_path) else []
+                stores = dump.get("stores") if isinstance(dump.get("stores"), dict) else {}
+                _migrate_renamed_course_files(old_subjects, stores.get("subjects") or [], stores.get("settings") or [])
+                ensure_subject_folders(dump)
                 state_store.save_full_state(db_path, dump, repo_root=REPO_ROOT)
         except (OSError, ValueError) as exc:
             logger.error(f"{self.address_string()} - Sauvegarde impossible : {exc}")
@@ -978,12 +1130,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
         try:
             with _state_write_lock, _library_sync_lock:
-                if store == "subjects":
-                    # Charge les settings depuis l'état pour résoudre le bon dossier de semestre
-                    db_path = _get_state_db_path()
-                    existing_settings = state_store.load_store_items(db_path, "settings") if os.path.exists(db_path) else []
-                    ensure_subject_folders({"stores": {"subjects": [value], "settings": existing_settings}})
                 db_path = _get_state_db_path()
+                if store == "subjects":
+                    # Charge l'ancien état pour migrer les notes/résumés en cas de renommage de cours/matière
+                    old_subjects = state_store.load_store_items(db_path, "subjects") if os.path.exists(db_path) else []
+                    existing_settings = state_store.load_store_items(db_path, "settings") if os.path.exists(db_path) else []
+                    _migrate_renamed_course_files(old_subjects, [value], existing_settings)
+                    ensure_subject_folders({"stores": {"subjects": [value], "settings": existing_settings}})
                 cleaned_val, extracted = state_store.put_item(db_path, store, value, key=key, repo_root=REPO_ROOT)
         except (OSError, ValueError) as exc:
             logger.error(f"{self.address_string()} - Sauvegarde unitaire impossible : {exc}")
@@ -1037,12 +1190,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 ]
                 if subject_values:
                     db_path = _get_state_db_path()
+                    old_subjects = state_store.load_store_items(db_path, "subjects") if os.path.exists(db_path) else []
                     existing_settings = [
                         c["value"] for c in changes
                         if isinstance(c, dict) and not c.get("delete") and c.get("store") == "settings" and isinstance(c.get("value"), dict)
                     ]
                     if not existing_settings and os.path.exists(db_path):
                         existing_settings = state_store.load_store_items(db_path, "settings")
+                    _migrate_renamed_course_files(old_subjects, subject_values, existing_settings)
                     ensure_subject_folders({"stores": {"subjects": subject_values, "settings": existing_settings}})
                 db_path = _get_state_db_path()
                 extracted = state_store.apply_batch(db_path, changes, repo_root=REPO_ROOT)
@@ -1254,15 +1409,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
 
     def _handle_upload_note_image(self):
-        """Enregistre une image jointe à une note dans S7-2026-2027/<Matière>/notes/assets/."""
-        allowed_exts = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
-        mime_to_ext = {
-            "image/png": ".png",
-            "image/jpeg": ".jpg",
-            "image/jpg": ".jpg",
-            "image/gif": ".gif",
-            "image/webp": ".webp",
-        }
+        """Enregistre une image jointe à une note dans <Bibliothèque>/<Matière>/notes/assets/."""
         try:
             body = self._read_json_body()
             dir_path, _course_title = self._course_from(body)
@@ -1274,8 +1421,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 raise ValueError("Image trop volumineuse (> 15 Mo)")
             mime = str(body.get("mime") or "").lower().strip()
             raw_name = str(body.get("filename") or "image.png").strip()
-            base_part, ext_part = os.path.splitext(os.path.basename(raw_name))
-            ext = ext_part.lower() if ext_part.lower() in allowed_exts else mime_to_ext.get(mime, ".png")
+            raw_bytes, ext = _normalize_uploaded_image(raw_bytes, raw_name=raw_name, mime=mime)
+            base_part = os.path.splitext(os.path.basename(raw_name))[0]
             safe_base = _slugify_note_title(base_part) or "image"
             safe_base = safe_base[:80]
         except Exception as exc:

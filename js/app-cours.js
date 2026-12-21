@@ -292,6 +292,7 @@ function initRename() {
       document.getElementById("course-title").textContent = val;
       document.getElementById("bc-course").textContent = val;
       SIDEBAR?.syncCourse(SLUG, COURSE_ID, { reloadSubjects: true });
+      await refreshNotesList();
     }
     editEl.style.display = "none";
   }
