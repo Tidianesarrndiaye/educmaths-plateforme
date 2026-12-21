@@ -1,4 +1,6 @@
 # Dependencies required by the local Python utilities (timetable regeneration, NVIDIA Riva ASR, and RAG PDF extraction).
 nvidia-riva-client>=2.29.0
 openpyxl==3.1.5
+pillow>=10.0.0
+pillow-heif>=0.16.0
 pypdf>=5.0.0
