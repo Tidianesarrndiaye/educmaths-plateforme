@@ -833,9 +833,12 @@ const providerCtx = loadScript('js/ai-providers.js', {
   voice.stop();
   assert.equal(voice.isActive(), false);
   assert.equal(voiceInput.readOnly, false);
+  assert.equal(voiceStatus.textContent, '');
   listeners.click();
   recognizer.onresult({ results: [[{ transcript: 'avec un exemple' }]] });
-  voice.stop();
+  voice.stop({ immediate: true, silent: true });
+  assert.equal(voice.isActive(), false);
+  assert.equal(voiceStatus.textContent, '');
   assert.equal(voiceInput.value, 'Question existante explique cette formule avec un exemple');
 
   // Modèle de sessions et clustering des discussions
@@ -2176,6 +2179,16 @@ const providerCtx = loadScript('js/ai-providers.js', {
     assert.equal(Array.isArray(full.blocks), true);
     assert.equal(notesCalls, 1);
     assert.equal(fileCalls, 1);
+
+    // L'emploi du temps n'est injecté sur une page de cours que si la question le demande.
+    assert.equal(lightCtxWin.EM_CONTEXT_CHAT.needsScheduleContext('La gestion de la pointe, explique-moi mieux cette notion.'), false);
+    assert.equal(lightCtxWin.EM_CONTEXT_CHAT.needsScheduleContext("Qu'est-ce que j'ai demain matin ?"), true);
+    assert.equal(lightCtxWin.EM_CONTEXT_CHAT.needsScheduleContext('Quand est mon examen ?'), true);
+    const noSchedule = await lightCtxWin.EM_CONTEXT_CHAT.context({ includeBlocks: true, includeSchedule: false });
+    assert.equal(noSchedule.blocks.some((b) => b.text === 'EDT'), false);
+    assert.equal(full.blocks.some((b) => b.text === 'EDT'), true);
+    assert.match(chatSrc, /pas de « Bonjour »/);
+    assert.match(chatSrc, /context-chat-message-meta/);
   }
 
   // Client RAG local (js/rag-client.js) et câblage des portées dans les deux assistants
