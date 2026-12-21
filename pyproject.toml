@@ -1,7 +1,7 @@
 [project]
 name = "educmathsplateforme"
 version = "3.9.0"
-description = "Add your description here"
+description = "Plateme educative, 100% personnalisée pour vous avec l'AI !"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
