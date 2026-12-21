@@ -329,6 +329,30 @@ class TestRagIndex(unittest.TestCase):
         self.assertTrue(sent["obj"]["background"])
         self.assertTrue(sent["obj"]["started"])
 
+    def test_ollama_status_cache(self):
+        rag_index.clear_ollama_status_cache()
+        with mock.patch.object(rag_index, "_ollama_list_models", return_value=["nomic-embed-text:latest"]) as mock_list:
+            first = rag_index._ollama_list_models_cached(ttl=60.0)
+            second = rag_index._ollama_list_models_cached(ttl=60.0)
+            self.assertEqual(first, ["nomic-embed-text:latest"])
+            self.assertEqual(second, ["nomic-embed-text:latest"])
+            self.assertEqual(mock_list.call_count, 1)
+        rag_index.clear_ollama_status_cache()
+
+    def test_vendor_assets_use_long_cache_headers(self):
+        def headers_for(path):
+            h = serveur.Handler.__new__(serveur.Handler)
+            h.path = path
+            recorded = {}
+            h.send_header = lambda k, v: recorded.setdefault(k, v)
+            with mock.patch.object(serveur.http.server.SimpleHTTPRequestHandler, "end_headers", return_value=None):
+                serveur.Handler.end_headers(h)
+            return recorded
+
+        self.assertEqual(headers_for("/vendor/katex/katex.min.js").get("Cache-Control"), "public, max-age=604800, immutable")
+        self.assertEqual(headers_for("/js/data-library.js").get("Cache-Control"), "no-store")
+        self.assertEqual(headers_for("/js/common.js").get("Cache-Control"), "no-cache")
+
 
 if __name__ == "__main__":
     unittest.main()

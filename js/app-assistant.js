@@ -930,8 +930,9 @@ async function mount() {
         stopRagPolling();
         return;
       }
+      if (document.hidden) return;
       refreshRagStatus();
-    }, 3000);
+    }, 10000);
   };
 
   async function refreshRagStatus() {

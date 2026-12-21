@@ -788,9 +788,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # js/data-library.js est régénéré à chaque import (petit fichier) : jamais de cache,
         # sinon le navigateur peut resservir une ancienne bibliothèque (cache heuristique sur
         # Last-Modified, dont la précision d'une seconde donne même de faux 304).
-        if urllib.parse.urlsplit(self.path).path.endswith(("/data-library.js", "/config.local.js")):
+        req_path = urllib.parse.urlsplit(self.path).path
+        if req_path.endswith(("/data-library.js", "/config.local.js")):
             self.send_header("Cache-Control", "no-store")
-        elif urllib.parse.urlsplit(self.path).path.endswith((".js", ".css", ".html", ".svg", ".pdf")):
+        elif "/vendor/" in req_path:
+            # Bibliothèques locales figées (KaTeX, polices, CodeMirror) : évite des
+            # revalidations HTTP répétées à chaque navigation.
+            self.send_header("Cache-Control", "public, max-age=604800, immutable")
+        elif req_path.endswith((".js", ".css", ".html", ".svg", ".pdf")):
             # Le site évolue souvent : l'onglet doit toujours revalider (304 si inchangé)
             # plutôt que de resservir un ancien JS/CSS/logo issu du cache heuristique.
             # Idem pour les PDF : un plan régénéré sous le même nom doit remplacer l'ancien.

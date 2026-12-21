@@ -33,6 +33,7 @@ EMBEDDING_BATCH_SIZE = 25
 OLLAMA_BASE_URL = "http://127.0.0.1:11434"
 OLLAMA_EMBED_MODEL = "nomic-embed-text"
 OLLAMA_BATCH_SIZE = 8
+OLLAMA_STATUS_CACHE_TTL = 15.0
 GEMINI_EMBED_URL = f"https://generativelanguage.googleapis.com/v1beta/models/{EMBEDDING_MODEL}:embedContent"
 GEMINI_BATCH_EMBED_URL = f"https://generativelanguage.googleapis.com/v1beta/models/{EMBEDDING_MODEL}:batchEmbedContents"
 
@@ -683,6 +684,16 @@ def _model_key(provider="gemini", model_name=None):
     return (model_name or EMBEDDING_MODEL).strip()
 
 
+_ollama_status_cache = {}
+_ollama_status_cache_lock = threading.Lock()
+
+
+def clear_ollama_status_cache():
+    """Vide le cache mémoire de disponibilité Ollama (utile pour les tests)."""
+    with _ollama_status_cache_lock:
+        _ollama_status_cache.clear()
+
+
 def _ollama_list_models(base_url=OLLAMA_BASE_URL, timeout=1.5):
     """Retourne la liste des modèles Ollama installés localement, ou None si Ollama est arrêté."""
     try:
@@ -692,6 +703,20 @@ def _ollama_list_models(base_url=OLLAMA_BASE_URL, timeout=1.5):
         return [m.get("name", "") for m in data.get("models", []) if isinstance(m, dict)]
     except Exception:
         return None
+
+
+def _ollama_list_models_cached(base_url=OLLAMA_BASE_URL, timeout=1.5, ttl=OLLAMA_STATUS_CACHE_TTL):
+    """Version mise en cache (TTL court) de `_ollama_list_models` pour éviter de marteler /api/tags."""
+    key = base_url.rstrip("/")
+    now = time.monotonic()
+    with _ollama_status_cache_lock:
+        entry = _ollama_status_cache.get(key)
+        if entry is not None and (now - entry[0]) < ttl:
+            return entry[1]
+    models = _ollama_list_models(base_url=base_url, timeout=timeout)
+    with _ollama_status_cache_lock:
+        _ollama_status_cache[key] = (now, models)
+    return models
 
 
 def _ollama_has_model(models, target=OLLAMA_EMBED_MODEL):
@@ -1080,7 +1105,7 @@ def search_rag(db_path, query, scope="all", slug=None, top_k=8, api_key=None, us
 
 def get_rag_status(db_path, semester_id=None, library_dir=None):
     """Renvoie l'état courant de l'index RAG (compteurs, embeddings Gemini/Ollama, disponibilité)."""
-    ollama_models = _ollama_list_models()
+    ollama_models = _ollama_list_models_cached()
     ollama_available = ollama_models is not None
     ollama_has_model = _ollama_has_model(ollama_models, OLLAMA_EMBED_MODEL)
     gemini_key = _model_key("gemini")

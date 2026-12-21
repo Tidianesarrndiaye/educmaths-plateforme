@@ -1667,6 +1667,38 @@ function initTranscription() {
     EM_COMMON.toast("Transcription brute ajoutée à la note ✅");
   });
 
+  let wakeLockSentinel = null;
+  let wakeLockRequestInFlight = false;
+
+  const acquireWakeLock = async () => {
+    if (!isRecording || document.hidden || wakeLockSentinel || wakeLockRequestInFlight) return;
+    if (!navigator.wakeLock || typeof navigator.wakeLock.request !== "function") return;
+    wakeLockRequestInFlight = true;
+    try {
+      const sentinel = await navigator.wakeLock.request("screen");
+      if (!isRecording || document.hidden) {
+        try { await sentinel.release(); } catch (_) { /* ignore */ }
+        return;
+      }
+      wakeLockSentinel = sentinel;
+      sentinel.addEventListener?.("release", () => {
+        if (wakeLockSentinel === sentinel) wakeLockSentinel = null;
+      });
+    } catch (_) {
+      // Refusé ou non supporté (ex. économie d'énergie OS) : sans impact sur l'enregistrement.
+    } finally {
+      wakeLockRequestInFlight = false;
+    }
+  };
+
+  const releaseWakeLock = () => {
+    const sentinel = wakeLockSentinel;
+    wakeLockSentinel = null;
+    if (sentinel) {
+      try { sentinel.release?.().catch?.(() => {}); } catch (_) { /* ignore */ }
+    }
+  };
+
   // Fin de l'enregistrement côté interface (arrêt demandé, erreur fatale ou abandon après échecs répétés).
   const finishRecordingUi = () => {
     clearTimeout(stopFallbackTimer);
@@ -1674,6 +1706,7 @@ function initTranscription() {
     speechRecognizerRunning = false;
     sessionStore.setElapsedMs(currentElapsedMs());
     isRecording = false;
+    releaseWakeLock();
     clearInterval(timerInterval);
     timerInterval = null;
     if (langSelect) langSelect.disabled = false;
@@ -2038,6 +2071,7 @@ function initTranscription() {
     baseElapsedMs = sessionStore.getElapsedMs();
     recordingShouldContinue = true;
     isRecording = true;
+    acquireWakeLock();
     if (langSelect) langSelect.disabled = true;
     if (engineSelect) engineSelect.disabled = true;
     toggleBtn.textContent = "⏸ Mettre en pause";
@@ -2425,6 +2459,7 @@ function initTranscription() {
     baseElapsedMs = sessionStore.getElapsedMs();
     recordingShouldContinue = true;
     isRecording = true;
+    acquireWakeLock();
     if (langSelect) langSelect.disabled = true;
     if (engineSelect) engineSelect.disabled = true;
     toggleBtn.textContent = "⏸ Mettre en pause";
@@ -2535,6 +2570,7 @@ function initTranscription() {
 
   const exitBackgroundMode = () => {
     if (isRecording) {
+      acquireWakeLock();
       clearInterval(timerInterval);
       timerInterval = setInterval(updateTimerUi, AI_TIMER_TICK_MS);
       if (recordingEngineMode === "gemini-live") {
@@ -2572,6 +2608,7 @@ function initTranscription() {
       return;
     }
     // Fermeture / déchargement réel de la page : libère proprement le matériel.
+    releaseWakeLock();
     clearInterval(timerInterval);
     timerInterval = null;
     if (!isRecording) {
@@ -2624,6 +2661,7 @@ function initTranscription() {
 
   const destroy = () => {
     onBeforeCourseLeave();
+    releaseWakeLock();
     releaseLiveMedia();
     releaseAiMedia();
     activeStopRecordingHandler = null;
@@ -2770,6 +2808,7 @@ function initTranscription() {
       activeRunCourseKey = `${SUBJECT.slug}::${COURSE.id}`;
       recordingShouldContinue = true;
       isRecording = true;
+      acquireWakeLock();
       if (langSelect) langSelect.disabled = true; // changer de langue en cours d'enregistrement n'a pas d'effet
       if (engineSelect) engineSelect.disabled = true;
       toggleBtn.textContent = "⏸ Mettre en pause";
