@@ -330,7 +330,14 @@ class TestRagIndex(unittest.TestCase):
         self.assertTrue(sent["obj"]["background"])
         self.assertTrue(sent["obj"]["started"])
 
-    def test_ollama_status_cache(self):
+    def test_auto_embed_disabled_by_default_and_opt_in(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("EDUCMATHS_AUTO_EMBED", None)
+            self.assertFalse(serveur._auto_embed_ollama_enabled())
+        with mock.patch.dict(os.environ, {"EDUCMATHS_AUTO_EMBED": "1"}):
+            self.assertTrue(serveur._auto_embed_ollama_enabled())
+
+    def test_ollama_status_cache_and_embed_options(self):
         rag_index.clear_ollama_status_cache()
         with mock.patch.object(rag_index, "_ollama_list_models", return_value=["nomic-embed-text:latest"]) as mock_list:
             first = rag_index._ollama_list_models_cached(ttl=60.0)
@@ -339,6 +346,31 @@ class TestRagIndex(unittest.TestCase):
             self.assertEqual(second, ["nomic-embed-text:latest"])
             self.assertEqual(mock_list.call_count, 1)
         rag_index.clear_ollama_status_cache()
+
+        captured = {}
+
+        class FakeResp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return json.dumps({"embeddings": [[0.1, 0.2]]}).encode("utf-8")
+
+        def fake_urlopen(req, timeout=None):
+            captured["body"] = json.loads(req.data.decode("utf-8"))
+            return FakeResp()
+
+        with mock.patch.dict(os.environ, {"EDUCMATHS_OLLAMA_THREADS": "2", "EDUCMATHS_OLLAMA_KEEP_ALIVE": "45s", "EDUCMATHS_OLLAMA_NUM_CTX": "2048"}), \
+             mock.patch.object(rag_index.urllib.request, "urlopen", side_effect=fake_urlopen):
+            embs = rag_index._ollama_embed_texts(["bonjour"])
+        self.assertEqual(len(embs), 1)
+        self.assertEqual(captured["body"]["keep_alive"], "45s")
+        self.assertEqual(captured["body"]["options"]["num_thread"], 2)
+        self.assertEqual(captured["body"]["options"]["num_ctx"], 2048)
+
 
     def test_vendor_assets_use_long_cache_headers(self):
         def headers_for(path):
@@ -419,7 +451,6 @@ class TestRagIndex(unittest.TestCase):
             use_embeddings=False,
         )
         self.assertEqual(empty_res["results"], [])
-
 
 if __name__ == "__main__":
     unittest.main()

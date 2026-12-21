@@ -81,12 +81,27 @@ chmod +x /data/data/com.termux/files/home/.shortcuts/EducMaths
 > Si tu avais ajouté un `alias educmaths=...` dans `~/.bashrc` de Termux, retire-le (`sed -i '/alias educmaths=/d' ~/.bashrc && unalias educmaths 2>/dev/null || true`) pour que `$PREFIX/bin/educmaths` soit utilisé.
 
 #### Utilisation de la commande `educmaths`
+Par défaut sur téléphone, la commande démarre en **mode léger sans Ollama** (la recherche RAG **BM25 SQLite FTS5** reste 100 % locale et instantanée), et la vectorisation Ollama automatique est désactivée pour éviter de saturer le CPU et la RAM.
+
 - `educmaths` *(ou `educmaths toggle`)* :
-  - si **Ollama et EducMaths sont éteints** → démarre Ollama (vérifie/télécharge `nomic-embed-text`), démarre le serveur EducMaths (`http://127.0.0.1:8743/index.html`) et ouvre la plateforme dans le navigateur du téléphone ;
-  - si **les deux sont allumés** → éteint EducMaths puis Ollama ;
-  - en **cas de conflit** (un seul des deux est allumé) → affiche l’état des deux services et demande le comportement voulu : `[1]` allumer le service manquant + ouvrir, `[2]` tout éteindre, `[3]` tout redémarrer + ouvrir, `[4]` annuler.
+  - si **EducMaths est éteint** → démarre uniquement EducMaths (`http://127.0.0.1:8743/index.html`) et ouvre la plateforme ;
+  - ajoute `--with-ollama` pour démarrer **aussi Ollama** (avec `OLLAMA_KEEP_ALIVE=90s`, `OLLAMA_CONTEXT_LENGTH=2048`, `GIN_MODE=release` et `EDUCMATHS_OLLAMA_THREADS=2` par défaut) ;
+  - si **EducMaths est allumé** → éteint EducMaths (et Ollama s'il tourne) ;
+  - en **cas de conflit** (un seul des deux est allumé avec `--with-ollama`, ou Ollama seul) → affiche l’état des deux services et demande le comportement voulu : `[1]` allumer le service manquant + ouvrir, `[2]` tout éteindre, `[3]` tout redémarrer + ouvrir, `[4]` annuler.
 - `educmaths start` / `educmaths stop` / `educmaths restart` / `educmaths status` / `educmaths open`
-- Options : `--port <PORT>` (défaut `8743`), `--no-open`, `--model <nom>`, `--help`.
+- Options : `--port <PORT>` (défaut `8743`), `--with-ollama`, `--threads <N>` (défaut `2`), `--no-open`, `--model <nom>`, `--help`.
+- Variables d'environnement utiles :
+  - `EDUCMATHS_AUTO_EMBED=1` : réactive la vectorisation automatique Ollama au démarrage et lors des sauvegardes de notes/résumés (désactivée par défaut).
+  - `EDUCMATHS_OLLAMA_THREADS=<N>` : limite le nombre de threads CPU envoyés à Ollama (`num_thread`, défaut `2` via `educmaths-tel.sh`).
+  - `EDUCMATHS_OLLAMA_KEEP_ALIVE=<durée>` : durée de maintien du modèle en RAM (défaut `90s`).
+  - `EDUCMATHS_OLLAMA_NUM_CTX=<N>` : contexte Ollama pour l'embedding (défaut `2048`, adapté à `nomic-embed-text`).
+  - `EDUCMATHS_KEEP_ALIVE_INTERVAL=<sec>` : intervalle de vérification PID dans `--keep-alive` (défaut `15` s, sans requêtes HTTP `curl`).
+
+#### Mettre à jour le lanceur Termux après une modification du dépôt
+```bash
+cp /root/projets/educmaths-plateforme/outils/educmaths-termux.sh /data/data/com.termux/files/usr/bin/educmaths
+chmod +x /data/data/com.termux/files/usr/bin/educmaths
+```
 
 #### Vérifier
 ```bash
@@ -115,6 +130,13 @@ dnf remove -y ollama
 
 #### Réactiver / restaurer
 ```bash
+# Réactiver Ollama temporairement au lancement (mode léger conservé par défaut) :
+educmaths start --with-ollama
+
+# Ou réactiver la vectorisation automatique ponctuellement :
+EDUCMATHS_AUTO_EMBED=1 educmaths start --with-ollama
+
+# Réinstaller si supprimé :
 dnf install -y ollama
 ln -sf /root/projets/educmaths-plateforme/outils/educmaths-tel.sh /usr/local/bin/educmaths
 educmaths start

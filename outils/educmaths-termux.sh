@@ -13,6 +13,8 @@ DISTRO="${EDUCMATHS_PROOT_DISTRO:-fedora}"
 PORT="${EDUCMATHS_PORT:-8743}"
 OLLAMA_HOST_URL="${OLLAMA_HOST_URL:-http://127.0.0.1:11434}"
 EMBED_MODEL="${EDUCMATHS_EMBED_MODEL:-nomic-embed-text}"
+WITH_OLLAMA="${EDUCMATHS_WITH_OLLAMA:-0}"
+OLLAMA_THREADS="${EDUCMATHS_OLLAMA_THREADS:-2}"
 AUTO_OPEN=1
 ACTION="toggle"
 
@@ -26,12 +28,12 @@ usage() {
 Usage: educmaths [commande] [options]   (depuis Termux, hors PRoot)
 
 Commandes :
-  (aucune) | toggle   Allume Ollama + EducMaths en arrière-plan (PRoot persistant) et ouvre la plateforme,
-                      éteint les deux s'ils sont tous les deux actifs,
-                      ou demande le comportement voulu en cas de conflit.
-  start | on          Démarre Ollama + EducMaths en arrière-plan et ouvre la plateforme.
+  (aucune) | toggle   Allume EducMaths en arrière-plan (mode léger sans Ollama par défaut ;
+                      ajoute --with-ollama pour démarrer aussi Ollama) et ouvre la plateforme,
+                      éteint les services actifs sinon, ou demande quoi faire en cas de conflit.
+  start | on          Démarre EducMaths (et Ollama seulement avec --with-ollama) en arrière-plan.
   stop  | off         Arrête EducMaths et Ollama (et ferme le PRoot d'arrière-plan).
-  restart             Redémarre les deux services et ouvre la plateforme.
+  restart             Redémarre les services demandés et ouvre la plateforme.
   status              Affiche l'état d'Ollama et d'EducMaths.
   open                Ouvre la plateforme dans le navigateur Android.
   help                Affiche cette aide.
@@ -40,6 +42,8 @@ Options :
   -p, --port PORT       Port HTTP d'EducMaths (défaut : ${PORT})
   -m, --model MODEL     Modèle d'embedding Ollama (défaut : ${EMBED_MODEL})
   -d, --distro DISTRO   Nom de la distro proot-distro (défaut : ${DISTRO})
+      --with-ollama     Démarrer aussi Ollama (plus gourmand en CPU/RAM)
+      --threads N       Limiter les threads CPU Ollama (défaut : ${OLLAMA_THREADS})
       --no-open         Ne pas ouvrir automatiquement le navigateur
   -h, --help            Afficher cette aide
 EOF
@@ -65,6 +69,14 @@ while [ $# -gt 0 ]; do
       ;;
     -d|--distro)
       DISTRO="$2"
+      shift 2
+      ;;
+    --with-ollama)
+      WITH_OLLAMA=1
+      shift
+      ;;
+    --threads)
+      OLLAMA_THREADS="$2"
       shift 2
       ;;
     --no-open)
@@ -117,15 +129,24 @@ show_status() {
 }
 
 start_all() {
+  local extra_args=(--port "$PORT" --model "$EMBED_MODEL" --threads "$OLLAMA_THREADS" --no-open --keep-alive)
+  if [ "$WITH_OLLAMA" -eq 1 ]; then
+    extra_args+=(--with-ollama)
+  fi
   echo "→ Lancement persistant dans PRoot (${DISTRO})..."
   nohup proot-distro login "$DISTRO" -- \
-    educmaths start --port "$PORT" --model "$EMBED_MODEL" --no-open --keep-alive \
+    educmaths start "${extra_args[@]}" \
     </dev/null >>"$PROOT_LOG_FILE" 2>&1 &
   echo $! > "$PROOT_PID_FILE"
 
   local i ollama_ok=0 app_ok=0
+  if [ "$WITH_OLLAMA" -eq 0 ]; then
+    ollama_ok=1
+  fi
   for i in $(seq 1 60); do
-    is_ollama_running && ollama_ok=1
+    if [ "$WITH_OLLAMA" -eq 1 ]; then
+      is_ollama_running && ollama_ok=1
+    fi
     is_app_running && app_ok=1
     if [ "$ollama_ok" -eq 1 ] && [ "$app_ok" -eq 1 ]; then
       break
@@ -134,7 +155,11 @@ start_all() {
   done
 
   if [ "$ollama_ok" -eq 1 ] && [ "$app_ok" -eq 1 ]; then
-    echo "✓ Ollama actif (${OLLAMA_HOST_URL})"
+    if [ "$WITH_OLLAMA" -eq 1 ]; then
+      echo "✓ Ollama actif (${OLLAMA_HOST_URL})"
+    else
+      echo "• Mode léger : Ollama non démarré (ajoute --with-ollama pour l'activer)."
+    fi
     echo "✓ EducMaths actif (${APP_URL})"
     echo "✓ Les serveurs restent actifs en arrière-plan (log : ${PROOT_LOG_FILE})."
     open_app
@@ -218,6 +243,19 @@ toggle_all() {
   local app_up=0
   is_ollama_running && ollama_up=1
   is_app_running && app_up=1
+
+  if [ "$WITH_OLLAMA" -eq 0 ]; then
+    if [ "$app_up" -eq 0 ] && [ "$ollama_up" -eq 0 ]; then
+      echo "Services arrêtés → démarrage léger d'EducMaths (sans Ollama)."
+      start_all
+    elif [ "$app_up" -eq 1 ]; then
+      echo "EducMaths est actif → arrêt complet."
+      stop_all
+    else
+      handle_conflict "$ollama_up" "$app_up"
+    fi
+    return 0
+  fi
 
   if [ "$ollama_up" -eq 0 ] && [ "$app_up" -eq 0 ]; then
     echo "Les deux services sont arrêtés → démarrage complet."

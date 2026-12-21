@@ -407,11 +407,17 @@ def start_background_ollama_embed():
     return t
 
 
-def start_background_rag_sync(force=False, library_dir=None, semester_id=None, auto_embed_ollama=True):
+def _auto_embed_ollama_enabled():
+    """Indique si la vectorisation automatique Ollama est activée (opt-in via EDUCMATHS_AUTO_EMBED=1)."""
+    return str(os.environ.get("EDUCMATHS_AUTO_EMBED", "") or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def start_background_rag_sync(force=False, library_dir=None, semester_id=None, auto_embed_ollama=False):
     """Lance une synchronisation incrémentale de l'index RAG en arrière-plan.
 
-    Si `auto_embed_ollama` est vrai, vérifie ensuite la disponibilité d'Ollama local
-    pour vectoriser uniquement les extraits manquants (sans jamais appeler de modèle en ligne).
+    La vectorisation Ollama est désactivée par défaut (`auto_embed_ollama=False`) pour
+    éviter de saturer le CPU et la RAM (notamment sur téléphone). Elle reste lançable
+    manuellement depuis Réglages ou activable via `EDUCMATHS_AUTO_EMBED=1`.
     Les demandes reçues pendant une exécution sont regroupées dans une passe suivante.
     """
     global _rag_bg_running, _rag_bg_pending
@@ -1186,7 +1192,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return
         logger.info(f"{self.address_string()} - Import de la bibliothèque ({eff_dir}) : {len(result['added'])} nouveau(x) fichier(s) sur {result['files']}")
         invalidate_search_cache()
-        start_background_rag_sync(force=False, library_dir=eff_dir, semester_id=result.get("semesterId"))
+        start_background_rag_sync(
+            force=False,
+            library_dir=eff_dir,
+            semester_id=result.get("semesterId"),
+            auto_embed_ollama=_auto_embed_ollama_enabled(),
+        )
         self._send_json(200, {"ok": True, **result})
 
     def _handle_get_state(self):
@@ -1258,7 +1269,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
         logger.info(f"{self.address_string()} - Matière supprimée : {slug}; dossiers retirés : {', '.join(removed) or 'aucun'}")
         invalidate_search_cache()
-        start_background_rag_sync(force=False, library_dir=lib_dir, semester_id=req_sem_id, auto_embed_ollama=True)
+        start_background_rag_sync(
+            force=False,
+            library_dir=lib_dir,
+            semester_id=req_sem_id,
+            auto_embed_ollama=_auto_embed_ollama_enabled(),
+        )
         self._send_json(200, {"ok": True, "removed": removed})
 
     def _handle_post_state(self):
@@ -1550,7 +1566,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             f.write(text)
         try:
             rag_index.index_single_file(REPO_ROOT, _get_rag_db_path(), final_path)
-            start_background_ollama_embed()
+            if _auto_embed_ollama_enabled():
+                start_background_ollama_embed()
         except Exception:
             pass
 
@@ -1848,7 +1865,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             f.write(text)
         try:
             rag_index.index_single_file(REPO_ROOT, _get_rag_db_path(), full)
-            start_background_ollama_embed()
+            if _auto_embed_ollama_enabled():
+                start_background_ollama_embed()
         except Exception:
             pass
         stat = os.stat(full)
@@ -2142,7 +2160,7 @@ def main():
 
     # Indexation RAG incrémentale en arrière-plan (ne bloque pas le démarrage HTTP)
     if _workspace_setup_is_complete():
-        start_background_rag_sync(force=False)
+        start_background_rag_sync(force=False, auto_embed_ollama=_auto_embed_ollama_enabled())
 
     server = ThreadingHTTPServer((HOST, args.port), Handler)
     logger.info(f"EducMaths — serveur démarré sur http://localhost:{args.port}/ (écoute {HOST}:{args.port} uniquement)")

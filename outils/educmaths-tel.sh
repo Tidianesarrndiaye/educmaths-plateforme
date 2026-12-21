@@ -14,6 +14,11 @@ mkdir -p "$DATA_DIR"
 PORT="${EDUCMATHS_PORT:-8743}"
 OLLAMA_HOST_URL="${OLLAMA_HOST_URL:-http://127.0.0.1:11434}"
 EMBED_MODEL="${EDUCMATHS_EMBED_MODEL:-nomic-embed-text}"
+WITH_OLLAMA="${EDUCMATHS_WITH_OLLAMA:-0}"
+OLLAMA_THREADS="${EDUCMATHS_OLLAMA_THREADS:-2}"
+OLLAMA_KEEP_ALIVE_VAL="${EDUCMATHS_OLLAMA_KEEP_ALIVE:-90s}"
+OLLAMA_NUM_CTX_VAL="${EDUCMATHS_OLLAMA_NUM_CTX:-2048}"
+KEEP_ALIVE_INTERVAL="${EDUCMATHS_KEEP_ALIVE_INTERVAL:-15}"
 AUTO_OPEN=1
 KEEP_ALIVE=0
 ACTION="toggle"
@@ -26,12 +31,12 @@ usage() {
 Usage: educmaths [commande] [options]
 
 Commandes :
-  (aucune) | toggle   Allume Ollama + EducMaths et ouvre la plateforme si les deux sont arrêtés,
-                      éteint les deux s'ils sont tous les deux actifs,
-                      ou demande quoi faire en cas de conflit (un seul service actif).
-  start | on          Démarre Ollama (avec ${EMBED_MODEL}) + EducMaths et ouvre la plateforme.
-  stop  | off         Arrête EducMaths et Ollama.
-  restart             Redémarre les deux services et ouvre la plateforme.
+  (aucune) | toggle   Allume EducMaths (mode léger sans Ollama par défaut ; ajoute --with-ollama
+                      pour démarrer aussi Ollama) et ouvre la plateforme si arrêté,
+                      éteint les services actifs sinon, ou demande quoi faire en cas de conflit.
+  start | on          Démarre EducMaths (et Ollama seulement avec --with-ollama) et ouvre la plateforme.
+  stop  | off         Arrête EducMaths et Ollama (si actif).
+  restart             Redémarre les services demandés et ouvre la plateforme.
   status              Affiche l'état d'Ollama et d'EducMaths.
   open                Ouvre la plateforme dans le navigateur du téléphone.
   help                Affiche cette aide.
@@ -39,6 +44,8 @@ Commandes :
 Options :
   -p, --port PORT     Port HTTP d'EducMaths (défaut : ${PORT}, ou variable EDUCMATHS_PORT)
   -m, --model MODEL   Modèle d'embedding Ollama requis (défaut : ${EMBED_MODEL})
+      --with-ollama   Démarrer aussi Ollama (mode vectorisation locale, plus gourmand en CPU/RAM)
+      --threads N     Limiter les threads CPU Ollama (défaut : ${OLLAMA_THREADS}, ou EDUCMATHS_OLLAMA_THREADS)
       --no-open       Ne pas ouvrir automatiquement le navigateur au démarrage
       --keep-alive    Garder le processus actif tant qu'un service tourne (utile pour PRoot)
   -h, --help          Afficher cette aide
@@ -70,6 +77,18 @@ while [ $# -gt 0 ]; do
         exit 1
       fi
       EMBED_MODEL="$2"
+      shift 2
+      ;;
+    --with-ollama)
+      WITH_OLLAMA=1
+      shift
+      ;;
+    --threads)
+      if [ $# -lt 2 ]; then
+        echo "Erreur : --threads attend un nombre entier." >&2
+        exit 1
+      fi
+      OLLAMA_THREADS="$2"
       shift 2
       ;;
     --no-open)
@@ -104,10 +123,7 @@ pick_python() {
   fi
 }
 
-is_ollama_running() {
-  if curl -sf --max-time 2 "${OLLAMA_HOST_URL}/api/tags" >/dev/null 2>&1; then
-    return 0
-  fi
+is_ollama_pid_alive() {
   if [ -f "$OLLAMA_PID_FILE" ]; then
     local pid
     pid="$(cat "$OLLAMA_PID_FILE" 2>/dev/null || true)"
@@ -118,13 +134,7 @@ is_ollama_running() {
   pgrep -f "ollama serve" >/dev/null 2>&1
 }
 
-is_app_running() {
-  if curl -sf --max-time 2 "http://127.0.0.1:${PORT}/api/state" >/dev/null 2>&1; then
-    return 0
-  fi
-  if curl -sf --max-time 2 "$APP_URL" >/dev/null 2>&1; then
-    return 0
-  fi
+is_app_pid_alive() {
   if [ -f "$APP_PID_FILE" ]; then
     local pid
     pid="$(cat "$APP_PID_FILE" 2>/dev/null || true)"
@@ -133,6 +143,23 @@ is_app_running() {
     fi
   fi
   pgrep -f "outils/serveur\.py.*--port[= ]${PORT}" >/dev/null 2>&1
+}
+
+is_ollama_running() {
+  if curl -sf --max-time 2 "${OLLAMA_HOST_URL}/api/tags" >/dev/null 2>&1; then
+    return 0
+  fi
+  is_ollama_pid_alive
+}
+
+is_app_running() {
+  if curl -sf --max-time 2 "http://127.0.0.1:${PORT}/api/state" >/dev/null 2>&1; then
+    return 0
+  fi
+  if curl -sf --max-time 2 "$APP_URL" >/dev/null 2>&1; then
+    return 0
+  fi
+  is_app_pid_alive
 }
 
 has_embed_model() {
@@ -149,8 +176,13 @@ start_ollama() {
   if is_ollama_running; then
     echo "✓ Ollama est déjà actif (${OLLAMA_HOST_URL})."
   else
-    echo "→ Démarrage d'Ollama (${OLLAMA_HOST_URL})..."
-    nohup ollama serve </dev/null >>"$OLLAMA_LOG_FILE" 2>&1 &
+    echo "→ Démarrage d'Ollama (${OLLAMA_HOST_URL}, keep_alive=${OLLAMA_KEEP_ALIVE_VAL}, ctx=${OLLAMA_NUM_CTX_VAL}, threads=${OLLAMA_THREADS})..."
+    GIN_MODE=release \
+      OLLAMA_KEEP_ALIVE="$OLLAMA_KEEP_ALIVE_VAL" \
+      OLLAMA_CONTEXT_LENGTH="$OLLAMA_NUM_CTX_VAL" \
+      OLLAMA_MAX_LOADED_MODELS=1 \
+      OLLAMA_NUM_PARALLEL=1 \
+      nohup ollama serve </dev/null >>"$OLLAMA_LOG_FILE" 2>&1 &
     echo $! > "$OLLAMA_PID_FILE"
 
     local i
@@ -233,7 +265,10 @@ start_app() {
   echo "→ Démarrage d'EducMaths sur le port ${PORT}..."
   (
     cd "$REPO_DIR"
-    nohup "$py_bin" outils/serveur.py --port "$PORT" </dev/null >>"$APP_LOG_FILE" 2>&1 &
+    EDUCMATHS_OLLAMA_THREADS="$OLLAMA_THREADS" \
+      EDUCMATHS_OLLAMA_KEEP_ALIVE="$OLLAMA_KEEP_ALIVE_VAL" \
+      EDUCMATHS_OLLAMA_NUM_CTX="$OLLAMA_NUM_CTX_VAL" \
+      nohup "$py_bin" outils/serveur.py --port "$PORT" </dev/null >>"$APP_LOG_FILE" 2>&1 &
     echo $! > "$APP_PID_FILE"
   )
 
@@ -347,15 +382,19 @@ keep_alive_loop() {
   if [ "$KEEP_ALIVE" -ne 1 ]; then
     return 0
   fi
-  echo "→ Mode persistant (--keep-alive) actif : PRoot reste ouvert tant qu'un service tourne."
+  echo "→ Mode persistant (--keep-alive) actif (vérification PID toutes les ${KEEP_ALIVE_INTERVAL}s)."
   trap 'stop_all; exit 0' INT TERM
-  while is_ollama_running || is_app_running; do
-    sleep 2
+  while is_app_pid_alive || is_ollama_pid_alive; do
+    sleep "$KEEP_ALIVE_INTERVAL"
   done
 }
 
 start_all() {
-  start_ollama
+  if [ "$WITH_OLLAMA" -eq 1 ]; then
+    start_ollama
+  else
+    echo "• Mode léger : Ollama non démarré (ajoute --with-ollama pour l'activer ; RAG BM25 reste actif)."
+  fi
   start_app
   open_app
   keep_alive_loop
@@ -422,6 +461,19 @@ toggle_all() {
   local app_up=0
   is_ollama_running && ollama_up=1
   is_app_running && app_up=1
+
+  if [ "$WITH_OLLAMA" -eq 0 ]; then
+    if [ "$app_up" -eq 0 ] && [ "$ollama_up" -eq 0 ]; then
+      echo "Services arrêtés → démarrage léger d'EducMaths (sans Ollama)."
+      start_all
+    elif [ "$app_up" -eq 1 ]; then
+      echo "EducMaths est actif → arrêt complet."
+      stop_all
+    else
+      handle_conflict "$ollama_up" "$app_up"
+    fi
+    return 0
+  fi
 
   if [ "$ollama_up" -eq 0 ] && [ "$app_up" -eq 0 ]; then
     echo "Les deux services sont arrêtés → démarrage complet."

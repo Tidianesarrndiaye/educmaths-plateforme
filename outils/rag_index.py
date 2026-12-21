@@ -34,6 +34,8 @@ OLLAMA_BASE_URL = "http://127.0.0.1:11434"
 OLLAMA_EMBED_MODEL = "nomic-embed-text"
 OLLAMA_BATCH_SIZE = 8
 OLLAMA_STATUS_CACHE_TTL = 15.0
+OLLAMA_DEFAULT_NUM_CTX = 2048
+OLLAMA_DEFAULT_KEEP_ALIVE = "90s"
 GEMINI_EMBED_URL = f"https://generativelanguage.googleapis.com/v1beta/models/{EMBEDDING_MODEL}:embedContent"
 GEMINI_BATCH_EMBED_URL = f"https://generativelanguage.googleapis.com/v1beta/models/{EMBEDDING_MODEL}:batchEmbedContents"
 
@@ -719,6 +721,35 @@ def _ollama_list_models_cached(base_url=OLLAMA_BASE_URL, timeout=1.5, ttl=OLLAMA
     return models
 
 
+def _ollama_embed_options():
+    """Construit les options Ollama d'embedding (contexte adapté, limite de threads CPU optionnelle)."""
+    opts = {}
+    raw_ctx = str(os.environ.get("EDUCMATHS_OLLAMA_NUM_CTX", OLLAMA_DEFAULT_NUM_CTX) or "").strip()
+    if raw_ctx:
+        try:
+            ctx = int(raw_ctx)
+            if ctx > 0:
+                opts["num_ctx"] = ctx
+        except ValueError:
+            pass
+    raw_threads = str(os.environ.get("EDUCMATHS_OLLAMA_THREADS", "") or "").strip()
+    if raw_threads:
+        try:
+            threads = int(raw_threads)
+            if threads > 0:
+                opts["num_thread"] = threads
+        except ValueError:
+            pass
+    return opts
+
+
+def _ollama_embed_keep_alive():
+    """Durée de maintien du modèle Ollama en RAM après un embedding (libère la mémoire plus vite sur mobile)."""
+    raw = str(os.environ.get("EDUCMATHS_OLLAMA_KEEP_ALIVE", OLLAMA_DEFAULT_KEEP_ALIVE) or "").strip()
+    return raw or OLLAMA_DEFAULT_KEEP_ALIVE
+
+
+
 def _ollama_has_model(models, target=OLLAMA_EMBED_MODEL):
     if not models:
         return False
@@ -731,7 +762,15 @@ def _ollama_embed_texts(texts, model=OLLAMA_EMBED_MODEL, is_query=False, base_ur
     clean_model = model[len("ollama:"):] if model.startswith("ollama:") else model
     prefix = "search_query: " if is_query else "search_document: "
     formatted = [f"{prefix}{t[:4000]}" if "nomic-embed" in clean_model.lower() else t[:4000] for t in texts]
-    payload = json.dumps({"model": clean_model, "input": formatted}).encode("utf-8")
+    body = {
+        "model": clean_model,
+        "input": formatted,
+        "keep_alive": _ollama_embed_keep_alive(),
+    }
+    options = _ollama_embed_options()
+    if options:
+        body["options"] = options
+    payload = json.dumps(body).encode("utf-8")
     req = urllib.request.Request(
         f"{base_url.rstrip('/')}/api/embed",
         data=payload,
