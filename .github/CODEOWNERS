@@ -1,0 +1,9 @@
+# Propriétaire par défaut pour toute Pull Request.
+# Nécessaire pour que la règle `require_code_owner_review` des rulesets GitHub
+# exige explicitement ta validation sur toute modification entrante.
+* @Tidianesarrndiaye
+
+# Chemins sensibles (scripts exécutés localement, CI/CD, instructions agents)
+/outils/ @Tidianesarrndiaye
+/.github/ @Tidianesarrndiaye
+/AGENTS.md @Tidianesarrndiaye
