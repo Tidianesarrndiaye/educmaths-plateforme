@@ -3034,7 +3034,7 @@ function openFlashcardReview(cards) {
     const cardEl = modal.querySelector("#fc-modal-card");
     cardEl?.addEventListener("click", flip);
     cardEl?.addEventListener("keydown", (e) => {
-      if (e.key === " " || e.key === "Enter") { e.preventDefault(); flip(); }
+      if (e.key === " " || e.key === "Enter") { e.preventDefault(); e.stopPropagation(); flip(); }
     });
   };
   modal.addEventListener("click", (e) => {
@@ -3133,7 +3133,7 @@ function initFlashcardsTab() {
     const cardEl = deckEl.querySelector("#fc-deck-card");
     cardEl?.addEventListener("click", toggleFlip);
     cardEl?.addEventListener("keydown", (e) => {
-      if (e.key === " " || e.key === "Enter") { e.preventDefault(); toggleFlip(); }
+      if (e.key === " " || e.key === "Enter") { e.preventDefault(); e.stopPropagation(); toggleFlip(); }
     });
     deckEl.querySelector("#fc-prev-btn")?.addEventListener("click", () => {
       deckIndex = (deckIndex - 1 + deckCards.length) % deckCards.length;
@@ -3242,6 +3242,7 @@ function initFlashcardsTab() {
   }
 
   document.addEventListener("keydown", (e) => {
+    if (e.defaultPrevented) return;
     const panel = document.getElementById("panel-cartes");
     if (!panel || !panel.classList.contains("active")) return;
     if (document.getElementById("flashcard-review-modal")) return;

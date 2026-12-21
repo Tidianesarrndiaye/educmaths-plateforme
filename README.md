@@ -55,12 +55,13 @@ Pour utiliser la version stable `main` pendant que tu développes sur `developpe
 
 ## Développer et tester
 
-Le frontend est servi directement depuis les pages HTML à la racine. Modifie le JavaScript dans `js/` ou les styles dans `css/`, puis recharge la page. Les contrôleurs `js/app-*.js` gèrent les pages. `js/db.js` gère IndexedDB et la synchronisation serveur, `js/ai-providers.js` sélectionne le connecteur IA et `js/context-chat.js` gère le panneau flottant. KaTeX et CodeMirror sont fournis dans `vendor/`. Le serveur, l’importeur et les outils de maintenance sont dans `outils/`.
+Le frontend est servi directement depuis les pages HTML à la racine. Modifie le JavaScript dans `js/` ou les styles modulaires dans `css/` (`style.css` importe `base.css`, `layout.css`, `components.css`, `markdown.css`, `context-chat.css` et `pages.css`), puis recharge la page. Les contrôleurs `js/app-*.js` gèrent les pages. `js/db.js` gère IndexedDB et la synchronisation serveur, `js/ai-providers.js` sélectionne le connecteur IA et `js/context-chat.js` gère le panneau flottant. KaTeX et CodeMirror sont fournis dans `vendor/`. Le serveur, l’importeur et les outils de maintenance sont dans `outils/`.
 
 Depuis la racine du dépôt, avec Node.js et Python disponibles :
 
 ```sh
-node tests/critical.test.js
+node tests/critical.test.js            # lance toutes les suites JS
+node tests/core.test.js                # ou une suite ciblée (core, ai-providers, dictation, navigation-ui, assistant-rag, workspace-data)
 python -m unittest discover -s tests -p "test_*.py"
 ```
 
