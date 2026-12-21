@@ -1,0 +1,386 @@
+/* EducMaths — Rendu Markdown, KaTeX et export imprimable / PDF */
+
+/* ---------- rendu markdown + maths (résumés, corrections, chat, planning IA) ---------- */
+.markdown-body { font-size: 13.5px; line-height: 1.6; max-width: 100%; overflow-x: auto; }
+.markdown-body p { margin: 0 0 10px; }
+.markdown-body p:last-child { margin-bottom: 0; }
+.markdown-body a {
+  color: var(--primary);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+.markdown-body a:hover { color: var(--primary-dark); }
+.markdown-body a:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+.markdown-body h3, .markdown-body h4, .markdown-body h5, .markdown-body h6 {
+  margin: 16px 0 8px; text-transform: uppercase; letter-spacing: .03em;
+  color: var(--primary);
+}
+/* Une taille par niveau (# -> h3, ## -> h4, ### -> h5, #### -> h6, voir js/common.js) pour que
+   la hiérarchie des titres reste visible : sinon h3 à h6 sont identiques à l'oeil. */
+.markdown-body h3 { font-size: 15.5px; }
+.markdown-body h4 { font-size: 14px; }
+.markdown-body h5 { font-size: 13px; }
+.markdown-body h6 { font-size: 12px; }
+/* Le text-transform:uppercase des titres ne doit pas s'appliquer aux formules KaTeX qu'ils
+   contiennent : sinon les lettres grecques (\alpha -> "Α", visuellement un "A") et la casse
+   des variables (f -> F) sont altérées dans le rendu mathématique. */
+.markdown-body h3 .katex, .markdown-body h4 .katex, .markdown-body h5 .katex, .markdown-body h6 .katex {
+  text-transform: none;
+}
+.markdown-body h3:first-child, .markdown-body h4:first-child { margin-top: 0; }
+.markdown-body ul, .markdown-body ol { margin: 0 0 10px; padding-left: 22px; }
+.markdown-body li { margin-bottom: 4px; }
+.markdown-body blockquote {
+  margin: 0 0 10px;
+  padding: 8px 12px;
+  border-left: 3px solid var(--accent, #4f8cff);
+  color: var(--muted);
+  background: color-mix(in srgb, var(--accent, #4f8cff) 8%, transparent);
+}
+.markdown-body blockquote p { margin: 0 0 6px; }
+.markdown-body blockquote p:last-child { margin-bottom: 0; }
+.markdown-body code {
+  background: var(--surface-2); border-radius: 4px; padding: 1px 5px; font-size: 12.5px;
+}
+.markdown-body pre {
+  background: var(--surface-2); border-radius: 6px; padding: 10px 12px; margin: 0 0 10px;
+  overflow-x: auto; font-size: 12.5px; line-height: 1.5;
+}
+.markdown-body pre code {
+  background: none; padding: 0; border-radius: 0; font-size: inherit;
+}
+.markdown-body table {
+  border-collapse: collapse; margin: 0 0 10px; font-size: 12.5px; display: block; overflow-x: auto;
+}
+.markdown-body th, .markdown-body td {
+  border: 1px solid var(--border); padding: 5px 10px; text-align: left;
+}
+.markdown-body th { background: var(--surface-2); font-weight: 600; }
+.markdown-body .katex-display { overflow-x: auto; overflow-y: hidden; padding: 4px 0; margin: 10px 0; }
+.markdown-body .katex { font-size: 1.02em; }
+/* KaTeX positionne son rendu MathML caché en "position:absolute" sans conteneur
+   positionné : sans ce `relative`, ce span invisible se cale par rapport à la page
+   entière (pas à la zone de chat qui défile), ce qui gonflait artificiellement la
+   hauteur de la page et rendait la barre de défilement du site énorme/étrange dès
+   qu'une formule apparaissait loin dans un historique de chat. */
+.markdown-body .katex { position: relative; }
+
+.quiz-q { margin-bottom: 18px; padding-bottom: 16px; border-bottom: 1px solid var(--border); }
+.quiz-q .stem { font-weight: 600; margin-bottom: 8px; line-height: 1.6; }
+.quiz-opt { display: flex; align-items: center; gap: 8px; padding: 6px 0; cursor: pointer; font-size: 13.5px; line-height: 1.5; }
+.quiz-opt input { width: auto; }
+.quiz-opt.correct { color: var(--success); font-weight: 600; }
+.quiz-opt.incorrect { color: var(--danger); font-weight: 600; }
+.quiz-options { display: flex; flex-direction: column; gap: 4px; }
+.quiz-explanation { line-height: 1.6; }
+.opt-text { display: inline; }
+
+.quiz-result { margin: 0 0 20px; line-height: 1.6; }
+.quiz-answer-status { color: var(--muted); font-size: 12.5px; margin-bottom: 8px; }
+.quiz-review-option { cursor: default; align-items: flex-start; flex-wrap: wrap; padding: 8px 10px; border-radius: var(--radius-sm); }
+.quiz-review-option.correct, .quiz-review-option.incorrect { background: var(--surface-2); }
+.quiz-review-option .opt-text { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
+.quiz-answer-label { font-size: 11.5px; padding-top: 2px; }
+.quiz-review-question .quiz-explanation { font-size: 13px; color: var(--muted); margin-top: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.quiz-attempt { border-top: 1px solid var(--border); }
+.quiz-attempt summary { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; padding: 14px 2px; cursor: pointer; font-size: 13px; list-style: none; }
+.quiz-attempt summary::-webkit-details-marker { display: none; }
+.quiz-attempt summary::before { content: "▸"; color: var(--muted); }
+.quiz-attempt[open] summary::before { content: "▾"; }
+.quiz-attempt summary:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 4px; }
+.quiz-attempt-date { flex: 1 1 170px; }
+.quiz-attempt-score { white-space: nowrap; }
+.quiz-attempt-action { color: var(--primary); font-size: 12px; }
+.quiz-attempt-review { padding: 12px 0 2px; }
+.quiz-attempt-review .quiz-q:last-child { border-bottom: 0; margin-bottom: 0; }
+.quiz-history-notice { margin: 0 0 16px; color: var(--muted); font-size: 13px; line-height: 1.7; }
+
+/* Assurer que KaTeX s'affiche correctement dans les quiz */
+.quiz-container .katex { font-size: 1.1em; }
+.quiz-q .katex-display { margin: 8px 0; overflow-x: auto; }
+
+/* Images locales cliquables dans les notes Markdown */
+.md-image-link { display: inline-block; margin: 6px 0; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); }
+.md-inline-img { display: block; max-width: min(100%, 540px); max-height: 360px; object-fit: contain; cursor: zoom-in; }
+
+/* ============================================================
+   EV-04 — Export imprimable / PDF (notes & résumés + KaTeX)
+   ============================================================ */
+
+.print-doc-header {
+  display: none;
+}
+
+@media print {
+  @page {
+    size: auto;
+    margin: 16mm 15mm;
+  }
+
+  :root,
+  [data-theme="dark"],
+  [data-theme="light"] {
+    color-scheme: light !important;
+    --bg: #ffffff;
+    --surface: #ffffff;
+    --surface-2: #f3f4f6;
+    --text: #111827;
+    --muted: #4b5563;
+    --border: #d1d5db;
+    --primary: #1d4ed8;
+    --primary-dark: #1e3a8a;
+    --shadow: none;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #111827 !important;
+    min-height: 0 !important;
+    height: auto !important;
+    overflow: visible !important;
+    display: block !important;
+    font-size: 11pt;
+  }
+
+  /* Masquer toute la navigation, les outils flottants et les modales */
+  #sidebar-mount,
+  .sidebar,
+  .sidebar-backdrop,
+  .app-topbar,
+  .archive-banner,
+  .context-chat,
+  .gs-backdrop,
+  .toast,
+  [data-page-modal],
+  .breadcrumb,
+  .section-tabs,
+  .page-header > div:last-child,
+  .doc-export-actions {
+    display: none !important;
+  }
+
+  .app-shell {
+    display: block !important;
+    padding-top: 0 !important;
+    min-height: 0 !important;
+  }
+
+  .main {
+    margin: 0 !important;
+    padding: 0 !important;
+    max-width: none !important;
+    width: 100% !important;
+    overflow: visible !important;
+  }
+
+  /* Cible explicite : impression d'une note ou d'un résumé */
+  body[data-print-target="note"] .page-header,
+  body[data-print-target="resume"] .page-header {
+    display: none !important;
+  }
+
+  body[data-print-target="note"] #panel-resume,
+  body[data-print-target="note"] #panel-tds,
+  body[data-print-target="note"] #panel-test,
+  body[data-print-target="note"] #library-content-card,
+  body[data-print-target="note"] #note-transcribe-panel,
+  body[data-print-target="note"] .course-side-col,
+  body[data-print-target="note"] #note-empty-state,
+  body[data-print-target="note"] #note-editor-surface,
+  body[data-print-target="note"] #note-text,
+  body[data-print-target="note"] #note-editor > div:first-child,
+  body[data-print-target="note"] #note-editor > div:last-child {
+    display: none !important;
+  }
+
+  body[data-print-target="note"] #panel-contenu,
+  body[data-print-target="note"] .course-content-grid,
+  body[data-print-target="note"] .course-main-col,
+  body[data-print-target="note"] #note-editor,
+  body[data-print-target="note"] #note-print-header,
+  body[data-print-target="note"] #note-render {
+    display: block !important;
+  }
+
+  body[data-print-target="note"] #note-card {
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: transparent !important;
+  }
+
+  body[data-print-target="resume"] #panel-contenu,
+  body[data-print-target="resume"] #panel-tds,
+  body[data-print-target="resume"] #panel-test,
+  body[data-print-target="resume"] #resume-meta,
+  body[data-print-target="resume"] #resume-text,
+  body[data-print-target="resume"] #resume-error-banner,
+  body[data-print-target="resume"] #panel-resume .card > div:first-child {
+    display: none !important;
+  }
+
+  body[data-print-target="resume"] #panel-resume,
+  body[data-print-target="resume"] #resume-print-header,
+  body[data-print-target="resume"] #resume-render {
+    display: block !important;
+  }
+
+  body[data-print-target="resume"] #panel-resume .card {
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: transparent !important;
+  }
+
+  .print-doc-header {
+    margin: 0 0 14pt;
+    padding-bottom: 9pt;
+    border-bottom: 1.5pt solid #1d4ed8;
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+  .print-doc-eyebrow {
+    font-size: 8.5pt;
+    font-weight: 700;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+    color: #1d4ed8;
+    display: flex;
+    align-items: center;
+    gap: 6pt;
+  }
+  .print-doc-sep {
+    color: #9ca3af;
+  }
+  .print-doc-subject {
+    color: #374151;
+  }
+  .print-doc-title {
+    margin: 4pt 0 4pt;
+    font-size: 18pt;
+    line-height: 1.2;
+    color: #111827 !important;
+  }
+  .print-doc-meta {
+    font-size: 9pt;
+    color: #4b5563 !important;
+  }
+
+  /* Libérer le défilement interne pour imprimer sur plusieurs pages */
+  .scrollable-reader,
+  .scrollable-reader-lg {
+    max-height: none !important;
+    height: auto !important;
+    overflow: visible !important;
+    padding: 0 !important;
+    margin-top: 0 !important;
+    border: none !important;
+    background: transparent !important;
+  }
+
+  /* Typographie Markdown & formules KaTeX */
+  .markdown-body {
+    font-size: 10.5pt;
+    line-height: 1.55;
+    color: #111827 !important;
+    overflow: visible !important;
+    max-width: none !important;
+  }
+  .markdown-body h3,
+  .markdown-body h4,
+  .markdown-body h5,
+  .markdown-body h6 {
+    color: #1e3a8a !important;
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+  .markdown-body p,
+  .markdown-body li {
+    orphans: 3;
+    widows: 3;
+  }
+  .markdown-body a {
+    color: #1e3a8a !important;
+    text-decoration: underline;
+  }
+  .markdown-body blockquote {
+    background: #f8fafc !important;
+    border-left: 3pt solid #1d4ed8 !important;
+    color: #374151 !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .markdown-body code {
+    background: #f3f4f6 !important;
+    color: #111827 !important;
+    border: 0.5pt solid #e5e7eb;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .markdown-body pre {
+    background: #f8fafc !important;
+    color: #111827 !important;
+    border: 0.75pt solid #d1d5db !important;
+    white-space: pre-wrap !important;
+    word-break: break-word !important;
+    overflow: visible !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .markdown-body pre code {
+    background: transparent !important;
+    border: none !important;
+  }
+  .markdown-body table {
+    display: table !important;
+    width: 100% !important;
+    overflow: visible !important;
+    border-collapse: collapse !important;
+    break-inside: auto;
+  }
+  .markdown-body thead {
+    display: table-header-group;
+  }
+  .markdown-body tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .markdown-body th {
+    background: #f3f4f6 !important;
+    color: #111827 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .markdown-body th,
+  .markdown-body td {
+    border: 0.75pt solid #cbd5e1 !important;
+    padding: 4pt 7pt !important;
+  }
+  .markdown-body img {
+    max-width: 100% !important;
+    height: auto !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .markdown-body .katex-display {
+    overflow: visible !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+    margin: 8pt 0 !important;
+  }
+  .markdown-body .katex {
+    color: #111827 !important;
+  }
+}
