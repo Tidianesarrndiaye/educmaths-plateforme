@@ -1307,7 +1307,7 @@ function renderMarkdown(raw) {
     }
   };
   const closeQuote = () => { if (inQuote) { html += "</blockquote>"; inQuote = false; } };
-  const openListItem = (indent, type, content) => {
+  const openListItem = (indent, type, content, startNum = 1) => {
     while (listStack.length) {
       const top = listStack[listStack.length - 1];
       if (indent < top.indent || (indent === top.indent && top.type !== type)) {
@@ -1320,7 +1320,7 @@ function renderMarkdown(raw) {
     }
     const top = listStack[listStack.length - 1];
     if (!top || indent > top.indent) {
-      html += type === "ol" ? "<ol>" : "<ul>";
+      html += type === "ol" ? (startNum > 1 ? `<ol start="${startNum}">` : "<ol>") : "<ul>";
       listStack.push({ type, indent, liOpen: false });
     } else if (top.liOpen) {
       html += "</li>";
@@ -1392,7 +1392,7 @@ function renderMarkdown(raw) {
       continue;
     }
     const heading = line.match(/^(#{1,4})\s+(.*)$/);
-    const ol = line.match(/^(\s*)\d+[.)]\s+(.*)$/);
+    const ol = line.match(/^(\s*)(\d+)[.)]\s+(.*)$/);
     const ul = line.match(/^(\s*)[-*]\s+(.*)$/);
     const quote = line.match(/^\s*>\s?(.*)$/);
     if (!line.trim()) { closeList(); closeQuote(); continue; }
@@ -1408,7 +1408,7 @@ function renderMarkdown(raw) {
       const level = Math.min(heading[1].length + 2, 6);
       html += `<h${level}>${inlineMd(escapeHtml(heading[2]))}</h${level}>`;
     } else if (ol) {
-      openListItem(ol[1].length, "ol", inlineMd(escapeHtml(ol[2])));
+      openListItem(ol[1].length, "ol", inlineMd(escapeHtml(ol[3])), Number(ol[2]));
     } else if (ul) {
       openListItem(ul[1].length, "ul", inlineMd(escapeHtml(ul[2])));
     } else {

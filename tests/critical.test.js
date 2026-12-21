@@ -107,6 +107,10 @@ assert.strictEqual(md('Un *mot important* ici, **gras** et ***les deux***'), '<p
 assert.strictEqual(md('2 * 3 * 4, a*b*c et 3*x + 2*y'), '<p>2 * 3 * 4, a*b*c et 3*x + 2*y</p>');
 assert.strictEqual(md('*Rappel* : $f*g$ et \\(a*b*c\\)'), '<p><em>Rappel</em> : $f*g$ et \\(a*b*c\\)</p>');
 assert.strictEqual(md('* item avec *italique*'), '<ul><li>item avec <em>italique</em></li></ul>');
+assert.strictEqual(
+  md('1. Premier\n   - sous-point\n\n2. Deuxième\n   - autre\n\n4. Quatrième'),
+  '<ol><li>Premier<ul><li>sous-point</li></ul></li></ol><ol start="2"><li>Deuxième<ul><li>autre</li></ul></li></ol><ol start="4"><li>Quatrième</li></ol>'
+);
 assert.strictEqual(md('Si x \\rightarrow 0 puis \\alpha_1 \\leq \\infty^{2}, \\mathbb{R}'), '<p>Si x $\\rightarrow$ 0 puis $\\alpha_1$ $\\leq$ $\\infty^{2}$, $\\mathbb{R}$</p>');
 assert.strictEqual(md('$x \\rightarrow 0$ et `\\rightarrow` et \\int f, x \\in A'), '<p>$x \\rightarrow 0$ et <code>\\rightarrow</code> et $\\int$ f, x $\\in$ A</p>');
 assert.strictEqual(md('C:\\Users\\moi et \\newline'), '<p>C:\\Users\\moi et \\newline</p>'); // macros inconnues : laissées telles quelles
