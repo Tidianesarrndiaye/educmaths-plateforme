@@ -819,9 +819,7 @@ async function regenerateAssistantSuggestions(statusElement = null) {
   if (suggestionsBusy) return;
   suggestionsBusy = true;
   const regenBtn = document.getElementById("regenerate-suggestions-btn");
-  const settingsBtn = document.getElementById("settings-regenerate-suggestions-btn");
-  regenBtn.disabled = true;
-  settingsBtn.disabled = true;
+  if (regenBtn) regenBtn.disabled = true;
   if (statusElement) statusElement.textContent = "Affinage en cours…";
   try {
     const existing = await EM_DB.getSetting(FULL_ASSISTANT_SUGGESTIONS_KEY, []);
@@ -843,18 +841,38 @@ async function regenerateAssistantSuggestions(statusElement = null) {
     if (statusElement) statusElement.textContent = `Échec : ${err.message}`;
   } finally {
     suggestionsBusy = false;
-    regenBtn.disabled = false;
-    settingsBtn.disabled = false;
+    if (regenBtn) regenBtn.disabled = false;
   }
 }
 
+async function updateMissingKeyBanner() {
+  const banner = document.getElementById("missing-key-banner");
+  if (!banner) return;
+  const provider = await EM_AI.getAIProvider();
+  const keyGetter = { claude: EM_CLAUDE.claudeApiKey, gemini: EM_GEMINI.geminiApiKey, mistral: EM_MISTRAL.mistralApiKey, nvidia: EM_NVIDIA.nvidiaApiKey, groq: window.EM_GROQ?.groqApiKey }[provider];
+  const key = keyGetter ? await keyGetter() : "";
+  banner.style.display = key ? "none" : "flex";
+}
+
 async function mount() {
+  if (new URLSearchParams(location.search).get("tab") === "reglages") {
+    if (window.EM_ROUTER) {
+      await window.EM_ROUTER.navigate("reglages.html", { historyMode: "replace" });
+    } else {
+      location.replace("reglages.html");
+    }
+    return;
+  }
   const seq = ++MOUNT_SEQ;
   EM_COMMON.ensureSidebar("assistant");
-  await loadSettings();
-  if (seq !== MOUNT_SEQ) return;
+  document.title = "EducMaths — Assistant IA";
   await populateCourseSelect();
   if (seq !== MOUNT_SEQ) return;
+  if (window.EM_WORKSPACE) {
+    const sem = await window.EM_WORKSPACE.getActiveSemester();
+    const ragAllOpt = document.getElementById("ctx-rag-all-opt");
+    if (ragAllOpt && sem) ragAllOpt.textContent = `🌐 Tout le ${sem.code || sem.label}`;
+  }
   await renderChatHistory();
   if (seq !== MOUNT_SEQ) return;
   const initialSuggestions = await EM_DB.getSetting(FULL_ASSISTANT_SUGGESTIONS_KEY, []);
@@ -878,171 +896,6 @@ async function mount() {
   });
 
   document.getElementById("regenerate-suggestions-btn").addEventListener("click", () => regenerateAssistantSuggestions());
-  document.getElementById("settings-regenerate-suggestions-btn").addEventListener("click", () => {
-    regenerateAssistantSuggestions(document.getElementById("settings-suggestions-status"));
-  });
-
-  const isSettingsView = () => new URLSearchParams(location.search).get("tab") === "reglages";
-  const applyAssistantTabView = () => {
-    const settingsMode = isSettingsView();
-    const card = document.getElementById("settings-card");
-    const chatLayout = document.querySelector(".two-col");
-    const h1 = document.querySelector(".page-header h1");
-    const desc = document.querySelector(".page-header .desc");
-    const toggleBtn = document.getElementById("toggle-settings-btn");
-    if (card) card.style.display = settingsMode ? "block" : "none";
-    if (chatLayout) chatLayout.style.display = settingsMode ? "none" : "";
-    if (h1) h1.textContent = settingsMode ? "Réglages" : "Assistant IA";
-    if (desc) {
-      desc.textContent = settingsMode
-        ? "Fournisseurs IA, modèles, index RAG, semestre et sauvegardes."
-        : "Pose tes questions de cours, demande des explications de notions, ajuste tes réglages.";
-    }
-    if (toggleBtn) toggleBtn.textContent = settingsMode ? "💬 Retour au chat" : "⚙️ Réglages";
-    document.title = settingsMode ? "EducMaths — Réglages" : "EducMaths — Assistant IA";
-    EM_COMMON.ensureSidebar(settingsMode ? "settings" : "assistant");
-    if (settingsMode) refreshRagStatus();
-  };
-  applyAssistantTabViewFn = applyAssistantTabView;
-
-  document.getElementById("toggle-settings-btn").addEventListener("click", () => {
-    const nextUrl = isSettingsView() ? "assistant.html" : "assistant.html?tab=reglages";
-    if (window.EM_ROUTER) {
-      window.EM_ROUTER.navigate(nextUrl, { historyMode: "push" });
-    } else {
-      history.pushState({}, "", nextUrl);
-      applyAssistantTabView();
-    }
-  });
-
-  let ragPollTimer = null;
-  let ragWasEmbedding = false;
-  const stopRagPolling = () => {
-    if (ragPollTimer) {
-      clearInterval(ragPollTimer);
-      ragPollTimer = null;
-    }
-  };
-  const ensureRagPolling = () => {
-    if (ragPollTimer) return;
-    ragPollTimer = setInterval(() => {
-      if (!document.getElementById("rag-status-text")) {
-        stopRagPolling();
-        return;
-      }
-      if (document.hidden) return;
-      refreshRagStatus();
-    }, 10000);
-  };
-
-  async function refreshRagStatus() {
-    const statusEl = document.getElementById("rag-status-text");
-    const providerSel = document.getElementById("rag-embed-provider");
-    const embedBtn = document.getElementById("rag-embed-btn");
-    const reindexBtn = document.getElementById("rag-reindex-btn");
-    if (!statusEl || !window.EM_RAG?.getStatus) return;
-    try {
-      const st = await window.EM_RAG.getStatus();
-      const byModel = st.embeddedByModel || {};
-      const ollamaCount = byModel[`ollama:${st.ollamaModel || "nomic-embed-text"}`] || 0;
-      const geminiCount = byModel[st.embeddingModel || "gemini-embedding-001"] || 0;
-      if (providerSel && !providerSel.dataset.userChanged) {
-        providerSel.value = st.ollamaAvailable ? "ollama" : "gemini";
-      }
-      const selected = providerSel ? providerSel.value : (st.ollamaAvailable ? "ollama" : "gemini");
-      const activeCount = selected === "ollama" ? ollamaCount : geminiCount;
-      const embPct = st.totalChunks ? Math.round((activeCount / st.totalChunks) * 100) : 0;
-      const stateTag = st.indexing ? "Indexation en cours…" : st.embedding ? "Calcul des embeddings en arrière-plan…" : st.ready ? "Prêt" : "Non indexé";
-      const ollamaTag = st.ollamaAvailable
-        ? (st.ollamaHasModel ? "Ollama prêt (nomic-embed-text)" : "Ollama détecté (modèle nomic-embed-text à télécharger)")
-        : "Ollama non détecté";
-      statusEl.textContent = `${stateTag} — ${st.indexedFiles} fichier(s) · ${st.totalChunks} extrait(s) · ${activeCount} vecteur(s) ${selected === "ollama" ? "Ollama" : "Gemini"} (${embPct} %) · ${ollamaTag}.`;
-
-      if (st.embedding || st.indexing) {
-        if (embedBtn) {
-          embedBtn.disabled = true;
-          embedBtn.textContent = "⏳ Vectorisation en cours…";
-        }
-        if (reindexBtn) reindexBtn.disabled = true;
-        ragWasEmbedding = Boolean(st.embedding);
-        ensureRagPolling();
-      } else {
-        stopRagPolling();
-        if (embedBtn) {
-          embedBtn.disabled = false;
-          embedBtn.textContent = "✨ Calculer les embeddings manquants";
-        }
-        if (reindexBtn) reindexBtn.disabled = false;
-        if (ragWasEmbedding) {
-          ragWasEmbedding = false;
-          EM_COMMON.toast(`Embeddings ${selected === "ollama" ? "Ollama" : "Gemini"} : ${activeCount} / ${st.totalChunks} vecteur(s) (${embPct} %) ✅`, 4500);
-        }
-      }
-    } catch (_) {
-      stopRagPolling();
-      statusEl.textContent = "Index RAG indisponible (lance python outils/serveur.py).";
-    }
-  }
-  const ragProviderSel = document.getElementById("rag-embed-provider");
-  ragProviderSel?.addEventListener("change", () => {
-    ragProviderSel.dataset.userChanged = "1";
-    refreshRagStatus();
-  });
-  refreshRagStatus();
-
-  const ragReindexBtn = document.getElementById("rag-reindex-btn");
-  const ragEmbedBtn = document.getElementById("rag-embed-btn");
-  ragReindexBtn?.addEventListener("click", async () => {
-    const statusEl = document.getElementById("rag-status-text");
-    ragReindexBtn.disabled = true;
-    if (ragEmbedBtn) ragEmbedBtn.disabled = true;
-    if (statusEl) statusEl.textContent = "Réindexation des fichiers en cours…";
-    try {
-      const res = await window.EM_RAG.reindex({ force: false, embed: false });
-      EM_COMMON.toast(`Index RAG mis à jour : ${res.sync?.indexed || 0} fichier(s) indexé(s) ✅`);
-      await refreshRagStatus();
-    } catch (err) {
-      EM_COMMON.toast(`Échec RAG : ${err.message}`, 5000);
-      await refreshRagStatus();
-    } finally {
-      ragReindexBtn.disabled = false;
-      if (ragEmbedBtn) ragEmbedBtn.disabled = false;
-    }
-  });
-  ragEmbedBtn?.addEventListener("click", async () => {
-    const statusEl = document.getElementById("rag-status-text");
-    const provider = document.getElementById("rag-embed-provider")?.value || "ollama";
-    ragEmbedBtn.disabled = true;
-    ragEmbedBtn.textContent = "⏳ Démarrage…";
-    if (ragReindexBtn) ragReindexBtn.disabled = true;
-    if (statusEl) {
-      statusEl.textContent = provider === "ollama"
-        ? "Lancement de la vectorisation Ollama en arrière-plan (continue même si tu quittes les Réglages)…"
-        : "Lancement de la vectorisation Gemini en arrière-plan (continue même si tu quittes les Réglages)…";
-    }
-    try {
-      const res = await window.EM_RAG.reindex({
-        force: false,
-        embed: true,
-        background: true,
-        embeddingProvider: provider,
-      });
-      if (res.alreadyRunning) {
-        EM_COMMON.toast("Une vectorisation est déjà en cours en arrière-plan sur le serveur.", 4000);
-      } else {
-        EM_COMMON.toast(
-          `Vectorisation ${provider === "ollama" ? "Ollama" : "Gemini"} lancée en arrière-plan — tu peux quitter les Réglages, le calcul continue ✅`,
-          5000,
-        );
-      }
-      ragWasEmbedding = true;
-      ensureRagPolling();
-      await refreshRagStatus();
-    } catch (err) {
-      EM_COMMON.toast(`Échec embeddings : ${err.message}`, 5000);
-      await refreshRagStatus();
-    }
-  });
 
   // Panneau "Contexte à inclure" repliable, pour laisser plus de place au chat
   const ctxBody = document.getElementById("ctx-card-body");
@@ -1058,99 +911,7 @@ async function mount() {
     ctxToggleBtn.setAttribute("aria-expanded", String(!nowCollapsed));
     localStorage.setItem("em_ctx_collapsed", nowCollapsed ? "1" : "0");
   });
-  document.getElementById("s-provider").addEventListener("change", updateProviderFieldsVisibility);
-  document.getElementById("save-settings-btn").addEventListener("click", saveSettings);
-  document.getElementById("ws-new-semester-btn")?.addEventListener("click", () => {
-    EM_COMMON.openNewSemesterModal?.(async () => {
-      await loadWorkspaceSettingsUI();
-      await populateCourseSelect();
-      await refreshRagStatus();
-    });
-  });
-  document.getElementById("ws-wizard-btn")?.addEventListener("click", () => {
-    EM_COMMON.openProfileWizardModal?.(async () => {
-      await loadWorkspaceSettingsUI();
-      await populateCourseSelect();
-    });
-  });
-  document.getElementById("p-apply-preset-btn")?.addEventListener("click", async () => {
-    const presetId = document.getElementById("p-preset")?.value;
-    if (!presetId || !window.EM_WORKSPACE) return;
-    const createSubjects = confirm("Appliquer ce modèle de profil ? (OK pour appliquer aussi les matières modèles si le semestre actif est vide, Annuler pour annuler)");
-    if (!createSubjects) return;
-    const updated = await window.EM_WORKSPACE.applyPreset(presetId, { keepStudentName: true, createSubjectsIfEmpty: true });
-    fillProfileFormFields(updated);
-    await populateCourseSelect();
-    EM_COMMON.toast("Modèle de profil appliqué ✅");
-  });
-  document.getElementById("p-add-group-filter-btn")?.addEventListener("click", () => {
-    draftGroupFilters.push({
-      id: `grp-${draftGroupFilters.length + 1}`,
-      label: "Groupe",
-      pattern: "^Grp\\s*(\\d+)",
-      options: [{ value: "1", label: "Groupe 1" }, { value: "2", label: "Groupe 2" }],
-      defaultValue: "",
-    });
-    renderGroupFiltersEditor();
-  });
-  document.getElementById("p-save-profile-btn")?.addEventListener("click", async () => {
-    if (!window.EM_WORKSPACE) return;
-    try {
-      const keywords = (document.getElementById("p-highlight-keywords")?.value || "")
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean);
-      const updated = await window.EM_WORKSPACE.saveProfile({
-        appName: document.getElementById("p-app-name")?.value.trim() || "EducMaths",
-        studentName: document.getElementById("p-student-name")?.value.trim() || "",
-        institution: document.getElementById("p-institution")?.value.trim() || "",
-        institutionShort: document.getElementById("p-institution-short")?.value.trim() || "",
-        level: document.getElementById("p-level")?.value.trim() || "",
-        track: document.getElementById("p-track")?.value.trim() || "",
-        domainLabel: document.getElementById("p-domain-label")?.value.trim() || "Général",
-        edtAdapter: document.getElementById("p-edt-adapter")?.value || "generic",
-        aiPersona: document.getElementById("p-ai-persona")?.value.trim() || "",
-        highlightKeywords: keywords,
-        groupFilters: draftGroupFilters,
-      });
-      fillProfileFormFields(updated);
-      EM_COMMON.toast("Profil enregistré ✅");
-    } catch (err) {
-      EM_COMMON.toast(`⚠️ ${err.message}`, 5000);
-    }
-  });
-  document.getElementById("p-export-pack-btn")?.addEventListener("click", async () => {
-    if (!window.EM_WORKSPACE) return;
-    const pack = await window.EM_WORKSPACE.exportProfilePack({ includeActiveSemesterTemplate: true });
-    const blob = new Blob([JSON.stringify(pack, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `educmaths-profil-${EM_COMMON.slugify(pack.profile?.institutionShort || pack.profile?.id || "pack")}.json`;
-    a.click();
-    EM_COMMON.toast("Pack de profil exporté (sans données personnelles ni clés API) ✅");
-  });
-  document.getElementById("p-import-pack-input")?.addEventListener("change", async (e) => {
-    const file = e.target.files?.[0];
-    if (!file || !window.EM_WORKSPACE) return;
-    try {
-      const text = await EM_DB.fileToText(file);
-      const rawPack = JSON.parse(text);
-      const createSem = Boolean(rawPack.semesterTemplate) && confirm("Créer aussi un nouveau semestre avec les matières de ce pack ? (Annuler = appliquer uniquement au profil)");
-      const res = await window.EM_WORKSPACE.importProfilePack(rawPack, { createSemester: createSem });
-      await loadWorkspaceSettingsUI();
-      await populateCourseSelect();
-      EM_COMMON.toast(res.createdSemester ? `Pack importé et semestre ${res.createdSemester.label} créé ✅` : "Pack de profil importé ✅");
-    } catch (err) {
-      EM_COMMON.toast(`⚠️ Import pack impossible : ${err.message}`, 5000);
-    }
-    e.target.value = "";
-  });
-  document.getElementById("reload-all-keys-btn")?.addEventListener("click", reloadAllKeysFromConfig);
-  document.querySelectorAll("[data-reload-key]").forEach((btn) => {
-    btn.addEventListener("click", () => reloadKeyFromConfig(btn.dataset.reloadKey));
-  });
-  apiKeysChangeHandler = () => { refreshApiKeyInputsFromDb().catch(() => {}); };
+  apiKeysChangeHandler = () => { updateMissingKeyBanner().catch(() => {}); };
   document.addEventListener("em:apikeyschange", apiKeysChangeHandler);
   document.getElementById("send-btn").addEventListener("click", sendMessage);
   const chatInput = document.getElementById("chat-input");
@@ -1190,46 +951,6 @@ async function mount() {
   if (micBtn && langSel && voiceStatus && window.EM_CONTEXT_CHAT?.createDictation) {
     assistantDictation = window.EM_CONTEXT_CHAT.createDictation(chatInput, micBtn, langSel, voiceStatus);
   }
-  document.getElementById("export-data-btn").addEventListener("click", async () => {
-    const dump = await EM_DB.exportAllData();
-    const blob = new Blob([JSON.stringify(dump, null, 1)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `educmaths-sauvegarde-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    EM_COMMON.toast("Sauvegarde exportée ✅");
-  });
-
-  document.getElementById("import-data-input").addEventListener("change", async (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-    const approved = window.confirm(
-      "⚠️ L'import de sauvegarde remplace les données locales actuelles. Pour une restauration propre, il est recommandé de vider d'abord les données actuelles. Continuer ?"
-    );
-    if (!approved) {
-      e.target.value = "";
-      return;
-    }
-    try {
-      const text = await EM_DB.fileToText(file);
-      const dump = JSON.parse(text);
-      if (!dump || dump._app !== "educmaths" || !dump.stores || typeof dump.stores !== "object") {
-        throw new Error("Fichier de sauvegarde invalide.");
-      }
-      await EM_DB.replaceAllData(dump);
-      const status = EM_DB.getServerStatus ? EM_DB.getServerStatus() : null;
-      if (status && status.pendingSync) {
-        EM_COMMON.toast("⚠️ Sauvegarde appliquée localement, mais non enregistrée sur le serveur local (vérifie outils/serveur.py).", 6000);
-      } else {
-        EM_COMMON.toast("Sauvegarde importée ✅ — rechargement…");
-        setTimeout(() => window.location.reload(), 600);
-      }
-    } catch (err) {
-      EM_COMMON.toast("Erreur d'import : " + err.message, 5000);
-    }
-    e.target.value = "";
-  });
 
   document.getElementById("clear-chat-btn").addEventListener("click", async () => {
     if (!confirm("Effacer tout l'historique de chat ?")) return;
@@ -1240,42 +961,38 @@ async function mount() {
     await renderChatHistory();
   });
 
-  // ouvrir les réglages automatiquement si le fournisseur choisi n'a pas de clé API définie
-  const provider = await EM_AI.getAIProvider();
-  const keyGetter = { claude: EM_CLAUDE.claudeApiKey, gemini: EM_GEMINI.geminiApiKey, mistral: EM_MISTRAL.mistralApiKey, nvidia: EM_NVIDIA.nvidiaApiKey, groq: window.EM_GROQ?.groqApiKey }[provider];
-  const key = keyGetter ? await keyGetter() : "";
-  if (seq === MOUNT_SEQ) {
-    applyAssistantTabView();
-    if (!key && !isSettingsView()) {
-      const card = document.getElementById("settings-card");
-      if (card) card.style.display = "block";
-    }
-    if (!workspaceChangeHandler) {
-      workspaceChangeHandler = () => {
-        if (!document.getElementById("settings-card")) return;
-        loadWorkspaceSettingsUI().catch(() => {});
-        populateCourseSelect().catch(() => {});
-        refreshRagStatus().catch(() => {});
-      };
-      document.addEventListener("em:semesterchange", workspaceChangeHandler);
-      document.addEventListener("em:workspacechange", workspaceChangeHandler);
-    }
+  await updateMissingKeyBanner();
+  if (seq === MOUNT_SEQ && !workspaceChangeHandler) {
+    workspaceChangeHandler = () => {
+      if (!document.getElementById("chat-window")) return;
+      populateCourseSelect().catch(() => {});
+      if (window.EM_WORKSPACE) {
+        window.EM_WORKSPACE.getActiveSemester().then((sem) => {
+          const ragAllOpt = document.getElementById("ctx-rag-all-opt");
+          if (ragAllOpt && sem) ragAllOpt.textContent = `🌐 Tout le ${sem.code || sem.label}`;
+        }).catch(() => {});
+      }
+    };
+    document.addEventListener("em:semesterchange", workspaceChangeHandler);
+    document.addEventListener("em:workspacechange", workspaceChangeHandler);
   }
 }
 
-let applyAssistantTabViewFn = null;
 let workspaceChangeHandler = null;
 let apiKeysChangeHandler = null;
 
 function onSamePageNavigate(url, { historyMode = "push" } = {}) {
+  if (new URLSearchParams(url.search).get("tab") === "reglages") {
+    if (window.EM_ROUTER) window.EM_ROUTER.navigate("reglages.html", { historyMode: "replace" });
+    else location.replace("reglages.html");
+    return;
+  }
   if (historyMode === "push") history.pushState({ page: "assistant.html", url: url.href }, "", url);
   else if (historyMode === "replace") history.replaceState({ page: "assistant.html", url: url.href }, "", url);
-  applyAssistantTabViewFn?.();
 }
 
 function unmount() {
   MOUNT_SEQ++;
-  applyAssistantTabViewFn = null;
   if (workspaceChangeHandler) {
     document.removeEventListener("em:semesterchange", workspaceChangeHandler);
     document.removeEventListener("em:workspacechange", workspaceChangeHandler);

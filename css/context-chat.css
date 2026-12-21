@@ -109,6 +109,60 @@
 }
 .error-banner .retry-action-btn:active { transform: translateY(1px); }
 
+[data-theme="dark"] .msg.error,
+[data-theme="dark"] .error-banner {
+  background: rgba(220, 38, 38, 0.14);
+  border-color: rgba(248, 113, 113, 0.45);
+  color: #fecaca;
+}
+[data-theme="dark"] .msg-error-header {
+  color: #fca5a5;
+}
+[data-theme="dark"] .msg-error-text,
+[data-theme="dark"] .error-banner .error-banner-text {
+  color: #fecaca;
+}
+[data-theme="dark"] .retry-chat-btn,
+[data-theme="dark"] .error-banner .retry-action-btn {
+  background: transparent;
+  border-color: #f87171;
+  color: #fca5a5;
+}
+[data-theme="dark"] .retry-chat-btn:hover,
+[data-theme="dark"] .error-banner .retry-action-btn:hover {
+  background: #dc2626;
+  border-color: #dc2626;
+  color: #fff;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .msg.error,
+  :root:not([data-theme="light"]) .error-banner {
+    background: rgba(220, 38, 38, 0.14);
+    border-color: rgba(248, 113, 113, 0.45);
+    color: #fecaca;
+  }
+  :root:not([data-theme="light"]) .msg-error-header {
+    color: #fca5a5;
+  }
+  :root:not([data-theme="light"]) .msg-error-text,
+  :root:not([data-theme="light"]) .error-banner .error-banner-text {
+    color: #fecaca;
+  }
+  :root:not([data-theme="light"]) .retry-chat-btn,
+  :root:not([data-theme="light"]) .error-banner .retry-action-btn {
+    background: transparent;
+    border-color: #f87171;
+    color: #fca5a5;
+  }
+  :root:not([data-theme="light"]) .retry-chat-btn:hover,
+  :root:not([data-theme="light"]) .error-banner .retry-action-btn:hover {
+    background: #dc2626;
+    border-color: #dc2626;
+    color: #fff;
+  }
+}
+
 /* ---------- Page Assistant IA : le chat prend toute la hauteur disponible,
    le panneau "Contexte à inclure" reste compact et repliable. ---------- */
 .chat-col { display: flex; flex-direction: column; min-height: max(560px, calc(100vh - 190px)); }

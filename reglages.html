@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>EducMaths — Réglages</title>
+<link rel="icon" type="image/svg+xml" href="img/logo.svg">
+<link rel="stylesheet" href="css/style.css" />
+<link rel="stylesheet" href="vendor/katex/katex.min.css" />
+</head>
+<body>
+<div class="app-shell">
+  <div id="sidebar-mount"></div>
+
+  <main class="main">
+    <div class="page-header">
+      <div>
+        <h1>Réglages</h1>
+        <div class="desc">Fournisseurs IA, modèles, index RAG, semestre et sauvegardes.</div>
+      </div>
+    </div>
+
+    <div class="card" id="settings-card" style="margin-bottom:20px;">
+      <h3 style="font-size:14px;">Réglages</h3>
+      <div class="field" style="margin-top:12px;">
+        <label class="field-label">Fournisseur IA</label>
+        <select id="s-provider">
+          <option value="claude">Claude (Anthropic)</option>
+          <option value="gemini">Gemini (Google)</option>
+          <option value="mistral">Mistral</option>
+          <option value="nvidia">NVIDIA NIM</option>
+          <option value="groq">Groq (GPT-OSS / Qwen / Whisper)</option>
+        </select>
+      </div>
+      <div class="field" style="margin-top:8px;">
+        <label class="ctx-check">
+          <input type="checkbox" id="s-ai-auto-fallback" />
+          <span>Bascule automatique inter-IA (chaîne de secours globale texte &amp; audio en cas de quota 429 / 503)</span>
+        </label>
+        <p style="font-size:11.5px; color:var(--muted); margin-top:4px; line-height:1.45;">
+          🔄 <strong>Chaîne globale :</strong> Texte : Gemini → Groq → NVIDIA → Mistral → Claude (PDF : Gemini → Mistral → Claude en priorité) · Audio : Groq Whisper (2 h/j) → Gemini Audio → NVIDIA NIM. Seuls les fournisseurs avec clé configurée sont tentés.
+        </p>
+      </div>
+
+      <div class="grid cols-2" style="margin-top:14px;" data-provider-fields="claude">
+        <div class="field">
+          <label class="field-label">Clé API Claude (Anthropic)</label>
+          <div style="display:flex; gap:6px;">
+            <input type="password" id="s-apikey" placeholder="sk-ant-..." style="flex:1;" />
+            <button type="button" class="btn sm" data-reload-key="claude" title="Recharger la clé depuis js/config.local.js">↻</button>
+          </div>
+        </div>
+        <div class="field">
+          <label class="field-label">Modèle</label>
+          <select id="s-model">
+            <option value="claude-sonnet-5">claude-sonnet-5 (recommandé — équilibré)</option>
+            <option value="claude-opus-5">claude-opus-5 (plus puissant, plus lent)</option>
+            <option value="claude-haiku-4-5">claude-haiku-4-5 (rapide, économique)</option>
+            <option value="claude-fable-5">claude-fable-5 (le plus capable)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="grid cols-2" style="margin-top:14px;" data-provider-fields="gemini">
+        <div class="field">
+          <label class="field-label">Clé API Gemini (Google AI Studio)</label>
+          <div style="display:flex; gap:6px;">
+            <input type="password" id="s-gemini-apikey" placeholder="AIza..." style="flex:1;" />
+            <button type="button" class="btn sm" data-reload-key="gemini" title="Recharger la clé depuis js/config.local.js">↻</button>
+          </div>
+        </div>
+        <div class="field">
+          <label class="field-label">Modèle principal (Assistant &amp; par défaut)</label>
+          <input type="text" id="s-gemini-model" list="gemini-model-options" placeholder="gemini-flash-lite-latest" />
+          <datalist id="gemini-model-options">
+            <option value="gemini-flash-lite-latest">gemini-flash-lite-latest (recommandé — ultra-rapide &amp; faible demande)</option>
+            <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (ultra-rapide, 500 req/j)</option>
+            <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite (léger &amp; stable, 500 req/j)</option>
+            <option value="gemini-flash-latest">gemini-flash-latest (standard équilibré)</option>
+            <option value="gemini-3.7-flash">gemini-3.7-flash (récent &amp; multimodal)</option>
+            <option value="gemini-3.6-flash">gemini-3.6-flash (raisonnement étendu, 20 req/j)</option>
+            <option value="gemini-4-hydrogen">gemini-4-hydrogen (raisonnement avancé, 20 req/j)</option>
+            <option value="gemini-pro-latest">gemini-pro-latest (raisonnement maximal)</option>
+          </datalist>
+          <p style="font-size:11.5px; color:var(--muted); margin-top:4px;">
+            💡 <strong>Conseil rapidité :</strong> Privilégie les modèles <code>flash-lite</code> (ex: <code>gemini-flash-lite-latest</code> ou <code>gemini-3.5-flash-lite</code>). Ils répondent en moins de 2 secondes et évitent les saturations <em>503 High Demand</em>.
+          </p>
+        </div>
+      </div>
+      <div class="grid cols-2" style="margin-top:10px;" data-provider-fields="gemini">
+        <div class="field">
+          <label class="field-label">Modèle Transcription audio (optionnel, quota séparé)</label>
+          <input type="text" id="s-gemini-audio-model" list="gemini-model-options" placeholder="gemini-3.1-flash-lite" />
+        </div>
+        <div class="field">
+          <label class="field-label">Modèle Résumés, QCM, TD &amp; Mise en forme (optionnel)</label>
+          <input type="text" id="s-gemini-heavy-model" list="gemini-model-options" placeholder="Ex. gemini-3.6-flash ou vide = principal" />
+        </div>
+      </div>
+      <div class="grid cols-2" style="margin-top:10px;" data-provider-fields="gemini">
+        <div class="field">
+          <label class="field-label">Modèle Gemini Live (dictée streaming WebSocket)</label>
+          <input type="text" id="s-gemini-live-model" list="gemini-live-model-options" placeholder="gemini-transcribe-live-1" />
+          <datalist id="gemini-live-model-options">
+            <option value="gemini-transcribe-live-1">gemini-transcribe-live-1 (50K TPM, illimité/j — recommandé)</option>
+            <option value="gemini-3.5-transcribe-live">gemini-3.5-transcribe-live (20K TPM, illimité/j)</option>
+          </datalist>
+        </div>
+        <div class="field">
+          <label class="field-label">Mode Gemini Live</label>
+          <select id="s-gemini-live-mode">
+            <option value="smart">Intelligent (ponctué &amp; nettoyé)</option>
+            <option value="verbatim">Mot à mot exact (verbatim)</option>
+          </select>
+        </div>
+      </div>
+      <div class="field" style="margin-top:6px;" data-provider-fields="gemini">
+        <label class="ctx-check">
+          <input type="checkbox" id="s-gemini-auto-fallback" />
+          <span>Bascule automatique vers un modèle de secours en cas de 503 / 429 (recommandé)</span>
+        </label>
+      </div>
+
+      <div class="grid cols-2" style="margin-top:14px;" data-provider-fields="mistral">
+        <div class="field">
+          <label class="field-label">Clé API Mistral (La Plateforme)</label>
+          <div style="display:flex; gap:6px;">
+            <input type="password" id="s-mistral-apikey" placeholder="..." style="flex:1;" />
+            <button type="button" class="btn sm" data-reload-key="mistral" title="Recharger la clé depuis js/config.local.js">↻</button>
+          </div>
+        </div>
+        <div class="field">
+          <label class="field-label">Modèle</label>
+          <input type="text" id="s-mistral-model" list="mistral-model-options" placeholder="mistral-large-latest" />
+          <datalist id="mistral-model-options">
+            <option value="mistral-large-latest">mistral-large-latest (texte, recommandé)</option>
+            <option value="pixtral-large-latest">pixtral-large-latest (vision — nécessaire pour lire images/PDF)</option>
+            <option value="mistral-small-latest">mistral-small-latest (économique)</option>
+          </datalist>
+        </div>
+      </div>
+      <p style="font-size:12px; color:var(--muted); line-height:1.5; margin-top:10px;" data-provider-fields="mistral">
+        ⚠️ Avec Mistral, choisis un modèle "pixtral" si tu veux que la correction de TD (photos/PDF) et la lecture
+        des pièces jointes fonctionnent — un modèle texte seul (mistral-large-latest) ne sait pas lire les images.
+      </p>
+
+      <div class="grid cols-2" style="margin-top:14px;" data-provider-fields="nvidia">
+        <div class="field">
+          <label class="field-label">Clé API NVIDIA (build.nvidia.com)</label>
+          <div style="display:flex; gap:6px;">
+            <input type="password" id="s-nvidia-apikey" placeholder="nvapi-..." style="flex:1;" />
+            <button type="button" class="btn sm" data-reload-key="nvidia" title="Recharger la clé depuis js/config.local.js">↻</button>
+          </div>
+        </div>
+        <div class="field">
+          <label class="field-label">Modèle</label>
+          <input type="text" id="s-nvidia-model" list="nvidia-model-options" placeholder="nvidia/nemotron-3-super-120b-a12b" />
+          <datalist id="nvidia-model-options">
+            <option value="nvidia/nemotron-3-super-120b-a12b">nvidia/nemotron-3-super-120b-a12b (texte, recommandé)</option>
+            <option value="nvidia/nemotron-3-nano-omni-30b-a3b-reasoning">nvidia/nemotron-3-nano-omni-30b-a3b-reasoning</option>
+            <option value="nvidia/nemotron-3.5-super-vl-120b-a12b">nvidia/nemotron-3.5-super-vl-120b-a12b (vision — lit les images)</option>
+            <option value="meta/llama-4-maverick-17b-128e-instruct">meta/llama-4-maverick-17b-128e-instruct (Meta Llama 4 — vision &amp; texte)</option>
+            <option value="meta/llama-4-scout-17b-16e-instruct">meta/llama-4-scout-17b-16e-instruct (Meta Llama 4 rapide — vision &amp; texte)</option>
+            <option value="meta/llama-3.3-70b-instruct">meta/llama-3.3-70b-instruct</option>
+            <option value="meta/llama-3.2-90b-vision-instruct">meta/llama-3.2-90b-vision-instruct (vision — lit les images)</option>
+            <option value="meta/llama-3.1-405b-instruct">meta/llama-3.1-405b-instruct (Meta Llama 3.1 405B)</option>
+            <option value="qwen/qwen2.5-coder-32b-instruct">qwen/qwen2.5-coder-32b-instruct</option>
+            <option value="moonshotai/kimi-k3">moonshotai/kimi-k3</option>
+            <option value="mistralai/mistral-large-2-instruct">mistralai/mistral-large-2-instruct</option>
+          </datalist>
+        </div>
+      </div>
+      <div class="field" style="margin-top:10px;" data-provider-fields="nvidia">
+        <label class="field-label">Modèle de transcription audio (ASR) ou function-id NVCF</label>
+        <input type="text" id="s-nvidia-asr-model" list="nvidia-asr-model-options" placeholder="openai/whisper-large-v3" />
+        <datalist id="nvidia-asr-model-options">
+          <option value="openai/whisper-large-v3">openai/whisper-large-v3 (Whisper via NVIDIA Riva — multilingue FR/EN/AR)</option>
+          <option value="nvidia/canary-1b-asr">nvidia/canary-1b-asr (Canary multilingue FR/EN)</option>
+          <option value="nvidia/parakeet-ctc-1.1b-asr">nvidia/parakeet-ctc-1.1b-asr (Parakeet rapide)</option>
+        </datalist>
+        <p style="font-size:11.5px; color:var(--muted); margin-top:4px;">
+          💡 Tu peux aussi coller directement un UUID <code>function-id</code> copié depuis <code>build.nvidia.com</code>.
+        </p>
+      </div>
+      <p style="font-size:12px; color:var(--muted); line-height:1.5; margin-top:10px;" data-provider-fields="nvidia">
+        ⚠️ NVIDIA NIM passe par le serveur local : lance le site avec <code>python outils/serveur.py</code>.
+        Les photos de TD exigent un modèle « vision » ; les PDF ne sont pas lus.
+      </p>
+
+      <div class="grid cols-2" style="margin-top:14px;" data-provider-fields="groq">
+        <div class="field">
+          <label class="field-label">Clé API Groq (console.groq.com)</label>
+          <div style="display:flex; gap:6px;">
+            <input type="password" id="s-groq-apikey" placeholder="gsk_..." style="flex:1;" />
+            <button type="button" class="btn sm" data-reload-key="groq" title="Recharger la clé depuis js/config.local.js">↻</button>
+          </div>
+        </div>
+        <div class="field">
+          <label class="field-label">Modèle</label>
+          <input type="text" id="s-groq-model" list="groq-model-options" placeholder="openai/gpt-oss-120b" />
+          <datalist id="groq-model-options">
+            <option value="openai/gpt-oss-120b">openai/gpt-oss-120b (OpenAI OSS 120B — raisonnement avancé, recommandé)</option>
+            <option value="qwen/qwen3.8-27b">qwen/qwen3.8-27b (Qwen 3.8 27B — vision &amp; raisonnement)</option>
+            <option value="openai/gpt-oss-20b">openai/gpt-oss-20b (OpenAI OSS 20B — rapide, 200K tok/j)</option>
+            <option value="allam-2-7b">allam-2-7b (Allam 2 7B — léger, 500K tok/j)</option>
+          </datalist>
+        </div>
+      </div>
+      <div class="field" style="margin-top:10px;" data-provider-fields="groq">
+        <label class="field-label">Modèle de transcription audio (Groq Whisper — 2 h/j gratuit)</label>
+        <input type="text" id="s-groq-asr-model" list="groq-asr-model-options" placeholder="whisper-large-v3-turbo" />
+        <datalist id="groq-asr-model-options">
+          <option value="whisper-large-v3-turbo">whisper-large-v3-turbo (ultra-rapide, multilingue FR/EN/AR — recommandé)</option>
+          <option value="whisper-large-v3">whisper-large-v3 (précision maximale, multilingue FR/EN/AR)</option>
+        </datalist>
+      </div>
+      <p style="font-size:12px; color:var(--muted); line-height:1.5; margin-top:10px;" data-provider-fields="groq">
+        ⚠️ Groq (<code>api.groq.com</code>) passe par le serveur local : lance le site avec <code>python outils/serveur.py</code>.
+        Utilise <code>qwen/qwen3.8-27b</code> pour les photos de TD ; les PDF ne sont pas pris en charge.
+      </p>
+
+      <div class="grid cols-2" style="margin-top:14px;">
+        <div class="field">
+          <label class="field-label" id="s-semester-start-label">Date de rentrée du semestre actif</label>
+          <input type="text" id="s-semester-start" placeholder="AAAA-MM-JJ" />
+        </div>
+        <div class="field">
+          <label class="field-label">Nombre de TD par défaut (par cours)</label>
+          <input type="number" id="s-td-count" min="1" max="20" />
+        </div>
+      </div>
+      <p style="font-size:12px; color:var(--muted); line-height:1.5;">
+        🔄 <strong>Synchronisation bidirectionnelle :</strong> quand tu cliques sur « Enregistrer les réglages »,
+        tes clés API sont enregistrées dans la base locale du navigateur (IndexedDB) <strong>et</strong> dans
+        <code>js/config.local.js</code> (ignoré par Git). Si tu modifies <code>js/config.local.js</code> sur disque,
+        la plateforme te signale l’écart en haut de l’écran ou tu peux cliquer sur « ↻ » / « Actualiser depuis config.local.js ».
+        Elles ne sont envoyées qu’à l’API officielle du fournisseur choisi ci-dessus.
+      </p>
+      <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+        <button class="btn sm" id="settings-regenerate-suggestions-btn" type="button">✦ Affiner les suggestions IA</button>
+        <span id="settings-suggestions-status" style="font-size:12px;color:var(--muted);"></span>
+      </div>
+      <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:8px;">
+        <button class="btn primary sm" id="save-settings-btn">Enregistrer les réglages</button>
+        <button class="btn sm" id="reload-all-keys-btn" type="button" title="Relire toutes les clés depuis js/config.local.js">↻ Actualiser depuis config.local.js</button>
+      </div>
+
+      <hr class="sep" />
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <div>
+          <h3 style="font-size:14px; margin:0;">Semestres &amp; Cycles (EV-09)</h3>
+          <p style="font-size:12px; color:var(--muted); margin:4px 0 0;">
+            Crée, active, modifie ou archive tes semestres et années académiques sans perdre les données précédentes.
+          </p>
+        </div>
+        <button class="btn sm primary" id="ws-new-semester-btn" type="button">＋ Nouveau semestre / cycle</button>
+      </div>
+      <div id="ws-semesters-list" class="workspace-list"></div>
+
+      <hr class="sep" />
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <div>
+          <h3 style="font-size:14px; margin:0;">Profil d’établissement &amp; Niveau (EV-10)</h3>
+          <p style="font-size:12px; color:var(--muted); margin:4px 0 0;">
+            Adapte les libellés, les filtres d’emploi du temps et le contexte IA à ton établissement, niveau ou filière.
+          </p>
+        </div>
+        <button class="btn sm" id="ws-wizard-btn" type="button">🧭 Assistant de configuration</button>
+      </div>
+      <div class="grid cols-2" style="margin-top:10px;">
+        <div class="field">
+          <label class="field-label" for="p-preset">Modèle prédéfini</label>
+          <div style="display:flex; gap:6px;">
+            <select id="p-preset" style="flex:1;"></select>
+            <button type="button" class="btn sm" id="p-apply-preset-btn">Appliquer</button>
+          </div>
+        </div>
+        <div class="field">
+          <label class="field-label" for="p-edt-adapter">Adaptateur d’emploi du temps</label>
+          <select id="p-edt-adapter">
+            <option value="generic">Générique (tout établissement — CSV / ICS / Excel)</option>
+            <option value="ecc">ECC Casablanca (groupes TD/Langues &amp; électifs DI-3)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label class="field-label" for="p-app-name">Nom de la plateforme</label>
+          <input type="text" id="p-app-name" placeholder="EducMaths" />
+        </div>
+        <div class="field">
+          <label class="field-label" for="p-student-name">Prénom / Nom (accueil)</label>
+          <input type="text" id="p-student-name" placeholder="Ex. Prénom Nom" />
+        </div>
+        <div class="field">
+          <label class="field-label" for="p-institution">Établissement</label>
+          <input type="text" id="p-institution" placeholder="Ex. Université, Lycée, École..." />
+        </div>
+        <div class="field">
+          <label class="field-label" for="p-institution-short">Libellé court (barre supérieure)</label>
+          <input type="text" id="p-institution-short" placeholder="Ex. L3 Maths" />
+        </div>
+        <div class="field">
+          <label class="field-label" for="p-level">Niveau / Cycle</label>
+          <input type="text" id="p-level" placeholder="Ex. Cycle ingénieur, Licence 3, Terminale" />
+        </div>
+        <div class="field">
+          <label class="field-label" for="p-track">Filière / Spécialité</label>
+          <input type="text" id="p-track" placeholder="Ex. Mathématiques appliquées" />
+        </div>
+        <div class="field">
+          <label class="field-label" for="p-domain-label">Libellé indicateur principal</label>
+          <input type="text" id="p-domain-label" placeholder="Ex. Maths, Cours, Sciences" />
+        </div>
+        <div class="field">
+          <label class="field-label" for="p-highlight-keywords">Mots-clés mis en valeur dans l’EDT (virgules)</label>
+          <input type="text" id="p-highlight-keywords" placeholder="Ex. maths, analyse, algèbre" />
+        </div>
+      </div>
+      <div class="field">
+        <label class="field-label" for="p-ai-persona">Contexte pédagogique envoyé à l’IA</label>
+        <input type="text" id="p-ai-persona" placeholder="Ex. un étudiant en Licence 3 de mathématiques" />
+      </div>
+      <div class="field">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+          <label class="field-label" style="margin:0;">Filtres de groupes EDT</label>
+          <button type="button" class="btn sm ghost" id="p-add-group-filter-btn">＋ Ajouter un filtre</button>
+        </div>
+        <div id="p-group-filters-list"></div>
+      </div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;">
+        <button class="btn primary sm" id="p-save-profile-btn" type="button">Enregistrer le profil</button>
+        <button class="btn sm" id="p-export-pack-btn" type="button">⬇️ Exporter un pack de profil (.json)</button>
+        <label class="btn sm" style="cursor:pointer;">
+          ⬆️ Importer un pack de profil (.json)
+          <input type="file" id="p-import-pack-input" accept=".json" style="display:none;" />
+        </label>
+      </div>
+
+      <hr class="sep" />
+      <h3 style="font-size:14px;">Index RAG (recherche dans les cours)</h3>
+      <p style="font-size:12px; color:var(--muted); line-height:1.5;">
+        Recherche hybride locale (SQLite FTS5 BM25 + embeddings Ollama local ou Gemini mis en cache dans <code>data/rag_index.sqlite</code>) sur tes PDF, notes et résumés de <code id="rag-library-dir-label">dossier actif</code>. Les extraits déjà vectorisés ne sont jamais recalculés.
+      </p>
+      <div id="rag-status-text" style="font-size:12px; color:var(--muted); margin-bottom:8px;">Vérification de l’index RAG…</div>
+      <div class="field" style="max-width:340px; margin-bottom:8px;">
+        <label class="field-label" for="rag-embed-provider">Moteur d’embeddings</label>
+        <select id="rag-embed-provider">
+          <option value="ollama">Ollama local (nomic-embed-text — illimité, hors-ligne)</option>
+          <option value="gemini">Gemini (gemini-embedding-001 — reprise par lots)</option>
+        </select>
+      </div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <button class="btn sm" id="rag-reindex-btn" type="button">↻ Réindexer les fichiers</button>
+        <button class="btn sm" id="rag-embed-btn" type="button">✨ Calculer les embeddings manquants</button>
+      </div>
+
+      <hr class="sep" />
+      <h3 style="font-size:14px;">Sauvegarde de mes données</h3>
+      <p style="font-size:12px; color:var(--muted);">
+        Tes données (progression, résumés, TDs, corrections, résultats de tests, historique de chat) sont stockées
+        localement sur ton ordinateur dans <code>data/educmaths.sqlite</code> (via <code>outils/serveur.py</code>) et
+        sont donc partagées entre tous les navigateurs de cette machine. Le cache du navigateur (IndexedDB) ne sert que
+        de relais hors-ligne. Exporte régulièrement une sauvegarde JSON pour conserver une archive ou transférer tes
+        données vers une autre machine ou branche.
+      </p>
+      <div style="display:flex; gap:8px;">
+        <button class="btn sm" id="export-data-btn">⬇️ Exporter une sauvegarde</button>
+        <label class="btn sm" style="cursor:pointer;">
+          ⬆️ Importer une sauvegarde
+          <input type="file" id="import-data-input" accept=".json" style="display:none;" />
+        </label>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script src="js/data-schedule.js"></script>
+<script src="js/data-subjects.js"></script>
+<script src="js/data-library.js"></script>
+<script src="js/data-quizzes.js"></script>
+<script src="js/db.js"></script>
+<script src="js/workspace-config.js"></script>
+<script src="js/date-utils.js"></script>
+<script src="js/config.local.js"></script>
+<script src="js/claude-api.js"></script>
+<script src="js/ai-gemini.js"></script>
+<script src="js/ai-mistral.js"></script>
+<script src="js/ai-nvidia.js"></script>
+<script src="js/ai-groq.js"></script>
+<script src="js/ai-providers.js"></script>
+<script src="js/stats.js"></script>
+<script src="vendor/katex/katex.min.js"></script>
+<script src="vendor/katex/auto-render.min.js"></script>
+<script src="js/common.js"></script>
+<script src="js/router.js"></script>
+<script src="js/global-search.js"></script>
+<script src="js/rag-client.js"></script>
+<script src="js/context-chat.js"></script>
+<script src="js/app-reglages.js"></script>
+</body>
+</html>

@@ -1,0 +1,708 @@
+/* ============================================================
+   EducMaths — logique de la page Réglages
+   ============================================================ */
+
+(function () {
+let MOUNT_SEQ = 0;
+
+function updateProviderFieldsVisibility() {
+  const provider = document.getElementById("s-provider")?.value;
+  if (!provider) return;
+  document.querySelectorAll("[data-provider-fields]").forEach((el) => {
+    el.style.display = el.dataset.providerFields === provider ? "" : "none";
+  });
+}
+
+let draftGroupFilters = [];
+
+function renderGroupFiltersEditor() {
+  const box = document.getElementById("p-group-filters-list");
+  if (!box) return;
+  if (!draftGroupFilters.length) {
+    box.innerHTML = '<div style="font-size:12px; color:var(--muted); margin-top:4px;">Aucun filtre de groupe configuré (tous les créneaux sont affichés).</div>';
+    return;
+  }
+  box.innerHTML = draftGroupFilters.map((f, idx) => `
+    <div class="group-filter-row" data-gf-idx="${idx}">
+      <input type="text" data-gf-field="label" value="${EM_COMMON.escapeHtml(f.label || "")}" placeholder="Libellé (ex. TD/TP)" />
+      <input type="text" data-gf-field="pattern" value="${EM_COMMON.escapeHtml(f.pattern || "")}" placeholder="Regex avec groupe (ex. ^TD\\s*(\\d))" />
+      <input type="text" data-gf-field="options" value="${EM_COMMON.escapeHtml((f.options || []).map((o) => o.value ?? o).join(", "))}" placeholder="Options (ex. 1, 2, 3, A, B)" />
+      <button type="button" class="btn sm danger" data-gf-remove="${idx}" title="Supprimer ce filtre">✕</button>
+    </div>
+  `).join("");
+  box.querySelectorAll("[data-gf-idx]").forEach((row) => {
+    const idx = Number(row.dataset.gfIdx);
+    row.querySelectorAll("[data-gf-field]").forEach((inp) => {
+      inp.addEventListener("input", () => {
+        const field = inp.dataset.gfField;
+        if (field === "options") {
+          draftGroupFilters[idx].options = inp.value
+            .split(",")
+            .map((v) => v.trim())
+            .filter(Boolean)
+            .map((v) => ({ value: v, label: `Groupe ${v}` }));
+        } else {
+          draftGroupFilters[idx][field] = inp.value;
+        }
+      });
+    });
+  });
+  box.querySelectorAll("[data-gf-remove]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      draftGroupFilters.splice(Number(btn.dataset.gfRemove), 1);
+      renderGroupFiltersEditor();
+    });
+  });
+}
+
+function fillProfileFormFields(profile) {
+  if (!profile) return;
+  const setVal = (id, val) => { const el = document.getElementById(id); if (el) el.value = val ?? ""; };
+  setVal("p-app-name", profile.appName || "EducMaths");
+  setVal("p-student-name", profile.studentName || "");
+  setVal("p-institution", profile.institution || "");
+  setVal("p-institution-short", profile.institutionShort || "");
+  setVal("p-level", profile.level || "");
+  setVal("p-track", profile.track || "");
+  setVal("p-domain-label", profile.domainLabel || "Général");
+  setVal("p-edt-adapter", profile.edtAdapter || "generic");
+  setVal("p-ai-persona", profile.aiPersona || "");
+  setVal("p-highlight-keywords", (profile.highlightKeywords || []).join(", "));
+  const presetSel = document.getElementById("p-preset");
+  if (presetSel && window.EM_WORKSPACE?.BUILTIN_PROFILE_PRESETS) {
+    presetSel.innerHTML = Object.values(window.EM_WORKSPACE.BUILTIN_PROFILE_PRESETS)
+      .map((p) => `<option value="${EM_COMMON.escapeHtml(p.id)}">${EM_COMMON.escapeHtml(p.label)}</option>`)
+      .join("");
+    presetSel.value = window.EM_WORKSPACE.BUILTIN_PROFILE_PRESETS[profile.id] ? profile.id : "generique";
+  }
+  draftGroupFilters = JSON.parse(JSON.stringify(profile.groupFilters || []));
+  renderGroupFiltersEditor();
+}
+
+async function renderSemestersListUI() {
+  const box = document.getElementById("ws-semesters-list");
+  if (!box || !window.EM_WORKSPACE) return;
+  const semesters = await window.EM_WORKSPACE.getSemesters();
+  const active = await window.EM_WORKSPACE.getActiveSemester();
+  box.innerHTML = semesters.map((sem) => {
+    const isActive = sem.id === active.id;
+    return `
+      <div class="workspace-item ${isActive ? "is-active" : ""}" data-sem-id="${EM_COMMON.escapeHtml(sem.id)}">
+        <div class="workspace-item-main">
+          <div class="workspace-item-title">
+            <span>${EM_COMMON.escapeHtml(sem.label)} (${EM_COMMON.escapeHtml(sem.code)})</span>
+            ${isActive ? '<span class="profile-badge is-primary">Actif</span>' : ""}
+            ${sem.archived ? '<span class="profile-badge">📦 Archivé</span>' : ""}
+          </div>
+          <div class="workspace-item-meta">
+            ${[sem.cycle, sem.academicYear, `Rentrée : ${sem.startDate || "—"}`, `Dossier : ${sem.libraryDir}/`].filter(Boolean).map(EM_COMMON.escapeHtml).join(" · ")}
+          </div>
+        </div>
+        <div class="workspace-item-actions">
+          ${!isActive ? `<button type="button" class="btn sm primary" data-sem-activate="${EM_COMMON.escapeHtml(sem.id)}">Activer</button>` : ""}
+          <button type="button" class="btn sm" data-sem-archive="${EM_COMMON.escapeHtml(sem.id)}" data-sem-next-archived="${!sem.archived}">${sem.archived ? "Désarchiver" : "Archiver"}</button>
+          ${semesters.length > 1 ? `<button type="button" class="btn sm danger" data-sem-delete="${EM_COMMON.escapeHtml(sem.id)}">Supprimer</button>` : ""}
+        </div>
+      </div>
+    `;
+  }).join("");
+
+  box.querySelectorAll("[data-sem-activate]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      try {
+        await window.EM_WORKSPACE.switchSemester(btn.dataset.semActivate, { syncLibrary: true });
+        await loadWorkspaceSettingsUI();
+        EM_COMMON.toast("Semestre activé ✅");
+      } catch (err) {
+        EM_COMMON.toast(`⚠️ ${err.message}`, 5000);
+      }
+    });
+  });
+  box.querySelectorAll("[data-sem-archive]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      try {
+        const nextVal = btn.dataset.semNextArchived === "true";
+        await window.EM_WORKSPACE.setSemesterArchived(btn.dataset.semArchive, nextVal);
+        await loadWorkspaceSettingsUI();
+        EM_COMMON.toast(nextVal ? "Semestre archivé 📦" : "Semestre désarchivé ✅");
+      } catch (err) {
+        EM_COMMON.toast(`⚠️ ${err.message}`, 5000);
+      }
+    });
+  });
+  box.querySelectorAll("[data-sem-delete]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!confirm("Supprimer ce semestre de la plateforme (les fichiers locaux sur disque ne sont pas supprimés) ?")) return;
+      try {
+        await window.EM_WORKSPACE.deleteSemester(btn.dataset.semDelete);
+        await loadWorkspaceSettingsUI();
+        EM_COMMON.toast("Semestre supprimé ✅");
+      } catch (err) {
+        EM_COMMON.toast(`⚠️ ${err.message}`, 5000);
+      }
+    });
+  });
+}
+
+async function loadWorkspaceSettingsUI() {
+  if (!window.EM_WORKSPACE) return;
+  await window.EM_WORKSPACE.ensureInitialized();
+  const sem = await window.EM_WORKSPACE.getActiveSemester();
+  const profile = await window.EM_WORKSPACE.getProfile();
+  const startLabel = document.getElementById("s-semester-start-label");
+  if (startLabel) startLabel.textContent = `Date de rentrée (${sem.code || sem.label})`;
+  const startInput = document.getElementById("s-semester-start");
+  if (startInput && sem.startDate) startInput.value = sem.startDate;
+  const ragDirLabel = document.getElementById("rag-library-dir-label");
+  if (ragDirLabel) ragDirLabel.textContent = `${sem.libraryDir}/`;
+  await renderSemestersListUI();
+  fillProfileFormFields(profile);
+}
+
+async function loadSettings() {
+  document.getElementById("s-provider").value = await EM_AI.getAIProvider();
+  const aiAutoFallback = document.getElementById("s-ai-auto-fallback");
+  if (aiAutoFallback && typeof EM_AI.getAutoFallbackEnabled === "function") {
+    aiAutoFallback.checked = await EM_AI.getAutoFallbackEnabled();
+  }
+  document.getElementById("s-apikey").value = await EM_CLAUDE.claudeApiKey();
+  document.getElementById("s-model").value = await EM_DB.getSetting("claude_model", EM_CLAUDE.DEFAULT_MODEL);
+  document.getElementById("s-gemini-apikey").value = await EM_GEMINI.geminiApiKey();
+  document.getElementById("s-gemini-model").value = await EM_DB.getSetting("gemini_model", EM_GEMINI.DEFAULT_MODEL);
+  const geminiAudioInput = document.getElementById("s-gemini-audio-model");
+  if (geminiAudioInput) {
+    geminiAudioInput.value = await EM_DB.getSetting("gemini_audio_model", EM_GEMINI.DEFAULT_AUDIO_MODEL || "gemini-3.1-flash-lite");
+  }
+  const geminiHeavyInput = document.getElementById("s-gemini-heavy-model");
+  if (geminiHeavyInput) {
+    geminiHeavyInput.value = await EM_DB.getSetting("gemini_heavy_model", "");
+  }
+  const geminiAutoFallback = document.getElementById("s-gemini-auto-fallback");
+  if (geminiAutoFallback) {
+    geminiAutoFallback.checked = (await EM_DB.getSetting("gemini_auto_fallback", true)) !== false;
+  }
+  const geminiLiveModelInput = document.getElementById("s-gemini-live-model");
+  if (geminiLiveModelInput) {
+    geminiLiveModelInput.value = await EM_DB.getSetting("gemini_live_model", EM_GEMINI.DEFAULT_LIVE_MODEL || "gemini-transcribe-live-1");
+  }
+  const geminiLiveModeSelect = document.getElementById("s-gemini-live-mode");
+  if (geminiLiveModeSelect) {
+    geminiLiveModeSelect.value = await EM_DB.getSetting("gemini_live_mode", "smart");
+  }
+  document.getElementById("s-mistral-apikey").value = await EM_MISTRAL.mistralApiKey();
+  document.getElementById("s-mistral-model").value = await EM_DB.getSetting("mistral_model", EM_MISTRAL.DEFAULT_MODEL);
+  document.getElementById("s-nvidia-apikey").value = await EM_NVIDIA.nvidiaApiKey();
+  document.getElementById("s-nvidia-model").value = await EM_DB.getSetting("nvidia_model", EM_NVIDIA.DEFAULT_MODEL);
+  const nvidiaAsrInput = document.getElementById("s-nvidia-asr-model");
+  if (nvidiaAsrInput) {
+    nvidiaAsrInput.value = await EM_DB.getSetting("nvidia_asr_model", EM_NVIDIA.DEFAULT_ASR_MODEL || "openai/whisper-large-v3");
+  }
+  const groqKeyInput = document.getElementById("s-groq-apikey");
+  if (groqKeyInput && window.EM_GROQ) {
+    groqKeyInput.value = await EM_GROQ.groqApiKey();
+  }
+  const groqModelInput = document.getElementById("s-groq-model");
+  if (groqModelInput && window.EM_GROQ) {
+    groqModelInput.value = await EM_DB.getSetting("groq_model", EM_GROQ.DEFAULT_MODEL);
+  }
+  const groqAsrInput = document.getElementById("s-groq-asr-model");
+  if (groqAsrInput && window.EM_GROQ) {
+    groqAsrInput.value = await EM_DB.getSetting("groq_asr_model", EM_GROQ.DEFAULT_ASR_MODEL || "whisper-large-v3-turbo");
+  }
+  updateProviderFieldsVisibility();
+  document.getElementById("s-semester-start").value = await EM_DATE.getSemesterStart();
+  document.getElementById("s-td-count").value = await EM_DB.getSetting("default_td_slots", 3);
+  await loadWorkspaceSettingsUI();
+}
+
+let isSavingSettings = false;
+
+async function saveSettings() {
+  if (isSavingSettings) return;
+  isSavingSettings = true;
+  const saveBtn = document.getElementById("save-settings-btn");
+  const originalLabel = saveBtn ? saveBtn.textContent : "";
+  if (saveBtn) {
+    saveBtn.disabled = true;
+    saveBtn.textContent = "Enregistrement…";
+  }
+  try {
+    const entries = {
+      ai_provider: document.getElementById("s-provider").value,
+      claude_api_key: document.getElementById("s-apikey").value.trim(),
+      claude_model: document.getElementById("s-model").value,
+      gemini_api_key: document.getElementById("s-gemini-apikey").value.trim(),
+      gemini_model: document.getElementById("s-gemini-model").value.trim() || EM_GEMINI.DEFAULT_MODEL,
+      mistral_api_key: document.getElementById("s-mistral-apikey").value.trim(),
+      mistral_model: document.getElementById("s-mistral-model").value.trim() || EM_MISTRAL.DEFAULT_MODEL,
+      nvidia_api_key: document.getElementById("s-nvidia-apikey").value.trim(),
+      nvidia_model: document.getElementById("s-nvidia-model").value.trim() || EM_NVIDIA.DEFAULT_MODEL,
+      groq_api_key: document.getElementById("s-groq-apikey")?.value.trim() || "",
+      groq_model: document.getElementById("s-groq-model")?.value.trim() || (window.EM_GROQ ? EM_GROQ.DEFAULT_MODEL : "openai/gpt-oss-120b"),
+      semestre_start: document.getElementById("s-semester-start").value.trim() || EM_DATE.DEFAULT_SEMESTER_START,
+      default_td_slots: Number(document.getElementById("s-td-count").value) || 3,
+    };
+    const geminiAudioInput = document.getElementById("s-gemini-audio-model");
+    if (geminiAudioInput) {
+      entries.gemini_audio_model = geminiAudioInput.value.trim() || EM_GEMINI.DEFAULT_AUDIO_MODEL || "gemini-3.1-flash-lite";
+    }
+    const geminiHeavyInput = document.getElementById("s-gemini-heavy-model");
+    if (geminiHeavyInput) {
+      entries.gemini_heavy_model = geminiHeavyInput.value.trim();
+    }
+    const geminiAutoFallback = document.getElementById("s-gemini-auto-fallback");
+    if (geminiAutoFallback) {
+      entries.gemini_auto_fallback = Boolean(geminiAutoFallback.checked);
+    }
+    const geminiLiveModelInput = document.getElementById("s-gemini-live-model");
+    if (geminiLiveModelInput) {
+      entries.gemini_live_model = geminiLiveModelInput.value.trim() || EM_GEMINI.DEFAULT_LIVE_MODEL || "gemini-transcribe-live-1";
+    }
+    const geminiLiveModeSelect = document.getElementById("s-gemini-live-mode");
+    if (geminiLiveModeSelect) {
+      entries.gemini_live_mode = geminiLiveModeSelect.value || "smart";
+    }
+    const nvidiaAsrInput = document.getElementById("s-nvidia-asr-model");
+    if (nvidiaAsrInput) {
+      entries.nvidia_asr_model = nvidiaAsrInput.value.trim() || EM_NVIDIA.DEFAULT_ASR_MODEL || "openai/whisper-large-v3";
+    }
+    const groqAsrInput = document.getElementById("s-groq-asr-model");
+    if (groqAsrInput) {
+      entries.groq_asr_model = groqAsrInput.value.trim() || (window.EM_GROQ ? EM_GROQ.DEFAULT_ASR_MODEL : "whisper-large-v3-turbo");
+    }
+    const aiAutoFallback = document.getElementById("s-ai-auto-fallback");
+    if (aiAutoFallback) {
+      entries.ai_auto_fallback = Boolean(aiAutoFallback.checked);
+    }
+    await EM_DB.setSettings(entries);
+    if (window.EM_WORKSPACE) {
+      const activeSem = await window.EM_WORKSPACE.getActiveSemester();
+      if (activeSem && entries.semestre_start && activeSem.startDate !== entries.semestre_start) {
+        await window.EM_WORKSPACE.updateSemester(activeSem.id, { startDate: entries.semestre_start });
+      }
+    }
+    const keyUpdates = {
+      claude: entries.claude_api_key,
+      gemini: entries.gemini_api_key,
+      mistral: entries.mistral_api_key,
+      nvidia: entries.nvidia_api_key,
+      groq: entries.groq_api_key,
+    };
+    const syncRes = typeof EM_COMMON.saveConfigLocalKeys === "function"
+      ? await EM_COMMON.saveConfigLocalKeys(keyUpdates)
+      : { ok: false, offline: true };
+    if (typeof document !== "undefined") {
+      document.dispatchEvent(new CustomEvent("em:apikeyschange"));
+    }
+    if (syncRes.ok) {
+      EM_COMMON.toast("Réglages enregistrés et clés synchronisées avec js/config.local.js ✅");
+    } else if (syncRes.offline) {
+      EM_COMMON.toast("Réglages enregistrés dans le navigateur (serveur local arrêté : js/config.local.js non mis à jour) ⚠️", 5000);
+    } else {
+      EM_COMMON.toast(`Réglages enregistrés, mais échec de synchro js/config.local.js : ${syncRes.error || "erreur"}`, 5000);
+    }
+  } catch (err) {
+    EM_COMMON.toast("Échec de l'enregistrement des réglages : " + (err?.message || err), 5000);
+  } finally {
+    isSavingSettings = false;
+    if (saveBtn) {
+      saveBtn.disabled = false;
+      saveBtn.textContent = originalLabel || "Enregistrer les réglages";
+    }
+  }
+}
+
+const RELOAD_KEY_SETTING = { claude: "claude_api_key", gemini: "gemini_api_key", mistral: "mistral_api_key", nvidia: "nvidia_api_key", groq: "groq_api_key" };
+const RELOAD_KEY_INPUT = { claude: "s-apikey", gemini: "s-gemini-apikey", mistral: "s-mistral-apikey", nvidia: "s-nvidia-apikey", groq: "s-groq-apikey" };
+
+async function reloadKeyFromConfig(provider) {
+  const fresh = typeof EM_COMMON.fetchConfigLocalKeys === "function"
+    ? await EM_COMMON.fetchConfigLocalKeys()
+    : { keys: window.EM_DEFAULT_KEYS || {} };
+  const value = String(fresh.keys?.[provider] || "").trim();
+  if (!value) {
+    EM_COMMON.toast(`⚠️ Aucune clé ${provider} dans js/config.local.js`);
+    return;
+  }
+  await EM_DB.setSetting(RELOAD_KEY_SETTING[provider], value);
+  const input = document.getElementById(RELOAD_KEY_INPUT[provider]);
+  if (input) input.value = value;
+  document.dispatchEvent(new CustomEvent("em:apikeyschange"));
+  EM_COMMON.toast(`Clé ${provider} synchronisée depuis js/config.local.js ✅`);
+}
+
+async function reloadAllKeysFromConfig() {
+  const fresh = typeof EM_COMMON.fetchConfigLocalKeys === "function"
+    ? await EM_COMMON.fetchConfigLocalKeys()
+    : { ok: false, keys: window.EM_DEFAULT_KEYS || {} };
+  const entries = {};
+  const updated = [];
+  for (const [provider, settingKey] of Object.entries(RELOAD_KEY_SETTING)) {
+    const fileVal = String(fresh.keys?.[provider] || "").trim();
+    const curVal = String((await EM_DB.getSetting(settingKey, "")) || "").trim();
+    if (fileVal !== curVal) {
+      entries[settingKey] = fileVal;
+      updated.push(provider);
+    }
+    const input = document.getElementById(RELOAD_KEY_INPUT[provider]);
+    if (input) input.value = fileVal;
+  }
+  if (Object.keys(entries).length) {
+    await EM_DB.setSettings(entries);
+    document.dispatchEvent(new CustomEvent("em:apikeyschange"));
+    EM_COMMON.toast(`Clés synchronisées depuis js/config.local.js (${updated.join(", ")}) ✅`);
+  } else {
+    document.dispatchEvent(new CustomEvent("em:apikeyschange"));
+    EM_COMMON.toast("Les clés sont déjà synchronisées avec js/config.local.js ✅");
+  }
+}
+
+async function refreshApiKeyInputsFromDb() {
+  for (const [provider, settingKey] of Object.entries(RELOAD_KEY_SETTING)) {
+    const input = document.getElementById(RELOAD_KEY_INPUT[provider]);
+    if (!input) continue;
+    input.value = String((await EM_DB.getSetting(settingKey, "")) || "").trim();
+  }
+}
+
+const FULL_ASSISTANT_SUGGESTIONS_KEY = "assistant_full_suggestions";
+let suggestionsBusy = false;
+
+async function regenerateAssistantSuggestions(statusElement = null) {
+  if (suggestionsBusy) return;
+  suggestionsBusy = true;
+  const settingsBtn = document.getElementById("settings-regenerate-suggestions-btn");
+  if (settingsBtn) settingsBtn.disabled = true;
+  if (statusElement) statusElement.textContent = "Affinage en cours…";
+  try {
+    const existing = await EM_DB.getSetting(FULL_ASSISTANT_SUGGESTIONS_KEY, []);
+    const msgs = (await EM_DB.DB.getAll("chat")).sort((a, b) => (a.ts || 0) - (b.ts || 0));
+    const history = msgs.slice(-12).map((m) => ({ role: m.role, content: m.content }));
+    const suggestions = await EM_AI.generateSuggestions({
+      blocks: [],
+      history,
+      existing: Array.isArray(existing) ? existing : [],
+      count: 5,
+      cacheKey: "suggestions::assistant-full",
+    });
+    if (suggestions.length) {
+      await EM_DB.setSetting(FULL_ASSISTANT_SUGGESTIONS_KEY, suggestions);
+    }
+    if (statusElement) statusElement.textContent = suggestions.length ? "Suggestions affinées ✅" : "Impossible d’affiner les suggestions.";
+  } catch (err) {
+    if (statusElement) statusElement.textContent = `Échec : ${err.message}`;
+  } finally {
+    suggestionsBusy = false;
+    if (settingsBtn) settingsBtn.disabled = false;
+  }
+}
+
+let ragPollTimer = null;
+let workspaceChangeHandler = null;
+let apiKeysChangeHandler = null;
+
+async function mount() {
+  const seq = ++MOUNT_SEQ;
+  EM_COMMON.ensureSidebar("settings");
+  document.title = "EducMaths — Réglages";
+  await loadSettings();
+  if (seq !== MOUNT_SEQ) return;
+
+  let ragWasEmbedding = false;
+  const stopRagPolling = () => {
+    if (ragPollTimer) {
+      clearInterval(ragPollTimer);
+      ragPollTimer = null;
+    }
+  };
+  const ensureRagPolling = () => {
+    if (ragPollTimer) return;
+    ragPollTimer = setInterval(() => {
+      if (!document.getElementById("rag-status-text")) {
+        stopRagPolling();
+        return;
+      }
+      if (document.hidden) return;
+      refreshRagStatus();
+    }, 10000);
+  };
+
+  async function refreshRagStatus() {
+    const statusEl = document.getElementById("rag-status-text");
+    const providerSel = document.getElementById("rag-embed-provider");
+    const embedBtn = document.getElementById("rag-embed-btn");
+    const reindexBtn = document.getElementById("rag-reindex-btn");
+    if (!statusEl || !window.EM_RAG?.getStatus) return;
+    try {
+      const st = await window.EM_RAG.getStatus();
+      const byModel = st.embeddedByModel || {};
+      const ollamaCount = byModel[`ollama:${st.ollamaModel || "nomic-embed-text"}`] || 0;
+      const geminiCount = byModel[st.embeddingModel || "gemini-embedding-001"] || 0;
+      if (providerSel && !providerSel.dataset.userChanged) {
+        providerSel.value = st.ollamaAvailable ? "ollama" : "gemini";
+      }
+      const selected = providerSel ? providerSel.value : (st.ollamaAvailable ? "ollama" : "gemini");
+      const activeCount = selected === "ollama" ? ollamaCount : geminiCount;
+      const embPct = st.totalChunks ? Math.round((activeCount / st.totalChunks) * 100) : 0;
+      const stateTag = st.indexing ? "Indexation en cours…" : st.embedding ? "Calcul des embeddings en arrière-plan…" : st.ready ? "Prêt" : "Non indexé";
+      const ollamaTag = st.ollamaAvailable
+        ? (st.ollamaHasModel ? "Ollama prêt (nomic-embed-text)" : "Ollama détecté (modèle nomic-embed-text à télécharger)")
+        : "Ollama non détecté";
+      statusEl.textContent = `${stateTag} — ${st.indexedFiles} fichier(s) · ${st.totalChunks} extrait(s) · ${activeCount} vecteur(s) ${selected === "ollama" ? "Ollama" : "Gemini"} (${embPct} %) · ${ollamaTag}.`;
+
+      if (st.embedding || st.indexing) {
+        if (embedBtn) {
+          embedBtn.disabled = true;
+          embedBtn.textContent = "⏳ Vectorisation en cours…";
+        }
+        if (reindexBtn) reindexBtn.disabled = true;
+        ragWasEmbedding = Boolean(st.embedding);
+        ensureRagPolling();
+      } else {
+        stopRagPolling();
+        if (embedBtn) {
+          embedBtn.disabled = false;
+          embedBtn.textContent = "✨ Calculer les embeddings manquants";
+        }
+        if (reindexBtn) reindexBtn.disabled = false;
+        if (ragWasEmbedding) {
+          ragWasEmbedding = false;
+          EM_COMMON.toast(`Embeddings ${selected === "ollama" ? "Ollama" : "Gemini"} : ${activeCount} / ${st.totalChunks} vecteur(s) (${embPct} %) ✅`, 4500);
+        }
+      }
+    } catch (_) {
+      stopRagPolling();
+      statusEl.textContent = "Index RAG indisponible (lance python outils/serveur.py).";
+    }
+  }
+
+  const ragProviderSel = document.getElementById("rag-embed-provider");
+  ragProviderSel?.addEventListener("change", () => {
+    ragProviderSel.dataset.userChanged = "1";
+    refreshRagStatus();
+  });
+  refreshRagStatus();
+
+  const ragReindexBtn = document.getElementById("rag-reindex-btn");
+  const ragEmbedBtn = document.getElementById("rag-embed-btn");
+  ragReindexBtn?.addEventListener("click", async () => {
+    const statusEl = document.getElementById("rag-status-text");
+    ragReindexBtn.disabled = true;
+    if (ragEmbedBtn) ragEmbedBtn.disabled = true;
+    if (statusEl) statusEl.textContent = "Réindexation des fichiers en cours…";
+    try {
+      const res = await window.EM_RAG.reindex({ force: false, embed: false });
+      EM_COMMON.toast(`Index RAG mis à jour : ${res.sync?.indexed || 0} fichier(s) indexé(s) ✅`);
+      await refreshRagStatus();
+    } catch (err) {
+      EM_COMMON.toast(`Échec RAG : ${err.message}`, 5000);
+      await refreshRagStatus();
+    } finally {
+      ragReindexBtn.disabled = false;
+      if (ragEmbedBtn) ragEmbedBtn.disabled = false;
+    }
+  });
+  ragEmbedBtn?.addEventListener("click", async () => {
+    const statusEl = document.getElementById("rag-status-text");
+    const provider = document.getElementById("rag-embed-provider")?.value || "ollama";
+    ragEmbedBtn.disabled = true;
+    ragEmbedBtn.textContent = "⏳ Démarrage…";
+    if (ragReindexBtn) ragReindexBtn.disabled = true;
+    if (statusEl) {
+      statusEl.textContent = provider === "ollama"
+        ? "Lancement de la vectorisation Ollama en arrière-plan (continue même si tu quittes les Réglages)…"
+        : "Lancement de la vectorisation Gemini en arrière-plan (continue même si tu quittes les Réglages)…";
+    }
+    try {
+      const res = await window.EM_RAG.reindex({
+        force: false,
+        embed: true,
+        background: true,
+        embeddingProvider: provider,
+      });
+      if (res.alreadyRunning) {
+        EM_COMMON.toast("Une vectorisation est déjà en cours en arrière-plan sur le serveur.", 4000);
+      } else {
+        EM_COMMON.toast(
+          `Vectorisation ${provider === "ollama" ? "Ollama" : "Gemini"} lancée en arrière-plan — tu peux quitter les Réglages, le calcul continue ✅`,
+          5000,
+        );
+      }
+      ragWasEmbedding = true;
+      ensureRagPolling();
+      await refreshRagStatus();
+    } catch (err) {
+      EM_COMMON.toast(`Échec embeddings : ${err.message}`, 5000);
+      await refreshRagStatus();
+    }
+  });
+
+  document.getElementById("settings-regenerate-suggestions-btn")?.addEventListener("click", () => {
+    regenerateAssistantSuggestions(document.getElementById("settings-suggestions-status"));
+  });
+  document.getElementById("s-provider").addEventListener("change", updateProviderFieldsVisibility);
+  document.getElementById("save-settings-btn").addEventListener("click", saveSettings);
+  document.getElementById("ws-new-semester-btn")?.addEventListener("click", () => {
+    EM_COMMON.openNewSemesterModal?.(async () => {
+      await loadWorkspaceSettingsUI();
+      await refreshRagStatus();
+    });
+  });
+  document.getElementById("ws-wizard-btn")?.addEventListener("click", () => {
+    EM_COMMON.openProfileWizardModal?.(async () => {
+      await loadWorkspaceSettingsUI();
+    });
+  });
+  document.getElementById("p-apply-preset-btn")?.addEventListener("click", async () => {
+    const presetId = document.getElementById("p-preset")?.value;
+    if (!presetId || !window.EM_WORKSPACE) return;
+    const createSubjects = confirm("Appliquer ce modèle de profil ? (OK pour appliquer aussi les matières modèles si le semestre actif est vide, Annuler pour annuler)");
+    if (!createSubjects) return;
+    const updated = await window.EM_WORKSPACE.applyPreset(presetId, { keepStudentName: true, createSubjectsIfEmpty: true });
+    fillProfileFormFields(updated);
+    EM_COMMON.toast("Modèle de profil appliqué ✅");
+  });
+  document.getElementById("p-add-group-filter-btn")?.addEventListener("click", () => {
+    draftGroupFilters.push({
+      id: `grp-${draftGroupFilters.length + 1}`,
+      label: "Groupe",
+      pattern: "^Grp\\s*(\\d+)",
+      options: [{ value: "1", label: "Groupe 1" }, { value: "2", label: "Groupe 2" }],
+      defaultValue: "",
+    });
+    renderGroupFiltersEditor();
+  });
+  document.getElementById("p-save-profile-btn")?.addEventListener("click", async () => {
+    if (!window.EM_WORKSPACE) return;
+    try {
+      const keywords = (document.getElementById("p-highlight-keywords")?.value || "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const updated = await window.EM_WORKSPACE.saveProfile({
+        appName: document.getElementById("p-app-name")?.value.trim() || "EducMaths",
+        studentName: document.getElementById("p-student-name")?.value.trim() || "",
+        institution: document.getElementById("p-institution")?.value.trim() || "",
+        institutionShort: document.getElementById("p-institution-short")?.value.trim() || "",
+        level: document.getElementById("p-level")?.value.trim() || "",
+        track: document.getElementById("p-track")?.value.trim() || "",
+        domainLabel: document.getElementById("p-domain-label")?.value.trim() || "Général",
+        edtAdapter: document.getElementById("p-edt-adapter")?.value || "generic",
+        aiPersona: document.getElementById("p-ai-persona")?.value.trim() || "",
+        highlightKeywords: keywords,
+        groupFilters: draftGroupFilters,
+      });
+      fillProfileFormFields(updated);
+      EM_COMMON.toast("Profil enregistré ✅");
+    } catch (err) {
+      EM_COMMON.toast(`⚠️ ${err.message}`, 5000);
+    }
+  });
+  document.getElementById("p-export-pack-btn")?.addEventListener("click", async () => {
+    if (!window.EM_WORKSPACE) return;
+    const pack = await window.EM_WORKSPACE.exportProfilePack({ includeActiveSemesterTemplate: true });
+    const blob = new Blob([JSON.stringify(pack, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `educmaths-profil-${EM_COMMON.slugify(pack.profile?.institutionShort || pack.profile?.id || "pack")}.json`;
+    a.click();
+    EM_COMMON.toast("Pack de profil exporté (sans données personnelles ni clés API) ✅");
+  });
+  document.getElementById("p-import-pack-input")?.addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file || !window.EM_WORKSPACE) return;
+    try {
+      const text = await EM_DB.fileToText(file);
+      const rawPack = JSON.parse(text);
+      const createSem = Boolean(rawPack.semesterTemplate) && confirm("Créer aussi un nouveau semestre avec les matières de ce pack ? (Annuler = appliquer uniquement au profil)");
+      const res = await window.EM_WORKSPACE.importProfilePack(rawPack, { createSemester: createSem });
+      await loadWorkspaceSettingsUI();
+      EM_COMMON.toast(res.createdSemester ? `Pack importé et semestre ${res.createdSemester.label} créé ✅` : "Pack de profil importé ✅");
+    } catch (err) {
+      EM_COMMON.toast(`⚠️ Import pack impossible : ${err.message}`, 5000);
+    }
+    e.target.value = "";
+  });
+  document.getElementById("reload-all-keys-btn")?.addEventListener("click", reloadAllKeysFromConfig);
+  document.querySelectorAll("[data-reload-key]").forEach((btn) => {
+    btn.addEventListener("click", () => reloadKeyFromConfig(btn.dataset.reloadKey));
+  });
+  apiKeysChangeHandler = () => { refreshApiKeyInputsFromDb().catch(() => {}); };
+  document.addEventListener("em:apikeyschange", apiKeysChangeHandler);
+
+  document.getElementById("export-data-btn").addEventListener("click", async () => {
+    const dump = await EM_DB.exportAllData();
+    const blob = new Blob([JSON.stringify(dump, null, 1)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `educmaths-sauvegarde-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    EM_COMMON.toast("Sauvegarde exportée ✅");
+  });
+
+  document.getElementById("import-data-input").addEventListener("change", async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const approved = window.confirm(
+      "⚠️ L'import de sauvegarde remplace les données locales actuelles. Pour une restauration propre, il est recommandé de vider d'abord les données actuelles. Continuer ?"
+    );
+    if (!approved) {
+      e.target.value = "";
+      return;
+    }
+    try {
+      const text = await EM_DB.fileToText(file);
+      const dump = JSON.parse(text);
+      if (!dump || dump._app !== "educmaths" || !dump.stores || typeof dump.stores !== "object") {
+        throw new Error("Fichier de sauvegarde invalide.");
+      }
+      await EM_DB.replaceAllData(dump);
+      const status = EM_DB.getServerStatus ? EM_DB.getServerStatus() : null;
+      if (status && status.pendingSync) {
+        EM_COMMON.toast("⚠️ Sauvegarde appliquée localement, mais non enregistrée sur le serveur local (vérifie outils/serveur.py).", 6000);
+      } else {
+        EM_COMMON.toast("Sauvegarde importée ✅ — rechargement…");
+        setTimeout(() => window.location.reload(), 600);
+      }
+    } catch (err) {
+      EM_COMMON.toast("Erreur d'import : " + err.message, 5000);
+    }
+    e.target.value = "";
+  });
+
+  if (!workspaceChangeHandler) {
+    workspaceChangeHandler = () => {
+      if (!document.getElementById("settings-card")) return;
+      loadWorkspaceSettingsUI().catch(() => {});
+      refreshRagStatus().catch(() => {});
+    };
+    document.addEventListener("em:semesterchange", workspaceChangeHandler);
+    document.addEventListener("em:workspacechange", workspaceChangeHandler);
+  }
+}
+
+function unmount() {
+  MOUNT_SEQ++;
+  if (ragPollTimer) {
+    clearInterval(ragPollTimer);
+    ragPollTimer = null;
+  }
+  if (workspaceChangeHandler) {
+    document.removeEventListener("em:semesterchange", workspaceChangeHandler);
+    document.removeEventListener("em:workspacechange", workspaceChangeHandler);
+    workspaceChangeHandler = null;
+  }
+  if (apiKeysChangeHandler) {
+    document.removeEventListener("em:apikeyschange", apiKeysChangeHandler);
+    apiKeysChangeHandler = null;
+  }
+}
+
+if (window.EM_ROUTER) {
+  EM_ROUTER.registerPage("reglages.html", { mount, unmount });
+} else {
+  mount();
+}
+})();
