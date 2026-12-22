@@ -214,6 +214,10 @@ async function requestGeminiOnce(apiKey, model, body, { timeoutMs = GEMINI_REQUE
   return { text, raw: data, model, truncated: finishReason === "MAX_TOKENS" };
 }
 
+function isGeminiReasoningModel(model) {
+  return /hydrogen|pro|3\.6-flash|3\.7-flash/i.test(String(model || ""));
+}
+
 /**
  * Appelle l'API Gemini (generateContent), avec routage par tâche et bascule auto sur 503/429.
  */
@@ -230,12 +234,24 @@ async function callGemini({ system, messages, maxTokens = 2048, task = "chat", m
     parts: Array.isArray(m.content) ? m.content.map(blockToGeminiPart) : [{ text: m.content }],
   }));
 
-  const body = { contents, generationConfig: { maxOutputTokens: maxTokens } };
-  if (system) body.systemInstruction = { parts: [{ text: system }] };
+  // Les modèles de raisonnement Gemini (ex. gemini-4-hydrogen, gemini-3.6-flash, pro)
+  // décomptent les tokens de réflexion interne (thought) dans maxOutputTokens.
+  const effectiveMaxTokens = (model) => {
+    const base = Number(maxTokens) || 2048;
+    if (isGeminiReasoningModel(model) && base >= 2000) {
+      return Math.max(base, 16384);
+    }
+    return base;
+  };
+  const buildBody = (model) => {
+    const b = { contents, generationConfig: { maxOutputTokens: effectiveMaxTokens(model) } };
+    if (system) b.systemInstruction = { parts: [{ text: system }] };
+    return b;
+  };
   const reqOpts = { timeoutMs };
 
   try {
-    return await requestGeminiOnce(apiKey, primaryModel, body, reqOpts);
+    return await requestGeminiOnce(apiKey, primaryModel, buildBody(primaryModel), reqOpts);
   } catch (firstErr) {
     if (!autoFallback || (firstErr.status !== 503 && firstErr.status !== 429 && firstErr.status !== 408)) {
       throw firstErr;
@@ -246,7 +262,7 @@ async function callGemini({ system, messages, maxTokens = 2048, task = "chat", m
     if (firstErr.status === 503) {
       await new Promise((resolve) => setTimeout(resolve, 900));
       try {
-        return await requestGeminiOnce(apiKey, primaryModel, body, reqOpts);
+        return await requestGeminiOnce(apiKey, primaryModel, buildBody(primaryModel), reqOpts);
       } catch (retryErr) {
         lastErr = retryErr;
         if (retryErr.status !== 503 && retryErr.status !== 429 && retryErr.status !== 408) throw retryErr;
@@ -259,7 +275,7 @@ async function callGemini({ system, messages, maxTokens = 2048, task = "chat", m
       tried.add(fallbackModel);
       console.info(`[EducMaths IA] ↻ Bascule intra-Gemini : ${primaryModel} → ${fallbackModel} (${lastErr.status})`);
       try {
-        const result = await requestGeminiOnce(apiKey, fallbackModel, body, reqOpts);
+        const result = await requestGeminiOnce(apiKey, fallbackModel, buildBody(fallbackModel), reqOpts);
         if (typeof window !== "undefined" && typeof window.EM_COMMON?.toast === "function") {
           window.EM_COMMON.toast(`⚠️ ${primaryModel} indisponible (${lastErr.status}) → réponse via ${fallbackModel}`, 4500);
         }
