@@ -1565,6 +1565,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             query = str(body.get("query") or "").strip()
             scope = str(body.get("scope") or "all").strip()
             slug = body.get("slug") or None
+            raw_slugs = body.get("slugs")
+            slugs = [str(s).strip() for s in raw_slugs[:200] if str(s or "").strip()] if isinstance(raw_slugs, list) else None
+            raw_rel_paths = body.get("relPaths")
+            rel_paths = [str(p).strip() for p in raw_rel_paths[:200] if str(p or "").strip()] if isinstance(raw_rel_paths, list) else None
             semester_id = str(body.get("semesterId") or "").strip() or None
             raw_lib_dir = str(body.get("libraryDir") or "").strip() or None
             if raw_lib_dir and not workspace_config.is_safe_library_dir(raw_lib_dir):
@@ -1586,6 +1590,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 query=query,
                 scope=scope,
                 slug=slug,
+                slugs=slugs,
+                rel_paths=rel_paths,
                 top_k=top_k,
                 api_key=api_key,
                 use_embeddings=use_embeddings,

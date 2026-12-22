@@ -389,6 +389,37 @@ class TestRagIndex(unittest.TestCase):
         serveur.Handler.do_GET(h)
         self.assertEqual(sent.get("status"), 204)
 
+    def test_selection_scope_supports_mixed_subjects_and_courses(self):
+        rag_index.sync_rag_index(self.repo_root, self.db_path)
+
+        # Sélection mixte : une matière entière (bifurcation) + un seul fichier d'une autre matière (TD1_Sobolev.pdf)
+        res = rag_index.search_rag(
+            self.db_path,
+            "Poincare flambage",
+            scope="selection",
+            slugs=["bifurcation"],
+            rel_paths=["S7-2026-2027/EDP/TD1_Sobolev.pdf"],
+            top_k=10,
+            use_embeddings=False,
+        )
+        returned_paths = {r["relPath"] for r in res["results"]}
+        self.assertIn("S7-2026-2027/Bifurcation/resumes/Flambage.md", returned_paths)
+        self.assertIn("S7-2026-2027/EDP/TD1_Sobolev.pdf", returned_paths)
+        # La note EDP non cochée ne doit PAS apparaître
+        self.assertNotIn("S7-2026-2027/EDP/notes/Cours 1 — Lax-Milgram.md", returned_paths)
+
+        # Sélection vide avec scope="selection" -> aucun résultat
+        empty_res = rag_index.search_rag(
+            self.db_path,
+            "Poincare flambage",
+            scope="selection",
+            slugs=[],
+            rel_paths=[],
+            top_k=10,
+            use_embeddings=False,
+        )
+        self.assertEqual(empty_res["results"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

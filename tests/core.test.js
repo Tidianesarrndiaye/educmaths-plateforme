@@ -225,12 +225,12 @@ assert.equal(dateCtx.EM_DATE.daysUntil('2026-09-02'), expected);
   assert.match(dashSrc, /EM_DB\.getAllSubjects/);
   assert.doesNotMatch(dashSrc, /EM_DB\.getSubjects\(/);
   assert.match(dashSrc, /tab=cartes/);
-  const appCoursSrc = fs.readFileSync('js/app-cours.js', 'utf8');
-  assert.match(appCoursSrc, /renderFlashcardText/);
-  assert.match(appCoursSrc, /EM_COMMON\.renderMath/);
-  assert.match(appCoursSrc, /fc-card/);
-  assert.match(appCoursSrc, /e\.stopPropagation\(\); toggleFlip\(\);/);
-  assert.match(appCoursSrc, /if \(e\.defaultPrevented\) return;/);
+  const fcSrc = fs.readFileSync('js/cours-flashcards.js', 'utf8');
+  assert.match(fcSrc, /renderFlashcardText/);
+  assert.match(fcSrc, /EM_COMMON\.renderMath/);
+  assert.match(fcSrc, /fc-card/);
+  assert.match(fcSrc, /e\.stopPropagation\(\); toggleFlip\(\);/);
+  assert.match(fcSrc, /if \(e\.defaultPrevented\) return;/);
 }
 
 // EV-24) Diagrammes UML / Mermaid (local, sans CDN, repli sûr et saisie manuelle)
@@ -258,6 +258,11 @@ assert.equal(dateCtx.EM_DATE.daysUntil('2026-09-02'), expected);
   assert.equal(diag.sanitizeMermaidSource('%%{init: {"securityLevel":"loose"}}%%\nflowchart TD\n A-->B').ok, false);
   assert.equal(diag.sanitizeMermaidSource('flowchart TD\n  A-->B').ok, true);
   assert.equal(diag.sanitizeMermaidSource('A'.repeat(30001)).ok, false);
+  const pipeLabel = diag.sanitizeMermaidSource(
+    'flowchart LR\n    A["Arrivées (8568 t sur H h)" | "Débit : 8568 / H"] -->|flux| B["Stock (Fosse)" | "Accumulation : I_max"]'
+  );
+  assert.equal(pipeLabel.ok, true);
+  assert.match(pipeLabel.source, /A\["Arrivées \(8568 t sur H h\) — Débit : 8568 \/ H"\] -->\|flux\| B\["Stock \(Fosse\) — Accumulation : I_max"\]/);
   const ph = diag.buildPlaceholderHtml('mermaid', 'flowchart TD\n  A-->B');
   assert.match(ph, /data-diagram-action="toggle-collapse"/);
   assert.ok(ph.indexOf('data-diagram-source') < ph.indexOf('data-diagram-stage'), 'source block must sit directly under header above diagram stage');
@@ -298,10 +303,13 @@ assert.equal(dateCtx.EM_DATE.daysUntil('2026-09-02'), expected);
   assert.match(inlineParenImg, /<img class="md-inline-img" src="S7-2026-2027\/EDP\/notes\/assets\/fig%20\(2\)\.png"/);
   assert.doesNotMatch(commonWithDiag.EM_COMMON.renderMarkdown('![Bad](../secret(2).png)'), /<img/);
 
-  assert.match(commonWithDiag.EM_COMMON.DIAGRAM_INSTRUCTION, /```mermaid/);
-  assert.match(commonWithDiag.EM_COMMON.DIAGRAM_INSTRUCTION, /%%\{init/);
-  assert.match(commonWithDiag.EM_COMMON.DIAGRAM_INSTRUCTION, /xychart-beta/);
-  assert.match(commonWithDiag.EM_COMMON.DIAGRAM_INSTRUCTION, /tableaux importants/i);
+  assert.match(commonWithDiag.EM_COMMON.READER_FORMAT_INSTRUCTION, /```mermaid/);
+  assert.match(commonWithDiag.EM_COMMON.READER_FORMAT_INSTRUCTION, /%%\{init/);
+  assert.match(commonWithDiag.EM_COMMON.READER_FORMAT_INSTRUCTION, /xychart-beta/);
+  assert.match(commonWithDiag.EM_COMMON.READER_FORMAT_INSTRUCTION, /tableaux importants/i);
+  assert.match(commonWithDiag.EM_COMMON.READER_FORMAT_INSTRUCTION, /jamais systématiquement/i);
+  assert.match(commonWithDiag.EM_COMMON.READER_FORMAT_INSTRUCTION, /ne confonds jamais € avec \\in/i);
+  assert.equal(commonWithDiag.EM_COMMON.DIAGRAM_INSTRUCTION, commonWithDiag.EM_COMMON.READER_FORMAT_INSTRUCTION);
   assert.match(commonWithDiag.EM_COMMON.DIAGRAM_FORMAT_INSTRUCTION, /à vérifier/i);
   assert.match(commonWithDiag.EM_COMMON.DIAGRAM_FORMAT_INSTRUCTION, /tableau Markdown/i);
   assert.match(commonWithDiag.EM_COMMON.LATEX_INSTRUCTION, /ne confonds jamais € avec \\in/i);
@@ -321,23 +329,28 @@ assert.equal(dateCtx.EM_DATE.daysUntil('2026-09-02'), expected);
   assert.match(editorSrc, /replace\(\/\\\(\/g, "%28"\)/);
 
   const appCoursSrc = fs.readFileSync('js/app-cours.js', 'utf8');
-  assert.match(appCoursSrc, /findSafeSplitBoundary/);
-  assert.match(appCoursSrc, /includeDiagrams/);
-  assert.match(appCoursSrc, /DIAGRAM_INSTRUCTION/);
+  const formatSrc = fs.readFileSync('js/cours-dictation-format.js', 'utf8');
+  const dictationSrc = fs.readFileSync('js/cours-dictation.js', 'utf8');
+  assert.match(formatSrc, /findSafeSplitBoundary/);
+  assert.match(formatSrc, /includeDiagrams/);
+  assert.match(appCoursSrc, /READER_FORMAT_INSTRUCTION/);
   assert.match(appCoursSrc, /Conserve les tableaux importants du cours/);
-  assert.match(appCoursSrc, /images Markdown !\[\.\.\.\]\(\.\.\.\) et tableaux Markdown/);
+  assert.match(formatSrc, /images Markdown !\[\.\.\.\]\(\.\.\.\) et tableaux Markdown/);
   assert.match(appCoursSrc, /La génération du résumé a atteint la limite de sortie/);
   assert.match(appCoursSrc, /function persistTranscriptSession\(sessionStore, \{ removeIfEmpty = false \} = \{\}\)/);
-  assert.match(appCoursSrc, /else if \(removeIfEmpty\)/);
-  assert.match(appCoursSrc, /persistTranscriptSession\(sessionStore, \{ removeIfEmpty: true \}\)/);
-  assert.match(appCoursSrc, /const NOTE_AUTOSAVE_DELAY_MS = 15000;/);
+  assert.match(formatSrc, /else if \(removeIfEmpty\)/);
+  assert.match(dictationSrc, /persistTranscriptSession\(sessionStore, \{ removeIfEmpty: true \}\)/);
+  const notesSrc = fs.readFileSync('js/cours-notes.js', 'utf8');
+  assert.match(notesSrc, /const NOTE_AUTOSAVE_DELAY_MS = 15000;/);
   assert.match(appCoursSrc, /const RESUME_AUTOSAVE_DELAY_MS = 15000;/);
 
   const assistantSrc = fs.readFileSync('js/app-assistant.js', 'utf8');
-  assert.match(assistantSrc, /DIAGRAM_INSTRUCTION/);
+  assert.match(assistantSrc, /READER_FORMAT_INSTRUCTION/);
+  assert.doesNotMatch(assistantSrc, /DIAGRAM_INSTRUCTION/);
   assert.doesNotMatch(assistantSrc, /att\.file && !att\.data/);
   const ctxChatSrc = fs.readFileSync('js/context-chat.js', 'utf8');
-  assert.match(ctxChatSrc, /DIAGRAM_INSTRUCTION/);
+  assert.match(ctxChatSrc, /READER_FORMAT_INSTRUCTION/);
+  assert.doesNotMatch(ctxChatSrc, /DIAGRAM_INSTRUCTION/);
   assert.doesNotMatch(ctxChatSrc, /attachment\.file && !attachment\.data/);
 
   // export-doc.js : sans diagramme -> synchrone ; avec diagramme -> attend prepareForPrint.

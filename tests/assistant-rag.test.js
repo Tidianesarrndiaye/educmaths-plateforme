@@ -80,17 +80,19 @@ async function run() {
     assert.match(noteEditorSection, /id="undo-format-note-btn"/);
 
     const appCoursSrc = fs.readFileSync('js/app-cours.js', 'utf8');
-    assert.match(appCoursSrc, /sourceType\s*=\s*"transcript"/);
-    assert.match(appCoursSrc, /excludeNoteName\s*=\s*currentNoteName/);
-    assert.match(appCoursSrc, /sourceType:\s*"note"/);
-    assert.match(appCoursSrc, /clearNoteFormatUndoFn/);
-    assert.match(appCoursSrc, /getElementById\("format-note-btn"\)/);
-    assert.match(appCoursSrc, /getElementById\("undo-format-note-btn"\)/);
-    assert.match(appCoursSrc, /\(mise en forme IA\)/);
+    const formatSrc = fs.readFileSync('js/cours-dictation-format.js', 'utf8');
+    const notesSrc = fs.readFileSync('js/cours-notes.js', 'utf8');
+    assert.match(formatSrc, /sourceType\s*=\s*"transcript"/);
+    assert.match(appCoursSrc, /excludeNoteName\s*=\s*EM_COURS_NOTES\.getCurrentNoteName\(\)/);
+    assert.match(notesSrc, /sourceType:\s*"note"/);
+    assert.match(notesSrc, /clearNoteFormatUndoFn/);
+    assert.match(notesSrc, /getElementById\("format-note-btn"\)/);
+    assert.match(notesSrc, /getElementById\("undo-format-note-btn"\)/);
+    assert.match(notesSrc, /\(mise en forme IA\)/);
 
-    // Vérifie le comportement réel de hasTimestampMarkers() extrait de app-cours.js
-    const tsFnMatch = appCoursSrc.match(/function hasTimestampMarkers\(text\)\s*\{[\s\S]*?\n\}/);
-    assert.ok(tsFnMatch, 'hasTimestampMarkers doit exister dans js/app-cours.js');
+    // Vérifie le comportement réel de hasTimestampMarkers() extrait de cours-dictation-format.js
+    const tsFnMatch = formatSrc.match(/function hasTimestampMarkers\(text\)\s*\{[\s\S]*?\n\}/);
+    assert.ok(tsFnMatch, 'hasTimestampMarkers doit exister dans js/cours-dictation-format.js');
     const tsSandbox = {};
     vm.runInNewContext(`${tsFnMatch[0]}; this.hasTimestampMarkers = hasTimestampMarkers;`, tsSandbox);
     assert.strictEqual(tsSandbox.hasTimestampMarkers('- **[0:12]** Introduction'), true);
@@ -207,7 +209,46 @@ async function run() {
     const asstHtml = fs.readFileSync('assistant.html', 'utf8');
     assert.match(asstHtml, /id="assistant-mic-btn"/);
     assert.match(asstHtml, /id="assistant-attach-btn"/);
+    assert.match(asstHtml, /id="ctx-tree"/);
+    assert.match(asstHtml, /id="ctx-tree-search"/);
+    assert.match(asstHtml, /id="ctx-tree-toggle-all"/);
+    assert.match(asstHtml, /id="ctx-tree-clear"/);
+    assert.match(asstHtml, /class="two-col assistant-layout"/);
     assert.match(asstHtml, /<script src="js\/context-chat\.js"><\/script>\s*<script src="js\/app-assistant\.js"><\/script>/);
+
+    const appAsstSrc = fs.readFileSync('js/app-assistant.js', 'utf8');
+    assert.match(appAsstSrc, /em_assistant_ctx_selection/);
+    assert.match(appAsstSrc, /data-ctx-subject/);
+    assert.match(appAsstSrc, /data-ctx-course-key/);
+    assert.match(appAsstSrc, /cb\.indeterminate = !isWhole && checkedCount > 0/);
+    assert.match(appAsstSrc, /ragParams\.scope = "selection"/);
+
+    // Vérifie que EM_RAG.search transmet bien slugs et relPaths pour une sélection mixte
+    let capturedBody = null;
+    const multiRagWin = loadScript('js/rag-client.js', {
+      fetch: async (_url, opts) => {
+        capturedBody = JSON.parse(opts.body);
+        return { ok: true, json: async () => ({ mode: 'bm25', results: [] }) };
+      },
+    }).window;
+    await multiRagWin.EM_RAG.search({
+      query: 'flux stock',
+      scope: 'selection',
+      slugs: ['edp', 'ro'],
+      relPaths: ['S7-2026-2027/Bifurcation/cours1.pdf'],
+      topK: 10,
+    });
+    assert.equal(capturedBody.scope, 'selection');
+    assert.deepEqual(capturedBody.slugs, ['edp', 'ro']);
+    assert.deepEqual(capturedBody.relPaths, ['S7-2026-2027/Bifurcation/cours1.pdf']);
+
+    // Vérifie les garde-fous CSS contre le débordement des diagrammes dans l'assistant
+    const compCss = fs.readFileSync('css/components.css', 'utf8');
+    assert.match(compCss, /\.two-col\s*\{[^}]*minmax\(0,\s*1fr\)/);
+    assert.match(compCss, /\.two-col\s*>\s*\*\s*\{\s*min-width:\s*0;/);
+    const mdCss = fs.readFileSync('css/markdown.css', 'utf8');
+    assert.match(mdCss, /\.em-diagram\s*\{[^}]*max-width:\s*100%/);
+    assert.match(mdCss, /\.em-diagram-head\s*\{[^}]*flex-wrap:\s*wrap/);
 
     const editorSrc = fs.readFileSync('js/editor-enhanced.js', 'utf8');
     assert.match(editorSrc, /data-cmd="table"/);

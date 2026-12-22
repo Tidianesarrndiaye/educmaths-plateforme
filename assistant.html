@@ -25,7 +25,7 @@
       <a href="reglages.html" class="btn sm primary">Configurer dans les Réglages</a>
     </div>
 
-    <div class="two-col">
+    <div class="two-col assistant-layout">
       <div class="chat-col">
         <div class="chat-window" id="chat-window"></div>
         <div class="ai-suggestions" id="ai-suggestions">
@@ -69,15 +69,24 @@
             <input type="checkbox" id="ctx-stats" /> Mes statistiques de progression
           </label>
           <div class="field ctx-course-field">
-            <label class="field-label">Cours de référence (optionnel)</label>
-            <select id="ctx-course"><option value="">— aucun —</option></select>
+            <div class="ctx-tree-header">
+              <label class="field-label" for="ctx-tree-search">Matières &amp; cours (optionnel)</label>
+              <span class="ctx-tree-count" id="ctx-tree-count" hidden>0</span>
+            </div>
+            <div class="ctx-tree-tools">
+              <input type="text" id="ctx-tree-search" class="ctx-tree-search" placeholder="Filtrer matière ou cours…" aria-label="Filtrer les matières et cours" />
+              <button type="button" class="ctx-tree-action-btn" id="ctx-tree-toggle-all" title="Tout déplier" aria-label="Tout déplier">⊞</button>
+              <button type="button" class="ctx-tree-action-btn" id="ctx-tree-clear" title="Tout décocher" aria-label="Tout décocher" hidden>✕</button>
+            </div>
+            <div class="ctx-tree" id="ctx-tree" role="tree" aria-label="Sélection des matières et cours"></div>
+            <div class="ctx-tree-hint" id="ctx-tree-hint" hidden></div>
           </div>
           <div class="field ctx-course-field">
-            <label class="field-label">Recherche RAG (cours, TD, notes)</label>
+            <label class="field-label" for="ctx-rag-scope">Recherche RAG (cours, TD, notes)</label>
             <select id="ctx-rag-scope">
-              <option value="none">Désactivé (cours seul)</option>
-              <option value="subject">📚 Toute la matière du cours</option>
-              <option value="all" id="ctx-rag-all-opt">🌐 Tout le semestre actif</option>
+              <option value="none">Direct (supports cochés)</option>
+              <option value="subject">📚 RAG sur la sélection cochée</option>
+              <option value="all" id="ctx-rag-all-opt">🌐 RAG tout le semestre actif</option>
             </select>
           </div>
           <hr class="sep" />

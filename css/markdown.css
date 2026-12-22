@@ -1,7 +1,7 @@
 /* EducMaths — Rendu Markdown, KaTeX et export imprimable / PDF */
 
 /* ---------- rendu markdown + maths (résumés, corrections, chat, planning IA) ---------- */
-.markdown-body { font-size: 13.5px; line-height: 1.6; max-width: 100%; overflow-x: auto; }
+.markdown-body { font-size: 13.5px; line-height: 1.6; max-width: 100%; min-width: 0; overflow-x: auto; }
 .markdown-body p { margin: 0 0 10px; }
 .markdown-body p:last-child { margin-bottom: 0; }
 .markdown-body a {
@@ -183,11 +183,15 @@
   border-radius: 10px;
   background: var(--surface);
   overflow: hidden;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
 }
 .em-diagram-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
   padding: 6px 10px;
   background: var(--surface-2);
@@ -274,6 +278,8 @@
   overflow-x: auto;
   text-align: center;
   min-height: 24px;
+  max-width: 100%;
+  min-width: 0;
 }
 .em-diagram-stage:empty {
   display: none;
@@ -292,6 +298,8 @@
   color: var(--danger, #dc2626);
   font-size: 12px;
   line-height: 1.4;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .markdown-body .em-diagram-source,
 .em-diagram-source {
@@ -301,6 +309,8 @@
   background: var(--surface-2);
   padding: 10px 12px;
   font-size: 12px;
+  max-width: 100%;
+  min-width: 0;
   overflow-x: auto;
 }
 .em-diagram-pending .em-diagram-source,

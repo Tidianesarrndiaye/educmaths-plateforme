@@ -37,7 +37,7 @@
     return res.json();
   }
 
-  async function search({ query, scope = "all", slug = null, topK = 8, useEmbeddings = true, embeddingProvider = "auto", semesterId = null, libraryDir = null } = {}) {
+  async function search({ query, scope = "all", slug = null, slugs = null, relPaths = null, topK = 8, useEmbeddings = true, embeddingProvider = "auto", semesterId = null, libraryDir = null } = {}) {
     const active = getActiveSemesterParams();
     const effSem = semesterId ?? active.semesterId;
     const effLib = libraryDir ?? active.libraryDir;
@@ -46,13 +46,16 @@
       const apiKey = await getOptionalGeminiKey();
       if (apiKey) headers["X-Gemini-Api-Key"] = apiKey;
     }
+    const payload = {
+      query, scope, slug, topK, useEmbeddings, embeddingProvider,
+      semesterId: effSem, libraryDir: effLib,
+    };
+    if (Array.isArray(slugs) && slugs.length) payload.slugs = slugs;
+    if (Array.isArray(relPaths) && relPaths.length) payload.relPaths = relPaths;
     const res = await fetch("/api/rag/search", {
       method: "POST",
       headers,
-      body: JSON.stringify({
-        query, scope, slug, topK, useEmbeddings, embeddingProvider,
-        semesterId: effSem, libraryDir: effLib,
-      }),
+      body: JSON.stringify(payload),
     });
     if (!res.ok) {
       let detail = `HTTP ${res.status}`;

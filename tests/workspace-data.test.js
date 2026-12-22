@@ -477,14 +477,14 @@ async function run() {
     assert.match(dbSrc, /course\.missingLibraryFile = course\.libraryFile/);
   }
 
-  // Vérifie que fetchLibraryFileBlock rejette les erreurs HTTP / réponses HTML
+  // Vérifie que fetchLibraryFileBlock (source unique dans common.js) rejette les erreurs HTTP / réponses HTML
   {
     const commonSrc = fs.readFileSync('js/common.js', 'utf8');
     const coursSrc = fs.readFileSync('js/app-cours.js', 'utf8');
     assert.match(commonSrc, /if \(!res\.ok\) return null;/);
     assert.match(commonSrc, /text\\\/html/);
-    assert.match(coursSrc, /if \(!res\.ok\) return null;/);
-    assert.match(coursSrc, /text\\\/html/);
+    assert.match(coursSrc, /EM_COMMON\.fetchLibraryFileBlock\(/);
+    assert.doesNotMatch(coursSrc, /async function fetchLibraryFileBlock\(/);
     const geminiSrc = fs.readFileSync('js/ai-gemini.js', 'utf8');
     assert.match(geminiSrc, /empty, corrupted, or malformed/);
   }
