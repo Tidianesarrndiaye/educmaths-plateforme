@@ -321,15 +321,17 @@ assert.equal(dateCtx.EM_DATE.daysUntil('2026-09-02'), expected);
   assert.match(editorSrc, /replace\(\/\\\(\/g, "%28"\)/);
 
   const appCoursSrc = fs.readFileSync('js/app-cours.js', 'utf8');
-  assert.match(appCoursSrc, /findSafeSplitBoundary/);
-  assert.match(appCoursSrc, /includeDiagrams/);
+  const formatSrc = fs.readFileSync('js/cours-dictation-format.js', 'utf8');
+  const dictationSrc = fs.readFileSync('js/cours-dictation.js', 'utf8');
+  assert.match(formatSrc, /findSafeSplitBoundary/);
+  assert.match(formatSrc, /includeDiagrams/);
   assert.match(appCoursSrc, /DIAGRAM_INSTRUCTION/);
   assert.match(appCoursSrc, /Conserve les tableaux importants du cours/);
-  assert.match(appCoursSrc, /images Markdown !\[\.\.\.\]\(\.\.\.\) et tableaux Markdown/);
+  assert.match(formatSrc, /images Markdown !\[\.\.\.\]\(\.\.\.\) et tableaux Markdown/);
   assert.match(appCoursSrc, /La génération du résumé a atteint la limite de sortie/);
   assert.match(appCoursSrc, /function persistTranscriptSession\(sessionStore, \{ removeIfEmpty = false \} = \{\}\)/);
-  assert.match(appCoursSrc, /else if \(removeIfEmpty\)/);
-  assert.match(appCoursSrc, /persistTranscriptSession\(sessionStore, \{ removeIfEmpty: true \}\)/);
+  assert.match(formatSrc, /else if \(removeIfEmpty\)/);
+  assert.match(dictationSrc, /persistTranscriptSession\(sessionStore, \{ removeIfEmpty: true \}\)/);
   assert.match(appCoursSrc, /const NOTE_AUTOSAVE_DELAY_MS = 15000;/);
   assert.match(appCoursSrc, /const RESUME_AUTOSAVE_DELAY_MS = 15000;/);
 

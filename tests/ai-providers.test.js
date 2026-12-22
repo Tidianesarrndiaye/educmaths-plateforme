@@ -464,11 +464,12 @@ const providerCtx = loadScript('js/ai-providers.js', {
       'le toast de bascule doit indiquer le fournisseur et le modèle exact');
 
     const appCoursSrc = fs.readFileSync('js/app-cours.js', 'utf8');
+    const formatSrc = fs.readFileSync('js/cours-dictation-format.js', 'utf8');
     assert.match(appCoursSrc, /function initAiModelTooltips\(/);
     assert.match(appCoursSrc, /Modèle actif :/);
-    assert.match(appCoursSrc, /STYLE_EXAMPLE_MAX_CHARS\s*=\s*2500/);
-    assert.match(appCoursSrc, /STYLE_EXAMPLES_TOTAL_MAX_CHARS\s*=\s*5000/);
-    assert.match(appCoursSrc, /\[EducMaths IA\] Mise en forme bloc/);
+    assert.match(formatSrc, /STYLE_EXAMPLE_MAX_CHARS\s*=\s*2500/);
+    assert.match(formatSrc, /STYLE_EXAMPLES_TOTAL_MAX_CHARS\s*=\s*5000/);
+    assert.match(formatSrc, /\[EducMaths IA\] Mise en forme bloc/);
   }
 
   // Timeout AbortController Gemini (408) -> déclenche la bascule auto au lieu de bloquer indéfiniment

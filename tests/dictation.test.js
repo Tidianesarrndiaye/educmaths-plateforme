@@ -540,8 +540,8 @@ async function run() {
     orderCtrl.close();
 
     // Capture micro : echoCancellation et noiseSuppression désactivés pour ne pas couper les cours
-    const appCoursSrc = fs.readFileSync('js/app-cours.js', 'utf8');
-    assert.match(appCoursSrc, /echoCancellation:\s*false,\s*noiseSuppression:\s*false,\s*autoGainControl:\s*true/);
+    const dictationSrc = fs.readFileSync('js/cours-dictation.js', 'utf8');
+    assert.match(dictationSrc, /echoCancellation:\s*false,\s*noiseSuppression:\s*false,\s*autoGainControl:\s*true/);
   }
 
   // NVIDIA ASR : reprise sur 502 (réveil worker NVCF) et bascule auto vers nvidia/canary-1b-asr

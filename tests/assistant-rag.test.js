@@ -80,7 +80,8 @@ async function run() {
     assert.match(noteEditorSection, /id="undo-format-note-btn"/);
 
     const appCoursSrc = fs.readFileSync('js/app-cours.js', 'utf8');
-    assert.match(appCoursSrc, /sourceType\s*=\s*"transcript"/);
+    const formatSrc = fs.readFileSync('js/cours-dictation-format.js', 'utf8');
+    assert.match(formatSrc, /sourceType\s*=\s*"transcript"/);
     assert.match(appCoursSrc, /excludeNoteName\s*=\s*currentNoteName/);
     assert.match(appCoursSrc, /sourceType:\s*"note"/);
     assert.match(appCoursSrc, /clearNoteFormatUndoFn/);
@@ -88,9 +89,9 @@ async function run() {
     assert.match(appCoursSrc, /getElementById\("undo-format-note-btn"\)/);
     assert.match(appCoursSrc, /\(mise en forme IA\)/);
 
-    // Vérifie le comportement réel de hasTimestampMarkers() extrait de app-cours.js
-    const tsFnMatch = appCoursSrc.match(/function hasTimestampMarkers\(text\)\s*\{[\s\S]*?\n\}/);
-    assert.ok(tsFnMatch, 'hasTimestampMarkers doit exister dans js/app-cours.js');
+    // Vérifie le comportement réel de hasTimestampMarkers() extrait de cours-dictation-format.js
+    const tsFnMatch = formatSrc.match(/function hasTimestampMarkers\(text\)\s*\{[\s\S]*?\n\}/);
+    assert.ok(tsFnMatch, 'hasTimestampMarkers doit exister dans js/cours-dictation-format.js');
     const tsSandbox = {};
     vm.runInNewContext(`${tsFnMatch[0]}; this.hasTimestampMarkers = hasTimestampMarkers;`, tsSandbox);
     assert.strictEqual(tsSandbox.hasTimestampMarkers('- **[0:12]** Introduction'), true);
