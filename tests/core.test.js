@@ -225,12 +225,12 @@ assert.equal(dateCtx.EM_DATE.daysUntil('2026-09-02'), expected);
   assert.match(dashSrc, /EM_DB\.getAllSubjects/);
   assert.doesNotMatch(dashSrc, /EM_DB\.getSubjects\(/);
   assert.match(dashSrc, /tab=cartes/);
-  const appCoursSrc = fs.readFileSync('js/app-cours.js', 'utf8');
-  assert.match(appCoursSrc, /renderFlashcardText/);
-  assert.match(appCoursSrc, /EM_COMMON\.renderMath/);
-  assert.match(appCoursSrc, /fc-card/);
-  assert.match(appCoursSrc, /e\.stopPropagation\(\); toggleFlip\(\);/);
-  assert.match(appCoursSrc, /if \(e\.defaultPrevented\) return;/);
+  const fcSrc = fs.readFileSync('js/cours-flashcards.js', 'utf8');
+  assert.match(fcSrc, /renderFlashcardText/);
+  assert.match(fcSrc, /EM_COMMON\.renderMath/);
+  assert.match(fcSrc, /fc-card/);
+  assert.match(fcSrc, /e\.stopPropagation\(\); toggleFlip\(\);/);
+  assert.match(fcSrc, /if \(e\.defaultPrevented\) return;/);
 }
 
 // EV-24) Diagrammes UML / Mermaid (local, sans CDN, repli sûr et saisie manuelle)
