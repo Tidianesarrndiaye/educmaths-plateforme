@@ -81,13 +81,14 @@ async function run() {
 
     const appCoursSrc = fs.readFileSync('js/app-cours.js', 'utf8');
     const formatSrc = fs.readFileSync('js/cours-dictation-format.js', 'utf8');
+    const notesSrc = fs.readFileSync('js/cours-notes.js', 'utf8');
     assert.match(formatSrc, /sourceType\s*=\s*"transcript"/);
-    assert.match(appCoursSrc, /excludeNoteName\s*=\s*currentNoteName/);
-    assert.match(appCoursSrc, /sourceType:\s*"note"/);
-    assert.match(appCoursSrc, /clearNoteFormatUndoFn/);
-    assert.match(appCoursSrc, /getElementById\("format-note-btn"\)/);
-    assert.match(appCoursSrc, /getElementById\("undo-format-note-btn"\)/);
-    assert.match(appCoursSrc, /\(mise en forme IA\)/);
+    assert.match(appCoursSrc, /excludeNoteName\s*=\s*EM_COURS_NOTES\.getCurrentNoteName\(\)/);
+    assert.match(notesSrc, /sourceType:\s*"note"/);
+    assert.match(notesSrc, /clearNoteFormatUndoFn/);
+    assert.match(notesSrc, /getElementById\("format-note-btn"\)/);
+    assert.match(notesSrc, /getElementById\("undo-format-note-btn"\)/);
+    assert.match(notesSrc, /\(mise en forme IA\)/);
 
     // Vérifie le comportement réel de hasTimestampMarkers() extrait de cours-dictation-format.js
     const tsFnMatch = formatSrc.match(/function hasTimestampMarkers\(text\)\s*\{[\s\S]*?\n\}/);

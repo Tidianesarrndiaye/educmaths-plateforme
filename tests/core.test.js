@@ -340,7 +340,8 @@ assert.equal(dateCtx.EM_DATE.daysUntil('2026-09-02'), expected);
   assert.match(appCoursSrc, /function persistTranscriptSession\(sessionStore, \{ removeIfEmpty = false \} = \{\}\)/);
   assert.match(formatSrc, /else if \(removeIfEmpty\)/);
   assert.match(dictationSrc, /persistTranscriptSession\(sessionStore, \{ removeIfEmpty: true \}\)/);
-  assert.match(appCoursSrc, /const NOTE_AUTOSAVE_DELAY_MS = 15000;/);
+  const notesSrc = fs.readFileSync('js/cours-notes.js', 'utf8');
+  assert.match(notesSrc, /const NOTE_AUTOSAVE_DELAY_MS = 15000;/);
   assert.match(appCoursSrc, /const RESUME_AUTOSAVE_DELAY_MS = 15000;/);
 
   const assistantSrc = fs.readFileSync('js/app-assistant.js', 'utf8');
