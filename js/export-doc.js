@@ -217,10 +217,19 @@
       if (printTitle) document.title = printTitle;
     }
 
+    const closedCollapsibles = [];
+    if (renderEl && typeof renderEl.querySelectorAll === "function") {
+      renderEl.querySelectorAll("details.md-collapsible:not([open])").forEach((el) => {
+        el.open = true;
+        closedCollapsibles.push(el);
+      });
+    }
+
     let cleaned = false;
     const cleanup = () => {
       if (cleaned) return;
       cleaned = true;
+      closedCollapsibles.forEach((el) => { el.open = false; });
       if (typeof document !== "undefined") {
         if (document.body && document.body.dataset) {
           delete document.body.dataset.printTarget;
@@ -230,15 +239,16 @@
       if (typeof restoreEdit === "function") {
         restoreEdit();
       }
+      if (renderEl && window.EM_DIAGRAMS && typeof window.EM_DIAGRAMS.restoreAfterPrint === "function") {
+        const hasDiagrams = typeof renderEl.querySelector === "function" && renderEl.querySelector(".em-diagram");
+        if (hasDiagrams) window.EM_DIAGRAMS.restoreAfterPrint(renderEl);
+      }
     };
 
     return { ok: true, printTitle, cleanup };
   }
 
-  function triggerPrint(options = {}) {
-    const session = preparePrintSession(options);
-    if (!session.ok) return session;
-
+  function runWindowPrint(session) {
     let onAfterPrint = null;
     if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
       onAfterPrint = () => {
@@ -261,7 +271,26 @@
       session.cleanup();
       throw err;
     }
+  }
 
+  function triggerPrint(options = {}) {
+    const session = preparePrintSession(options);
+    if (!session.ok) return session;
+
+    const renderEl = options.renderEl || null;
+    const hasDiagrams = Boolean(
+      renderEl &&
+      typeof renderEl.querySelector === "function" &&
+      renderEl.querySelector(".em-diagram")
+    );
+    if (hasDiagrams && window.EM_DIAGRAMS && typeof window.EM_DIAGRAMS.prepareForPrint === "function") {
+      Promise.resolve(window.EM_DIAGRAMS.prepareForPrint(renderEl))
+        .catch(() => {})
+        .then(() => runWindowPrint(session));
+      return session;
+    }
+
+    runWindowPrint(session);
     return session;
   }
 

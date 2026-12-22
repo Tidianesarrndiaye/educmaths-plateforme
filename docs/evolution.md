@@ -50,6 +50,7 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
 | `EV-21` | PWA installable et synthèse vocale locale | `À l'étude` | `P3` | `index.html`, `js/common.js`, `js/ai-providers.js`, `docs/modeles-locaux.md` |
 | `EV-22` | Tester la validité des clés API et afficher l’état des fournisseurs IA | `À l'étude` | `P2` | `assistant.html`, `js/app-assistant.js`, `js/ai-*.js` |
 | `EV-23` | Indicateurs visuels de sauvegarde et synchronisation des autres réglages locaux | `À l'étude` | `P3` | `assistant.html`, `js/app-assistant.js`, `js/common.js`, `outils/serveur.py` |
+| `EV-24` | Diagrammes UML (`mermaid`) dans le lecteur, les notes et les retours/mises en forme IA ([étude détaillée](diagrammes-uml-graphiques.md)) | `Livré` | `P2` | `js/diagram-renderer.js`, `js/common.js`, `js/editor-enhanced.js`, `css/markdown.css`, `css/pages.css`, `js/export-doc.js`, `js/app-cours.js`, `vendor/mermaid/` |
 
 > [!NOTE]
 > `EV-15` à `EV-20` forment une **boucle d'apprentissage actif** complémentaire de `EV-03` (priorisation) et `EV-13` (RAG) : mesurer (`EV-19`), diagnostiquer (`EV-16`), ancrer (`EV-15`), réciter (`EV-17`) et guider (`EV-20`). `EV-21` prolonge les pistes locales `EV-07` et `EV-14`.
@@ -271,6 +272,18 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
   - Suivi léger `dirty` sur le formulaire des réglages dans `js/app-assistant.js` (désactivation/surlignage du bouton Enregistrer).
   - Enregistrement de métadonnées d’horodatage dans `settings` (`last_export_at`, `last_rag_reindex_at`, `last_library_import_at`).
 - **Critères de validation** : Absence de perte silencieuse lors du changement d’onglet, tests JS sur la détection de modifications non enregistrées.
+
+### `EV-24` — Diagrammes UML (`mermaid`) dans le lecteur, les notes et les retours IA
+- **Statut** : `Livré` (lot 1 UML) · **Priorité** : `P2`
+- **Étude complète** : [Diagrammes UML et graphiques dans le lecteur et les retours IA](diagrammes-uml-graphiques.md)
+- **Contexte / besoin** : Certaines notions de cours et d’explications IA sont mieux comprises via des diagrammes UML. Lors de la mise en forme (dictée ou note), l’IA doit pouvoir illustrer le contenu avec des diagrammes (UML aujourd’hui, graphes en phase ultérieure), et l’utilisateur doit aussi pouvoir taper ses propres diagrammes en prise de notes.
+- **Périmètre validé (lot 1 — UML uniquement)** :
+  - Rendu local (sans CDN) des blocs ` ```mermaid ` dans tous les retours Markdown/IA via `js/diagram-renderer.js` (`window.EM_DIAGRAMS`) avec chargement paresseux de `vendor/mermaid/` (`securityLevel: "strict"`).
+  - Saisie directe dans les notes Markdown (`js/editor-enhanced.js`) + bouton d’insertion de modèle UML dans la barre d’outils CodeMirror.
+  - Illustration UML par l’IA lors de la mise en forme (`formatTranscriptWithAI` dans `js/app-cours.js`) et dans les retours IA (`assistant.html`, `js/context-chat.js`, résumés, TD), avec mention `⚠️ à vérifier`.
+  - Adaptation de l’impression PDF (`js/export-doc.js`), du thème clair/sombre et du repli lisible en cas d’erreur syntaxique.
+- **Phase ultérieure (en attente)** : Graphiques quantitatifs Chart.js (` ```chart `), traceur mathématique (` ```plot `), rendu `.md` dans `lecteur.html` et correction IA sur erreur de syntaxe.
+- **Critères de validation** : Fonctionnement 100 % hors ligne sans CDN, saisie manuelle + aperçu fonctionnels, repli lisible sur erreur Mermaid, impression PDF/mode clair/sombre validés, aucune régression sécurité XSS ni sur les pages sans diagramme.
 
 ---
 

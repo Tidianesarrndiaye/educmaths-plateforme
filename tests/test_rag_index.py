@@ -9,6 +9,7 @@ import os
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "outils"))
@@ -352,6 +353,41 @@ class TestRagIndex(unittest.TestCase):
         self.assertEqual(headers_for("/vendor/katex/katex.min.js").get("Cache-Control"), "public, max-age=604800, immutable")
         self.assertEqual(headers_for("/js/data-library.js").get("Cache-Control"), "no-store")
         self.assertEqual(headers_for("/js/common.js").get("Cache-Control"), "no-cache")
+
+    def test_embedding_insert_skips_deleted_chunk_without_fk_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            note = root / "S7-2026-2027" / "EDP" / "notes" / "Ch1 — note.md"
+            note.parent.mkdir(parents=True)
+            note.write_text("# A\nPremier bloc important.\n\n# B\nSecond bloc important.\n", encoding="utf-8")
+            db_path = root / "data" / "rag_index.sqlite"
+            rag_index.sync_rag_index(root, db_path, force=True, library_dir="S7-2026-2027", semester_id="s7-2026-2027")
+
+            # Supprime le premier chunk pendant le calcul Ollama pour simuler un autosave concurrent.
+            def fake_ollama_embed(texts, model=None, is_query=False, **kwargs):
+                conn = rag_index._open_db(db_path)
+                first_id = conn.execute("SELECT id FROM chunks ORDER BY id ASC LIMIT 1").fetchone()["id"]
+                conn.execute("DELETE FROM chunks WHERE id = ?", (first_id,))
+                conn.commit()
+                conn.close()
+                return [[0.1, 0.2, 0.3, 0.4] for _ in texts]
+
+            with mock.patch.object(rag_index, "_ollama_embed_texts", side_effect=fake_ollama_embed):
+                res = rag_index.compute_missing_embeddings(
+                    db_path, provider="ollama", model_name="nomic-embed-text",
+                )
+
+            self.assertIsNone(res["error"])
+            self.assertGreaterEqual(res["computed"], 1)
+
+    def test_devtools_well_known_returns_204(self):
+        h = serveur.Handler.__new__(serveur.Handler)
+        h.path = "/.well-known/appspecific/com.chrome.devtools.json"
+        sent = {}
+        h.send_response = lambda code: sent.setdefault("status", code)
+        h.end_headers = lambda: None
+        serveur.Handler.do_GET(h)
+        self.assertEqual(sent.get("status"), 204)
 
 
 if __name__ == "__main__":

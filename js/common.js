@@ -1102,6 +1102,7 @@ function toggleTheme() {
   const next = current === "dark" ? "light" : "dark";
   document.documentElement.setAttribute("data-theme", next);
   localStorage.setItem("em_theme", next);
+  document.dispatchEvent(new CustomEvent("em:themechange", { detail: { theme: next } }));
 }
 initTheme();
 
@@ -1355,9 +1356,44 @@ function renderMarkdown(raw) {
         closeList();
         closeQuote();
         const lang = line.replace(/^\s*```/, "").trim();
-        const langClass = lang ? ` class="language-${escapeHtml(lang)}"` : "";
-        html += `<pre><code${langClass}>${escapeHtml(lines.slice(i + 1, close).join("\n"))}</code></pre>`;
+        const rawCode = lines.slice(i + 1, close).join("\n");
+        const isDiagram = window.EM_DIAGRAMS && typeof window.EM_DIAGRAMS.isDiagramLang === "function"
+          ? window.EM_DIAGRAMS.isDiagramLang(lang)
+          : lang.trim().toLowerCase() === "mermaid";
+        if (isDiagram && window.EM_DIAGRAMS && typeof window.EM_DIAGRAMS.buildPlaceholderHtml === "function") {
+          html += window.EM_DIAGRAMS.buildPlaceholderHtml(lang, rawCode);
+        } else if (isDiagram) {
+          html += `<figure class="em-diagram em-diagram-pending" data-diagram-lang="mermaid" data-diagram-code="${escapeHtml(rawCode).replace(/\r/g, "&#13;").replace(/\n/g, "&#10;")}"><pre class="em-diagram-source"><code class="language-mermaid">${escapeHtml(rawCode)}</code></pre></figure>`;
+        } else {
+          const langClass = lang ? ` class="language-${escapeHtml(lang)}"` : "";
+          html += `<pre><code${langClass}>${escapeHtml(rawCode)}</code></pre>`;
+        }
         i = close;
+        continue;
+      }
+    }
+    // Image seule sur sa ligne ("![alt](url)") : encapsulée dans un bloc pliable <details>
+    // cohérent avec les diagrammes UML (évite d'imbriquer <details> dans <p>).
+    const standaloneImg = line.match(/^\s*!\[([^\]]*)\]\(([^)\s]+)\)\s*$/);
+    if (standaloneImg) {
+      const imgAlt = standaloneImg[1];
+      const imgUrl = standaloneImg[2];
+      const safeAlt = escapeHtml(imgAlt);
+      const safeUrl = escapeHtml(imgUrl);
+      const safeLib = isSafeLibraryPath(safeUrl);
+      const safeHttp = /^https?:\/\//i.test(safeUrl);
+      if (safeLib || safeHttp) {
+        closeList();
+        closeQuote();
+        const label = imgAlt.trim() ? `Image · ${safeAlt}` : "Image";
+        const linkHtml = safeLib
+          ? `<a class="md-image-link" href="${libraryViewerHref(safeUrl, "image", safeAlt)}" target="_blank" rel="noopener noreferrer" data-no-spa="true" title="Ouvrir l’image dans le lecteur">` +
+            `<img class="md-inline-img" src="${safeUrl}" alt="${safeAlt}" loading="lazy" /></a>`
+          : `<a class="md-image-link" href="${safeUrl}" target="_blank" rel="noopener noreferrer">` +
+            `<img class="md-inline-img" src="${safeUrl}" alt="${safeAlt}" loading="lazy" /></a>`;
+        html += `<details class="md-collapsible md-collapsible-image" open>` +
+          `<summary class="md-collapsible-head"><span class="md-collapsible-badge">${label}</span></summary>` +
+          `<div class="md-collapsible-body">${linkHtml}</div></details>`;
         continue;
       }
     }
@@ -1383,11 +1419,16 @@ function renderMarkdown(raw) {
       let j = i + 2;
       const rows = [];
       while (j < lines.length && lines[j].includes("|") && lines[j].trim()) { rows.push(splitRow(lines[j])); j++; }
-      html += "<table><thead><tr>" +
-        splitRow(line).map((c, idx) => `<th${alignAttr(idx)}>${inlineMd(escapeHtml(c))}</th>`).join("") +
+      const headers = splitRow(line);
+      const tableLabel = `Tableau · ${headers.length} col. × ${rows.length} ligne${rows.length > 1 ? "s" : ""}`;
+      const tableHtml = "<table><thead><tr>" +
+        headers.map((c, idx) => `<th${alignAttr(idx)}>${inlineMd(escapeHtml(c))}</th>`).join("") +
         "</tr></thead><tbody>" +
         rows.map((row) => `<tr>${row.map((c, idx) => `<td${alignAttr(idx)}>${inlineMd(escapeHtml(c))}</td>`).join("")}</tr>`).join("") +
         "</tbody></table>";
+      html += `<details class="md-collapsible md-collapsible-table" open>` +
+        `<summary class="md-collapsible-head"><span class="md-collapsible-badge">${tableLabel}</span></summary>` +
+        `<div class="md-collapsible-body">${tableHtml}</div></details>`;
       i = j - 1;
       continue;
     }
@@ -1443,6 +1484,9 @@ function renderAiText(el, raw) {
   if (!el) return;
   el.innerHTML = renderMarkdown(raw);
   renderMath(el);
+  if (window.EM_DIAGRAMS && typeof window.EM_DIAGRAMS.enhance === "function") {
+    window.EM_DIAGRAMS.enhance(el);
+  }
 }
 
 /* ---------- Lecture du contenu officiel (PDF/image/texte) d'un cours, depuis le
@@ -1554,6 +1598,20 @@ const LATEX_INSTRUCTION =
   "N'utilise que des commandes LaTeX standards et reconnues par KaTeX : un mot, un nom de fonction ou un identifiant en toutes lettres à l'intérieur " +
   "d'une formule (ex. noms de fonctions Scilab comme zeros, toeplitz, linspace) DOIT être écrit avec \\text{...} (ex. \\text{zeros}) — n'invente jamais " +
   "de commande LaTeX comme \\zeros ou \\toeplitz.";
+
+const DIAGRAM_INSTRUCTION =
+  "Quand un diagramme UML ou schéma aide réellement à comprendre la notion (classes, séquence, états, flux, ER, architecture, processus) ou quand on te le demande, " +
+  "utilise un bloc clôturé ```mermaid valide. " +
+  "Types privilégiés : classDiagram, sequenceDiagram, stateDiagram-v2, flowchart TD ou LR, erDiagram, gantt, mindmap. " +
+  "Mets entre guillemets tout libellé contenant des parenthèses, crochets ou deux-points (ex. A[\"Étape (info)\"]). " +
+  "N'utilise jamais de balises HTML dans les labels, ni de directive %%{init:...}%%, ni de callbacks de clic.";
+
+const DIAGRAM_FORMAT_INSTRUCTION =
+  "Si la source décrit un diagramme UML, une architecture, un enchaînement d'étapes, un automate ou des relations de classes/données — ou si un schéma UML rend clairement une explication plus lisible — " +
+  "illustre la section concernée avec un bloc ```mermaid concis placé juste après le texte correspondant (en gardant le repère temporel [M:SS] si présent), " +
+  "basé uniquement sur les éléments présents dans la source (sans inventer de classes, méthodes, relations ou valeurs absentes), " +
+  "suivi de la ligne : > ⚠️ Schéma généré par l’IA — à vérifier. " +
+  "Mets entre guillemets les libellés contenant parenthèses, crochets ou deux-points, sans balise HTML ni directive %%{init:...}%%.";
 
 // Bascule d'onglets générique (utilisée par la page Cours et la page Matière) : câble tout
 // bouton `.section-tabs button[data-tab="x"]` pour activer le panneau `#panel-x` et lui seul.
@@ -2008,7 +2066,8 @@ if (typeof document !== "undefined" && typeof document.addEventListener === "fun
 window.EM_COMMON = {
   renderSidebar, ensureSidebar, isPlainPrimaryClick,
   openNewSemesterModal, openProfileWizardModal, renderArchiveBanner,
-  toast, fmtDate, escapeHtml, slugify, toggleTheme, renderMarkdown, renderMath, renderAiText, LATEX_INSTRUCTION, firstUnusedColor,
+  toast, fmtDate, escapeHtml, slugify, toggleTheme, renderMarkdown, renderMath, renderAiText,
+  LATEX_INSTRUCTION, DIAGRAM_INSTRUCTION, DIAGRAM_FORMAT_INSTRUCTION, firstUnusedColor,
   activateTab, initTabs,
   fileKindFromExt, fetchLibraryFileBlock, openLibraryFile, subjectInitials, courseBadge, setFavicon, resetFavicon,
   API_KEY_PROVIDERS, maskApiKey, computeApiKeyDiffs, fetchConfigLocalKeys, saveConfigLocalKeys,

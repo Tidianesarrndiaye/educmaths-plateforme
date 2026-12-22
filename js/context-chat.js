@@ -856,7 +856,8 @@
         + "Adapte la longueur à la question (explique en détail quand on te demande d'approfondir une notion, reste concis sinon). "
         + "Utilise le contexte transmis et indique si une information manque. "
         + scheduleRule
-        + EM_COMMON.LATEX_INSTRUCTION;
+        + EM_COMMON.LATEX_INSTRUCTION + " "
+        + (EM_COMMON.DIAGRAM_INSTRUCTION || "");
       const result = await EM_AI.callAI({
         system: systemPrompt,
         messages: [...prior, { role: "user", content: [...contextBlocks, { type: "text", text }] }],

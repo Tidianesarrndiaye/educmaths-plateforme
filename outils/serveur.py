@@ -805,8 +805,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):
         parsed = urllib.parse.urlsplit(self.path)
         # Le navigateur réclame /favicon.ico quand un PDF est ouvert directement (un PDF ne
-        # peut pas déclarer <link rel="icon">) : on répond 204 pour éviter un 404/WARNING inutile.
-        if parsed.path == "/favicon.ico":
+        # peut pas déclarer <link rel="icon">) et Chrome DevTools sonde /.well-known/appspecific/...
+        # On répond 204 pour éviter des 404/WARNING inutiles dans serveur.log.
+        if parsed.path in ("/favicon.ico", "/.well-known/appspecific/com.chrome.devtools.json"):
             self.send_response(204)
             self.end_headers()
             return

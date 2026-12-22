@@ -21,6 +21,7 @@
     </div>
 
     <div class="card" id="settings-card" style="margin-bottom:20px;">
+      <form id="settings-form" autocomplete="off" novalidate onsubmit="return false;">
       <h3 style="font-size:14px;">Réglages</h3>
       <div class="field" style="margin-top:12px;">
         <label class="field-label">Fournisseur IA</label>
@@ -46,7 +47,7 @@
         <div class="field">
           <label class="field-label">Clé API Claude (Anthropic)</label>
           <div style="display:flex; gap:6px;">
-            <input type="password" id="s-apikey" placeholder="sk-ant-..." style="flex:1;" />
+            <input type="password" id="s-apikey" placeholder="sk-ant-..." autocomplete="new-password" style="flex:1;" />
             <button type="button" class="btn sm" data-reload-key="claude" title="Recharger la clé depuis js/config.local.js">↻</button>
           </div>
         </div>
@@ -65,7 +66,7 @@
         <div class="field">
           <label class="field-label">Clé API Gemini (Google AI Studio)</label>
           <div style="display:flex; gap:6px;">
-            <input type="password" id="s-gemini-apikey" placeholder="AIza..." style="flex:1;" />
+            <input type="password" id="s-gemini-apikey" placeholder="AIza..." autocomplete="new-password" style="flex:1;" />
             <button type="button" class="btn sm" data-reload-key="gemini" title="Recharger la clé depuis js/config.local.js">↻</button>
           </div>
         </div>
@@ -125,7 +126,7 @@
         <div class="field">
           <label class="field-label">Clé API Mistral (La Plateforme)</label>
           <div style="display:flex; gap:6px;">
-            <input type="password" id="s-mistral-apikey" placeholder="..." style="flex:1;" />
+            <input type="password" id="s-mistral-apikey" placeholder="..." autocomplete="new-password" style="flex:1;" />
             <button type="button" class="btn sm" data-reload-key="mistral" title="Recharger la clé depuis js/config.local.js">↻</button>
           </div>
         </div>
@@ -148,7 +149,7 @@
         <div class="field">
           <label class="field-label">Clé API NVIDIA (build.nvidia.com)</label>
           <div style="display:flex; gap:6px;">
-            <input type="password" id="s-nvidia-apikey" placeholder="nvapi-..." style="flex:1;" />
+            <input type="password" id="s-nvidia-apikey" placeholder="nvapi-..." autocomplete="new-password" style="flex:1;" />
             <button type="button" class="btn sm" data-reload-key="nvidia" title="Recharger la clé depuis js/config.local.js">↻</button>
           </div>
         </div>
@@ -191,7 +192,7 @@
         <div class="field">
           <label class="field-label">Clé API Groq (console.groq.com)</label>
           <div style="display:flex; gap:6px;">
-            <input type="password" id="s-groq-apikey" placeholder="gsk_..." style="flex:1;" />
+            <input type="password" id="s-groq-apikey" placeholder="gsk_..." autocomplete="new-password" style="flex:1;" />
             <button type="button" class="btn sm" data-reload-key="groq" title="Recharger la clé depuis js/config.local.js">↻</button>
           </div>
         </div>
@@ -241,9 +242,10 @@
         <span id="settings-suggestions-status" style="font-size:12px;color:var(--muted);"></span>
       </div>
       <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:8px;">
-        <button class="btn primary sm" id="save-settings-btn">Enregistrer les réglages</button>
+        <button class="btn primary sm" id="save-settings-btn" type="button">Enregistrer les réglages</button>
         <button class="btn sm" id="reload-all-keys-btn" type="button" title="Relire toutes les clés depuis js/config.local.js">↻ Actualiser depuis config.local.js</button>
       </div>
+      </form>
 
       <hr class="sep" />
       <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
@@ -390,6 +392,7 @@
 <script src="js/stats.js"></script>
 <script src="vendor/katex/katex.min.js"></script>
 <script src="vendor/katex/auto-render.min.js"></script>
+<script src="js/diagram-renderer.js"></script>
 <script src="js/common.js"></script>
 <script src="js/router.js"></script>
 <script src="js/global-search.js"></script>

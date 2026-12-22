@@ -11,6 +11,7 @@ Ce registre recense les fonctionnalités ajoutées, les améliorations d’ergon
 
 | Date | Version / Cycle | Évolution | Type | Fichiers clés |
 |---|---|---|---|---|
+| 2026-12-22 | `developpement` | Diagrammes UML (`mermaid@13.0.0` local, lazy-load, saisie `◇ UML ▾`, illustration IA en mise en forme & retours, modale `⤢`, export SVG/PDF) (`EV-24`) | Fonctionnalité | `vendor/mermaid/`, `js/diagram-renderer.js`, `js/common.js`, `js/editor-enhanced.js`, `js/export-doc.js`, `js/app-cours.js`, `js/app-assistant.js`, `js/context-chat.js`, `css/markdown.css`, `css/pages.css`, `tests/core.test.js` |
 | 2026-12-18 | `3.9.0` | Architecture multi-semestres & cycles (`EV-09`) et plateforme modulaire multi-niveaux / multi-établissements avec profils, packs JSON et import EDT `.xlsx`/`.csv`/`.ics` (`EV-10`) | Fonctionnalité | `js/workspace-config.js`, `outils/workspace_config.py`, `js/db.js`, `js/common.js`, `js/edt-import.js`, `js/app-*.js`, `outils/serveur.py`, `outils/importer_cours.py`, `outils/search_index.py`, `outils/rag_index.py`, `tests/test_workspace_multi_semester.py`, `tests/critical.test.js` |
 | 2026-12-17 | `3.8.0` | Plan de révision ciblé avant examens (`EV-03`) ; détection des examens/rattrapages de toutes les matières (ACSP...) ; échéances enrichies | Fonctionnalité | `js/stats.js`, `js/app-dashboard.js`, `js/edt-import.js`, `index.html` |
 | 2026-12-17 | `3.7.1` | Fiabilisation mise en forme IA : plafond des exemples de style (2 500 / 5 000 car.), timeout Gemini 90 s (`408` → bascule auto) et traces console `[EducMaths IA]` | Correctif | `js/app-cours.js`, `js/ai-gemini.js`, `js/ai-providers.js`, `tests/critical.test.js` |
@@ -42,6 +43,31 @@ Ce registre recense les fonctionnalités ajoutées, les améliorations d’ergon
 ---
 
 ## Journal détaillé
+
+### Lot en cours sur `developpement` (`2026-12-22`)
+
+#### Diagrammes UML / Mermaid dans le lecteur, les notes et les retours IA (`EV-24` — lot 1)
+- **Date & référence** : `2026-12-22` · `developpement` (étude dans [diagrammes-uml-graphiques.md](diagrammes-uml-graphiques.md))
+- **Contexte** : Faciliter la compréhension de certaines notions par des diagrammes UML (`classDiagram`, `sequenceDiagram`, `stateDiagram-v2`, `flowchart`, `erDiagram`), permettre à l’IA d’illustrer ses réponses et mises en forme (notes/dictée) avec des schémas fidèles à la source, et permettre à l’étudiant de taper ses propres diagrammes en prise de notes.
+- **Solution mise en place** :
+  - **Vendorisation locale autonome** : `vendor/mermaid/mermaid.min.js` (`mermaid@13.0.0`, licence MIT, ~2,54 Mo, zéro `import()` dynamique ni chunk externe) + `vendor/mermaid/BUILD.md`.
+  - **Module `js/diagram-renderer.js` (`window.EM_DIAGRAMS`)** : chargement paresseux uniquement si un bloc ```` ```mermaid ```` est présent, `securityLevel: "strict"`, `htmlLabels: false`, rejet des directives `%%{init:...}%%`, repli lisible avec source échappée sur erreur de syntaxe, suppression des SVG résiduels, pliage/dépliage (`▾`/`▸` ou clic sur le badge → barre 36 px), barre d’actions (`Code` affiché juste sous l’en-tête avec état actif `.is-active`, `Copier`, `⤢` modale plein écran fermable par `Échap`, export `SVG` autonome avec dimensions numériques depuis `viewBox`, marge 16 px et fond opaque adapté au thème tout en conservant les variables `--_*` de Mermaid 13), et re-rendu automatique sur événement `em:themechange` (`light` / `dark`).
+  - **Rendu, styles et PDF** : intégration dans `EM_COMMON.renderMarkdown()` / `renderAiText()`, styles thème clair/sombre et `@media print` dans `css/markdown.css`, attente asynchrone + thème clair temporaire dans `js/export-doc.js` (tout en gardant l’appel synchrone lorsqu’il n’y a aucun diagramme).
+  - **Saisie manuelle et IA** : menu `◇ UML ▾` dans la barre d’outils CodeMirror (`js/editor-enhanced.js`, `css/pages.css`), consignes `EM_COMMON.DIAGRAM_INSTRUCTION` / `DIAGRAM_FORMAT_INSTRUCTION`, case **Schémas UML** (activée par défaut, mémorisée en `localStorage`) dans le lecteur de dictée (`cours.html`, `js/app-cours.js`), garde `findSafeSplitBoundary` pour ne pas couper un bloc ```` ```mermaid ```` lors du découpage IA, et injection dans l’assistant, le chat contextuel, les résumés et les corrections TD.
+  - **Correctif persistance dictée (`js/app-cours.js`)** : `persistTranscriptSession(sessionStore, { removeIfEmpty = false })` ne supprime plus le brouillon `localStorage` lors d’un `pagehide`/`visibilitychange`/`onBeforeCourseLeave` quand `sessionStore` est vide en mémoire (seule la suppression explicite d’un passage passe `{ removeIfEmpty: true }`).
+  - **Blocs pliables pour images et tableaux Markdown (`js/common.js`, `css/markdown.css`, `js/export-doc.js`)** : les images autonomes (`![alt](url)`) et tableaux GFM sont encapsulés dans `<details class="md-collapsible" open>` avec le même style visuel que `.em-diagram` (`▾` / `▸`, `IMAGE · <légende>`, `TABLEAU · <C> col. × <L> lignes`), automatiquement dépliés lors de l’impression PDF puis restaurés après impression.
+- **Vérification / Garde-fous** : Tests unitaires ajoutés dans `tests/core.test.js` (`node tests/critical.test.js` OK), `node --check` sur tous les fichiers JS modifiés, vérification HTTP sur `127.0.0.1:8744` (`Cache-Control: public, max-age=604800, immutable` sur `/vendor/mermaid/mermaid.min.js`) et vérification Chromium headless via Playwright (lazy-load, rendu des 4 types UML, erreur syntaxique, bascule `Code`, modale `⤢`, changement de thème clair/sombre, menu `◇ UML ▾`, zéro requête externe).
+
+#### Fiabilisation RAG, bascules Gemini, autosave 15 s & hygiène console/logs
+- **Date & référence** : `2026-12-22` · `developpement` (suite à l’analyse de `requetes.txt` et `serveur.log` de `main`)
+- **Contexte** : Quatre anomalies relevées : `FOREIGN KEY constraint failed` pendant la vectorisation Ollama lors d’autosaves concurrents (`4×`), retries `503` répétés sur `gemini-3.6-flash` et timeouts `90 s` sur `gemini-3.1-flash-lite`, `404` bénins DevTools (`/.well-known/appspecific/com.chrome.devtools.json`), avertissements Chromium `[DOM] Password field is not contained in a form` sur `reglages.html`, et autosaves trop fréquents (`900 ms` / `800 ms` → `69` écritures disque sur une matinée).
+- **Solution mise en place** :
+  - `outils/rag_index.py` : insertion d’embeddings via `INSERT OR REPLACE ... SELECT id, content_hash, ... FROM chunks WHERE id = ? AND content_hash = ?` (ignore proprement les chunks recréés pendant le calcul Ollama sans interrompre le job) et comptage réel `cur.rowcount`.
+  - `js/ai-gemini.js` : disjoncteur temporaire `3 min` après double `503` (`isModelInCooldown` / `markModelCooldown` / `clearModelCooldowns`) et timeout adaptatif `resolveTimeoutMs()` (`30 s` pour les appels légers interactifs, `90 s` pour `heavy`/reasoning).
+  - `js/app-cours.js` : passage de l’autosave des notes (`NOTE_AUTOSAVE_DELAY_MS`) et du résumé (`RESUME_AUTOSAVE_DELAY_MS`) à `15 000 ms` (le flush à la navigation/fermeture/formatage reste actif).
+  - `outils/serveur.py` : réponse `204` pour `/.well-known/appspecific/com.chrome.devtools.json` (comme `/favicon.ico`).
+  - `reglages.html` : regroupement des 5 champs `type="password"` dans `<form id="settings-form" autocomplete="off" novalidate onsubmit="return false;">` avec `autocomplete="new-password"` et `type="button"` sur `#save-settings-btn`.
+- **Vérification / Garde-fous** : Tests ajoutés dans `tests/test_rag_index.py` (`12/12` OK), `tests/ai-providers.test.js` et `tests/core.test.js` (`node tests/critical.test.js` OK).
 
 ### Version 3.9.0 (`2026-12-18`)
 

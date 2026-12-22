@@ -108,6 +108,246 @@
 .md-image-link { display: inline-block; margin: 6px 0; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); }
 .md-inline-img { display: block; max-width: min(100%, 540px); max-height: 360px; object-fit: contain; cursor: zoom-in; }
 
+/* Blocs pliables (images et tableaux Markdown) — même langage visuel que .em-diagram */
+.md-collapsible {
+  margin: 12px 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  overflow: hidden;
+}
+.md-collapsible-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  background: var(--surface-2);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+.md-collapsible[open] > .md-collapsible-head {
+  border-bottom: 1px solid var(--border);
+}
+.md-collapsible-head::-webkit-details-marker {
+  display: none;
+}
+.md-collapsible-head::before {
+  content: "▸";
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1;
+}
+.md-collapsible[open] > .md-collapsible-head::before {
+  content: "▾";
+}
+.md-collapsible-head:hover::before,
+.md-collapsible-head:focus-visible {
+  color: var(--primary);
+  outline: none;
+}
+.md-collapsible-head:focus-visible {
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--primary) 35%, transparent);
+}
+.md-collapsible-badge {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: var(--primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.md-collapsible-body {
+  padding: 10px 12px;
+  overflow-x: auto;
+}
+.md-collapsible-image .md-collapsible-body {
+  text-align: center;
+}
+.md-collapsible-image .md-image-link {
+  margin: 0;
+}
+.md-collapsible-table .md-collapsible-body {
+  padding: 8px 10px;
+}
+.md-collapsible-table .md-collapsible-body table {
+  margin: 0;
+}
+
+/* ---------- EV-24 : Diagrammes UML / Mermaid ---------- */
+.em-diagram {
+  margin: 12px 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  overflow: hidden;
+}
+.em-diagram-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+}
+.em-diagram-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.em-diagram-collapse-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.em-diagram-collapse-btn:hover,
+.em-diagram-collapse-btn:focus-visible {
+  color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+  outline: none;
+}
+.em-diagram-badge {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: var(--primary);
+  cursor: pointer;
+  user-select: none;
+}
+.em-diagram-collapsed .em-diagram-head {
+  border-bottom: 0;
+}
+.em-diagram-collapsed .em-diagram-stage,
+.em-diagram-collapsed .em-diagram-source,
+.em-diagram-collapsed .em-diagram-error {
+  display: none !important;
+}
+.em-diagram-source[hidden],
+.em-diagram-stage[hidden],
+.em-diagram-error[hidden] {
+  display: none !important;
+}
+.em-diagram-btn.is-active {
+  background: color-mix(in srgb, var(--primary) 14%, var(--surface));
+  border-color: var(--primary);
+  color: var(--primary);
+}
+.em-diagram-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.em-diagram-btn {
+  appearance: none;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  border-radius: 6px;
+  padding: 2px 8px;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  line-height: 1.4;
+}
+.em-diagram-btn:hover {
+  color: var(--text);
+  border-color: var(--primary);
+}
+.em-diagram-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+.em-diagram-stage {
+  padding: 12px;
+  overflow-x: auto;
+  text-align: center;
+  min-height: 24px;
+}
+.em-diagram-stage:empty {
+  display: none;
+}
+.em-diagram-stage svg {
+  max-width: 100%;
+  height: auto;
+  display: inline-block;
+}
+.em-diagram-error {
+  margin: 8px 10px 0;
+  padding: 7px 10px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--danger, #dc2626) 45%, transparent);
+  background: color-mix(in srgb, var(--danger, #dc2626) 10%, transparent);
+  color: var(--danger, #dc2626);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.markdown-body .em-diagram-source,
+.em-diagram-source {
+  margin: 0;
+  border-radius: 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+  padding: 10px 12px;
+  font-size: 12px;
+  overflow-x: auto;
+}
+.em-diagram-pending .em-diagram-source,
+.em-diagram-has-error .em-diagram-source {
+  border-bottom: 0;
+}
+.em-diagram-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  background: rgba(0, 0, 0, .6);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+.em-diagram-modal {
+  width: min(1160px, 96vw);
+  max-height: 92vh;
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  overflow: hidden;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, .35);
+}
+.em-diagram-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+}
+.em-diagram-modal-body {
+  padding: 20px;
+  overflow: auto;
+  text-align: center;
+  flex: 1;
+}
+.em-diagram-modal-body svg {
+  max-width: 100%;
+  height: auto;
+}
+
 /* ============================================================
    EV-04 — Export imprimable / PDF (notes & résumés + KaTeX)
    ============================================================ */
@@ -382,5 +622,40 @@
   }
   .markdown-body .katex {
     color: #111827 !important;
+  }
+  .em-diagram {
+    border: 0.75pt solid #cbd5e1 !important;
+    background: #ffffff !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .em-diagram-head,
+  .em-diagram-ready .em-diagram-source,
+  .em-diagram-modal-backdrop {
+    display: none !important;
+  }
+  .em-diagram-stage {
+    padding: 8pt !important;
+    overflow: visible !important;
+  }
+  .em-diagram-collapsed .em-diagram-stage {
+    display: block !important;
+  }
+  .em-diagram-stage svg {
+    max-width: 100% !important;
+    height: auto !important;
+  }
+  .md-collapsible {
+    border: none !important;
+    background: transparent !important;
+    overflow: visible !important;
+    margin: 8pt 0 !important;
+  }
+  .md-collapsible-head {
+    display: none !important;
+  }
+  .md-collapsible-body {
+    padding: 0 !important;
+    overflow: visible !important;
   }
 }

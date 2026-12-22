@@ -375,6 +375,22 @@ const providerCtx = loadScript('js/ai-providers.js', {
   assert.equal(after503.text, 'ok:gemini-3.5-flash-lite');
   assert.deepStrictEqual(geminiTaskCalls, ['gemini-3.6-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite']);
 
+  // Disjoncteur (cooldown 503) : l'appel suivant saute immédiatement gemini-3.6-flash
+  assert.equal(geminiRoutingCtx.isModelInCooldown('gemini-3.6-flash'), true);
+  geminiTaskCalls.length = 0;
+  nextGeminiStatuses = [200];
+  const duringCooldown = await geminiRoutingCtx.callGemini({ messages: [{ role: 'user', content: 'hi' }], task: 'heavy' });
+  assert.equal(duringCooldown.text, 'ok:gemini-3.5-flash-lite');
+  assert.deepStrictEqual(geminiTaskCalls, ['gemini-3.5-flash-lite']);
+  geminiRoutingCtx.clearModelCooldowns();
+  assert.equal(geminiRoutingCtx.isModelInCooldown('gemini-3.6-flash'), false);
+
+  // Timeout adaptatif : 30 s pour modèles légers interactifs, 90 s pour heavy/reasoning
+  assert.equal(geminiRoutingCtx.resolveTimeoutMs('gemini-3.1-flash-lite', 'chat'), 30000);
+  assert.equal(geminiRoutingCtx.resolveTimeoutMs('gemini-3.6-flash', 'heavy'), 90000);
+  assert.equal(geminiRoutingCtx.resolveTimeoutMs('gemini-4-hydrogen', 'chat'), 90000);
+  assert.equal(geminiRoutingCtx.resolveTimeoutMs('gemini-3.1-flash-lite', 'chat', 12000), 12000);
+
   // Réponse Gemini : filtre les parts `thought: true` et rejette une réponse textuelle vide (ex. MAX_TOKENS)
   let nextGeminiRawPayload = null;
   const geminiEmptyGuardCtx = loadScript('js/ai-gemini.js', {

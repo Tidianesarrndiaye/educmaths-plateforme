@@ -508,6 +508,48 @@ label.field-label { font-size: 12.5px; font-weight: 600; color: var(--muted); di
   color: #fff;
 }
 
+.editor-diagram-picker {
+  position: relative;
+  display: inline-flex;
+}
+
+.editor-diagram-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 40;
+  min-width: 170px;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.editor-diagram-menu[hidden] {
+  display: none;
+}
+
+.editor-diagram-item {
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  font-size: 12.5px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.editor-diagram-item:hover,
+.editor-diagram-item:focus-visible {
+  background: var(--surface-2);
+  color: var(--primary);
+  outline: none;
+}
+
 /* Conteneur qui accueille la vue CodeMirror (.cm-editor, ajoutée par js/editor-enhanced.js). */
 .enhanced-editor {
   min-height: 250px;
