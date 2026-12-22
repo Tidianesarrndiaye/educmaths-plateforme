@@ -258,6 +258,11 @@ assert.equal(dateCtx.EM_DATE.daysUntil('2026-09-02'), expected);
   assert.equal(diag.sanitizeMermaidSource('%%{init: {"securityLevel":"loose"}}%%\nflowchart TD\n A-->B').ok, false);
   assert.equal(diag.sanitizeMermaidSource('flowchart TD\n  A-->B').ok, true);
   assert.equal(diag.sanitizeMermaidSource('A'.repeat(30001)).ok, false);
+  const pipeLabel = diag.sanitizeMermaidSource(
+    'flowchart LR\n    A["Arrivées (8568 t sur H h)" | "Débit : 8568 / H"] -->|flux| B["Stock (Fosse)" | "Accumulation : I_max"]'
+  );
+  assert.equal(pipeLabel.ok, true);
+  assert.match(pipeLabel.source, /A\["Arrivées \(8568 t sur H h\) — Débit : 8568 \/ H"\] -->\|flux\| B\["Stock \(Fosse\) — Accumulation : I_max"\]/);
   const ph = diag.buildPlaceholderHtml('mermaid', 'flowchart TD\n  A-->B');
   assert.match(ph, /data-diagram-action="toggle-collapse"/);
   assert.ok(ph.indexOf('data-diagram-source') < ph.indexOf('data-diagram-stage'), 'source block must sit directly under header above diagram stage');
@@ -298,10 +303,13 @@ assert.equal(dateCtx.EM_DATE.daysUntil('2026-09-02'), expected);
   assert.match(inlineParenImg, /<img class="md-inline-img" src="S7-2026-2027\/EDP\/notes\/assets\/fig%20\(2\)\.png"/);
   assert.doesNotMatch(commonWithDiag.EM_COMMON.renderMarkdown('![Bad](../secret(2).png)'), /<img/);
 
-  assert.match(commonWithDiag.EM_COMMON.DIAGRAM_INSTRUCTION, /```mermaid/);
-  assert.match(commonWithDiag.EM_COMMON.DIAGRAM_INSTRUCTION, /%%\{init/);
-  assert.match(commonWithDiag.EM_COMMON.DIAGRAM_INSTRUCTION, /xychart-beta/);
-  assert.match(commonWithDiag.EM_COMMON.DIAGRAM_INSTRUCTION, /tableaux importants/i);
+  assert.match(commonWithDiag.EM_COMMON.READER_FORMAT_INSTRUCTION, /```mermaid/);
+  assert.match(commonWithDiag.EM_COMMON.READER_FORMAT_INSTRUCTION, /%%\{init/);
+  assert.match(commonWithDiag.EM_COMMON.READER_FORMAT_INSTRUCTION, /xychart-beta/);
+  assert.match(commonWithDiag.EM_COMMON.READER_FORMAT_INSTRUCTION, /tableaux importants/i);
+  assert.match(commonWithDiag.EM_COMMON.READER_FORMAT_INSTRUCTION, /jamais systématiquement/i);
+  assert.match(commonWithDiag.EM_COMMON.READER_FORMAT_INSTRUCTION, /ne confonds jamais € avec \\in/i);
+  assert.equal(commonWithDiag.EM_COMMON.DIAGRAM_INSTRUCTION, commonWithDiag.EM_COMMON.READER_FORMAT_INSTRUCTION);
   assert.match(commonWithDiag.EM_COMMON.DIAGRAM_FORMAT_INSTRUCTION, /à vérifier/i);
   assert.match(commonWithDiag.EM_COMMON.DIAGRAM_FORMAT_INSTRUCTION, /tableau Markdown/i);
   assert.match(commonWithDiag.EM_COMMON.LATEX_INSTRUCTION, /ne confonds jamais € avec \\in/i);
@@ -325,7 +333,7 @@ assert.equal(dateCtx.EM_DATE.daysUntil('2026-09-02'), expected);
   const dictationSrc = fs.readFileSync('js/cours-dictation.js', 'utf8');
   assert.match(formatSrc, /findSafeSplitBoundary/);
   assert.match(formatSrc, /includeDiagrams/);
-  assert.match(appCoursSrc, /DIAGRAM_INSTRUCTION/);
+  assert.match(appCoursSrc, /READER_FORMAT_INSTRUCTION/);
   assert.match(appCoursSrc, /Conserve les tableaux importants du cours/);
   assert.match(formatSrc, /images Markdown !\[\.\.\.\]\(\.\.\.\) et tableaux Markdown/);
   assert.match(appCoursSrc, /La génération du résumé a atteint la limite de sortie/);
@@ -336,10 +344,12 @@ assert.equal(dateCtx.EM_DATE.daysUntil('2026-09-02'), expected);
   assert.match(appCoursSrc, /const RESUME_AUTOSAVE_DELAY_MS = 15000;/);
 
   const assistantSrc = fs.readFileSync('js/app-assistant.js', 'utf8');
-  assert.match(assistantSrc, /DIAGRAM_INSTRUCTION/);
+  assert.match(assistantSrc, /READER_FORMAT_INSTRUCTION/);
+  assert.doesNotMatch(assistantSrc, /DIAGRAM_INSTRUCTION/);
   assert.doesNotMatch(assistantSrc, /att\.file && !att\.data/);
   const ctxChatSrc = fs.readFileSync('js/context-chat.js', 'utf8');
-  assert.match(ctxChatSrc, /DIAGRAM_INSTRUCTION/);
+  assert.match(ctxChatSrc, /READER_FORMAT_INSTRUCTION/);
+  assert.doesNotMatch(ctxChatSrc, /DIAGRAM_INSTRUCTION/);
   assert.doesNotMatch(ctxChatSrc, /attachment\.file && !attachment\.data/);
 
   // export-doc.js : sans diagramme -> synchrone ; avec diagramme -> attend prepareForPrint.

@@ -1651,10 +1651,8 @@ async function fetchLibraryFileBlock(filePath, kind, label) {
   return null;
 }
 
-// Consigne LaTeX commune à tous les prompts IA (résumé, correction de TD, assistant, planning...).
-// Précise explicitement de ne jamais inventer de commande (ex. \zeros, \toeplitz) : un mot ou un nom
-// de fonction en toutes lettres dans une formule doit être enveloppé dans \text{...}, sinon KaTeX
-// affiche la commande en rouge, non rendue (erreur constatée avec `\zeros` généré par l'IA).
+// Consigne de formatage unique pour les réponses IA : toutes les capacités du lecteur
+// (Markdown, tableaux GFM, images locales, LaTeX et diagrammes/graphiques Mermaid) au même niveau.
 const LATEX_INSTRUCTION =
   "Toute formule ou notation mathématique DOIT être écrite en LaTeX entre $...$ (en ligne) ou $$...$$ (bloc isolé), jamais en texte brut. " +
   "N'utilise JAMAIS les délimiteurs \\( \\) ni \\[ \\] : uniquement $ et $$. Pour un bloc, mets $$ seul sur une ligne, la formule sur la ou les lignes suivantes, puis $$ seul sur une ligne. " +
@@ -1664,23 +1662,24 @@ const LATEX_INSTRUCTION =
   "Laisse les montants monétaires, unités simples et pourcentages courants en texte brut hors $...$ (ex. 981 €/t, 981 $/t, 90 %) — " +
   "ne mets jamais de commande mathématique (comme \\in, \\alpha, \\to) à l'intérieur de \\text{...} et ne confonds jamais € avec \\in.";
 
-const DIAGRAM_INSTRUCTION =
-  "Le lecteur prend en charge nativement les diagrammes Mermaid, les tableaux Markdown GFM et les images locales. " +
-  "Quand un diagramme UML, un schéma, un graphique simple ou un tableau aide réellement à simplifier et clarifier la notion (classes, séquence, états, cas d'utilisation, flux, ER, architecture, comparaison numérique, répartition) ou quand on te le demande, " +
-  "utilise un bloc clôturé ```mermaid valide ou un tableau Markdown GFM (| col | col |). " +
-  "Types privilégiés : classDiagram, sequenceDiagram, stateDiagram-v2, usecase (ex. actor U puis U --> \"Action\"), flowchart TD ou LR, erDiagram, gantt, mindmap, xychart-beta, pie, quadrantChart. " +
-  "Mets entre guillemets tout libellé contenant des parenthèses, crochets ou deux-points (ex. A[\"Étape (info)\"]). " +
-  "N'utilise jamais de balises HTML dans les labels, ni de directive %%{init:...}%%, ni de callbacks de clic. " +
-  "Pour les tableaux importants présents dans la source, reproduis-les en tableau Markdown GFM (| col | col |) en conservant leurs valeurs et unités. " +
-  "Préserve toute image locale ![légende](chemin) déjà présente dans les notes ; pour une figure importante trop complexe pour Mermaid (photo, courbe dense, schéma géométrique annoté), indique un repère structuré (titre/légende, page si connue, axes/unités et résultats ou tendances clés) au lieu de l'omettre.";
+const READER_FORMAT_INSTRUCTION =
+  "Formatage (capacités natives du lecteur) : " +
+  "Markdown (\"## \" pour les titres de section, \"- \" pour les listes, \"**mot**\" pour les termes clés, tableaux GFM \"| col | col |\" pour les tableaux importants avec leurs valeurs/unités, images locales ![légende](chemin) déjà présentes conservées telles quelles). " +
+  LATEX_INSTRUCTION + " " +
+  "Blocs ```mermaid pris en charge si besoin (flowchart, classDiagram, sequenceDiagram, stateDiagram-v2, usecase, erDiagram, gantt, mindmap, xychart-beta, pie, quadrantChart) : " +
+  "n'ajoute un diagramme ou un graphique que lorsqu'il est vraiment indispensable à la compréhension ou explicitement demandé, jamais systématiquement. " +
+  "Si tu en écris un, mets entre guillemets tout libellé contenant parenthèses, crochets ou deux-points en un seul libellé par nœud (ex. A[\"Titre — Détail\"], jamais A[\"a\" | \"b\"]), sans balise HTML, sans directive %%{init:...}%% ni callback. " +
+  "Pour une figure importante trop complexe dans une source, indique plutôt un repère structuré (titre/légende, page si connue, axes/unités et valeurs clés).";
+
+// Alias conservé pour compatibilité ; préférer READER_FORMAT_INSTRUCTION (consigne unique).
+const DIAGRAM_INSTRUCTION = READER_FORMAT_INSTRUCTION;
 
 const DIAGRAM_FORMAT_INSTRUCTION =
-  "Si la source décrit un diagramme UML, une architecture, un enchaînement d'étapes, un automate, des relations de classes/données ou un graphique simple (barres/courbe/répartition avec valeurs explicites) — ou si un schéma UML rend clairement une explication plus lisible — " +
-  "illustre la section concernée avec un bloc ```mermaid concis placé juste après le texte correspondant (en gardant le repère temporel [M:SS] si présent), " +
-  "basé uniquement sur les éléments présents dans la source (sans inventer de classes, méthodes, relations ou valeurs absentes), " +
-  "suivi de la ligne : > ⚠️ Schéma généré par l’IA — à vérifier. " +
-  "Reproduis les tableaux importants en tableau Markdown GFM (| col | col |) quand ils sont présents dans la source. " +
-  "Mets entre guillemets les libellés contenant parenthèses, crochets ou deux-points, sans balise HTML ni directive %%{init:...}%%.";
+  "Uniquement si la source décrit explicitement un diagramme UML, un enchaînement d'étapes, un automate ou un graphique simple (valeurs explicites), " +
+  "tu peux l'illustrer par un bloc ```mermaid concis placé juste après le texte correspondant (en gardant le repère [M:SS] si présent), " +
+  "basé uniquement sur les éléments de la source (sans rien inventer), suivi de : > ⚠️ Schéma généré par l’IA — à vérifier. " +
+  "Reproduis les tableaux importants en tableau Markdown GFM (| col | col |). " +
+  "Mets entre guillemets les libellés contenant parenthèses, crochets ou deux-points, en un seul libellé par nœud (ex. A[\"Titre — Détail\"], jamais A[\"a\" | \"b\"]), sans balise HTML ni directive %%{init:...}%%.";
 
 // Bascule d'onglets générique (utilisée par la page Cours et la page Matière) : câble tout
 // bouton `.section-tabs button[data-tab="x"]` pour activer le panneau `#panel-x` et lui seul.
@@ -2136,7 +2135,7 @@ window.EM_COMMON = {
   renderSidebar, ensureSidebar, isPlainPrimaryClick,
   openNewSemesterModal, openProfileWizardModal, renderArchiveBanner,
   toast, fmtDate, escapeHtml, slugify, toggleTheme, renderMarkdown, renderMath, renderAiText,
-  LATEX_INSTRUCTION, DIAGRAM_INSTRUCTION, DIAGRAM_FORMAT_INSTRUCTION, firstUnusedColor,
+  LATEX_INSTRUCTION, READER_FORMAT_INSTRUCTION, DIAGRAM_INSTRUCTION, DIAGRAM_FORMAT_INSTRUCTION, firstUnusedColor,
   activateTab, initTabs,
   fileKindFromExt, fetchLibraryFileBlock, openLibraryFile, subjectInitials, courseBadge, setFavicon, resetFavicon,
   API_KEY_PROVIDERS, maskApiKey, computeApiKeyDiffs, fetchConfigLocalKeys, saveConfigLocalKeys,

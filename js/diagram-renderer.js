@@ -59,6 +59,22 @@
     return "light";
   }
 
+  function normalizeMermaidNodeLabels(source) {
+    const first = String(source || "")
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .find((l) => l && !l.startsWith("%%"));
+    if (!first || !/^(flowchart|graph)\b/i.test(first)) return source;
+    // Corrige un motif fréquent produit par les LLM : A["Titre" | "Détail"] -> A["Titre — Détail"]
+    return source.replace(
+      /\[\s*("[^"\r\n]*"(?:\s*\|\s*"[^"\r\n]*")+)\s*\]/g,
+      (_match, inner) => {
+        const parts = [...inner.matchAll(/"([^"\r\n]*)"/g)].map((m) => m[1].trim()).filter(Boolean);
+        return parts.length ? `["${parts.join(" — ")}"]` : _match;
+      }
+    );
+  }
+
   function sanitizeMermaidSource(source) {
     const text = String(source ?? "").replace(/\r\n/g, "\n").trim();
     if (!text) return { ok: false, error: "Bloc Mermaid vide.", source: "" };
@@ -77,7 +93,7 @@
         source: text,
       };
     }
-    return { ok: true, source: text };
+    return { ok: true, source: normalizeMermaidNodeLabels(text) };
   }
 
   function detectDiagramLabel(source) {

@@ -141,8 +141,7 @@ async function generatePlan() {
         "Tu proposes des plannings de travail personnel réalistes, concis, avec des créneaux concrets (jour + heure) qui tiennent " +
         "compte des cours déjà présents à l'emploi du temps (ne propose rien pendant les créneaux occupés). " +
         "Réponds en français, de façon structurée, style clair et direct. " +
-        "Formatage : \"## \" pour les titres de section, \"- \" pour les listes, \"**mot**\" pour les termes clés. " +
-        EM_COMMON.LATEX_INSTRUCTION,
+        (EM_COMMON.READER_FORMAT_INSTRUCTION || EM_COMMON.LATEX_INSTRUCTION),
       messages: [
         {
           role: "user",

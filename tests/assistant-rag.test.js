@@ -208,7 +208,46 @@ async function run() {
     const asstHtml = fs.readFileSync('assistant.html', 'utf8');
     assert.match(asstHtml, /id="assistant-mic-btn"/);
     assert.match(asstHtml, /id="assistant-attach-btn"/);
+    assert.match(asstHtml, /id="ctx-tree"/);
+    assert.match(asstHtml, /id="ctx-tree-search"/);
+    assert.match(asstHtml, /id="ctx-tree-toggle-all"/);
+    assert.match(asstHtml, /id="ctx-tree-clear"/);
+    assert.match(asstHtml, /class="two-col assistant-layout"/);
     assert.match(asstHtml, /<script src="js\/context-chat\.js"><\/script>\s*<script src="js\/app-assistant\.js"><\/script>/);
+
+    const appAsstSrc = fs.readFileSync('js/app-assistant.js', 'utf8');
+    assert.match(appAsstSrc, /em_assistant_ctx_selection/);
+    assert.match(appAsstSrc, /data-ctx-subject/);
+    assert.match(appAsstSrc, /data-ctx-course-key/);
+    assert.match(appAsstSrc, /cb\.indeterminate = !isWhole && checkedCount > 0/);
+    assert.match(appAsstSrc, /ragParams\.scope = "selection"/);
+
+    // Vérifie que EM_RAG.search transmet bien slugs et relPaths pour une sélection mixte
+    let capturedBody = null;
+    const multiRagWin = loadScript('js/rag-client.js', {
+      fetch: async (_url, opts) => {
+        capturedBody = JSON.parse(opts.body);
+        return { ok: true, json: async () => ({ mode: 'bm25', results: [] }) };
+      },
+    }).window;
+    await multiRagWin.EM_RAG.search({
+      query: 'flux stock',
+      scope: 'selection',
+      slugs: ['edp', 'ro'],
+      relPaths: ['S7-2026-2027/Bifurcation/cours1.pdf'],
+      topK: 10,
+    });
+    assert.equal(capturedBody.scope, 'selection');
+    assert.deepEqual(capturedBody.slugs, ['edp', 'ro']);
+    assert.deepEqual(capturedBody.relPaths, ['S7-2026-2027/Bifurcation/cours1.pdf']);
+
+    // Vérifie les garde-fous CSS contre le débordement des diagrammes dans l'assistant
+    const compCss = fs.readFileSync('css/components.css', 'utf8');
+    assert.match(compCss, /\.two-col\s*\{[^}]*minmax\(0,\s*1fr\)/);
+    assert.match(compCss, /\.two-col\s*>\s*\*\s*\{\s*min-width:\s*0;/);
+    const mdCss = fs.readFileSync('css/markdown.css', 'utf8');
+    assert.match(mdCss, /\.em-diagram\s*\{[^}]*max-width:\s*100%/);
+    assert.match(mdCss, /\.em-diagram-head\s*\{[^}]*flex-wrap:\s*wrap/);
 
     const editorSrc = fs.readFileSync('js/editor-enhanced.js', 'utf8');
     assert.match(editorSrc, /data-cmd="table"/);

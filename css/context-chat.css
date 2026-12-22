@@ -4,13 +4,13 @@
 
 .chat-window {
   display: flex; flex-direction: column; gap: 12px;
-  height: 460px; overflow-y: auto;
+  height: 460px; overflow-y: auto; overflow-x: hidden; min-width: 0;
   padding: 16px; background: var(--surface-2); border-radius: var(--radius);
   margin-bottom: 14px;
 }
-.msg { flex: none; max-width: 78%; padding: 10px 14px; border-radius: 14px; font-size: 13.5px; line-height: 1.5; white-space: pre-wrap; }
+.msg { flex: none; min-width: 0; max-width: min(86%, 100%); padding: 10px 14px; border-radius: 14px; font-size: 13.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .msg.user { align-self: flex-end; background: var(--primary); color: #fff; border-bottom-right-radius: 4px; }
-.msg.bot { align-self: flex-start; background: var(--surface); border: 1px solid var(--border); border-bottom-left-radius: 4px; position: relative; padding-right: 34px; }
+.msg.bot { align-self: flex-start; max-width: min(92%, 100%); background: var(--surface); border: 1px solid var(--border); border-bottom-left-radius: 4px; position: relative; padding-right: 34px; }
 .msg-copy-btn {
   position: absolute; top: 6px; right: 6px; width: 24px; height: 24px;
   display: flex; align-items: center; justify-content: center;
@@ -165,13 +165,13 @@
 
 /* ---------- Page Assistant IA : le chat prend toute la hauteur disponible,
    le panneau "Contexte à inclure" reste compact et repliable. ---------- */
-.chat-col { display: flex; flex-direction: column; min-height: max(560px, calc(100vh - 190px)); }
+.chat-col { display: flex; flex-direction: column; min-width: 0; min-height: max(560px, calc(100vh - 190px)); }
 .chat-col .chat-window { flex: 1 0 360px; height: auto; min-height: 360px; margin-bottom: 12px; }
 .chat-col .chat-input-row { flex-shrink: 0; display: flex; gap: 10px; align-items: flex-end; }
 .chat-col .chat-input-row textarea { min-height: 52px; max-height: 160px; }
 @media (max-width: 980px) { .chat-col { min-height: max(520px, 75vh); } }
 
-.ctx-card { padding: 14px 16px; }
+.ctx-card { padding: 14px 16px; min-width: 0; }
 .ctx-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .ctx-card-head h3 { font-size: 13.5px; margin: 0; }
 .ctx-toggle-btn {
@@ -188,7 +188,98 @@
   padding: 5px 0; cursor: pointer; color: var(--text);
 }
 .ctx-check input { width: auto; }
-.ctx-course-field { margin-top: 6px; margin-bottom: 0; }
+.ctx-course-field { margin-top: 10px; margin-bottom: 0; }
+.ctx-tree-header { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 6px; }
+.ctx-tree-header .field-label { margin-bottom: 0; }
+.ctx-tree-count {
+  font-size: 10.5px; font-weight: 700; padding: 1px 7px; border-radius: 999px;
+  background: color-mix(in srgb, var(--primary) 14%, transparent); color: var(--primary);
+  white-space: nowrap;
+}
+.ctx-tree-tools { display: flex; align-items: center; gap: 5px; margin-bottom: 6px; }
+.ctx-tree-search {
+  flex: 1; min-width: 0; height: 29px; padding: 4px 9px !important; font-size: 12px !important;
+  border-radius: 8px !important;
+}
+.ctx-tree-action-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 29px; height: 29px; flex-shrink: 0; padding: 0;
+  border: 1px solid var(--border); border-radius: 8px;
+  background: var(--surface-2); color: var(--muted); cursor: pointer; font-size: 12.5px;
+  transition: background .12s ease, border-color .12s ease, color .12s ease;
+}
+.ctx-tree-action-btn:hover { color: var(--text); border-color: var(--primary); background: var(--surface); }
+.ctx-tree-action-btn[hidden] { display: none; }
+.ctx-tree {
+  max-height: 290px; overflow-y: auto; overscroll-behavior: contain;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2);
+  padding: 4px; display: flex; flex-direction: column; gap: 2px;
+}
+.ctx-tree-group { border-radius: 7px; }
+.ctx-tree-subject {
+  display: flex; align-items: center; gap: 5px; padding: 5px 6px; border-radius: 7px;
+  transition: background .12s ease; min-width: 0;
+}
+.ctx-tree-subject:hover { background: var(--surface); }
+.ctx-tree-subject.is-selected { background: color-mix(in srgb, var(--primary) 9%, var(--surface)); }
+.ctx-tree-toggle {
+  appearance: none; border: 0; background: transparent; color: var(--muted);
+  width: 18px; height: 18px; padding: 0; flex-shrink: 0; border-radius: 4px;
+  cursor: pointer; font-size: 11px; line-height: 1;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.ctx-tree-toggle:hover { color: var(--text); background: var(--surface-2); }
+.ctx-tree-toggle.is-leaf { visibility: hidden; pointer-events: none; }
+.ctx-tree-label {
+  display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0;
+  cursor: pointer; font-size: 12px; color: var(--text); line-height: 1.3;
+}
+.ctx-tree-label input[type="checkbox"] {
+  width: 14px; height: 14px; margin: 0; flex-shrink: 0; cursor: pointer;
+  accent-color: var(--primary);
+}
+.ctx-tree-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+.ctx-tree-name {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-weight: 600;
+}
+.ctx-tree-course .ctx-tree-name { font-weight: 450; font-size: 11.5px; color: var(--text); }
+.ctx-tree-badge {
+  font-size: 10px; color: var(--muted); background: var(--surface);
+  border: 1px solid var(--border); border-radius: 999px; padding: 0 5px;
+  line-height: 1.5; flex-shrink: 0;
+}
+.ctx-tree-subject.is-selected .ctx-tree-badge {
+  color: var(--primary); border-color: color-mix(in srgb, var(--primary) 35%, var(--border));
+}
+.ctx-tree-courses {
+  display: flex; flex-direction: column; gap: 1px;
+  padding: 1px 4px 4px 23px;
+}
+.ctx-tree-courses[hidden] { display: none; }
+.ctx-tree-course {
+  display: flex; align-items: center; gap: 6px; padding: 3px 6px; border-radius: 6px;
+  cursor: pointer; min-width: 0; transition: background .1s ease;
+}
+.ctx-tree-course:hover { background: var(--surface); }
+.ctx-tree-course.is-selected { background: color-mix(in srgb, var(--primary) 8%, var(--surface)); }
+.ctx-tree-course input[type="checkbox"] {
+  width: 13px; height: 13px; margin: 0; flex-shrink: 0; cursor: pointer;
+  accent-color: var(--primary);
+}
+.ctx-tree-empty { padding: 10px 8px; text-align: center; font-size: 11.5px; color: var(--muted); }
+.ctx-tree-hint {
+  margin-top: 6px; padding: 6px 8px; border-radius: 7px; font-size: 11px; line-height: 1.35;
+  color: var(--muted); background: color-mix(in srgb, var(--primary) 8%, var(--surface-2));
+  border: 1px solid color-mix(in srgb, var(--primary) 22%, var(--border));
+  display: flex; flex-direction: column; gap: 4px;
+}
+.ctx-tree-hint[hidden] { display: none; }
+.ctx-tree-hint-btn {
+  align-self: flex-start; border: 0; background: transparent; padding: 0;
+  color: var(--primary); font: inherit; font-size: 11px; font-weight: 600;
+  cursor: pointer; text-decoration: underline; text-underline-offset: 2px;
+}
 .ctx-card hr.sep { margin: 12px 0; }
 .ai-suggestions { flex-shrink: 0; margin-bottom: 10px; }
 .ai-suggestions-head { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:7px; font-size:12px; color:var(--muted); }

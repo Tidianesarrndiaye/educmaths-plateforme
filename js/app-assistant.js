@@ -378,16 +378,314 @@ async function refreshApiKeyInputsFromDb() {
   }
 }
 
-async function populateCourseSelect() {
-  const sel = document.getElementById("ctx-course");
-  const subjects = await EM_DB.getAllSubjects();
-  let html = `<option value="">— aucun —</option>`;
-  for (const s of subjects) {
-    for (const c of s.courses) {
-      html += `<option value="${s.slug}::${c.id}">${EM_COMMON.escapeHtml(s.shortName)} — ${EM_COMMON.escapeHtml(c.title)}</option>`;
+const CTX_SELECTION_STORAGE_KEY = "em_assistant_ctx_selection";
+let ctxSubjectsCache = [];
+let ctxSelection = { subjects: new Set(), courses: new Set() };
+let ctxExpandedSubjects = new Set();
+let ctxFilterText = "";
+let ctxSelectionLoaded = false;
+
+function loadCtxSelection() {
+  if (ctxSelectionLoaded) return;
+  ctxSelectionLoaded = true;
+  try {
+    const raw = localStorage.getItem(CTX_SELECTION_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed?.subjects)) {
+      ctxSelection.subjects = new Set(parsed.subjects.map((s) => String(s || "").trim()).filter(Boolean));
+    }
+    if (Array.isArray(parsed?.courses)) {
+      ctxSelection.courses = new Set(parsed.courses.map((c) => String(c || "").trim()).filter(Boolean));
+    }
+  } catch (_) { /* ignore */ }
+}
+
+function saveCtxSelection() {
+  try {
+    localStorage.setItem(CTX_SELECTION_STORAGE_KEY, JSON.stringify({
+      subjects: [...ctxSelection.subjects],
+      courses: [...ctxSelection.courses],
+    }));
+  } catch (_) { /* ignore */ }
+}
+
+function pruneCtxSelection(subjects) {
+  const validSlugs = new Set((subjects || []).map((s) => s.slug));
+  const validCourseKeys = new Set();
+  for (const s of subjects || []) {
+    for (const c of s.courses || []) {
+      validCourseKeys.add(`${s.slug}::${c.id}`);
     }
   }
-  sel.innerHTML = html;
+  let changed = false;
+  for (const slug of [...ctxSelection.subjects]) {
+    if (!validSlugs.has(slug)) { ctxSelection.subjects.delete(slug); changed = true; }
+  }
+  for (const key of [...ctxSelection.courses]) {
+    if (!validCourseKeys.has(key)) { ctxSelection.courses.delete(key); changed = true; }
+  }
+  for (const slug of [...ctxExpandedSubjects]) {
+    if (!validSlugs.has(slug)) ctxExpandedSubjects.delete(slug);
+  }
+  if (changed) saveCtxSelection();
+}
+
+function getCtxSelectionSummary(subjects = ctxSubjectsCache) {
+  const wholeSubjectSlugs = [];
+  const wholeSubjects = [];
+  const individualCourseItems = [];
+  const allSelectedCourses = [];
+  const ragRelPaths = [];
+  const seenRelPaths = new Set();
+  const seenCourseKeys = new Set();
+
+  for (const s of subjects || []) {
+    const courses = Array.isArray(s.courses) ? s.courses : [];
+    const isWhole = ctxSelection.subjects.has(s.slug);
+    if (isWhole) {
+      wholeSubjectSlugs.push(s.slug);
+      wholeSubjects.push(s);
+      for (const c of courses) {
+        const key = `${s.slug}::${c.id}`;
+        if (!seenCourseKeys.has(key)) {
+          seenCourseKeys.add(key);
+          allSelectedCourses.push({ subject: s, course: c, fromWholeSubject: true });
+        }
+      }
+      continue;
+    }
+    for (const c of courses) {
+      const key = `${s.slug}::${c.id}`;
+      if (ctxSelection.courses.has(key)) {
+        const item = { subject: s, course: c, fromWholeSubject: false };
+        individualCourseItems.push(item);
+        if (!seenCourseKeys.has(key)) {
+          seenCourseKeys.add(key);
+          allSelectedCourses.push(item);
+        }
+        if (c.libraryFile && !seenRelPaths.has(c.libraryFile)) {
+          seenRelPaths.add(c.libraryFile);
+          ragRelPaths.push(c.libraryFile);
+        }
+      }
+    }
+  }
+
+  let summaryLabel = "";
+  if (wholeSubjects.length === 1 && !individualCourseItems.length) {
+    summaryLabel = wholeSubjects[0].name || wholeSubjects[0].shortName || wholeSubjects[0].slug;
+  } else if (!wholeSubjects.length && individualCourseItems.length === 1) {
+    const { subject, course } = individualCourseItems[0];
+    summaryLabel = `${subject.shortName || subject.name} — ${course.title}`;
+  } else {
+    const parts = [];
+    if (wholeSubjects.length) parts.push(`${wholeSubjects.length} matière${wholeSubjects.length > 1 ? "s" : ""}`);
+    if (individualCourseItems.length) parts.push(`${individualCourseItems.length} cours`);
+    summaryLabel = parts.join(" · ");
+  }
+
+  return {
+    wholeSubjectSlugs,
+    wholeSubjects,
+    individualCourseItems,
+    allSelectedCourses,
+    ragSlugs: wholeSubjectSlugs,
+    ragRelPaths,
+    hasSelection: wholeSubjectSlugs.length > 0 || individualCourseItems.length > 0,
+    summaryLabel,
+  };
+}
+
+function updateCtxSelectionUI() {
+  const summary = getCtxSelectionSummary(ctxSubjectsCache);
+  const countEl = document.getElementById("ctx-tree-count");
+  const clearBtn = document.getElementById("ctx-tree-clear");
+  const toggleAllBtn = document.getElementById("ctx-tree-toggle-all");
+  const hintEl = document.getElementById("ctx-tree-hint");
+  const ragScope = document.getElementById("ctx-rag-scope")?.value || "none";
+
+  if (countEl) {
+    if (summary.hasSelection) {
+      countEl.hidden = false;
+      const parts = [];
+      if (summary.wholeSubjects.length) parts.push(`${summary.wholeSubjects.length} mat.`);
+      if (summary.individualCourseItems.length) parts.push(`${summary.individualCourseItems.length} cours`);
+      countEl.textContent = parts.join(" + ");
+      countEl.title = summary.summaryLabel;
+    } else {
+      countEl.hidden = true;
+    }
+  }
+  if (clearBtn) clearBtn.hidden = !summary.hasSelection;
+  if (toggleAllBtn) {
+    const expandable = ctxSubjectsCache.filter((s) => (s.courses || []).length > 0);
+    const allOpen = expandable.length > 0 && expandable.every((s) => ctxExpandedSubjects.has(s.slug));
+    toggleAllBtn.textContent = allOpen ? "⊟" : "⊞";
+    toggleAllBtn.title = allOpen ? "Tout replier" : "Tout déplier";
+    toggleAllBtn.setAttribute("aria-label", toggleAllBtn.title);
+  }
+  if (hintEl) {
+    const tooManyForDirect = ragScope === "none" && (summary.wholeSubjects.length > 0 || summary.allSelectedCourses.length > 2);
+    if (tooManyForDirect) {
+      hintEl.hidden = false;
+      hintEl.innerHTML = `<span>Sélection large (${EM_COMMON.escapeHtml(summary.summaryLabel)}) : active la recherche RAG pour interroger tous les supports sans dépasser la limite.</span><button type="button" class="ctx-tree-hint-btn" id="ctx-enable-rag-btn">Activer le RAG sur la sélection</button>`;
+      hintEl.querySelector("#ctx-enable-rag-btn")?.addEventListener("click", () => {
+        const ragSel = document.getElementById("ctx-rag-scope");
+        if (ragSel) {
+          ragSel.value = "subject";
+          updateCtxSelectionUI();
+        }
+      });
+    } else if (ragScope === "subject" && !summary.hasSelection) {
+      hintEl.hidden = false;
+      hintEl.textContent = "Aucune matière ni aucun cours coché : la recherche RAG portera sur tout le semestre actif.";
+    } else {
+      hintEl.hidden = true;
+      hintEl.innerHTML = "";
+    }
+  }
+}
+
+function renderCtxTree() {
+  const treeEl = document.getElementById("ctx-tree");
+  if (!treeEl) return;
+  const query = ctxFilterText.trim().toLowerCase();
+
+  if (!ctxSubjectsCache.length) {
+    treeEl.innerHTML = `<div class="ctx-tree-empty">Aucune matière disponible.</div>`;
+    updateCtxSelectionUI();
+    return;
+  }
+
+  let html = "";
+  let visibleCount = 0;
+
+  for (const s of ctxSubjectsCache) {
+    const courses = Array.isArray(s.courses) ? s.courses : [];
+    const subjectText = `${s.shortName || ""} ${s.name || ""}`.toLowerCase();
+    const subjectMatches = !query || subjectText.includes(query);
+    const matchingCourses = query && !subjectMatches
+      ? courses.filter((c) => String(c.title || "").toLowerCase().includes(query))
+      : courses;
+
+    if (query && !subjectMatches && !matchingCourses.length) continue;
+    visibleCount++;
+
+    const isWhole = ctxSelection.subjects.has(s.slug);
+    const checkedCourseCount = courses.reduce((n, c) => n + (ctxSelection.courses.has(`${s.slug}::${c.id}`) ? 1 : 0), 0);
+    const isPartial = !isWhole && checkedCourseCount > 0;
+    const isExpanded = (Boolean(query) && matchingCourses.length > 0) || ctxExpandedSubjects.has(s.slug);
+    const hasCourses = matchingCourses.length > 0;
+    const badgeText = isWhole
+      ? `${courses.length || "✓"}`
+      : (isPartial ? `${checkedCourseCount}/${courses.length}` : `${courses.length}`);
+
+    html += `<div class="ctx-tree-group" role="treeitem" aria-expanded="${hasCourses ? String(isExpanded) : "false"}" data-subject-slug="${EM_COMMON.escapeHtml(s.slug)}">`;
+    html += `<div class="ctx-tree-subject${isWhole || isPartial ? " is-selected" : ""}">`;
+    html += `<button type="button" class="ctx-tree-toggle${hasCourses ? "" : " is-leaf"}" data-ctx-toggle="${EM_COMMON.escapeHtml(s.slug)}" aria-label="Plier ou déplier ${EM_COMMON.escapeHtml(s.name || s.shortName)}" aria-expanded="${String(isExpanded)}">${isExpanded ? "▾" : "▸"}</button>`;
+    html += `<label class="ctx-tree-label" title="${EM_COMMON.escapeHtml(s.name || s.shortName)} (toute la matière)">`;
+    html += `<input type="checkbox" data-ctx-subject="${EM_COMMON.escapeHtml(s.slug)}"${isWhole ? " checked" : ""} />`;
+    html += `<span class="ctx-tree-dot" style="background:${EM_COMMON.escapeHtml(s.color || "var(--primary)")}"></span>`;
+    html += `<span class="ctx-tree-name">${EM_COMMON.escapeHtml(s.shortName || s.name)}</span>`;
+    html += `<span class="ctx-tree-badge">${EM_COMMON.escapeHtml(badgeText)}</span>`;
+    html += `</label></div>`;
+
+    if (hasCourses) {
+      html += `<div class="ctx-tree-courses" role="group"${isExpanded ? "" : " hidden"}>`;
+      for (const c of matchingCourses) {
+        const key = `${s.slug}::${c.id}`;
+        const isChecked = isWhole || ctxSelection.courses.has(key);
+        html += `<label class="ctx-tree-course${isChecked ? " is-selected" : ""}" role="treeitem" title="${EM_COMMON.escapeHtml(s.shortName || s.name)} — ${EM_COMMON.escapeHtml(c.title)}">`;
+        html += `<input type="checkbox" data-ctx-course-key="${EM_COMMON.escapeHtml(key)}" data-ctx-parent-slug="${EM_COMMON.escapeHtml(s.slug)}"${isChecked ? " checked" : ""} />`;
+        html += `<span class="ctx-tree-name">${EM_COMMON.escapeHtml(c.title)}</span>`;
+        html += `</label>`;
+      }
+      html += `</div>`;
+    }
+    html += `</div>`;
+  }
+
+  if (!visibleCount) {
+    treeEl.innerHTML = `<div class="ctx-tree-empty">Aucun résultat pour « ${EM_COMMON.escapeHtml(ctxFilterText.trim())} ».</div>`;
+    updateCtxSelectionUI();
+    return;
+  }
+
+  treeEl.innerHTML = html;
+
+  // Applique l'état indéterminé aux matières partiellement cochées
+  treeEl.querySelectorAll("input[data-ctx-subject]").forEach((cb) => {
+    const slug = cb.dataset.ctxSubject;
+    const s = ctxSubjectsCache.find((item) => item.slug === slug);
+    if (!s) return;
+    const courses = Array.isArray(s.courses) ? s.courses : [];
+    const isWhole = ctxSelection.subjects.has(s.slug);
+    const checkedCount = courses.reduce((n, c) => n + (ctxSelection.courses.has(`${s.slug}::${c.id}`) ? 1 : 0), 0);
+    cb.indeterminate = !isWhole && checkedCount > 0;
+  });
+
+  treeEl.querySelectorAll("[data-ctx-toggle]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const slug = btn.dataset.ctxToggle;
+      if (ctxExpandedSubjects.has(slug)) ctxExpandedSubjects.delete(slug);
+      else ctxExpandedSubjects.add(slug);
+      renderCtxTree();
+    });
+  });
+
+  treeEl.querySelectorAll("input[data-ctx-subject]").forEach((cb) => {
+    cb.addEventListener("change", () => {
+      const slug = cb.dataset.ctxSubject;
+      const subject = ctxSubjectsCache.find((s) => s.slug === slug);
+      const courses = Array.isArray(subject?.courses) ? subject.courses : [];
+      if (cb.checked) {
+        ctxSelection.subjects.add(slug);
+        for (const c of courses) ctxSelection.courses.delete(`${slug}::${c.id}`);
+      } else {
+        ctxSelection.subjects.delete(slug);
+        for (const c of courses) ctxSelection.courses.delete(`${slug}::${c.id}`);
+      }
+      saveCtxSelection();
+      renderCtxTree();
+    });
+  });
+
+  treeEl.querySelectorAll("input[data-ctx-course-key]").forEach((cb) => {
+    cb.addEventListener("change", () => {
+      const key = cb.dataset.ctxCourseKey;
+      const parentSlug = cb.dataset.ctxParentSlug;
+      const subject = ctxSubjectsCache.find((s) => s.slug === parentSlug);
+      const courses = Array.isArray(subject?.courses) ? subject.courses : [];
+      if (ctxSelection.subjects.has(parentSlug) && !cb.checked) {
+        // Décocher un cours d'une matière entière bascule vers la sélection individuelle des autres cours
+        ctxSelection.subjects.delete(parentSlug);
+        for (const c of courses) {
+          const otherKey = `${parentSlug}::${c.id}`;
+          if (otherKey !== key) ctxSelection.courses.add(otherKey);
+        }
+      } else if (cb.checked) {
+        ctxSelection.courses.add(key);
+        if (courses.length > 0 && courses.every((c) => ctxSelection.courses.has(`${parentSlug}::${c.id}`))) {
+          ctxSelection.subjects.add(parentSlug);
+          for (const c of courses) ctxSelection.courses.delete(`${parentSlug}::${c.id}`);
+        }
+      } else {
+        ctxSelection.courses.delete(key);
+      }
+      saveCtxSelection();
+      renderCtxTree();
+    });
+  });
+
+  updateCtxSelectionUI();
+}
+
+async function populateCourseSelect() {
+  loadCtxSelection();
+  ctxSubjectsCache = await EM_DB.getAllSubjects();
+  pruneCtxSelection(ctxSubjectsCache);
+  renderCtxTree();
 }
 
 let isSendingChat = false;
@@ -546,6 +844,61 @@ async function renderChatHistory() {
   win.scrollTop = win.scrollHeight;
 }
 
+async function buildCourseContextBlocks(subject, course, { includeFiles = true, charBudget = null } = {}) {
+  const blocks = [];
+  let usedChars = 0;
+  const progress = await EM_DB.getProgress(subject.slug, course.id);
+  let header = `Cours de référence : "${course.title}" (${subject.name}).\n`;
+  if (progress?.resume?.text) {
+    const remaining = charBudget ? Math.max(0, charBudget - header.length) : Infinity;
+    const resumeText = remaining < Infinity && progress.resume.text.length > remaining
+      ? progress.resume.text.slice(0, remaining) + "\n…"
+      : progress.resume.text;
+    header += `Résumé existant :\n${resumeText}\n`;
+  }
+  blocks.push({ type: "text", text: header });
+  usedChars += header.length;
+
+  try {
+    const notes = await EM_DB.listCourseNotes(subject.slug, course.id);
+    for (const n of notes) {
+      if (charBudget && usedChars >= charBudget) break;
+      const note = await EM_DB.readCourseNote(subject.slug, course.id, n.name);
+      if (note.text && note.text.trim()) {
+        const prefix = `Note de cours "${note.title}" (${subject.shortName || subject.name} — ${course.title}) :\n\n`;
+        const remaining = charBudget ? Math.max(0, charBudget - usedChars - prefix.length) : Infinity;
+        if (remaining <= 0) break;
+        const body = remaining < Infinity && note.text.length > remaining
+          ? note.text.slice(0, remaining) + "\n…"
+          : note.text;
+        const text = prefix + body;
+        blocks.push({ type: "text", text });
+        usedChars += text.length;
+      }
+    }
+  } catch (_) { /* serveur local indisponible : on continue sans les notes */ }
+
+  if (includeFiles) {
+    if (course.libraryFile) {
+      const fileBlock = await EM_COMMON.fetchLibraryFileBlock(
+        course.libraryFile,
+        course.libraryKind,
+        `Support de cours officiel (${subject.shortName || subject.name} — ${course.title})`
+      );
+      if (fileBlock) blocks.push(fileBlock);
+    }
+    for (const att of progress?.content?.attachments || []) {
+      if (att.mime && att.mime.startsWith("image/")) {
+        blocks.push({ type: "image", source: { type: "base64", media_type: att.mime, data: att.data } });
+      } else if (att.mime === "application/pdf") {
+        blocks.push({ type: "document", source: { type: "base64", media_type: "application/pdf", data: att.data } });
+      }
+    }
+  }
+
+  return { blocks, usedChars };
+}
+
 async function buildContextBlocks(userQuery = "", ragMetaOut = null) {
   const blocks = [];
 
@@ -574,66 +927,81 @@ async function buildContextBlocks(userQuery = "", ragMetaOut = null) {
     blocks.push({ type: "text", text: s });
   }
 
-  const courseVal = document.getElementById("ctx-course").value;
+  const subjects = ctxSubjectsCache.length ? ctxSubjectsCache : await EM_DB.getAllSubjects();
+  const sel = getCtxSelectionSummary(subjects);
   const ragScope = document.getElementById("ctx-rag-scope")?.value || "none";
-  if (userQuery && (ragScope === "subject" || ragScope === "all") && window.EM_RAG?.search) {
-    const selectedSlug = courseVal ? courseVal.split("::")[0] : null;
-    const effectiveScope = ragScope === "subject" && selectedSlug ? "subject" : "all";
-    const sem = window.EM_WORKSPACE?.getActiveSemesterSync?.();
-    let scopeLabel = sem ? `Tout le ${sem.code || sem.label}` : "Tout le semestre";
-    if (effectiveScope === "subject" && selectedSlug) {
-      const sub = await EM_DB.getSubject(selectedSlug).catch(() => null);
-      scopeLabel = sub?.name || selectedSlug;
-    }
-    try {
-      const ragRes = await window.EM_RAG.search({
-        query: userQuery,
-        scope: effectiveScope,
-        slug: effectiveScope === "subject" ? selectedSlug : null,
-        topK: 8,
-      });
-      blocks.push(window.EM_RAG.buildRagContextBlock(ragRes.results || [], scopeLabel, ragRes.mode || "bm25"));
-      if (ragMetaOut) {
-        ragMetaOut.sources = window.EM_RAG.compactSources(ragRes.results || []);
-        ragMetaOut.ragMode = ragRes.mode || "bm25";
-      }
-    } catch (err) {
-      console.warn("EducMaths RAG indisponible sur assistant.html :", err);
-    }
-  } else if (courseVal) {
-    const [slug, courseId] = courseVal.split("::");
-    const progress = await EM_DB.getProgress(slug, courseId);
-    const subject = await EM_DB.getSubject(slug);
-    const course = subject.courses.find((c) => c.id === courseId);
-    let s = `Cours de référence : "${course.title}" (${subject.name}).\n`;
-    if (progress.resume.text) s += `Résumé existant :\n${progress.resume.text}\n`;
-    blocks.push({ type: "text", text: s });
 
-    // Notes de cours : plusieurs fichiers .md possibles par cours (data/notes/<slug>/<id>/) —
-    // voir outils/serveur.py. Si le serveur local n'est pas lancé, on continue sans elles.
-    try {
-      const notes = await EM_DB.listCourseNotes(slug, courseId);
-      for (const n of notes) {
-        const note = await EM_DB.readCourseNote(slug, courseId, n.name);
-        if (note.text && note.text.trim()) {
-          blocks.push({ type: "text", text: `Note de cours "${note.title}" :\n\n${note.text}` });
+  if (userQuery && (ragScope === "subject" || ragScope === "all") && window.EM_RAG?.search) {
+    const sem = window.EM_WORKSPACE?.getActiveSemesterSync?.();
+    const useSelection = ragScope === "subject" && sel.hasSelection;
+    let scopeLabel = sem ? `Tout le ${sem.code || sem.label}` : "Tout le semestre";
+    const ragParams = { query: userQuery, scope: "all", topK: 8 };
+
+    if (useSelection) {
+      scopeLabel = sel.summaryLabel || "Sélection";
+      const hasRagTargets = sel.ragSlugs.length > 0 || sel.ragRelPaths.length > 0;
+      if (hasRagTargets) {
+        ragParams.scope = "selection";
+        ragParams.slugs = sel.ragSlugs;
+        ragParams.relPaths = sel.ragRelPaths;
+        ragParams.topK = (sel.ragSlugs.length + sel.ragRelPaths.length) > 1 ? 10 : 8;
+        try {
+          const ragRes = await window.EM_RAG.search(ragParams);
+          blocks.push(window.EM_RAG.buildRagContextBlock(ragRes.results || [], scopeLabel, ragRes.mode || "bm25"));
+          if (ragMetaOut) {
+            ragMetaOut.sources = window.EM_RAG.compactSources(ragRes.results || []);
+            ragMetaOut.ragMode = ragRes.mode || "bm25";
+          }
+        } catch (err) {
+          console.warn("EducMaths RAG indisponible sur assistant.html :", err);
         }
       }
-    } catch (_) { /* serveur local indisponible : on continue sans les notes */ }
-
-    // Contenu officiel (PDF/support de cours) : envoyé en entier, comme sur la page
-    // Cours, pour que l'étudiant puisse référencer une notation ou une partie précise
-    // du document (numéro de section, page...) et que l'IA la voie réellement.
-    if (course.libraryFile) {
-      const fileBlock = await EM_COMMON.fetchLibraryFileBlock(course.libraryFile, course.libraryKind, "Support de cours officiel");
-      if (fileBlock) blocks.push(fileBlock);
-    }
-    for (const att of progress.content.attachments || []) {
-      if (att.mime && att.mime.startsWith("image/")) {
-        blocks.push({ type: "image", source: { type: "base64", media_type: att.mime, data: att.data } });
-      } else if (att.mime === "application/pdf") {
-        blocks.push({ type: "document", source: { type: "base64", media_type: "application/pdf", data: att.data } });
+      // Si certains cours cochés individuellement n'ont pas de PDF indexable (notes/résumé uniquement), on les joint directement.
+      const unindexedCourses = sel.individualCourseItems.filter((item) => !item.course.libraryFile);
+      let noteBudget = 20000;
+      for (const { subject, course } of unindexedCourses) {
+        if (noteBudget <= 0) break;
+        const added = await buildCourseContextBlocks(subject, course, { includeFiles: false, charBudget: noteBudget });
+        blocks.push(...added.blocks);
+        noteBudget -= added.usedChars;
       }
+    } else {
+      try {
+        const ragRes = await window.EM_RAG.search(ragParams);
+        blocks.push(window.EM_RAG.buildRagContextBlock(ragRes.results || [], scopeLabel, ragRes.mode || "bm25"));
+        if (ragMetaOut) {
+          ragMetaOut.sources = window.EM_RAG.compactSources(ragRes.results || []);
+          ragMetaOut.ragMode = ragRes.mode || "bm25";
+        }
+      } catch (err) {
+        console.warn("EducMaths RAG indisponible sur assistant.html :", err);
+      }
+    }
+  } else if (sel.hasSelection) {
+    const selectedCourses = sel.allSelectedCourses;
+    if (sel.wholeSubjects.length) {
+      const list = sel.wholeSubjects.map((s) => `${s.name} (${(s.courses || []).length} cours)`).join(", ");
+      blocks.push({ type: "text", text: `Matière(s) entière(s) sélectionnée(s) : ${list}.` });
+    }
+    const maxDirectPdfs = selectedCourses.length <= 3 ? selectedCourses.length : 2;
+    let remainingTextBudget = selectedCourses.length <= 3 ? null : 60000;
+    let pdfCount = 0;
+    for (const { subject, course } of selectedCourses) {
+      if (remainingTextBudget !== null && remainingTextBudget <= 0) break;
+      const includeFiles = Boolean(course.libraryFile || selectedCourses.length <= 3) && pdfCount < maxDirectPdfs;
+      if (includeFiles && course.libraryFile) pdfCount++;
+      const added = await buildCourseContextBlocks(subject, course, {
+        includeFiles,
+        charBudget: remainingTextBudget,
+      });
+      blocks.push(...added.blocks);
+      if (remainingTextBudget !== null) remainingTextBudget -= added.usedChars;
+    }
+    if (selectedCourses.length > maxDirectPdfs) {
+      blocks.push({
+        type: "text",
+        text: `Note : ${selectedCourses.length} cours sont cochés en mode direct. Les résumés et notes disponibles ont été inclus (supports PDF limités aux ${maxDirectPdfs} premiers). L'utilisateur peut activer « RAG sur la sélection cochée » pour interroger l'intégralité des documents.`,
+      });
     }
   }
 
@@ -740,9 +1108,7 @@ async function executeChatTurn(userText, failedMsgId = null, attachedItems = nul
         "chacune des matières listées ci-dessus mérite sa propre entrée, même celle avec peu de contenu pour l'instant. " +
         "Explique les notions clairement, avec rigueur pédagogique et des exemples si utile, en français. " +
         "Si le contexte fourni contient un emploi du temps ou des statistiques, utilise-les pour personnaliser tes conseils. " +
-        "Formatage : \"## \" pour les titres de section, \"- \" pour les listes, \"**mot**\" pour les termes clés. " +
-        EM_COMMON.LATEX_INSTRUCTION + " " +
-        (EM_COMMON.DIAGRAM_INSTRUCTION || ""),
+        (EM_COMMON.READER_FORMAT_INSTRUCTION || EM_COMMON.LATEX_INSTRUCTION),
       messages,
       maxTokens: 8000,
       cacheKey: "chat",
@@ -912,6 +1278,31 @@ async function mount() {
     ctxToggleBtn.setAttribute("aria-expanded", String(!nowCollapsed));
     localStorage.setItem("em_ctx_collapsed", nowCollapsed ? "1" : "0");
   });
+
+  // Arbre hiérarchique matières / cours : filtre, tout déplier/replier, tout décocher
+  const ctxTreeSearch = document.getElementById("ctx-tree-search");
+  if (ctxTreeSearch) {
+    ctxTreeSearch.value = ctxFilterText;
+    ctxTreeSearch.addEventListener("input", () => {
+      ctxFilterText = ctxTreeSearch.value;
+      renderCtxTree();
+    });
+  }
+  document.getElementById("ctx-tree-toggle-all")?.addEventListener("click", () => {
+    const expandable = ctxSubjectsCache.filter((s) => (s.courses || []).length > 0);
+    const allOpen = expandable.length > 0 && expandable.every((s) => ctxExpandedSubjects.has(s.slug));
+    if (allOpen) ctxExpandedSubjects.clear();
+    else expandable.forEach((s) => ctxExpandedSubjects.add(s.slug));
+    renderCtxTree();
+  });
+  document.getElementById("ctx-tree-clear")?.addEventListener("click", () => {
+    ctxSelection.subjects.clear();
+    ctxSelection.courses.clear();
+    saveCtxSelection();
+    renderCtxTree();
+  });
+  document.getElementById("ctx-rag-scope")?.addEventListener("change", updateCtxSelectionUI);
+
   apiKeysChangeHandler = () => { updateMissingKeyBanner().catch(() => {}); };
   document.addEventListener("em:apikeyschange", apiKeysChangeHandler);
   document.getElementById("send-btn").addEventListener("click", sendMessage);

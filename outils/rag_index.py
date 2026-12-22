@@ -894,10 +894,42 @@ def _tokenize_query(query):
     return tokens[:12]
 
 
-def _build_scope_filter(scope="all", slug=None, semester_id=None, library_dir=None):
+def _normalize_str_list(values):
+    if not values:
+        return []
+    seen = set()
+    out = []
+    for item in values:
+        s = str(item or "").strip()
+        if s and s not in seen:
+            seen.add(s)
+            out.append(s)
+    return out
+
+
+def _build_scope_filter(scope="all", slug=None, slugs=None, rel_paths=None, semester_id=None, library_dir=None):
     clauses = []
     params = []
-    if scope == "subject" and slug:
+    clean_slugs = _normalize_str_list(slugs)
+    clean_paths = _normalize_str_list(rel_paths)
+
+    if scope == "selection" or (scope == "subject" and (clean_slugs or clean_paths)):
+        or_parts = []
+        if slug and str(slug).strip() and str(slug).strip() not in clean_slugs:
+            clean_slugs.append(str(slug).strip())
+        if clean_slugs:
+            ph = ",".join("?" for _ in clean_slugs)
+            or_parts.append(f"d.subject_slug IN ({ph})")
+            params.extend(clean_slugs)
+        if clean_paths:
+            ph = ",".join("?" for _ in clean_paths)
+            or_parts.append(f"d.rel_path IN ({ph})")
+            params.extend(clean_paths)
+        if or_parts:
+            clauses.append("(" + " OR ".join(or_parts) + ")")
+        else:
+            clauses.append("1=0")
+    elif scope == "subject" and slug:
         clauses.append("d.subject_slug = ?")
         params.append(slug)
     if semester_id and semester_id != "all":
@@ -914,12 +946,15 @@ def _build_scope_filter(scope="all", slug=None, semester_id=None, library_dir=No
     return where_sql, params
 
 
-def _bm25_search(conn, query, scope="all", slug=None, limit=25, semester_id=None, library_dir=None):
+def _bm25_search(conn, query, scope="all", slug=None, slugs=None, rel_paths=None, limit=25, semester_id=None, library_dir=None):
     tokens = _tokenize_query(query)
     if not tokens:
         return []
 
-    where_scope, scope_params = _build_scope_filter(scope=scope, slug=slug, semester_id=semester_id, library_dir=library_dir)
+    where_scope, scope_params = _build_scope_filter(
+        scope=scope, slug=slug, slugs=slugs, rel_paths=rel_paths,
+        semester_id=semester_id, library_dir=library_dir,
+    )
 
     def run_fts(fts_expr):
         sql = f"""
@@ -954,8 +989,11 @@ def _bm25_search(conn, query, scope="all", slug=None, limit=25, semester_id=None
     return results
 
 
-def _vector_search(conn, query_vec_raw, model_key=EMBEDDING_MODEL, scope="all", slug=None, limit=25, semester_id=None, library_dir=None):
-    where_scope, scope_params = _build_scope_filter(scope=scope, slug=slug, semester_id=semester_id, library_dir=library_dir)
+def _vector_search(conn, query_vec_raw, model_key=EMBEDDING_MODEL, scope="all", slug=None, slugs=None, rel_paths=None, limit=25, semester_id=None, library_dir=None):
+    where_scope, scope_params = _build_scope_filter(
+        scope=scope, slug=slug, slugs=slugs, rel_paths=rel_paths,
+        semester_id=semester_id, library_dir=library_dir,
+    )
     params = [model_key, *scope_params]
 
     rows = conn.execute(
@@ -995,19 +1033,21 @@ def _vector_search(conn, query_vec_raw, model_key=EMBEDDING_MODEL, scope="all", 
     return top
 
 
-def search_rag(db_path, query, scope="all", slug=None, top_k=8, api_key=None, use_embeddings=True, embedding_provider="auto", semester_id=None, library_dir=None):
+def search_rag(db_path, query, scope="all", slug=None, slugs=None, rel_paths=None, top_k=8, api_key=None, use_embeddings=True, embedding_provider="auto", semester_id=None, library_dir=None):
     """Recherche hybride (BM25 + embeddings locaux Ollama ou Gemini fusionnés par RRF)."""
     query = str(query or "").strip()
     if not query:
         return {"mode": "bm25", "results": [], "query": query}
     top_k = max(1, min(int(top_k or 8), 20))
+    clean_slugs = _normalize_str_list(slugs)
+    clean_paths = _normalize_str_list(rel_paths)
 
     with _db_lock:
         conn = _open_db(db_path)
         try:
             bm25_hits = _bm25_search(
-                conn, query, scope=scope, slug=slug, limit=max(top_k * 3, 24),
-                semester_id=semester_id, library_dir=library_dir,
+                conn, query, scope=scope, slug=slug, slugs=clean_slugs, rel_paths=clean_paths,
+                limit=max(top_k * 3, 24), semester_id=semester_id, library_dir=library_dir,
             )
             vec_hits = []
             mode = "bm25"
@@ -1016,7 +1056,8 @@ def search_rag(db_path, query, scope="all", slug=None, top_k=8, api_key=None, us
                 # N'active la recherche vectorielle que si les embeddings couvrent au moins 50 %
                 # du périmètre interrogé : sinon, un index partiel biaiserait RRF vers le 1er PDF.
                 where_scope, scope_params = _build_scope_filter(
-                    scope=scope, slug=slug, semester_id=semester_id, library_dir=library_dir
+                    scope=scope, slug=slug, slugs=clean_slugs, rel_paths=clean_paths,
+                    semester_id=semester_id, library_dir=library_dir,
                 )
                 total_in_scope = conn.execute(
                     f"SELECT COUNT(*) FROM chunks c JOIN documents d ON d.id = c.doc_id WHERE 1=1 {where_scope}",
@@ -1045,7 +1086,8 @@ def search_rag(db_path, query, scope="all", slug=None, top_k=8, api_key=None, us
                         else:
                             q_vec = _gemini_embed_query(query, api_key.strip())
                         vec_hits = _vector_search(
-                            conn, q_vec, model_key=m_key, scope=scope, slug=slug, limit=max(top_k * 3, 24),
+                            conn, q_vec, model_key=m_key, scope=scope, slug=slug,
+                            slugs=clean_slugs, rel_paths=clean_paths, limit=max(top_k * 3, 24),
                             semester_id=semester_id, library_dir=library_dir,
                         )
                         if vec_hits:
@@ -1072,7 +1114,8 @@ def search_rag(db_path, query, scope="all", slug=None, top_k=8, api_key=None, us
         rrf_scores[cid] = rrf_scores.get(cid, 0.0) + 1.0 / (RRF_K + rank)
 
     ranked_ids = sorted(rrf_scores.keys(), key=lambda cid: rrf_scores[cid], reverse=True)
-    max_per_doc = 2 if scope == "all" else 4
+    is_multi = scope == "all" or len(clean_slugs) > 1 or len(clean_paths) > 1 or (bool(clean_slugs) and bool(clean_paths))
+    max_per_doc = 2 if is_multi else 4
     per_doc_counts = {}
     results = []
     total_chars = 0

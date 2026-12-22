@@ -1095,9 +1095,7 @@ function initResumeTab() {
           `et intègre les figures importantes (images locales ![légende](chemin) déjà présentes dans les notes conservées telles quelles, ` +
           `schémas ou graphiques simples reproduits en \`\`\`mermaid, ou repère structuré titre/page/axes/valeurs clés si la figure est trop complexe pour Mermaid). ` +
           `Réponds en français. ` +
-          `Formatage : utilise "## " pour les titres de section, "- " pour les listes, "**mot**" pour les termes clés. ` +
-          EM_COMMON.LATEX_INSTRUCTION + " " +
-          (EM_COMMON.DIAGRAM_INSTRUCTION || ""),
+          (EM_COMMON.READER_FORMAT_INSTRUCTION || EM_COMMON.LATEX_INSTRUCTION),
         messages: [{ role: "user", content: [...blocks, { type: "text", text: "Génère le résumé de ce cours." }] }],
         maxTokens: 8000,
         cacheKey: `${targetSlug}::${targetCourseId}`,
@@ -1267,9 +1265,8 @@ async function correctTd(i) {
         `Matière : ${SUBJECT.name}. Cours : "${COURSE.title}". ` +
         `Corrige la réponse de l'étudiant comme le ferait un professeur : indique ce qui est correct, ce qui est faux ou incomplet et pourquoi, ` +
         `propose la méthode/solution correcte si besoin, et termine par une note indicative sur 20 (format "Note : X/20") ainsi que 2-3 conseils concrets. ` +
-        `Réponds en français. Formatage : "## " pour les titres de section, "- " pour les listes, "**mot**" pour les termes clés. ` +
-        EM_COMMON.LATEX_INSTRUCTION + " " +
-        (EM_COMMON.DIAGRAM_INSTRUCTION || ""),
+        `Réponds en français. ` +
+        (EM_COMMON.READER_FORMAT_INSTRUCTION || EM_COMMON.LATEX_INSTRUCTION),
       messages: [{ role: "user", content: blocks }],
       maxTokens: 8000,
       cacheKey: `${targetSlug}::${targetCourseId}::td${i}`,
