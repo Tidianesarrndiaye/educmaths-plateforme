@@ -210,7 +210,15 @@ async function requestGeminiOnce(apiKey, model, body, { timeoutMs = GEMINI_REQUE
     err.isRetryable = true;
     throw err;
   }
-  console.info(`[EducMaths IA] ✓ Gemini (${model}) : réponse reçue en ${elapsedSec} s (${text.length} car.).`);
+  const usage = data.usageMetadata || {};
+  const tokenInfo = (usage.thoughtsTokenCount || usage.candidatesTokenCount)
+    ? ` [sortie: ${usage.candidatesTokenCount ?? "?"} tok., réflexion: ${usage.thoughtsTokenCount ?? 0} tok.]`
+    : "";
+  if (finishReason === "MAX_TOKENS") {
+    console.warn(`[EducMaths IA] ⚠ Gemini (${model}) : réponse tronquée (MAX_TOKENS) après ${elapsedSec} s (${text.length} car.)${tokenInfo}.`);
+  } else {
+    console.info(`[EducMaths IA] ✓ Gemini (${model}) : réponse reçue en ${elapsedSec} s (${text.length} car.)${tokenInfo}.`);
+  }
   return { text, raw: data, model, truncated: finishReason === "MAX_TOKENS" };
 }
 
