@@ -40,6 +40,7 @@ Dans le tableau, utilise **Ctrl** sous Windows/Linux et **Cmd** sur macOS pour l
 | Listes | Boutons **• List** et **1. List** | Ajoute une puce ou numérote les lignes sélectionnées. Entrée continue la liste. Entrée sur un élément vide en sort. |
 | Lien / Image | Boutons **🔗** et **📷** | Insère un lien ou enregistre une image locale (sélection de fichier ou `Ctrl+V`) dans `notes/assets/` de la matière. Dans l’aperçu, un clic sur l’image ou sur un lien local `S7-2026-2027/…` l’ouvre dans un nouvel onglet via `lecteur.html`. |
 | Tableau | Bouton **▦ Tableau** | Demande le nombre de lignes et de colonnes et insère un tableau Markdown navigable cellule par cellule avec `Tab` / `Maj+Tab`. |
+| Diagramme UML | Bouton **◇ UML ▾** | Insère un modèle ```` ```mermaid ```` (classes, séquence, états, organigramme/flux ou ER/MCD), rendu automatiquement dans **Aperçu**. |
 | Formule en ligne / bloc | Ctrl+M / Ctrl+Maj+M | Insère les délimiteurs LaTeX. Taper trois signes dollar successifs ouvre aussi un bloc. |
 | Matrix | Bouton **Matrix** | Demande les dimensions et crée une matrice. Tab passe à la cellule suivante, Maj+Tab revient à la précédente. |
 | Focus | Ctrl+Maj+F | Met la ligne active en évidence et atténue les autres. |

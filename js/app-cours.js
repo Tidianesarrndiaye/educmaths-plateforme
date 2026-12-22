@@ -562,10 +562,11 @@ function initContentTab() {
     try { await doSaveNote(); } catch (err) { EM_COMMON.toast(`⚠️ ${err.message}`); }
   };
 
+  const NOTE_AUTOSAVE_DELAY_MS = 15000;
   document.getElementById("note-text").addEventListener("input", () => {
     clearTimeout(autosaveTimer);
-    if (autosaveMeta) autosaveMeta.textContent = "Frappe en cours…";
-    autosaveTimer = setTimeout(() => doSaveNote().catch((err) => EM_COMMON.toast(`⚠️ ${err.message}`)), 900);
+    if (autosaveMeta) autosaveMeta.textContent = "Modifications non enregistrées (auto-save dans 15 s)…";
+    autosaveTimer = setTimeout(() => doSaveNote().catch((err) => EM_COMMON.toast(`⚠️ ${err.message}`)), NOTE_AUTOSAVE_DELAY_MS);
   });
 
   let isFormattingNote = false;
@@ -639,8 +640,12 @@ function initContentTab() {
       targetTitle = (titleInput?.value || "").trim() || targetTitle;
 
       const formatMeta = {};
+      const includeDiagNote = (() => {
+        try { return localStorage.getItem("em_transcript_include_diagrams") !== "0"; } catch (_) { return true; }
+      })();
       const formatted = await formatTranscriptWithAI(originalText, {
         sourceType: "note",
+        includeDiagrams: includeDiagNote,
         excludeNoteName: targetNoteName,
         meta: formatMeta,
         onChunkProgress: (idx, total) => {
@@ -792,12 +797,12 @@ const SPEECH_FATAL_ERRORS = new Set(["not-allowed", "service-not-allowed", "audi
 function transcriptDraftStorageKey() {
   return `em_transcript_draft:${SUBJECT.slug}:${COURSE.id}`;
 }
-function persistTranscriptSession(sessionStore) {
+function persistTranscriptSession(sessionStore, { removeIfEmpty = false } = {}) {
   try {
     const segments = sessionStore.getSegments();
     if (segments.length) {
       localStorage.setItem(transcriptDraftStorageKey(), JSON.stringify(sessionStore.toPersistedObject()));
-    } else {
+    } else if (removeIfEmpty) {
       localStorage.removeItem(transcriptDraftStorageKey());
     }
   } catch (_) { /* localStorage indisponible (navigation privée...) : tant pis, pas de filet */ }
@@ -869,6 +874,30 @@ function hasTimestampMarkers(text) {
   return /\[\d{1,2}:\d{2}(?::\d{2})?\]/.test(String(text || ""));
 }
 
+function findSafeSplitBoundary(text, maxChars) {
+  const window = text.slice(0, maxChars + 1);
+  // Évite de couper à l'intérieur d'un bloc clôturé (```mermaid, ```code, etc.).
+  const fenceMatches = window.match(/(^|\n)\s*```/g);
+  const insideFence = Boolean(fenceMatches && fenceMatches.length % 2 === 1);
+  if (insideFence) {
+    const lastOpen = Math.max(window.lastIndexOf("\n```"), window.startsWith("```") ? 0 : -1);
+    const closeAfter = text.indexOf("\n```", maxChars);
+    if (lastOpen > Math.floor(maxChars * 0.25)) return lastOpen;
+    if (closeAfter > maxChars) {
+      const endOfCloseLine = text.indexOf("\n", closeAfter + 1);
+      return endOfCloseLine > closeAfter ? endOfCloseLine : text.length;
+    }
+  }
+  const boundary = Math.max(
+    window.lastIndexOf("\n\n"),
+    window.lastIndexOf(". "),
+    window.lastIndexOf("! "),
+    window.lastIndexOf("? "),
+    window.lastIndexOf(" "),
+  );
+  return boundary > Math.floor(maxChars * 0.6) ? boundary : maxChars;
+}
+
 function splitTranscriptForFormatting(text, maxChars = TRANSCRIPT_FORMAT_CHUNK_SIZE) {
   const chunks = [];
   let remaining = text.trim();
@@ -879,16 +908,8 @@ function splitTranscriptForFormatting(text, maxChars = TRANSCRIPT_FORMAT_CHUNK_S
     }
 
     // Coupe de préférence entre deux phrases ou deux mots pour ne pas perdre
-    // une formule ou une idée au milieu d'un bloc.
-    const window = remaining.slice(0, maxChars + 1);
-    const boundary = Math.max(
-      window.lastIndexOf("\n\n"),
-      window.lastIndexOf(". "),
-      window.lastIndexOf("! "),
-      window.lastIndexOf("? "),
-      window.lastIndexOf(" "),
-    );
-    const cutAt = boundary > Math.floor(maxChars * 0.6) ? boundary : maxChars;
+    // une formule, un bloc diagramme ou une idée au milieu d'un bloc.
+    const cutAt = findSafeSplitBoundary(remaining, maxChars);
     chunks.push(remaining.slice(0, cutAt).trim());
     remaining = remaining.slice(cutAt).trim();
   }
@@ -905,6 +926,7 @@ async function formatTranscriptWithAI(
   rawText,
   {
     includeTimestamps = false,
+    includeDiagrams = true,
     sourceType = "transcript",
     excludeNoteName = currentNoteName,
     meta = null,
@@ -950,6 +972,13 @@ async function formatTranscriptWithAI(
       ? `Reproduis fidèlement le style, le niveau de détail et la mise en forme des exemples de notes de l'étudiant fournis ci-dessous (titres, listes, mise en gras, usage du LaTeX).`
       : `Utilise une mise en forme claire et standard pour des notes de cours de maths ("## " pour les titres, "- " pour les listes, "**mot**" pour les termes clés).`;
 
+    const diagramInstruction = includeDiagrams && EM_COMMON.DIAGRAM_FORMAT_INSTRUCTION
+      ? ` ${EM_COMMON.DIAGRAM_FORMAT_INSTRUCTION}`
+      : "";
+    const fidelityRule = includeDiagrams
+      ? ` N'invente et n'ajoute AUCUN fait, résultat ou explication qui n'est pas dans le texte source : reformule et structure uniquement ce qui s'y trouve déjà (un schéma UML ne doit illustrer que des éléments présents dans la source). `
+      : ` N'invente et n'ajoute AUCUN contenu, résultat ou explication qui n'est pas dans le texte source : reformule et structure uniquement ce qui s'y trouve déjà. `;
+
     const result = await EM_AI.callAI({
       system:
         roleIntro +
@@ -957,8 +986,10 @@ async function formatTranscriptWithAI(
         sourceRules +
         styleInstruction +
         timestampInstruction +
-        ` N'invente et n'ajoute AUCUN contenu, résultat ou explication qui n'est pas dans le texte source : reformule et structure uniquement ce qui s'y trouve déjà. ` +
-        `Réponds dans la langue du texte (français, anglais ou arabe ; si plusieurs, garde la langue dominante et ne traduis rien), uniquement avec la note reformulée, sans commentaire ni préambule. ` +
+        fidelityRule +
+        `Préserve intégralement les éventuels blocs \`\`\`mermaid déjà écrits par l'étudiant. ` +
+        diagramInstruction +
+        ` Réponds dans la langue du texte (français, anglais ou arabe ; si plusieurs, garde la langue dominante et ne traduis rien), uniquement avec la note reformulée, sans commentaire ni préambule. ` +
         EM_COMMON.LATEX_INSTRUCTION,
       messages: [{
         role: "user",
@@ -1105,6 +1136,16 @@ function initTranscription() {
   const selectAllBtn = document.getElementById("transcript-select-all-btn");
   const selectionInfoEl = document.getElementById("transcript-selection-info");
   const includeTimestampsEl = document.getElementById("transcript-include-timestamps");
+  const includeDiagramsEl = document.getElementById("transcript-include-diagrams");
+  if (includeDiagramsEl) {
+    try {
+      const savedDiag = localStorage.getItem("em_transcript_include_diagrams");
+      if (savedDiag === "0" || savedDiag === "1") includeDiagramsEl.checked = savedDiag === "1";
+    } catch (_) { /* ignore */ }
+    includeDiagramsEl.addEventListener("change", () => {
+      try { localStorage.setItem("em_transcript_include_diagrams", includeDiagramsEl.checked ? "1" : "0"); } catch (_) { /* ignore */ }
+    });
+  }
   const formatBtn = document.getElementById("format-transcript-btn");
   const insertRawBtn = document.getElementById("insert-raw-transcript-btn");
 
@@ -1522,7 +1563,7 @@ function initTranscription() {
         const id = delBtn.dataset.segDelete;
         sessionStore.deleteSegment(id);
         selectedSegmentIds.delete(id);
-        persistTranscriptSession(sessionStore);
+        persistTranscriptSession(sessionStore, { removeIfEmpty: true });
         renderTranscriptSegments();
         return;
       }
@@ -1646,6 +1687,7 @@ function initTranscription() {
 
   formatBtn.addEventListener("click", async () => {
     const includeTs = Boolean(includeTimestampsEl && includeTimestampsEl.checked);
+    const includeDiag = includeDiagramsEl ? Boolean(includeDiagramsEl.checked) : true;
     const { raw, segments, exportedIds, useSelection } = exportSelectionOrAll({ includeTimestamps: includeTs });
     if (!raw) {
       if (segments.length && !useSelection) {
@@ -1659,6 +1701,7 @@ function initTranscription() {
       const formatMeta = {};
       const formatted = await formatTranscriptWithAI(raw, {
         includeTimestamps: includeTs,
+        includeDiagrams: includeDiag,
         meta: formatMeta,
         onChunkProgress: (idx, total) => {
           if (total > 1) formatBtn.textContent = `Mise en forme (${idx}/${total})…`;
@@ -3470,10 +3513,11 @@ function initResumeTab() {
     autosaveTimer = null;
     await doSaveResume();
   };
+  const RESUME_AUTOSAVE_DELAY_MS = 15000;
   textEl.addEventListener("input", () => {
     hasUnsavedInput = true;
     clearTimeout(autosaveTimer);
-    autosaveTimer = setTimeout(doSaveResume, 800);
+    autosaveTimer = setTimeout(doSaveResume, RESUME_AUTOSAVE_DELAY_MS);
   });
 
   document.getElementById("save-resume-btn").addEventListener("click", async () => {
@@ -3511,7 +3555,8 @@ function initResumeTab() {
           `À partir du contenu fourni, rédige un résumé de révision clair et structuré (définitions clés, théorèmes/résultats importants, ` +
           `méthodes de résolution, pièges classiques). Réponds en français. ` +
           `Formatage : utilise "## " pour les titres de section, "- " pour les listes, "**mot**" pour les termes clés. ` +
-          EM_COMMON.LATEX_INSTRUCTION,
+          EM_COMMON.LATEX_INSTRUCTION + " " +
+          (EM_COMMON.DIAGRAM_INSTRUCTION || ""),
         messages: [{ role: "user", content: [...blocks, { type: "text", text: "Génère le résumé de ce cours." }] }],
         maxTokens: 4096,
         cacheKey: `${targetSlug}::${targetCourseId}`,
@@ -3679,7 +3724,8 @@ async function correctTd(i) {
         `Corrige la réponse de l'étudiant comme le ferait un professeur : indique ce qui est correct, ce qui est faux ou incomplet et pourquoi, ` +
         `propose la méthode/solution correcte si besoin, et termine par une note indicative sur 20 (format "Note : X/20") ainsi que 2-3 conseils concrets. ` +
         `Réponds en français. Formatage : "## " pour les titres de section, "- " pour les listes, "**mot**" pour les termes clés. ` +
-        EM_COMMON.LATEX_INSTRUCTION,
+        EM_COMMON.LATEX_INSTRUCTION + " " +
+        (EM_COMMON.DIAGRAM_INSTRUCTION || ""),
       messages: [{ role: "user", content: blocks }],
       maxTokens: 8000,
       cacheKey: `${targetSlug}::${targetCourseId}::td${i}`,

@@ -836,20 +836,26 @@ def compute_missing_embeddings(db_path, api_key=None, max_chunks=None, log=None,
                     log(f"RAG embeddings ({provider}) interrompus ({error_msg}) après {computed} extraits.")
                 break
 
+            inserted_in_batch = 0
             with _db_lock:
                 conn = _open_db(db_path)
                 try:
                     for row, vec in zip(batch, vectors):
                         blob = _pack_vector(vec)
-                        conn.execute(
+                        # Un chunk peut avoir été supprimé/recréé par un autosave pendant
+                        # le calcul Ollama : INSERT ... SELECT ignore proprement les IDs
+                        # obsolètes au lieu de déclencher FOREIGN KEY constraint failed.
+                        cur = conn.execute(
                             "INSERT OR REPLACE INTO embeddings(chunk_id, content_hash, model, dim, vector) "
-                            "VALUES (?, ?, ?, ?, ?)",
-                            (row["id"], row["content_hash"], m_key, len(vec), blob),
+                            "SELECT id, content_hash, ?, ?, ? FROM chunks WHERE id = ? AND content_hash = ?",
+                            (m_key, len(vec), blob, row["id"], row["content_hash"]),
                         )
+                        if cur.rowcount:
+                            inserted_in_batch += 1
                     conn.commit()
                 finally:
                     conn.close()
-            computed += len(batch)
+            computed += inserted_in_batch
             i += len(batch)
             if provider == "gemini" and i < len(pending):
                 time.sleep(0.05)

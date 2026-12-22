@@ -130,6 +130,34 @@ function blockToGeminiPart(block) {
  * @param {number} [opts.maxTokens]
  */
 const GEMINI_REQUEST_TIMEOUT_MS = 90000;
+const GEMINI_LIGHT_TIMEOUT_MS = 30000;
+const GEMINI_MODEL_COOLDOWN_MS = 3 * 60 * 1000;
+const modelCooldowns = new Map();
+
+function isModelInCooldown(model, now = Date.now()) {
+  const until = modelCooldowns.get(model);
+  if (!until) return false;
+  if (now >= until) {
+    modelCooldowns.delete(model);
+    return false;
+  }
+  return true;
+}
+
+function markModelCooldown(model, durationMs = GEMINI_MODEL_COOLDOWN_MS, now = Date.now()) {
+  if (!model || !(durationMs > 0)) return;
+  modelCooldowns.set(model, now + durationMs);
+}
+
+function clearModelCooldowns() {
+  modelCooldowns.clear();
+}
+
+function resolveTimeoutMs(model, task, explicitTimeoutMs) {
+  if (explicitTimeoutMs !== undefined && explicitTimeoutMs !== null) return explicitTimeoutMs;
+  if (task === "heavy" || isGeminiReasoningModel(model)) return GEMINI_REQUEST_TIMEOUT_MS;
+  return GEMINI_LIGHT_TIMEOUT_MS;
+}
 
 async function requestGeminiOnce(apiKey, model, body, { timeoutMs = GEMINI_REQUEST_TIMEOUT_MS } = {}) {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
@@ -229,7 +257,7 @@ function isGeminiReasoningModel(model) {
 /**
  * Appelle l'API Gemini (generateContent), avec routage par tâche et bascule auto sur 503/429.
  */
-async function callGemini({ system, messages, maxTokens = 2048, task = "chat", modelOverride = null, timeoutMs = GEMINI_REQUEST_TIMEOUT_MS }) {
+async function callGemini({ system, messages, maxTokens = 2048, task = "chat", modelOverride = null, timeoutMs = undefined }) {
   const apiKey = await geminiApiKey();
   if (!apiKey) {
     throw new Error("Aucune clé API Gemini configurée. Va dans 'Assistant IA' → Réglages pour l'ajouter.");
@@ -256,10 +284,32 @@ async function callGemini({ system, messages, maxTokens = 2048, task = "chat", m
     if (system) b.systemInstruction = { parts: [{ text: system }] };
     return b;
   };
-  const reqOpts = { timeoutMs };
+  const reqOptsFor = (model) => ({ timeoutMs: resolveTimeoutMs(model, task, timeoutMs) });
+
+  // Disjoncteur temporaire : évite de retenter un modèle récemment saturé (double 503)
+  // sur chaque bloc suivant d'une mise en forme longue.
+  if (autoFallback && isModelInCooldown(primaryModel)) {
+    const triedCooldown = new Set([primaryModel]);
+    let lastCdErr = null;
+    for (const fallbackModel of GEMINI_FALLBACK_CHAIN) {
+      if (triedCooldown.has(fallbackModel) || isModelInCooldown(fallbackModel)) continue;
+      triedCooldown.add(fallbackModel);
+      console.info(`[EducMaths IA] ↻ Modèle en pause temporaire (503 récent) : ${primaryModel} → ${fallbackModel}`);
+      try {
+        return await requestGeminiOnce(apiKey, fallbackModel, buildBody(fallbackModel), reqOptsFor(fallbackModel));
+      } catch (cdErr) {
+        lastCdErr = cdErr;
+        if (cdErr.status === 503) markModelCooldown(fallbackModel);
+        if (cdErr.status !== 503 && cdErr.status !== 429 && cdErr.status !== 404 && cdErr.status !== 408) {
+          throw cdErr;
+        }
+      }
+    }
+    if (lastCdErr) throw lastCdErr;
+  }
 
   try {
-    return await requestGeminiOnce(apiKey, primaryModel, buildBody(primaryModel), reqOpts);
+    return await requestGeminiOnce(apiKey, primaryModel, buildBody(primaryModel), reqOptsFor(primaryModel));
   } catch (firstErr) {
     if (!autoFallback || (firstErr.status !== 503 && firstErr.status !== 429 && firstErr.status !== 408)) {
       throw firstErr;
@@ -270,26 +320,28 @@ async function callGemini({ system, messages, maxTokens = 2048, task = "chat", m
     if (firstErr.status === 503) {
       await new Promise((resolve) => setTimeout(resolve, 900));
       try {
-        return await requestGeminiOnce(apiKey, primaryModel, buildBody(primaryModel), reqOpts);
+        return await requestGeminiOnce(apiKey, primaryModel, buildBody(primaryModel), reqOptsFor(primaryModel));
       } catch (retryErr) {
         lastErr = retryErr;
+        if (retryErr.status === 503) markModelCooldown(primaryModel);
         if (retryErr.status !== 503 && retryErr.status !== 429 && retryErr.status !== 408) throw retryErr;
       }
     }
 
     const tried = new Set([primaryModel]);
     for (const fallbackModel of GEMINI_FALLBACK_CHAIN) {
-      if (tried.has(fallbackModel)) continue;
+      if (tried.has(fallbackModel) || isModelInCooldown(fallbackModel)) continue;
       tried.add(fallbackModel);
       console.info(`[EducMaths IA] ↻ Bascule intra-Gemini : ${primaryModel} → ${fallbackModel} (${lastErr.status})`);
       try {
-        const result = await requestGeminiOnce(apiKey, fallbackModel, buildBody(fallbackModel), reqOpts);
+        const result = await requestGeminiOnce(apiKey, fallbackModel, buildBody(fallbackModel), reqOptsFor(fallbackModel));
         if (typeof window !== "undefined" && typeof window.EM_COMMON?.toast === "function") {
           window.EM_COMMON.toast(`⚠️ ${primaryModel} indisponible (${lastErr.status}) → réponse via ${fallbackModel}`, 4500);
         }
         return result;
       } catch (fbErr) {
         lastErr = fbErr;
+        if (fbErr.status === 503) markModelCooldown(fallbackModel);
         if (fbErr.status !== 503 && fbErr.status !== 429 && fbErr.status !== 404 && fbErr.status !== 408) {
           throw fbErr;
         }
@@ -630,6 +682,12 @@ window.EM_GEMINI = {
   DEFAULT_AUDIO_MODEL: GEMINI_DEFAULT_AUDIO_MODEL,
   DEFAULT_HEAVY_MODEL: GEMINI_DEFAULT_HEAVY_MODEL,
   DEFAULT_LIVE_MODEL: GEMINI_DEFAULT_LIVE_MODEL,
+  LIGHT_TIMEOUT_MS: GEMINI_LIGHT_TIMEOUT_MS,
+  REQUEST_TIMEOUT_MS: GEMINI_REQUEST_TIMEOUT_MS,
+  MODEL_COOLDOWN_MS: GEMINI_MODEL_COOLDOWN_MS,
+  resolveTimeoutMs,
+  clearModelCooldowns,
+  isModelInCooldown,
   LIVE_FALLBACK_MODEL: GEMINI_LIVE_FALLBACK_MODEL,
   LIVE_FALLBACK_CHAIN: GEMINI_LIVE_FALLBACK_CHAIN,
   LIVE_MODELS: GEMINI_LIVE_MODELS,

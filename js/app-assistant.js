@@ -741,7 +741,8 @@ async function executeChatTurn(userText, failedMsgId = null, attachedItems = nul
         "Explique les notions clairement, avec rigueur pédagogique et des exemples si utile, en français. " +
         "Si le contexte fourni contient un emploi du temps ou des statistiques, utilise-les pour personnaliser tes conseils. " +
         "Formatage : \"## \" pour les titres de section, \"- \" pour les listes, \"**mot**\" pour les termes clés. " +
-        EM_COMMON.LATEX_INSTRUCTION,
+        EM_COMMON.LATEX_INSTRUCTION + " " +
+        (EM_COMMON.DIAGRAM_INSTRUCTION || ""),
       messages,
       maxTokens: 8000,
       cacheKey: "chat",

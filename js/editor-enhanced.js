@@ -70,6 +70,58 @@
   };
   const AUTO_FORMAT_RE = /(^|[^A-Za-z\\])([A-Za-z]+|<->|<=>|->|<-|!=|>=|<=|=>) $/;
 
+  const DIAGRAM_TEMPLATES = [
+    {
+      id: "class",
+      label: "Classes UML",
+      code:
+        "classDiagram\n" +
+        "  class Compte {\n" +
+        "    +solde\n" +
+        "    +deposer(montant)\n" +
+        "  }\n" +
+        "  Compte <|-- CompteCourant\n" +
+        "  Compte <|-- CompteEpargne",
+    },
+    {
+      id: "sequence",
+      label: "Séquence UML",
+      code:
+        "sequenceDiagram\n" +
+        "  participant U as Utilisateur\n" +
+        "  participant S as Serveur\n" +
+        "  U->>S: Requête\n" +
+        "  S-->>U: Réponse",
+    },
+    {
+      id: "state",
+      label: "États UML",
+      code:
+        "stateDiagram-v2\n" +
+        "  [*] --> Initial\n" +
+        "  Initial --> EnCours : démarrer\n" +
+        "  EnCours --> Terminé : valider\n" +
+        "  Terminé --> [*]",
+    },
+    {
+      id: "flowchart",
+      label: "Organigramme / Flux",
+      code:
+        "flowchart TD\n" +
+        "  A[\"Départ\"] --> B{\"Condition ?\"}\n" +
+        "  B -- \"Oui\" --> C[\"Action 1\"]\n" +
+        "  B -- \"Non\" --> D[\"Action 2\"]",
+    },
+    {
+      id: "er",
+      label: "Modèle ER / MCD",
+      code:
+        "erDiagram\n" +
+        "  ETUDIANT ||--o{ INSCRIPTION : \"effectue\"\n" +
+        "  COURS ||--o{ INSCRIPTION : \"concerne\"",
+    },
+  ];
+
   // ---------- Snippets déclenchés par Tab (moteur de champs natif de CodeMirror : Tab/Shift-Tab
   // font circuler le curseur entre les "${}", comme dans un vrai IDE — l'ancienne version se
   // contentait de placer le curseur au premier "{}" trouvé, sans pouvoir atteindre les suivants). ----------
@@ -166,6 +218,12 @@
             <button type="button" class="editor-btn" title="Image (fichier local ou URL)" data-cmd="image">📷</button>
             <input type="file" class="editor-image-file-input" accept="image/*" style="display:none;" />
             <button type="button" class="editor-btn" title="Tableau Markdown (navigation avec Tab)" data-cmd="table">▦ Tableau</button>
+            <div class="editor-diagram-picker">
+              <button type="button" class="editor-btn" data-cmd="diagram" aria-haspopup="menu" aria-expanded="false" title="Insérer un diagramme UML / Mermaid">◇ UML ▾</button>
+              <div class="editor-diagram-menu" role="menu" hidden>
+                ${DIAGRAM_TEMPLATES.map((t) => `<button type="button" class="editor-diagram-item" role="menuitem" data-diagram-tpl="${t.id}">${t.label}</button>`).join("")}
+              </div>
+            </div>
             <button type="button" class="editor-btn" title="Formule mathématique (Ctrl+M)" data-cmd="math">$...$</button>
             <button type="button" class="editor-btn" title="Formule en bloc (Ctrl+Shift+M)" data-cmd="mathBlock">$$...$$</button>
             <button type="button" class="editor-btn" title="Matrice (les cellules se remplissent avec Tab)" data-cmd="matrix">Matrix</button>
@@ -178,6 +236,8 @@
         </div>
       `;
       this.toolbar = this.container.querySelector(".editor-toolbar");
+      this.diagramMenu = this.container.querySelector(".editor-diagram-menu");
+      this.diagramBtn = this.container.querySelector('.editor-btn[data-cmd="diagram"]');
       this.imageFileInput = this.container.querySelector(".editor-image-file-input");
       this.tocContainer = this.container.querySelector(".editor-toc");
       this.editorHost = this.container.querySelector(".enhanced-editor");
@@ -233,8 +293,30 @@
 
     wireToolbar() {
       this.toolbar.querySelectorAll(".editor-btn").forEach((btn) => {
-        btn.addEventListener("click", () => this.executeCommand(btn.dataset.cmd));
+        btn.addEventListener("click", (e) => {
+          if (btn.dataset.cmd === "diagram") {
+            e.stopPropagation();
+            this.toggleDiagramMenu();
+            return;
+          }
+          this.closeDiagramMenu();
+          this.executeCommand(btn.dataset.cmd);
+        });
       });
+      this.diagramMenu?.querySelectorAll(".editor-diagram-item").forEach((item) => {
+        item.addEventListener("click", (e) => {
+          e.stopPropagation();
+          this.insertDiagramTemplate(this.view, item.dataset.diagramTpl);
+          this.closeDiagramMenu();
+          this.view.focus();
+        });
+      });
+      this._onDocClickForMenu = (e) => {
+        if (this.diagramMenu && !this.diagramMenu.hidden && !e.target.closest?.(".editor-diagram-picker")) {
+          this.closeDiagramMenu();
+        }
+      };
+      document.addEventListener("click", this._onDocClickForMenu);
       this.imageFileInput?.addEventListener("change", async (e) => {
         const file = e.target.files?.[0];
         e.target.value = "";
@@ -389,6 +471,36 @@
       const linkText = prompt("Texte du lien :", "Lien");
       if (!linkText) return;
       view.dispatch(state.replaceSelection(`[${linkText}](${url})`));
+    }
+
+    toggleDiagramMenu() {
+      if (!this.diagramMenu) return;
+      const open = this.diagramMenu.hidden;
+      this.diagramMenu.hidden = !open;
+      this.diagramBtn?.setAttribute("aria-expanded", String(open));
+    }
+
+    closeDiagramMenu() {
+      if (!this.diagramMenu) return;
+      this.diagramMenu.hidden = true;
+      this.diagramBtn?.setAttribute("aria-expanded", "false");
+    }
+
+    insertDiagramTemplate(view, templateId) {
+      const tpl = DIAGRAM_TEMPLATES.find((t) => t.id === templateId) || DIAGRAM_TEMPLATES[0];
+      const { state } = view;
+      const range = state.selection.main;
+      const lineBefore = state.doc.lineAt(range.from);
+      const leadingNl = lineBefore.text.trim() ? "\n\n" : "";
+      const selected = !range.empty ? state.sliceDoc(range.from, range.to).trim() : "";
+      const body = selected || tpl.code;
+      const block = `${leadingNl}\`\`\`mermaid\n${body}\n\`\`\`\n`;
+      const cursorPos = range.from + leadingNl.length + "```mermaid\n".length + body.length;
+      view.dispatch({
+        changes: { from: range.from, to: range.to, insert: block },
+        selection: { anchor: cursorPos },
+        scrollIntoView: true,
+      });
     }
 
     insertTable(view) {
@@ -662,6 +774,10 @@
     destroy() {
       clearTimeout(this.changeTimer);
       this.changeTimer = null;
+      if (this._onDocClickForMenu) {
+        document.removeEventListener("click", this._onDocClickForMenu);
+        this._onDocClickForMenu = null;
+      }
       if (this.resizeObserver) {
         this.resizeObserver.disconnect();
         this.resizeObserver = null;

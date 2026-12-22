@@ -52,6 +52,17 @@ assert.match(common.EM_COMMON.renderMarkdown('> Une séance réussie est une que
 assert.match(common.EM_COMMON.renderMarkdown('[Documentation](https://example.com)'), /<a href="https:\/\/example\.com"[^>]*>Documentation<\/a>/);
 assert.doesNotMatch(common.EM_COMMON.renderMarkdown('[Lien dangereux](javascript:alert(1))'), /href=/i);
 
+// Blocs pliables : images autonomes et tableaux Markdown
+const imgBlockHtml = md('![Schéma Shannon](S7-2026-2027/EDP/notes/assets/shannon.png)');
+assert.match(imgBlockHtml, /<details class="md-collapsible md-collapsible-image" open>/);
+assert.match(imgBlockHtml, /Image · Schéma Shannon/);
+assert.match(imgBlockHtml, /<img class="md-inline-img" src="S7-2026-2027\/EDP\/notes\/assets\/shannon\.png"/);
+assert.doesNotMatch(md('![Bad](../secret.png)'), /md-collapsible-image/);
+const tableBlockHtml = md('| Col A | Col B |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |');
+assert.match(tableBlockHtml, /<details class="md-collapsible md-collapsible-table" open>/);
+assert.match(tableBlockHtml, /Tableau · 2 col\. × 2 lignes/);
+assert.match(tableBlockHtml, /<table><thead><tr><th>Col A<\/th><th>Col B<\/th><\/tr><\/thead>/);
+
 // Les corrigés restent liés à la tentative, même si le questionnaire est remplacé.
 const quizHistory = loadScript('js/quiz-history.js', { EM_COMMON: common.EM_COMMON }).window.EM_QUIZ;
 const originalQuiz = { questions: [
@@ -222,6 +233,124 @@ assert.equal(dateCtx.EM_DATE.daysUntil('2026-09-02'), expected);
   assert.match(appCoursSrc, /if \(e\.defaultPrevented\) return;/);
 }
 
+// EV-24) Diagrammes UML / Mermaid (local, sans CDN, repli sûr et saisie manuelle)
+{
+  const diagWin = loadScript('js/diagram-renderer.js').window;
+  const diag = diagWin.EM_DIAGRAMS;
+  assert.equal(diag.isDiagramLang('mermaid'), true);
+  assert.equal(diag.isDiagramLang(' MERMAID '), true);
+  assert.equal(diag.isDiagramLang('javascript'), false);
+  assert.equal(diag.detectDiagramLabel('classDiagram\n  class A'), 'UML · Classes');
+  assert.equal(diag.detectDiagramLabel('sequenceDiagram\n  A->>B: Hi'), 'UML · Séquence');
+  assert.equal(diag.detectDiagramLabel('stateDiagram-v2\n  [*] --> A'), 'UML · États');
+  assert.equal(diag.detectDiagramLabel('flowchart TD\n  A-->B'), 'Schéma / Flux');
+  assert.equal(diag.detectDiagramLabel('erDiagram\n  A ||--o{ B : r'), 'Modèle ER');
+  assert.equal(diag.sanitizeMermaidSource('').ok, false);
+  assert.equal(diag.sanitizeMermaidSource('%%{init: {"securityLevel":"loose"}}%%\nflowchart TD\n A-->B').ok, false);
+  assert.equal(diag.sanitizeMermaidSource('flowchart TD\n  A-->B').ok, true);
+  assert.equal(diag.sanitizeMermaidSource('A'.repeat(30001)).ok, false);
+  const ph = diag.buildPlaceholderHtml('mermaid', 'flowchart TD\n  A-->B');
+  assert.match(ph, /data-diagram-action="toggle-collapse"/);
+  assert.ok(ph.indexOf('data-diagram-source') < ph.indexOf('data-diagram-stage'), 'source block must sit directly under header above diagram stage');
+
+  const commonWithDiag = loadScript('js/common.js', { EM_DIAGRAMS: diag }).window;
+  const renderedDiag = commonWithDiag.EM_COMMON.renderMarkdown(
+    '```mermaid\nclassDiagram\n  class A\n  note "<script>alert(1)</script>"\n```'
+  );
+  assert.match(renderedDiag, /class="em-diagram em-diagram-pending"/);
+  assert.match(renderedDiag, /data-diagram-lang="mermaid"/);
+  assert.match(renderedDiag, /UML · Classes/);
+  assert.doesNotMatch(renderedDiag, /<script>/);
+  assert.match(renderedDiag, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+
+  const regularCode = commonWithDiag.EM_COMMON.renderMarkdown('```python\nprint(1)\n```');
+  assert.match(regularCode, /<pre><code class="language-python">print\(1\)<\/code><\/pre>/);
+  assert.doesNotMatch(regularCode, /em-diagram/);
+
+  assert.match(commonWithDiag.EM_COMMON.DIAGRAM_INSTRUCTION, /```mermaid/);
+  assert.match(commonWithDiag.EM_COMMON.DIAGRAM_INSTRUCTION, /%%\{init/);
+  assert.match(commonWithDiag.EM_COMMON.DIAGRAM_FORMAT_INSTRUCTION, /à vérifier/i);
+
+  assert.ok(fs.existsSync('vendor/mermaid/mermaid.min.js'), 'vendor/mermaid/mermaid.min.js must exist');
+  assert.ok(fs.existsSync('vendor/mermaid/LICENSE'), 'vendor/mermaid/LICENSE must exist');
+  assert.ok(fs.existsSync('vendor/mermaid/BUILD.md'), 'vendor/mermaid/BUILD.md must exist');
+
+  const coursSrc = fs.readFileSync('cours.html', 'utf8');
+  assert.match(coursSrc, /id="transcript-include-diagrams"/);
+  assert.match(coursSrc, /src="js\/diagram-renderer\.js"/);
+
+  const editorSrc = fs.readFileSync('js/editor-enhanced.js', 'utf8');
+  assert.match(editorSrc, /data-cmd="diagram"/);
+  assert.match(editorSrc, /insertDiagramTemplate/);
+
+  const appCoursSrc = fs.readFileSync('js/app-cours.js', 'utf8');
+  assert.match(appCoursSrc, /findSafeSplitBoundary/);
+  assert.match(appCoursSrc, /includeDiagrams/);
+  assert.match(appCoursSrc, /DIAGRAM_INSTRUCTION/);
+  assert.match(appCoursSrc, /function persistTranscriptSession\(sessionStore, \{ removeIfEmpty = false \} = \{\}\)/);
+  assert.match(appCoursSrc, /else if \(removeIfEmpty\)/);
+  assert.match(appCoursSrc, /persistTranscriptSession\(sessionStore, \{ removeIfEmpty: true \}\)/);
+  assert.match(appCoursSrc, /const NOTE_AUTOSAVE_DELAY_MS = 15000;/);
+  assert.match(appCoursSrc, /const RESUME_AUTOSAVE_DELAY_MS = 15000;/);
+
+  const assistantSrc = fs.readFileSync('js/app-assistant.js', 'utf8');
+  assert.match(assistantSrc, /DIAGRAM_INSTRUCTION/);
+  const ctxChatSrc = fs.readFileSync('js/context-chat.js', 'utf8');
+  assert.match(ctxChatSrc, /DIAGRAM_INSTRUCTION/);
+
+  // export-doc.js : sans diagramme -> synchrone ; avec diagramme -> attend prepareForPrint.
+  let printed = 0;
+  let prepared = 0;
+  const exportCtx = loadScript('js/export-doc.js', {
+    EM_DIAGRAMS: {
+      prepareForPrint: () => { prepared++; return Promise.resolve(); },
+      restoreAfterPrint: () => Promise.resolve(),
+    },
+  }).window;
+  exportCtx.print = () => { printed++; };
+  exportCtx.EM_EXPORT.triggerPrint({
+    target: 'note',
+    markdown: '# Simple',
+    renderEl: { querySelector: () => null, style: {} },
+  });
+  assert.equal(printed, 1);
+  assert.equal(prepared, 0);
+
+  exportCtx.EM_EXPORT.triggerPrint({
+    target: 'note',
+    markdown: '```mermaid\nflowchart TD\nA-->B\n```',
+    renderEl: { querySelector: (sel) => (sel === '.em-diagram' ? {} : null), style: {} },
+  });
+  assert.equal(prepared, 1);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(printed, 2);
+
+  // Vérification que diagram-renderer ne charge PAS Mermaid si aucun bloc n'est présent.
+  let scriptAppended = false;
+  const lazyWin = loadScript('js/diagram-renderer.js', {
+    document: {
+      documentElement: { getAttribute: () => 'light' },
+      querySelectorAll: () => [],
+      querySelector: () => null,
+      addEventListener: () => {},
+      head: { appendChild: () => { scriptAppended = true; } },
+      createElement: () => ({}),
+    },
+  }).window;
+  await lazyWin.EM_DIAGRAMS.enhance(lazyWin.document);
+  assert.equal(scriptAppended, false, 'Mermaid must not load when no diagram exists');
+}
+
+  const reglagesSrc = fs.readFileSync('reglages.html', 'utf8');
+  assert.match(reglagesSrc, /<form id="settings-form" autocomplete="off"/);
+  const formStart = reglagesSrc.indexOf('<form id="settings-form"');
+  const formEnd = reglagesSrc.indexOf('</form>', formStart);
+  assert.ok(formStart !== -1 && formEnd > formStart, 'settings-form must be properly closed');
+  const formSlice = reglagesSrc.slice(formStart, formEnd);
+  const pwdOutside = (reglagesSrc.match(/type="password"/g) || []).length - (formSlice.match(/type="password"/g) || []).length;
+  assert.equal(pwdOutside, 0, 'all password inputs in reglages.html must be inside settings-form');
+  assert.equal((formSlice.match(/type="password"/g) || []).length, 5);
+  assert.match(formSlice, /id="save-settings-btn" type="button"/);
 }
 
 if (require.main === module) {
