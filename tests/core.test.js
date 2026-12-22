@@ -304,6 +304,8 @@ assert.equal(dateCtx.EM_DATE.daysUntil('2026-09-02'), expected);
   assert.match(commonWithDiag.EM_COMMON.DIAGRAM_INSTRUCTION, /tableaux importants/i);
   assert.match(commonWithDiag.EM_COMMON.DIAGRAM_FORMAT_INSTRUCTION, /à vérifier/i);
   assert.match(commonWithDiag.EM_COMMON.DIAGRAM_FORMAT_INSTRUCTION, /tableau Markdown/i);
+  assert.match(commonWithDiag.EM_COMMON.LATEX_INSTRUCTION, /ne confonds jamais € avec \\in/i);
+  assert.match(fs.readFileSync('css/layout.css', 'utf8'), /\.main\s*\{[\s\S]*?padding:\s*28px 34px 96px 34px;/);
 
   assert.ok(fs.existsSync('vendor/mermaid/mermaid.min.js'), 'vendor/mermaid/mermaid.min.js must exist');
   assert.ok(fs.existsSync('vendor/mermaid/LICENSE'), 'vendor/mermaid/LICENSE must exist');
