@@ -929,27 +929,26 @@ async function formatTranscriptWithAI(
     : "";
   const sourceLabel = isNoteSource ? "La note originale" : "La transcription originale";
 
-  for (let i = 0; i < chunks.length; i++) {
-    if (typeof onChunkProgress === "function") onChunkProgress(i + 1, chunks.length);
-    const contextBlocks = i === 0 ? exampleBlocks : [];
+  const ws = typeof window !== "undefined" ? window.EM_WORKSPACE : null;
+  const roleIntro = ws?.buildAiSystemIntro
+    ? ws.buildAiSystemIntro(isNoteSource ? "note-format" : "note-dictation")
+    : (isNoteSource
+      ? "Tu aides un étudiant à restructurer et mettre en forme une note de cours existante (pouvant mêler passages issus de plusieurs dictées audio brutes, prises de notes rapides et Markdown/LaTeX partiel). "
+      : "Tu aides un étudiant à transformer une transcription orale brute d'une dictée en note de cours propre. ");
+  const sourceRules = isNoteSource
+    ? `Corrige la ponctuation et l'orthographe, supprime les hésitations et répétitions orales, unifie et hiérarchise les sections, et convertis les formules mathématiques dites à voix haute ou écrites en texte brut (ex. "x au carré", "intégrale de zéro à l'infini de f de x dx") en notation LaTeX standard, tout en préservant les formules LaTeX déjà correctes. `
+    : `La transcription vient d'une reconnaissance vocale : ponctuation quasi absente, hésitations et répétitions orales, formules mathématiques dites à voix haute (ex. "x au carré", "intégrale de zéro à l'infini de f de x dx") à convertir en notation standard. `;
+  const userLabel = isNoteSource ? "Note de cours à mettre en forme" : "Transcription brute à mettre en forme";
+
+  async function formatChunk(chunkText, { label, contextBlocks, depth = 0 }) {
     const exampleChars = contextBlocks.reduce((acc, b) => acc + (b.text ? b.text.length : 0), 0);
     console.info(
-      `[EducMaths IA] Mise en forme bloc ${i + 1}/${chunks.length} ` +
-      `(${chunks[i].length} car.${exampleChars ? ` + ${exampleChars} car. d'exemples` : ""})…`
+      `[EducMaths IA] Mise en forme bloc ${label} ` +
+      `(${chunkText.length} car.${exampleChars ? ` + ${exampleChars} car. d'exemples` : ""})…`
     );
-    const styleInstruction = i === 0 && exampleBlocks.length
+    const styleInstruction = contextBlocks.length
       ? `Reproduis fidèlement le style, le niveau de détail et la mise en forme des exemples de notes de l'étudiant fournis ci-dessous (titres, listes, mise en gras, usage du LaTeX).`
       : `Utilise une mise en forme claire et standard pour des notes de cours de maths ("## " pour les titres, "- " pour les listes, "**mot**" pour les termes clés).`;
-    const ws = typeof window !== "undefined" ? window.EM_WORKSPACE : null;
-    const roleIntro = ws?.buildAiSystemIntro
-      ? ws.buildAiSystemIntro(isNoteSource ? "note-format" : "note-dictation")
-      : (isNoteSource
-        ? "Tu aides un étudiant à restructurer et mettre en forme une note de cours existante (pouvant mêler passages issus de plusieurs dictées audio brutes, prises de notes rapides et Markdown/LaTeX partiel). "
-        : "Tu aides un étudiant à transformer une transcription orale brute d'une dictée en note de cours propre. ");
-    const sourceRules = isNoteSource
-      ? `Corrige la ponctuation et l'orthographe, supprime les hésitations et répétitions orales, unifie et hiérarchise les sections, et convertis les formules mathématiques dites à voix haute ou écrites en texte brut (ex. "x au carré", "intégrale de zéro à l'infini de f de x dx") en notation LaTeX standard, tout en préservant les formules LaTeX déjà correctes. `
-      : `La transcription vient d'une reconnaissance vocale : ponctuation quasi absente, hésitations et répétitions orales, formules mathématiques dites à voix haute (ex. "x au carré", "intégrale de zéro à l'infini de f de x dx") à convertir en notation standard. `;
-    const userLabel = isNoteSource ? "Note de cours à mettre en forme" : "Transcription brute à mettre en forme";
 
     const result = await EM_AI.callAI({
       system:
@@ -965,13 +964,30 @@ async function formatTranscriptWithAI(
         role: "user",
         content: [
           ...contextBlocks,
-          { type: "text", text: `${userLabel}${chunks.length > 1 ? ` (partie ${i + 1}/${chunks.length})` : ""} :\n\n${chunks[i]}` },
+          { type: "text", text: `${userLabel}${label ? ` (partie ${label})` : ""} :\n\n${chunkText}` },
         ],
       }],
       maxTokens: 8000,
       task: "heavy",
     });
     if (result.truncated) {
+      if (depth < 2 && chunkText.length > 1500) {
+        const subChunks = splitTranscriptForFormatting(chunkText, Math.ceil(chunkText.length / 2));
+        if (subChunks.length > 1) {
+          console.warn(
+            `[EducMaths IA] ↻ Bloc ${label} tronqué (${chunkText.length} car.) — découpe auto en ${subChunks.length} sous-blocs.`
+          );
+          const subResults = [];
+          for (let j = 0; j < subChunks.length; j++) {
+            subResults.push(await formatChunk(subChunks[j], {
+              label: `${label}.${j + 1}`,
+              contextBlocks: j === 0 ? contextBlocks : [],
+              depth: depth + 1,
+            }));
+          }
+          return subResults.join("\n\n");
+        }
+      }
       const error = new Error(
         `La réponse de l'IA a été tronquée. ${sourceLabel} a été conservée ; ` +
         "réessaie avec un texte plus court."
@@ -989,7 +1005,14 @@ async function formatTranscriptWithAI(
       : (result.model || providerLabel);
     if (usedLabel && !usedModels.includes(usedLabel)) usedModels.push(usedLabel);
     if (result.fallbackFrom) didFallback = true;
-    formattedChunks.push(formatted);
+    return formatted;
+  }
+
+  for (let i = 0; i < chunks.length; i++) {
+    if (typeof onChunkProgress === "function") onChunkProgress(i + 1, chunks.length);
+    const contextBlocks = i === 0 ? exampleBlocks : [];
+    const label = chunks.length > 1 ? `${i + 1}/${chunks.length}` : "";
+    formattedChunks.push(await formatChunk(chunks[i], { label, contextBlocks, depth: 0 }));
   }
 
   if (meta && typeof meta === "object") {
