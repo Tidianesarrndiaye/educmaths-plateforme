@@ -629,9 +629,15 @@ async function buildContextBlocks(userQuery = "", ragMetaOut = null) {
       if (fileBlock) blocks.push(fileBlock);
     }
     for (const att of progress.content.attachments || []) {
-      if (att.mime && att.mime.startsWith("image/")) {
+      if (att.file && !att.data) {
+        const kind = att.mime && att.mime.startsWith("image/") ? "image"
+          : att.mime === "application/pdf" ? "pdf"
+          : EM_COMMON.fileKindFromExt(att.name || att.file);
+        const fileBlock = await EM_COMMON.fetchLibraryFileBlock(att.file, kind, att.name || "Pièce jointe");
+        if (fileBlock) blocks.push(fileBlock);
+      } else if (att.mime && att.mime.startsWith("image/") && att.data) {
         blocks.push({ type: "image", source: { type: "base64", media_type: att.mime, data: att.data } });
-      } else if (att.mime === "application/pdf") {
+      } else if (att.mime === "application/pdf" && att.data) {
         blocks.push({ type: "document", source: { type: "base64", media_type: "application/pdf", data: att.data } });
       }
     }

@@ -89,6 +89,7 @@
     if (/^classDiagram\b/i.test(first)) return "UML · Classes";
     if (/^sequenceDiagram\b/i.test(first)) return "UML · Séquence";
     if (/^stateDiagram/i.test(first)) return "UML · États";
+    if (/^usecase(?:-beta)?\b/i.test(first)) return "UML · Cas d’utilisation";
     if (/^erDiagram\b/i.test(first)) return "Modèle ER";
     if (/^(flowchart|graph)\b/i.test(first)) return "Schéma / Flux";
     if (/^gantt\b/i.test(first)) return "Gantt";
@@ -96,6 +97,14 @@
     if (/^timeline\b/i.test(first)) return "Frise";
     if (/^gitGraph\b/i.test(first)) return "Graphe Git";
     if (/^pie\b/i.test(first)) return "Secteurs";
+    if (/^xychart(?:-beta)?\b/i.test(first)) return "Graphique XY";
+    if (/^quadrantChart\b/i.test(first)) return "Quadrant";
+    if (/^radar(?:-beta)?\b/i.test(first)) return "Radar";
+    if (/^venn(?:-beta)?\b/i.test(first)) return "Diagramme de Venn";
+    if (/^sankey(?:-beta)?\b/i.test(first)) return "Flux (Sankey)";
+    if (/^block(?:-beta)?\b/i.test(first)) return "Schéma blocs";
+    if (/^treemap(?:-beta)?\b/i.test(first)) return "Treemap";
+    if (/^packet(?:-beta)?\b/i.test(first)) return "Paquet";
     return "UML / Diagramme";
   }
 

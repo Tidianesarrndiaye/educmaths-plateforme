@@ -245,6 +245,15 @@ assert.equal(dateCtx.EM_DATE.daysUntil('2026-09-02'), expected);
   assert.equal(diag.detectDiagramLabel('stateDiagram-v2\n  [*] --> A'), 'UML · États');
   assert.equal(diag.detectDiagramLabel('flowchart TD\n  A-->B'), 'Schéma / Flux');
   assert.equal(diag.detectDiagramLabel('erDiagram\n  A ||--o{ B : r'), 'Modèle ER');
+  assert.equal(diag.detectDiagramLabel('usecase\n  User --> (Login)'), 'UML · Cas d’utilisation');
+  assert.equal(diag.detectDiagramLabel('xychart-beta\n  x-axis [a, b]\n  bar [1, 2]'), 'Graphique XY');
+  assert.equal(diag.detectDiagramLabel('quadrantChart\n  title Q'), 'Quadrant');
+  assert.equal(diag.detectDiagramLabel('radar-beta\n  title R'), 'Radar');
+  assert.equal(diag.detectDiagramLabel('venn-beta\n  set A'), 'Diagramme de Venn');
+  assert.equal(diag.detectDiagramLabel('sankey-beta\n  A,B,1'), 'Flux (Sankey)');
+  assert.equal(diag.detectDiagramLabel('block-beta\n  A B'), 'Schéma blocs');
+  assert.equal(diag.detectDiagramLabel('treemap-beta\n  "A"\n    "B": 1'), 'Treemap');
+  assert.equal(diag.detectDiagramLabel('packet-beta\n  0-7: "H"'), 'Paquet');
   assert.equal(diag.sanitizeMermaidSource('').ok, false);
   assert.equal(diag.sanitizeMermaidSource('%%{init: {"securityLevel":"loose"}}%%\nflowchart TD\n A-->B').ok, false);
   assert.equal(diag.sanitizeMermaidSource('flowchart TD\n  A-->B').ok, true);
@@ -267,9 +276,34 @@ assert.equal(dateCtx.EM_DATE.daysUntil('2026-09-02'), expected);
   assert.match(regularCode, /<pre><code class="language-python">print\(1\)<\/code><\/pre>/);
   assert.doesNotMatch(regularCode, /em-diagram/);
 
+  // Tableaux Markdown avec barres verticales dans LaTeX, échappées ou en code inline
+  const mathTable = commonWithDiag.EM_COMMON.renderMarkdown(
+    '| Fonction | Formule | Code |\n|---|---|---|\n| Valeur absolue | $f(x) = |x|$ | `a | b` |\n| Norme | $\\|u\\|_2$ | x \\| y |'
+  );
+  assert.match(mathTable, /Tableau · 3 col\. × 2 lignes/);
+  assert.match(mathTable, /<td>\$f\(x\) = \|x\|\$<\/td>/);
+  assert.match(mathTable, /<td><code>a \| b<\/code><\/td>/);
+  assert.match(mathTable, /<td>\$\\\|u\\\|_2\$<\/td>/);
+  assert.match(mathTable, /<td>x \| y<\/td>/);
+
+  // Images locales avec parenthèses (ex. doublons "fig (2).png" créés par serveur.py)
+  const parenImg = commonWithDiag.EM_COMMON.renderMarkdown(
+    '![Figure 2](S7-2026-2027/EDP/notes/assets/fig%20(2).png)'
+  );
+  assert.match(parenImg, /class="md-collapsible md-collapsible-image"/);
+  assert.match(parenImg, /<img class="md-inline-img" src="S7-2026-2027\/EDP\/notes\/assets\/fig%20\(2\)\.png"/);
+  const inlineParenImg = commonWithDiag.EM_COMMON.renderMarkdown(
+    'Voir ![Figure 2](S7-2026-2027/EDP/notes/assets/fig%20(2).png) ici.'
+  );
+  assert.match(inlineParenImg, /<img class="md-inline-img" src="S7-2026-2027\/EDP\/notes\/assets\/fig%20\(2\)\.png"/);
+  assert.doesNotMatch(commonWithDiag.EM_COMMON.renderMarkdown('![Bad](../secret(2).png)'), /<img/);
+
   assert.match(commonWithDiag.EM_COMMON.DIAGRAM_INSTRUCTION, /```mermaid/);
   assert.match(commonWithDiag.EM_COMMON.DIAGRAM_INSTRUCTION, /%%\{init/);
+  assert.match(commonWithDiag.EM_COMMON.DIAGRAM_INSTRUCTION, /xychart-beta/);
+  assert.match(commonWithDiag.EM_COMMON.DIAGRAM_INSTRUCTION, /tableaux importants/i);
   assert.match(commonWithDiag.EM_COMMON.DIAGRAM_FORMAT_INSTRUCTION, /à vérifier/i);
+  assert.match(commonWithDiag.EM_COMMON.DIAGRAM_FORMAT_INSTRUCTION, /tableau Markdown/i);
 
   assert.ok(fs.existsSync('vendor/mermaid/mermaid.min.js'), 'vendor/mermaid/mermaid.min.js must exist');
   assert.ok(fs.existsSync('vendor/mermaid/LICENSE'), 'vendor/mermaid/LICENSE must exist');
@@ -282,11 +316,15 @@ assert.equal(dateCtx.EM_DATE.daysUntil('2026-09-02'), expected);
   const editorSrc = fs.readFileSync('js/editor-enhanced.js', 'utf8');
   assert.match(editorSrc, /data-cmd="diagram"/);
   assert.match(editorSrc, /insertDiagramTemplate/);
+  assert.match(editorSrc, /replace\(\/\\\(\/g, "%28"\)/);
 
   const appCoursSrc = fs.readFileSync('js/app-cours.js', 'utf8');
   assert.match(appCoursSrc, /findSafeSplitBoundary/);
   assert.match(appCoursSrc, /includeDiagrams/);
   assert.match(appCoursSrc, /DIAGRAM_INSTRUCTION/);
+  assert.match(appCoursSrc, /Conserve les tableaux importants du cours/);
+  assert.match(appCoursSrc, /images Markdown !\[\.\.\.\]\(\.\.\.\) et tableaux Markdown/);
+  assert.match(appCoursSrc, /La génération du résumé a atteint la limite de sortie/);
   assert.match(appCoursSrc, /function persistTranscriptSession\(sessionStore, \{ removeIfEmpty = false \} = \{\}\)/);
   assert.match(appCoursSrc, /else if \(removeIfEmpty\)/);
   assert.match(appCoursSrc, /persistTranscriptSession\(sessionStore, \{ removeIfEmpty: true \}\)/);
@@ -295,8 +333,10 @@ assert.equal(dateCtx.EM_DATE.daysUntil('2026-09-02'), expected);
 
   const assistantSrc = fs.readFileSync('js/app-assistant.js', 'utf8');
   assert.match(assistantSrc, /DIAGRAM_INSTRUCTION/);
+  assert.match(assistantSrc, /att\.file && !att\.data/);
   const ctxChatSrc = fs.readFileSync('js/context-chat.js', 'utf8');
   assert.match(ctxChatSrc, /DIAGRAM_INSTRUCTION/);
+  assert.match(ctxChatSrc, /attachment\.file && !attachment\.data/);
 
   // export-doc.js : sans diagramme -> synchrone ; avec diagramme -> attend prepareForPrint.
   let printed = 0;

@@ -987,7 +987,7 @@ async function formatTranscriptWithAI(
         styleInstruction +
         timestampInstruction +
         fidelityRule +
-        `Préserve intégralement les éventuels blocs \`\`\`mermaid déjà écrits par l'étudiant. ` +
+        `Préserve intégralement les éventuels blocs \`\`\`mermaid, images Markdown ![...](...) et tableaux Markdown déjà écrits par l'étudiant. ` +
         diagramInstruction +
         ` Réponds dans la langue du texte (français, anglais ou arabe ; si plusieurs, garde la langue dominante et ne traduis rien), uniquement avec la note reformulée, sans commentaire ni préambule. ` +
         EM_COMMON.LATEX_INSTRUCTION,
@@ -3548,23 +3548,30 @@ function initResumeTab() {
       const resumeIntro = window.EM_WORKSPACE?.buildAiSystemIntro
         ? window.EM_WORKSPACE.buildAiSystemIntro("resume")
         : "Tu es un enseignant qui aide un étudiant à réviser. ";
-      const { text } = await EM_AI.callAI({
+      const result = await EM_AI.callAI({
         system:
           resumeIntro +
           `Matière : ${SUBJECT.name}. Cours : "${COURSE.title}". ` +
           `À partir du contenu fourni, rédige un résumé de révision clair et structuré (définitions clés, théorèmes/résultats importants, ` +
-          `méthodes de résolution, pièges classiques). Réponds en français. ` +
+          `méthodes de résolution, pièges classiques). ` +
+          `Conserve les tableaux importants du cours en tableaux Markdown GFM (| col | col |) avec leurs valeurs et unités, ` +
+          `et intègre les figures importantes (images locales ![légende](chemin) déjà présentes dans les notes conservées telles quelles, ` +
+          `schémas ou graphiques simples reproduits en \`\`\`mermaid, ou repère structuré titre/page/axes/valeurs clés si la figure est trop complexe pour Mermaid). ` +
+          `Réponds en français. ` +
           `Formatage : utilise "## " pour les titres de section, "- " pour les listes, "**mot**" pour les termes clés. ` +
           EM_COMMON.LATEX_INSTRUCTION + " " +
           (EM_COMMON.DIAGRAM_INSTRUCTION || ""),
         messages: [{ role: "user", content: [...blocks, { type: "text", text: "Génère le résumé de ce cours." }] }],
-        maxTokens: 4096,
+        maxTokens: 8000,
         cacheKey: `${targetSlug}::${targetCourseId}`,
         task: "heavy",
       });
-      if (!text || !text.trim()) {
+      if (!result || !result.text || !result.text.trim()) {
         throw new Error("Réponse vide reçue du modèle IA — le résumé existant a été conservé.");
       }
+      const text = result.truncated
+        ? `${result.text}\n\n> La génération du résumé a atteint la limite de sortie du modèle. Tu peux compléter ou régénérer une partie si un tableau ou une section manque.`
+        : result.text;
       targetProgress.resume = { text, generatedAt: new Date().toISOString() };
       await EM_DB.saveProgress(targetProgress);
       await syncResumeToDisk(targetSlug, targetCourseId, text);

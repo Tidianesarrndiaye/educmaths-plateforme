@@ -531,7 +531,7 @@
         this.statusBar.textContent = "Enregistrement de l'image…";
         try {
           const uploaded = await this.options.onUploadImage(file);
-          const safeUrl = encodeURI(uploaded.url);
+          const safeUrl = encodeURI(uploaded.url).replace(/\(/g, "%28").replace(/\)/g, "%29");
           const alt = (file.name || "image").replace(/\.[^.]+$/, "");
           view.dispatch(view.state.replaceSelection(`![${alt}](${safeUrl})`));
           this.statusBar.textContent = `Image ajoutée : ${uploaded.name}`;

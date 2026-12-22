@@ -244,7 +244,13 @@
           if (file) blocks.push(file);
         }
         for (const attachment of progress.content?.attachments || []) {
-          if (attachment.mime === "application/pdf" || attachment.mime?.startsWith("image/")) {
+          if (attachment.file && !attachment.data) {
+            const kind = attachment.mime?.startsWith("image/") ? "image"
+              : attachment.mime === "application/pdf" ? "pdf"
+              : EM_COMMON.fileKindFromExt(attachment.name || attachment.file);
+            const file = await EM_COMMON.fetchLibraryFileBlock(attachment.file, kind, attachment.name || "Pièce jointe");
+            if (file) blocks.push(file);
+          } else if ((attachment.mime === "application/pdf" || attachment.mime?.startsWith("image/")) && attachment.data) {
             blocks.push({ type: attachment.mime === "application/pdf" ? "document" : "image", source: { type: "base64", media_type: attachment.mime, data: attachment.data } });
           }
         }
