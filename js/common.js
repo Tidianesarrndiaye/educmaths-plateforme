@@ -1663,8 +1663,9 @@ const LATEX_INSTRUCTION =
   "de commande LaTeX comme \\zeros ou \\toeplitz.";
 
 const DIAGRAM_INSTRUCTION =
-  "Quand un diagramme UML, un schéma ou un graphique simple aide réellement à comprendre la notion (classes, séquence, états, cas d'utilisation, flux, ER, architecture, comparaison numérique, répartition) ou quand on te le demande, " +
-  "utilise un bloc clôturé ```mermaid valide. " +
+  "Le lecteur prend en charge nativement les diagrammes Mermaid, les tableaux Markdown GFM et les images locales. " +
+  "Quand un diagramme UML, un schéma, un graphique simple ou un tableau aide réellement à simplifier et clarifier la notion (classes, séquence, états, cas d'utilisation, flux, ER, architecture, comparaison numérique, répartition) ou quand on te le demande, " +
+  "utilise un bloc clôturé ```mermaid valide ou un tableau Markdown GFM (| col | col |). " +
   "Types privilégiés : classDiagram, sequenceDiagram, stateDiagram-v2, usecase (ex. actor U puis U --> \"Action\"), flowchart TD ou LR, erDiagram, gantt, mindmap, xychart-beta, pie, quadrantChart. " +
   "Mets entre guillemets tout libellé contenant des parenthèses, crochets ou deux-points (ex. A[\"Étape (info)\"]). " +
   "N'utilise jamais de balises HTML dans les labels, ni de directive %%{init:...}%%, ni de callbacks de clic. " +

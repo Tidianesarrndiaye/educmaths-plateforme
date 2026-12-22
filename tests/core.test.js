@@ -333,10 +333,10 @@ assert.equal(dateCtx.EM_DATE.daysUntil('2026-09-02'), expected);
 
   const assistantSrc = fs.readFileSync('js/app-assistant.js', 'utf8');
   assert.match(assistantSrc, /DIAGRAM_INSTRUCTION/);
-  assert.match(assistantSrc, /att\.file && !att\.data/);
+  assert.doesNotMatch(assistantSrc, /att\.file && !att\.data/);
   const ctxChatSrc = fs.readFileSync('js/context-chat.js', 'utf8');
   assert.match(ctxChatSrc, /DIAGRAM_INSTRUCTION/);
-  assert.match(ctxChatSrc, /attachment\.file && !attachment\.data/);
+  assert.doesNotMatch(ctxChatSrc, /attachment\.file && !attachment\.data/);
 
   // export-doc.js : sans diagramme -> synchrone ; avec diagramme -> attend prepareForPrint.
   let printed = 0;
