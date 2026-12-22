@@ -968,7 +968,7 @@ async function formatTranscriptWithAI(
           { type: "text", text: `${userLabel}${chunks.length > 1 ? ` (partie ${i + 1}/${chunks.length})` : ""} :\n\n${chunks[i]}` },
         ],
       }],
-      maxTokens: 4000,
+      maxTokens: 8000,
       task: "heavy",
     });
     if (result.truncated) {
