@@ -164,7 +164,7 @@
   z-index: 1;
   flex: 1;
   min-width: 0;
-  padding: 28px 34px 60px 34px;
+  padding: 28px 34px 96px 34px;
   max-width: 1180px;
 }
 .main:focus { outline: none; }

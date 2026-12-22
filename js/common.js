@@ -1660,7 +1660,9 @@ const LATEX_INSTRUCTION =
   "N'utilise JAMAIS les délimiteurs \\( \\) ni \\[ \\] : uniquement $ et $$. Pour un bloc, mets $$ seul sur une ligne, la formule sur la ou les lignes suivantes, puis $$ seul sur une ligne. " +
   "N'utilise que des commandes LaTeX standards et reconnues par KaTeX : un mot, un nom de fonction ou un identifiant en toutes lettres à l'intérieur " +
   "d'une formule (ex. noms de fonctions Scilab comme zeros, toeplitz, linspace) DOIT être écrit avec \\text{...} (ex. \\text{zeros}) — n'invente jamais " +
-  "de commande LaTeX comme \\zeros ou \\toeplitz.";
+  "de commande LaTeX comme \\zeros ou \\toeplitz. " +
+  "Laisse les montants monétaires, unités simples et pourcentages courants en texte brut hors $...$ (ex. 981 €/t, 981 $/t, 90 %) — " +
+  "ne mets jamais de commande mathématique (comme \\in, \\alpha, \\to) à l'intérieur de \\text{...} et ne confonds jamais € avec \\in.";
 
 const DIAGRAM_INSTRUCTION =
   "Le lecteur prend en charge nativement les diagrammes Mermaid, les tableaux Markdown GFM et les images locales. " +
