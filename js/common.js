@@ -1264,7 +1264,7 @@ function inlineMd(text) {
     .replace(/\*\*\*(.+?)\*\*\*/g, "<strong><em>$1</em></strong>")
     .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
     .replace(MD_ITALIC_RE, "<em>$1</em>")
-    .replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (match, alt, url) => {
+    .replace(/!\[([^\]]*)\]\(((?:[^()\s]|\([^()\s]*\))+)\)/g, (match, alt, url) => {
       if (isSafeLibraryPath(url)) {
         const viewerHref = libraryViewerHref(url, "image", alt);
         return keep(
@@ -1289,6 +1289,74 @@ function inlineMd(text) {
       return `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`;
     })
     .replace(/(\d+)/g, (_, i) => kept[Number(i)]);
+}
+
+function splitMarkdownTableRow(line) {
+  let s = String(line ?? "").trim();
+  if (s.startsWith("|")) s = s.slice(1);
+  if (s.endsWith("|") && !s.endsWith("\\|")) s = s.slice(0, -1);
+  const cells = [];
+  let current = "";
+  let inCode = false;
+  let mathDelim = null;
+  for (let idx = 0; idx < s.length; idx++) {
+    const ch = s[idx];
+    const next = s[idx + 1];
+    if (ch === "\\" && next === "|") {
+      current += mathDelim ? "\\|" : "|";
+      idx++;
+      continue;
+    }
+    if (!mathDelim && ch === "`") {
+      inCode = !inCode;
+      current += ch;
+      continue;
+    }
+    if (!inCode) {
+      if (!mathDelim && ch === "$" && next === "$") {
+        mathDelim = "$$";
+        current += "$$";
+        idx++;
+        continue;
+      }
+      if (mathDelim === "$$" && ch === "$" && next === "$") {
+        mathDelim = null;
+        current += "$$";
+        idx++;
+        continue;
+      }
+      if (!mathDelim && ch === "$") {
+        mathDelim = "$";
+        current += ch;
+        continue;
+      }
+      if (mathDelim === "$" && ch === "$") {
+        mathDelim = null;
+        current += ch;
+        continue;
+      }
+      if (!mathDelim && ch === "\\" && next === "(") {
+        mathDelim = "\\(";
+        current += "\\(";
+        idx++;
+        continue;
+      }
+      if (mathDelim === "\\(" && ch === "\\" && next === ")") {
+        mathDelim = null;
+        current += "\\)";
+        idx++;
+        continue;
+      }
+    }
+    if (!inCode && !mathDelim && ch === "|") {
+      cells.push(current.trim());
+      current = "";
+      continue;
+    }
+    current += ch;
+  }
+  cells.push(current.trim());
+  return cells;
 }
 
 function renderMarkdown(raw) {
@@ -1374,14 +1442,14 @@ function renderMarkdown(raw) {
     }
     // Image seule sur sa ligne ("![alt](url)") : encapsulée dans un bloc pliable <details>
     // cohérent avec les diagrammes UML (évite d'imbriquer <details> dans <p>).
-    const standaloneImg = line.match(/^\s*!\[([^\]]*)\]\(([^)\s]+)\)\s*$/);
+    const standaloneImg = line.match(/^\s*!\[([^\]]*)\]\(((?:[^()\s]|\([^()\s]*\))+)\)\s*$/);
     if (standaloneImg) {
       const imgAlt = standaloneImg[1];
       const imgUrl = standaloneImg[2];
       const safeAlt = escapeHtml(imgAlt);
       const safeUrl = escapeHtml(imgUrl);
-      const safeLib = isSafeLibraryPath(safeUrl);
-      const safeHttp = /^https?:\/\//i.test(safeUrl);
+      const safeLib = isSafeLibraryPath(imgUrl);
+      const safeHttp = /^https?:\/\//i.test(imgUrl);
       if (safeLib || safeHttp) {
         closeList();
         closeQuote();
@@ -1403,12 +1471,7 @@ function renderMarkdown(raw) {
     if (line.includes("|") && i + 1 < lines.length && /^\s*\|?(\s*:?-+:?\s*\|)+\s*:?-+:?\s*\|?\s*$/.test(lines[i + 1])) {
       closeList();
       closeQuote();
-      const splitRow = (l) => {
-        let s = l.trim();
-        if (s.startsWith("|")) s = s.slice(1);
-        if (s.endsWith("|")) s = s.slice(0, -1);
-        return s.split("|").map((c) => c.trim());
-      };
+      const splitRow = splitMarkdownTableRow;
       const aligns = splitRow(lines[i + 1]).map((c) => {
         if (c.startsWith(":") && c.endsWith(":")) return "center";
         if (c.endsWith(":")) return "right";
@@ -1600,17 +1663,21 @@ const LATEX_INSTRUCTION =
   "de commande LaTeX comme \\zeros ou \\toeplitz.";
 
 const DIAGRAM_INSTRUCTION =
-  "Quand un diagramme UML ou schéma aide réellement à comprendre la notion (classes, séquence, états, flux, ER, architecture, processus) ou quand on te le demande, " +
-  "utilise un bloc clôturé ```mermaid valide. " +
-  "Types privilégiés : classDiagram, sequenceDiagram, stateDiagram-v2, flowchart TD ou LR, erDiagram, gantt, mindmap. " +
+  "Le lecteur prend en charge nativement les diagrammes Mermaid, les tableaux Markdown GFM et les images locales. " +
+  "Quand un diagramme UML, un schéma, un graphique simple ou un tableau aide réellement à simplifier et clarifier la notion (classes, séquence, états, cas d'utilisation, flux, ER, architecture, comparaison numérique, répartition) ou quand on te le demande, " +
+  "utilise un bloc clôturé ```mermaid valide ou un tableau Markdown GFM (| col | col |). " +
+  "Types privilégiés : classDiagram, sequenceDiagram, stateDiagram-v2, usecase (ex. actor U puis U --> \"Action\"), flowchart TD ou LR, erDiagram, gantt, mindmap, xychart-beta, pie, quadrantChart. " +
   "Mets entre guillemets tout libellé contenant des parenthèses, crochets ou deux-points (ex. A[\"Étape (info)\"]). " +
-  "N'utilise jamais de balises HTML dans les labels, ni de directive %%{init:...}%%, ni de callbacks de clic.";
+  "N'utilise jamais de balises HTML dans les labels, ni de directive %%{init:...}%%, ni de callbacks de clic. " +
+  "Pour les tableaux importants présents dans la source, reproduis-les en tableau Markdown GFM (| col | col |) en conservant leurs valeurs et unités. " +
+  "Préserve toute image locale ![légende](chemin) déjà présente dans les notes ; pour une figure importante trop complexe pour Mermaid (photo, courbe dense, schéma géométrique annoté), indique un repère structuré (titre/légende, page si connue, axes/unités et résultats ou tendances clés) au lieu de l'omettre.";
 
 const DIAGRAM_FORMAT_INSTRUCTION =
-  "Si la source décrit un diagramme UML, une architecture, un enchaînement d'étapes, un automate ou des relations de classes/données — ou si un schéma UML rend clairement une explication plus lisible — " +
+  "Si la source décrit un diagramme UML, une architecture, un enchaînement d'étapes, un automate, des relations de classes/données ou un graphique simple (barres/courbe/répartition avec valeurs explicites) — ou si un schéma UML rend clairement une explication plus lisible — " +
   "illustre la section concernée avec un bloc ```mermaid concis placé juste après le texte correspondant (en gardant le repère temporel [M:SS] si présent), " +
   "basé uniquement sur les éléments présents dans la source (sans inventer de classes, méthodes, relations ou valeurs absentes), " +
   "suivi de la ligne : > ⚠️ Schéma généré par l’IA — à vérifier. " +
+  "Reproduis les tableaux importants en tableau Markdown GFM (| col | col |) quand ils sont présents dans la source. " +
   "Mets entre guillemets les libellés contenant parenthèses, crochets ou deux-points, sans balise HTML ni directive %%{init:...}%%.";
 
 // Bascule d'onglets générique (utilisée par la page Cours et la page Matière) : câble tout
