@@ -14,7 +14,7 @@ async function computeSubjectStats(slug) {
   const subject = await EM_DB.getSubject(slug);
   if (!subject) return null;
   const courses = subject.courses || [];
-  const total = courses.length || 1;
+  const total = courses.length;
 
   const progresses = await EM_DB.getAllProgressForSubject(slug);
   const progressByCourse = Object.fromEntries(progresses.map((p) => [p.courseId, p]));
@@ -24,7 +24,7 @@ async function computeSubjectStats(slug) {
     const p = progressByCourse[c.id];
     if (p && p.completed) completedCount++;
   }
-  const completionPct = Math.round((completedCount / total) * 100);
+  const completionPct = total ? Math.round((completedCount / total) * 100) : 0;
 
   // dernière tentative de test par cours
   const allAttempts = await EM_DB.DB.getAll("attempts");
