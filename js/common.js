@@ -682,6 +682,7 @@ function renderSidebar(activeId, options = {}) {
   let recheckInFlight = false;
   const applyServerStatus = (status) => {
     if (!serverStatusPill) return;
+    const isCloud = Boolean(typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.());
     const state = status?.state || "checking";
     const pendingSync = Boolean(status?.pendingSync);
     serverStatusPill.classList.toggle("is-online", state === "online");
@@ -690,22 +691,27 @@ function renderSidebar(activeId, options = {}) {
     if (state === "offline") {
       if (serverStatusText) serverStatusText.textContent = pendingSync ? "Hors ligne · en attente" : "Hors ligne";
       const detail = status?.lastError ? ` (${status.lastError})` : "";
-      const tip = `Serveur local (127.0.0.1) hors ligne${detail} — lecture/écriture locale IndexedDB active. Cliquer pour retester.`;
+      const tip = isCloud
+        ? `Cloud hors ligne${detail} — lecture/écriture locale IndexedDB active. Cliquer pour retester.`
+        : `Serveur local (127.0.0.1) hors ligne${detail} — lecture/écriture locale IndexedDB active. Cliquer pour retester.`;
       serverStatusPill.title = tip;
       serverStatusPill.setAttribute("aria-label", tip);
     } else if (state === "online") {
-      if (serverStatusText) serverStatusText.textContent = "Local";
-      const tip = "Serveur local connecté (127.0.0.1) — cliquer pour vérifier";
+      if (serverStatusText) serverStatusText.textContent = isCloud ? "Cloud" : "Local";
+      const tip = isCloud
+        ? "Supabase Cloud connecté — cliquer pour vérifier"
+        : "Serveur local connecté (127.0.0.1) — cliquer pour vérifier";
       serverStatusPill.title = tip;
       serverStatusPill.setAttribute("aria-label", tip);
     } else {
       if (serverStatusText) serverStatusText.textContent = "Vérif…";
-      serverStatusPill.title = "Vérification du serveur local (127.0.0.1)…";
-      serverStatusPill.setAttribute("aria-label", "Vérification du serveur local");
+      serverStatusPill.title = isCloud ? "Vérification de Supabase Cloud…" : "Vérification du serveur local (127.0.0.1)…";
+      serverStatusPill.setAttribute("aria-label", isCloud ? "Vérification de Supabase Cloud" : "Vérification du serveur local");
     }
   };
   const triggerServerRecheck = async ({ notify = false } = {}) => {
     if (recheckInFlight || !window.EM_DB?.checkServerConnection) return;
+    const isCloud = Boolean(typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.());
     const wasPending = Boolean(window.EM_DB.getServerStatus?.().pendingSync);
     recheckInFlight = true;
     applyServerStatus({ state: "checking" });
@@ -714,9 +720,13 @@ function renderSidebar(activeId, options = {}) {
       applyServerStatus(window.EM_DB.getServerStatus?.() || { state: ok ? "online" : "offline" });
       if (notify) {
         if (ok) {
-          toast(wasPending ? "✅ Serveur local reconnecté et données synchronisées" : "✅ Serveur local connecté (127.0.0.1)");
+          toast(isCloud
+            ? (wasPending ? "✅ Cloud reconnecté et données synchronisées" : "✅ Supabase Cloud connecté")
+            : (wasPending ? "✅ Serveur local reconnecté et données synchronisées" : "✅ Serveur local connecté (127.0.0.1)"));
         } else {
-          toast("⚠️ Serveur local injoignable (mode IndexedDB actif). Lance python outils/serveur.py.", 4500);
+          toast(isCloud
+            ? "⚠️ Cloud inaccessible (mode IndexedDB actif). Vérifie ta connexion."
+            : "⚠️ Serveur local injoignable (mode IndexedDB actif). Lance python outils/serveur.py.", 4500);
         }
       }
     } finally {

@@ -104,6 +104,28 @@ async function fetchLocalServer(url, options) {
 }
 
 async function checkServerConnection({ syncIfPending = true } = {}) {
+  if (typeof window !== "undefined" && window.EM_CLOUD?.detectConfig) {
+    try {
+      const cloudCfg = await window.EM_CLOUD.detectConfig();
+      if (cloudCfg?.enabled) {
+        const session = window.EM_CLOUD.getSession?.();
+        if (!session?.access_token) {
+          reportServerStatus("offline", { error: "Session cloud requise" });
+          return false;
+        }
+        const hadPending = _serverStatus.pendingSync;
+        await window.EM_CLOUD.pullState();
+        reportServerStatus("online", { pendingSync: false });
+        if (hadPending && syncIfPending) {
+          await scheduleServerPush();
+        }
+        return true;
+      }
+    } catch (err) {
+      reportServerStatus("offline", { error: err?.message || "Cloud inaccessible" });
+      return false;
+    }
+  }
   if (typeof fetch !== "function") {
     reportServerStatus("offline", { error: "fetch indisponible" });
     return false;
