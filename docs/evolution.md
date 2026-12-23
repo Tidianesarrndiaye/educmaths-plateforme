@@ -33,7 +33,7 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
 | `EV-04` | Export imprimable / PDF des notes et résumés avec formules KaTeX | `Livré` | `P2` | `js/export-doc.js`, `js/app-cours.js`, `cours.html`, `css/style.css` |
 | `EV-05` | Indicateur d’état du serveur local (connexion / hors ligne) | `Livré` | `P3` | `js/common.js`, `js/db.js`, `css/style.css` |
 | `EV-06` | Transcription audio IA multi-fournisseurs (Gemini Audio & NVIDIA NIM ASR) | `Livré` | `P1` | `cours.html`, `assistant.html`, `js/dictation-transcript.js`, `js/ai-gemini.js`, `js/ai-nvidia.js`, `js/app-cours.js`, `outils/serveur.py` |
-| `EV-07` | Support des modèles IA locaux (Ollama / LM Studio) | `À l'étude` | `P2` | `js/ai-providers.js`, `assistant.html`, `docs/modeles-locaux.md` |
+| `EV-07` | Support des modèles IA locaux (Ollama / LM Studio) | `Livré` | `P2` | `js/ai-local.js`, `js/ai-providers.js`, `outils/ai_proxy.py`, `reglages.html`, `docs/modeles-locaux.md` |
 | `EV-08` | Transcription vocale hors ligne en local (Whisper / faster-whisper) | `À l'étude` | `P3` | `outils/serveur.py`, `js/app-cours.js` |
 | `EV-09` | Architecture multi-semestres et gestion des cycles / années (S7 → S8…) | `Livré` | `P1` | `js/workspace-config.js`, `js/db.js`, `js/common.js`, `outils/workspace_config.py`, `outils/serveur.py`, `outils/importer_cours.py` |
 | `EV-10` | Plateforme modulaire multi-niveaux et multi-établissements (profils configurables) | `Livré` | `P1` | `js/workspace-config.js`, `js/common.js`, `js/edt-import.js`, `assistant.html`, `planning.html`, `outils/regenerer_donnees.py` |
@@ -42,9 +42,9 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
 | `EV-13` | RAG hybride local (SQLite FTS5 BM25 + embeddings Ollama / Gemini) | `Livré` | `P1` | `outils/rag_index.py`, `outils/serveur.py`, `js/rag-client.js`, `js/context-chat.js`, `js/app-assistant.js`, `assistant.html` |
 | `EV-14` | Routeur IA local & modèles spécialisés par tâche (Ollama → LLM experts) | `À l'étude` | `P2` | `outils/serveur.py`, `js/ai-providers.js`, `js/context-chat.js`, `js/app-assistant.js`, `assistant.html` |
 | `EV-15` | Cartes mémoire avec répétition espacée (SM-2 / FSRS) | `Livré` | `P1` | `js/flashcards.js`, `js/db.js`, `js/stats.js`, `js/app-cours.js`, `index.html` |
-| `EV-16` | Diagnostic des erreurs de QCM et micro-leçons ciblées | `À l'étude` | `P1` | `js/stats.js`, `js/quiz-generator.js`, `js/quiz-history.js`, `js/app-cours.js` |
-| `EV-17` | Interrogation orale (synthèse vocale + micro + évaluation IA) | `À l'étude` | `P2` | `js/dictation-transcript.js`, `js/ai-providers.js`, `js/app-cours.js`, `cours.html` |
-| `EV-18` | Graphe de connaissances et prérequis à partir du RAG | `À l'étude` | `P2` | `outils/rag_index.py`, `js/rag-client.js`, `index.html` |
+| `EV-16` | Diagnostic des erreurs de QCM et micro-leçons ciblées | `Livré` | `P1` | `js/stats.js`, `js/quiz-diagnostic.js`, `js/app-cours.js`, `js/app-dashboard.js`, `cours.html`, `index.html` |
+| `EV-17` | Interrogation orale (modèles locaux, TTS, Speech-to-Speech + évaluation IA) | `Livré` | `P2` | `js/ai-local.js`, `js/voice-engines.js`, `js/cours-oral.js`, `js/quiz-history.js`, `outils/ai_proxy.py`, `cours.html`, `reglages.html` |
+| `EV-18` | Graphe de connaissances et prérequis à partir du RAG | `Livré` | `P2` | `outils/rag_index.py`, `outils/serveur.py`, `js/rag-client.js`, `js/knowledge-graph.js`, `js/app-dashboard.js`, `index.html` |
 | `EV-19` | Simulateur d'examen chronométré et score prédictif | `À l'étude` | `P2` | `js/quiz-history.js`, `js/stats.js`, `cours.html` |
 | `EV-20` | Mode tuteur socratique dans l'assistant | `À l'étude` | `P2` | `js/context-chat.js`, `js/app-assistant.js`, `js/ai-providers.js` |
 | `EV-21` | PWA installable et synthèse vocale locale | `À l'étude` | `P3` | `index.html`, `js/common.js`, `js/ai-providers.js`, `docs/modeles-locaux.md` |
@@ -108,7 +108,7 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
 - **Critères de validation** : Tests unitaires JS (`encodeWavFromPcm16`, `addCommittedSegment`, `EM_GEMINI.transcribeAudio`, `EM_NVIDIA.transcribeAudio`) et Python (`/api/nvidia/audio`).
 
 ### `EV-07` — Support des modèles IA locaux (Ollama / LM Studio)
-- **Statut** : `À l'étude` · **Priorité** : `P2`
+- **Statut** : `Livré` · **Priorité** : `P2`
 - **Contexte / besoin** : Pouvoir exécuter le chat, les résumés, les QCM et la mise en forme de notes entièrement en local, sans quota ni coût API, en complément des guides déjà rédigés dans [Modèles locaux : Ollama et LM Studio](modeles-locaux.md).
 - **Objectif** : Intégrer un fournisseur `local` compatible OpenAI (`http://127.0.0.1:11434/v1` ou `:1234/v1`) dans `js/ai-providers.js` et les Réglages de `assistant.html`.
 - **Pistes techniques** :
@@ -197,7 +197,7 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
 - **Critères de validation** : Une carte créée depuis un cours réapparaît à son échéance après rechargement et redémarrage du serveur ; le mode hors ligne fonctionne avec IndexedDB seul ; tests JS du scheduling (échéance après réussite et après échec) dans `tests/critical.test.js` ; aucune clé ni donnée personnelle dans le code versionné.
 
 ### `EV-16` — Diagnostic des erreurs de QCM et micro-leçons ciblées
-- **Statut** : `À l'étude` · **Priorité** : `P1`
+- **Statut** : `Livré` · **Priorité** : `P1`
 - **Contexte / besoin** : Chaque tentative dans `EM_DB.DB.getAll("attempts")` conserve les bonnes réponses et les explications, mais l’application ne regarde que le score global dans `js/stats.js`. Les mêmes confusions se répètent d’une tentative à l’autre sans déclencher de travail correctif.
 - **Objectif** : Repérer les notions réellement fautives (par exemple `ℓ_e` vs `L_φ`, `h/e` vs `h/2e`), les regrouper en « confusions récurrentes » et proposer une micro-leçon courte avec quelques cartes mémoire (`EV-15`) ciblées.
 - **Pistes techniques** :
@@ -207,7 +207,7 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
 - **Critères de validation** : Aucun écrasement du QCM ou du résumé existant ; fonctionnement hors ligne sur l’historique local (l’IA reste optionnelle) ; tests unitaires JS sur le comptage des erreurs et le classement des confusions ; le score de maîtrise n’est pas modifié sans nouvelle tentative.
 
 ### `EV-17` — Interrogation orale (synthèse vocale + micro + évaluation IA)
-- **Statut** : `À l'étude` · **Priorité** : `P2`
+- **Statut** : `Livré` · **Priorité** : `P2`
 - **Contexte / besoin** : La dictée (`EV-06`, `EV-12`) et le RAG (`EV-13`) sont déjà en place, mais l’application ne sait pas encore **poser** la question : les récitations à voix haute et les examens oraux restent hors champ.
 - **Objectif** : L’application énonce une question à voix haute, l’étudiant répond au micro, puis l’IA compare la réponse à une référence issue du RAG ou du corrigé et renvoie un retour court avec une note indicative.
 - **Pistes techniques** :
@@ -217,7 +217,7 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
 - **Critères de validation** : Voix et micro désactivables, avec repli « question écrite + réponse tapée » si `speechSynthesis` est absente ; tests JS sur le format question/réponse/évaluation et sur l’enregistrement de la tentative ; aucun appel réseau hors fournisseur configuré.
 
 ### `EV-18` — Graphe de connaissances et prérequis à partir du RAG
-- **Statut** : `À l'étude` · **Priorité** : `P2`
+- **Statut** : `Livré` · **Priorité** : `P2`
 - **Contexte / besoin** : Le RAG retrouve des extraits pertinents mais ne dit pas comment les notions s’enchaînent ; le plan de révision traite les chapitres comme indépendants les uns des autres.
 - **Objectif** : Construire une carte des notions avec des liens « prérequis » / « s’applique à », surligner les nœuds faibles et proposer un chemin de révision ordonné plutôt qu’une simple liste de chapitres.
 - **Pistes techniques** :
