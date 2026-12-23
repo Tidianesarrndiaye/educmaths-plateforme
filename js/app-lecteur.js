@@ -38,7 +38,36 @@ function renderViewer(url, kind, name) {
   const safeUrl = EM_COMMON.escapeHtml(url);
   const safeName = EM_COMMON.escapeHtml(name);
   if (kind === "pdf") {
-    box.innerHTML = `<embed src="${safeUrl}" type="application/pdf" />`;
+    box.innerHTML = `<div style="padding:40px; text-align:center; color:var(--muted);">Chargement de « ${safeName} »…</div>`;
+    // Pour les URLs distantes (Cloudflare R2), tente un fetch en blob afin
+    // d'afficher immédiatement la page 1 et de remonter clairement toute erreur HTTP.
+    if (/^https?:\/\//i.test(url)) {
+      fetch(url)
+        .then(async (res) => {
+          if (!res.ok) {
+            const detail = await res.text().catch(() => "");
+            throw new Error(`HTTP ${res.status}${detail ? " — " + detail.slice(0, 180) : ""}`);
+          }
+          const blob = await res.blob();
+          const pdfBlob = blob.type && /pdf/i.test(blob.type)
+            ? blob
+            : new Blob([blob], { type: "application/pdf" });
+          const blobUrl = URL.createObjectURL(pdfBlob);
+          box.innerHTML = `<iframe src="${EM_COMMON.escapeHtml(blobUrl)}" title="${safeName}"></iframe>`;
+        })
+        .catch((err) => {
+          // Si c'est un blocage CORS (pas un 403/404 HTTP), repli sur <embed> direct.
+          if (/^HTTP \d+/i.test(String(err?.message || ""))) {
+            box.innerHTML =
+              `<div style="padding:40px; text-align:center; color:var(--muted);">Impossible de charger « ${safeName} » (${EM_COMMON.escapeHtml(err.message)}).<br>` +
+              `<a class="btn sm" href="${safeUrl}" target="_blank" rel="noopener noreferrer" style="margin-top:12px; display:inline-flex;">↗ Ouvrir nativement</a></div>`;
+          } else {
+            box.innerHTML = `<embed src="${safeUrl}" type="application/pdf" />`;
+          }
+        });
+    } else {
+      box.innerHTML = `<embed src="${safeUrl}" type="application/pdf" />`;
+    }
   } else if (kind === "image") {
     box.innerHTML = "";
     const wrap = document.createElement("div");
