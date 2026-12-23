@@ -88,6 +88,10 @@ function initTranscription(ctx) {
   }
   const formatBtn = document.getElementById("format-transcript-btn");
   const insertRawBtn = document.getElementById("insert-raw-transcript-btn");
+  const pendingChunksBarEl = document.getElementById("transcript-pending-chunks-bar");
+  const pendingChunksLabelEl = document.getElementById("transcript-pending-chunks-label");
+  const retryPendingChunksBtn = document.getElementById("retry-pending-chunks-btn");
+  const discardPendingChunksBtn = document.getElementById("discard-pending-chunks-btn");
 
   let sessionStore = EM_DICTATION.createSessionStore(readPersistedTranscriptDraft());
   const selectedSegmentIds = new Set();
@@ -265,7 +269,7 @@ function initTranscription(ctx) {
             ? "🎙 Streaming temps réel (Gemini Live) — à l'écoute…"
             : (getPendingCount() > 0
               ? `🎙 Enregistrement · transcription (${engineLabel}) en cours…`
-              : `🎙 Enregistrement audio (${engineLabel}) — coupe auto sur silence (15–30 s)…`);
+              : `🎙 Enregistrement audio (${engineLabel}) — coupe auto sur silence (30–60 s)…`);
         } else {
           liveBarEl.classList.add("is-idle");
           if (liveTimeEl) liveTimeEl.textContent = EM_DICTATION.formatDuration(currentElapsedSec());
@@ -677,6 +681,57 @@ function initTranscription(ctx) {
     renderTranscriptSegments({ preserveInlineEdit: true });
   };
 
+  let refreshPendingChunksTimer = null;
+  const refreshPendingChunksBar = async () => {
+    if (!pendingChunksBarEl || !engines) return;
+    const items = await engines.listPendingChunksFromDisk();
+    if (!items.length) {
+      pendingChunksBarEl.style.display = "none";
+      return;
+    }
+    const failed = items.filter((m) => Number(m.attempts) > 0).length;
+    const displayCount = failed || items.length;
+    // N'affiche pas la bannière pendant qu'un tout premier chunk est simplement en cours d'envoi
+    if (getPendingCount() > 0 && failed === 0) {
+      pendingChunksBarEl.style.display = "none";
+      return;
+    }
+    if (pendingChunksLabelEl) {
+      pendingChunksLabelEl.textContent = failed
+        ? `💾 ${displayCount} extrait(s) audio conservé(s) sur disque suite à un échec.`
+        : `💾 ${displayCount} extrait(s) audio en attente sur disque.`;
+    }
+    pendingChunksBarEl.style.display = "flex";
+    setCollapsed(false);
+  };
+  const schedulePendingChunksRefresh = () => {
+    clearTimeout(refreshPendingChunksTimer);
+    refreshPendingChunksTimer = setTimeout(() => { refreshPendingChunksBar(); }, 150);
+  };
+
+  if (retryPendingChunksBtn) {
+    retryPendingChunksBtn.addEventListener("click", async () => {
+      retryPendingChunksBtn.disabled = true;
+      try {
+        const count = await engines.retryPendingChunks();
+        if (count) {
+          EM_COMMON.toast(`↻ Nouvel essai sur ${count} extrait(s) audio…`);
+        }
+      } finally {
+        retryPendingChunksBtn.disabled = false;
+        schedulePendingChunksRefresh();
+      }
+    });
+  }
+  if (discardPendingChunksBtn) {
+    discardPendingChunksBtn.addEventListener("click", async () => {
+      if (!confirm("Supprimer définitivement les extraits audio en attente sur disque ?")) return;
+      const removed = await engines.discardPendingChunks();
+      if (removed) EM_COMMON.toast(`${removed} extrait(s) temporaire(s) supprimé(s).`);
+      schedulePendingChunksRefresh();
+    });
+  }
+
   engines = EM_COURS_DICTATION_ENGINES.createEngines({
     getSubject,
     getCourse,
@@ -695,6 +750,8 @@ function initTranscription(ctx) {
     setEditingSegmentId: (v) => { editingSegmentId = v; },
     getTimerInterval: () => timerInterval,
     setTimerInterval: (v) => { timerInterval = v; },
+    getStopFallbackTimer: () => stopFallbackTimer,
+    setStopFallbackTimer: (v) => { stopFallbackTimer = v; },
     AI_TIMER_TICK_MS,
     ENGINE_LABELS,
     statusEl,
@@ -709,7 +766,9 @@ function initTranscription(ctx) {
     finishRecordingUi,
     currentElapsedSec,
     unsupportedEngineMessage,
+    onPendingChunksChanged: schedulePendingChunksRefresh,
   });
+  schedulePendingChunksRefresh();
 
   activeStopRecordingHandler = () => {
     if (!isRecording) return;
@@ -770,6 +829,7 @@ function initTranscription(ctx) {
     }
     renderTranscriptSegments();
     updateTranscriptTargetSelectLabel();
+    schedulePendingChunksRefresh();
   };
 
   // Mode économie arrière-plan : garde l'enregistrement CONTINU actif tout en coupant
@@ -865,6 +925,8 @@ function initTranscription(ctx) {
     activeStopRecordingHandler = null;
     clearTimeout(stopFallbackTimer);
     stopFallbackTimer = null;
+    clearTimeout(refreshPendingChunksTimer);
+    refreshPendingChunksTimer = null;
     clearInterval(timerInterval);
     timerInterval = null;
     window.removeEventListener("beforeunload", handleBeforeUnload);

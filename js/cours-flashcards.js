@@ -5,6 +5,7 @@
 
 (function (global) {
 let activeCtx = null;
+let FLASHCARDS_CTRL = null;
 const getSubject = () => activeCtx?.getSubject?.();
 const getCourse = () => activeCtx?.getCourse?.();
 const getSlug = () => activeCtx?.getSlug?.();
@@ -416,7 +417,8 @@ function initFlashcardsTab(ctx) {
     openFlashcardReview(due.length ? due : EM_FLASHCARDS.sortForReview(cards));
   });
 
-  return { renderList };
+  FLASHCARDS_CTRL = { renderList };
+  return FLASHCARDS_CTRL;
 }
 
 

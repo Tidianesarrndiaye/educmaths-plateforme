@@ -31,7 +31,7 @@ const GROQ_ASR_FALLBACK_CHAIN = [
 const GROQ_PROXY_URL = "/api/groq";
 const GROQ_AUDIO_PROXY_URL = "/api/groq/audio";
 const GROQ_CHAT_TIMEOUT_MS = 90000;
-const GROQ_AUDIO_TIMEOUT_MS = 45000;
+const GROQ_AUDIO_TIMEOUT_MS = 60000;
 
 function normalizeGroqAudioMime(mimeType) {
   const clean = String(mimeType || "audio/wav").split(";")[0].trim().toLowerCase();

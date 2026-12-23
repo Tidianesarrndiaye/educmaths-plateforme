@@ -516,7 +516,7 @@ class TestServeurLogging(unittest.TestCase):
             serveur.Handler._handle_groq_audio_proxy(h)
 
         self.assertEqual(status_box.get("code"), 200)
-        self.assertEqual(captured["timeout"], 60)
+        self.assertEqual(captured["timeout"], 90)
         self.assertIn(b'filename="audio.webm"', captured["data"])
         self.assertIn(b"Content-Type: audio/webm", captured["data"])
         self.assertIn(webm_raw, captured["data"])

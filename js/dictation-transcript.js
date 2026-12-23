@@ -442,7 +442,6 @@
         if (!cleanText) return null;
         const timestampIso = nowIso || new Date().toISOString();
         ensureSessionStarted(timestampIso);
-        state.ended = false;
         const sec = Math.max(0, Math.floor(Number(offsetSec) || 0));
         if (sec * 1000 > state.elapsedMs) state.elapsedMs = sec * 1000;
 
@@ -479,7 +478,6 @@
         if (!raw) return [];
         const timestampIso = nowIso || new Date().toISOString();
         ensureSessionStarted(timestampIso);
-        state.ended = false;
         const sec = Math.max(0, Math.floor(Number(offsetSec) || 0));
         if (sec * 1000 > state.elapsedMs) state.elapsedMs = sec * 1000;
         const lines = raw.split(/\r?\n+/).map((line) => line.trim()).filter(Boolean);
