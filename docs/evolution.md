@@ -51,6 +51,7 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
 | `EV-22` | Tester la validité des clés API et afficher l’état des fournisseurs IA | `À l'étude` | `P2` | `assistant.html`, `js/app-assistant.js`, `js/ai-*.js` |
 | `EV-23` | Indicateurs visuels de sauvegarde et synchronisation des autres réglages locaux | `À l'étude` | `P3` | `assistant.html`, `js/app-assistant.js`, `js/common.js`, `outils/serveur.py` |
 | `EV-24` | Diagrammes UML (`mermaid`) dans le lecteur, les notes et les retours/mises en forme IA ([étude détaillée](diagrammes-uml-graphiques.md)) | `Livré` | `P2` | `js/diagram-renderer.js`, `js/common.js`, `js/editor-enhanced.js`, `css/markdown.css`, `css/pages.css`, `js/export-doc.js`, `js/app-cours.js`, `vendor/mermaid/` |
+| `EV-25` | RAG v2 : dédoublonnage/fusion des extraits, diversité MMR, chunking parent-enfant et reranking | `À l'étude` | `P1` | `outils/rag_index.py`, `js/rag-client.js`, `js/app-assistant.js`, `js/context-chat.js` |
 
 > [!NOTE]
 > `EV-15` à `EV-20` forment une **boucle d'apprentissage actif** complémentaire de `EV-03` (priorisation) et `EV-13` (RAG) : mesurer (`EV-19`), diagnostiquer (`EV-16`), ancrer (`EV-15`), réciter (`EV-17`) et guider (`EV-20`). `EV-21` prolonge les pistes locales `EV-07` et `EV-14`.
@@ -284,6 +285,31 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
   - Adaptation de l’impression PDF (`js/export-doc.js`), du thème clair/sombre et du repli lisible en cas d’erreur syntaxique.
 - **Phase ultérieure (en attente)** : Graphiques quantitatifs Chart.js (` ```chart `), traceur mathématique (` ```plot `), rendu `.md` dans `lecteur.html` et correction IA sur erreur de syntaxe.
 - **Critères de validation** : Fonctionnement 100 % hors ligne sans CDN, saisie manuelle + aperçu fonctionnels, repli lisible sur erreur Mermaid, impression PDF/mode clair/sombre validés, aucune régression sécurité XSS ni sur les pages sans diagramme.
+
+### `EV-25` — RAG v2 : dédoublonnage/fusion des extraits, diversité MMR, chunking parent-enfant et reranking
+- **Statut** : `À l'étude` · **Priorité** : `P1`
+- **Contexte / besoin** : Dans le moteur RAG actuel (`EV-13`, `outils/rag_index.py` et `js/rag-client.js`), plusieurs sources identiques peuvent apparaître dans une même réponse (ex. deux badges `[1]` et `[5]` pointant tous deux vers `TD3_Elements de correction (p. 1)`). Cela provient de trois limites :
+  1. `extract_pdf_chunks` découpe chaque page PDF en chunks de `1000` caractères (`CHUNK_OVERLAP_CHARS = 150`) partageant le même `page` et le même `sourceLabel` (`Matière — Titre (p. N)`).
+  2. `search_rag` applique un plafond par document (`max_per_doc = 4` en mono-matière) sans dédoublonnage par `(rel_path, page)`, sans fusion des chunks adjacents et sans pénalité de redondance entre extraits similaires.
+  3. `renderSourcesElement` affiche un badge par chunk récupéré sans regroupement par source ni filtrage des passages faiblement pertinents en fin de `top_k`.
+- **Objectif** : Éliminer les sources répétées, augmenter la diversité et la précision des passages transmis au LLM (équilibrer cours, TD et corrections), et éviter de couper les énoncés ou démonstrations en deux.
+- **Pistes techniques** :
+  - **Lot 1 — Dédoublonnage, fusion & diversité (prioritaire, 100 % local)** :
+    - Fusionner les chunks d’une même `(rel_path, page)` ou les `chunk_index` adjacents (en retirant le chevauchement de 150 caractères) avant la sélection `top_k` dans `outils/rag_index.py`.
+    - Sélectionner les passages via **MMR** (*Maximal Marginal Relevance*) en réutilisant les vecteurs normalisés déjà en cache SQLite (`embeddings`), avec repli lexical en mode BM25 pur.
+    - Introduire un **seuil de pertinence relatif** au meilleur score pour ne pas forcer le remplissage de `top_k = 8` avec des passages hors sujet.
+    - Nettoyer `_FR_STOPWORDS` (retirer les termes métier scientifiques comme `formule`, `definition`, `valeur`, `force`) et pondérer `doc_kind` selon l’intention (`cours`/`resume` pour les notions, `td`/`correction` pour les exercices).
+    - Côté UI (`js/rag-client.js`), garantir une correspondance 1-to-1 propre entre `[Source N]` dans le prompt et les badges affichés (ou regrouper par document/pages).
+  - **Lot 2 — Chunking *Small-to-Big* (Parent-Child) & titres PDF** :
+    - Indexer des chunks plus fins (~400–600 car.) pour la précision de recherche tout en renvoyant au LLM la section/page parente (ou fenêtre `chunk_index ± 1`) dédoublonnée.
+    - Extraire les titres de sections et numéros d’exercices des PDF au lieu du libellé générique `Page N`.
+  - **Lot 3 — Réécriture multi-tours & Reranking** :
+    - Reformuler automatiquement la requête RAG à partir des derniers échanges dans `js/app-assistant.js` et `js/context-chat.js` pour les questions de suivi (*« et pour la question 3 ? »*).
+    - Ajouter un **reranker** optionnel (cross-encoder local via Ollama/ONNX, ex. `bge-reranker-v2-m3`) sur les 20–25 meilleurs candidats hybrides pour retenir le top 5 final.
+- **Critères de validation** :
+  - Aucun doublon `(rel_path, page)` dans `search_rag` ni dans les badges `renderSourcesElement`.
+  - Tests unitaires Python (`tests/test_rag_index.py`) couvrant la fusion de chunks d’une même page, la diversité MMR, le seuil adaptatif et le nettoyage des stopwords.
+  - Tests JS (`tests/assistant-rag.test.js`) sur l’alignement `[Source N]` / badges UI, et petit jeu d’évaluation local (15–20 questions réelles de cours) mesurant Recall@K et taux de doublons avant/après.
 
 ---
 
