@@ -198,7 +198,14 @@ function createEngines(ctx) {
       } finally {
         aiPendingCount = Math.max(0, aiPendingCount - 1);
         if (!ctx.getIsRecording() && aiPendingCount === 0 && statusEl && statusEl.textContent.startsWith("⏳")) {
-          statusEl.textContent = ctx.getSessionStore().getSegments().length ? "Dictée en pause." : "";
+          const store = ctx.getSessionStore();
+          if (store.isEnded?.()) {
+            statusEl.textContent = store.getSegments().length
+              ? "✓ Dictée terminée — insère tes passages ou démarre une nouvelle dictée."
+              : "";
+          } else {
+            statusEl.textContent = store.getSegments().length ? "Dictée en pause." : "";
+          }
         }
         renderTranscriptSegments({ preserveInlineEdit: true });
       }
@@ -353,13 +360,13 @@ function createEngines(ctx) {
     }
     closeAiAudioContext();
     if (aiRecorder && aiRecorder.state === "recording") {
-      clearTimeout(stopFallbackTimer);
-      stopFallbackTimer = setTimeout(() => {
+      clearTimeout(ctx.getStopFallbackTimer());
+      ctx.setStopFallbackTimer(setTimeout(() => {
         if (ctx.getIsRecording() && ctx.getRecordingEngineMode() !== "browser") {
           releaseAiMedia();
           finishRecordingUi();
         }
-      }, 250);
+      }, 250));
       try { aiRecorder.stop(); } catch (_) { releaseAiMedia(); finishRecordingUi(); }
     } else {
       releaseAiMedia();
@@ -410,6 +417,7 @@ function createEngines(ctx) {
     }
     ctx.setRunStartedAtMs(Date.now());
     ctx.setBaseElapsedMs(ctx.getSessionStore().getElapsedMs());
+    ctx.getSessionStore().beginRun?.(new Date().toISOString());
     ctx.setRecordingShouldContinue(true);
     ctx.setIsRecording(true);
     acquireWakeLock();
@@ -699,12 +707,12 @@ function createEngines(ctx) {
       return;
     }
     try { liveSession?.sendAudioStreamEnd(); } catch (_) { /* ignore */ }
-    clearTimeout(stopFallbackTimer);
-    stopFallbackTimer = setTimeout(() => {
+    clearTimeout(ctx.getStopFallbackTimer());
+    ctx.setStopFallbackTimer(setTimeout(() => {
       if (ctx.getRecordingEngineMode() === "gemini-live") {
         flushLiveAndRelease();
       }
-    }, 300);
+    }, 300));
   };
 
   const startGeminiLiveRecording = async () => {
@@ -798,6 +806,7 @@ function createEngines(ctx) {
 
     ctx.setRunStartedAtMs(Date.now());
     ctx.setBaseElapsedMs(ctx.getSessionStore().getElapsedMs());
+    ctx.getSessionStore().beginRun?.(new Date().toISOString());
     ctx.setRecordingShouldContinue(true);
     ctx.setIsRecording(true);
     acquireWakeLock();

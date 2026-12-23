@@ -695,6 +695,8 @@ function initTranscription(ctx) {
     setEditingSegmentId: (v) => { editingSegmentId = v; },
     getTimerInterval: () => timerInterval,
     setTimerInterval: (v) => { timerInterval = v; },
+    getStopFallbackTimer: () => stopFallbackTimer,
+    setStopFallbackTimer: (v) => { stopFallbackTimer = v; },
     AI_TIMER_TICK_MS,
     ENGINE_LABELS,
     statusEl,

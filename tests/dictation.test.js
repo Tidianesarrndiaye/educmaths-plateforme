@@ -344,6 +344,21 @@ async function run() {
   assert.equal(restoredEnded.isEnded(), false);
   assert.equal(restoredEnded.getSegments().length, 0);
 
+  // Un chunk IA ou une trame Live tardive après "⏹ Arrêter" ne doit PAS rouvrir la session
+  // (sinon les boutons "Reprendre" et "Arrêter" réapparaissent après l'insertion).
+  const lateStore = dictLiveCtx.createSessionStore(null);
+  lateStore.addCommittedSegment('Segment initial.', 5, '2026-12-23T09:00:00.000Z');
+  lateStore.markEnded();
+  assert.equal(lateStore.isEnded(), true);
+  lateStore.addCommittedSegment('Chunk tardif final.', 10, '2026-12-23T09:00:10.000Z');
+  assert.equal(lateStore.isEnded(), true, 'addCommittedSegment ne doit pas rouvrir une session terminée');
+  lateStore.upsertLiveSegment(null, 'Trame live tardive.', 12, '2026-12-23T09:00:12.000Z');
+  assert.equal(lateStore.isEnded(), true, 'upsertLiveSegment ne doit pas rouvrir une session terminée');
+  lateStore.markSegmentsInserted(null);
+  assert.equal(lateStore.isEnded(), true, 'markSegmentsInserted doit préserver l’état terminé');
+  lateStore.beginRun('2026-12-23T09:01:00.000Z');
+  assert.equal(lateStore.isEnded(), false, 'beginRun doit réouvrir la session pour une nouvelle dictée');
+
   // Rétrogradation Gemini Live (classification des coupures WebSocket + sélection du secours)
   assert.equal(liveGeminiCtx.classifyLiveCloseReason(1008, 'Resource exhausted: 429 rate limit'), 'quota');
   assert.equal(liveGeminiCtx.classifyLiveCloseReason(1008, 'Session closed due to client inactivity.'), 'inactivity');
@@ -611,6 +626,124 @@ async function run() {
     nextNvidiaResponses = [{ status: 501, detail: 'nvidia-riva-client absent' }];
     await assert.rejects(() => nvidiaFallbackCtx.transcribeAudio({ base64: 'UklGRg==' }), /nvidia-riva-client/);
     assert.deepStrictEqual(nvidiaAsrCalls, ['openai/whisper-large-v3']);
+  }
+
+  // Non-régression modularisation : stopAiAudioRecording() et stopGeminiLiveRecording()
+  // doivent pouvoir programmer et annuler stopFallbackTimer sans ReferenceError (sinon
+  // l'interface reste bloquée sur "Finalisation de l'audio…" et le chrono continue de tourner).
+  {
+    let isRecording = false;
+    let recordingShouldContinue = false;
+    let recordingEngineMode = 'gemini';
+    let stopFallbackTimer = null;
+    let finishCalls = 0;
+    let trackStopped = 0;
+    const scheduled = [];
+    const cleared = [];
+    let mockRecorder = null;
+
+    class MockMediaRecorder {
+      constructor() {
+        this.state = 'inactive';
+        this.mimeType = 'audio/webm';
+        this.ondataavailable = null;
+        this.onstop = null;
+        mockRecorder = this;
+      }
+      start() { this.state = 'recording'; }
+      stop() { this.state = 'inactive'; /* volontairement pas d'onstop pour tester le fallback timer */ }
+    }
+
+    const engCtx = loadScript('js/cours-dictation-engines.js', {
+      document: { hidden: true },
+      MediaRecorder: MockMediaRecorder,
+      setTimeout: (fn, ms) => {
+        const id = scheduled.length + 1;
+        scheduled.push({ id, fn, ms });
+        return id;
+      },
+      clearTimeout: (id) => { if (id) cleared.push(id); },
+      clearInterval: () => {},
+      setInterval: () => 1,
+      navigator: {
+        mediaDevices: {
+          getUserMedia: async () => ({
+            getTracks: () => [{ stop: () => { trackStopped += 1; } }],
+          }),
+        },
+      },
+      EM_GEMINI: { geminiApiKey: async () => 'fake-gem-key' },
+      EM_NVIDIA: { nvidiaApiKey: async () => null },
+      EM_GROQ: { groqApiKey: async () => null },
+      EM_COMMON: { toast: () => {} },
+    });
+
+    const engines = engCtx.window.EM_COURS_DICTATION_ENGINES.createEngines({
+      getSubject: () => ({ slug: 'ro' }),
+      getCourse: () => ({ id: 'cm5' }),
+      statusEl: { textContent: '', classList: { add() {}, remove() {} } },
+      toggleBtn: { textContent: '' },
+      langSelect: { value: 'en-US', disabled: false },
+      engineSelect: { disabled: false },
+      ENGINE_LABELS: { gemini: 'Gemini Audio', 'gemini-live': 'Gemini Live' },
+      AI_TIMER_TICK_MS: 1000,
+      setCollapsed: () => {},
+      updateTimerUi: () => {},
+      renderTranscriptSegments: () => {},
+      persistTranscriptSession: () => {},
+      acquireWakeLock: () => {},
+      finishRecordingUi: () => {
+        finishCalls += 1;
+        isRecording = false;
+        stopFallbackTimer = null;
+      },
+      currentElapsedSec: () => 12,
+      unsupportedEngineMessage: () => '',
+      getSessionStore: () => ({
+        getElapsedMs: () => 0,
+        setInterim() {},
+        getSegments: () => [],
+        hasUninsertedChanges: () => false,
+        findSegmentById: () => null,
+      }),
+      getSessionGeneration: () => 1,
+      getIsRecording: () => isRecording,
+      setIsRecording: (v) => { isRecording = v; },
+      getRecordingShouldContinue: () => recordingShouldContinue,
+      setRecordingShouldContinue: (v) => { recordingShouldContinue = v; },
+      getRecordingEngineMode: () => recordingEngineMode,
+      setRecordingEngineMode: (v) => { recordingEngineMode = v; },
+      getActiveRunCourseKey: () => 'ro::cm5',
+      setActiveRunCourseKey: () => {},
+      setRunStartedAtMs: () => {},
+      setBaseElapsedMs: () => {},
+      setEditingSegmentId: () => {},
+      getTimerInterval: () => null,
+      setTimerInterval: () => {},
+      getStopFallbackTimer: () => stopFallbackTimer,
+      setStopFallbackTimer: (v) => { stopFallbackTimer = v; },
+    });
+
+    await engines.startAiAudioRecording('gemini');
+    assert.equal(isRecording, true);
+    assert.ok(mockRecorder && mockRecorder.state === 'recording');
+
+    engines.stopAiAudioRecording();
+    assert.equal(recordingShouldContinue, false);
+    const fallback = scheduled.find((s) => s.ms === 250);
+    assert.ok(fallback, 'stopAiAudioRecording doit programmer le timer de repli de 250 ms');
+    fallback.fn();
+    assert.equal(finishCalls, 1, 'le timer de repli doit finaliser l’interface même si onstop ne se déclenche pas');
+    assert.equal(isRecording, false);
+    assert.ok(trackStopped >= 1, 'les pistes micro doivent être arrêtées à la fermeture');
+
+    // Vérifie aussi que stopGeminiLiveRecording utilise le même timer de repli (300 ms) sans erreur
+    recordingEngineMode = 'gemini-live';
+    engines.stopGeminiLiveRecording();
+    const liveFallback = scheduled.find((s) => s.ms === 300);
+    assert.ok(liveFallback, 'stopGeminiLiveRecording doit programmer le timer de repli de 300 ms');
+    liveFallback.fn();
+    assert.equal(finishCalls, 2);
   }
 
 
