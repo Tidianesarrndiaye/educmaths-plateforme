@@ -1219,3 +1219,367 @@ def get_rag_status(db_path, semester_id=None, library_dir=None):
         "semesterId": semester_id,
         "libraryDir": library_dir,
     }
+
+
+_GENERIC_HEADINGS = frozenset({
+    "introduction", "conclusion", "sommaire", "table des matieres", "plan",
+    "resume", "rappel", "rappels", "annexe", "annexes", "references",
+    "bibliographie", "objectifs", "notes", "exercices", "exercice", "correction",
+    "corrige", "definitions", "definition", "theoreme", "exemple", "exemples",
+})
+
+_KIND_STAGE = {
+    "cours": 0,
+    "resume": 1,
+    "complement": 1,
+    "note": 2,
+    "td": 3,
+    "correction": 4,
+}
+
+
+def _clean_node_label(heading, title):
+    h = re.sub(r"^#+\s*", "", str(heading or "")).strip()
+    h = re.sub(r"^\d+(?:\.\d+)*\s*[.)—–-]\s*", "", h).strip()
+    if not h or re.match(r"^page\s+\d+$", h, re.IGNORECASE):
+        return str(title or "").strip()
+    norm = importer_cours.normalize_ascii(h).strip()
+    if norm in _GENERIC_HEADINGS and title:
+        return f"{str(title).strip()} — {h}"
+    return h
+
+
+def _node_key(subject_slug, label):
+    return f"{subject_slug}::{importer_cours.normalize_ascii(label).strip()[:90]}"
+
+
+def _mean_normalized_vector(blobs):
+    if not blobs:
+        return None
+    if _np is not None:
+        vecs = [_np.frombuffer(b, dtype=_np.float32) for b in blobs]
+        dim = vecs[0].shape[0]
+        compat = [v for v in vecs if v.shape[0] == dim]
+        if not compat:
+            return None
+        avg = _np.mean(compat, axis=0)
+        norm = float(_np.linalg.norm(avg)) or 1.0
+        return avg / norm
+    vecs = [_unpack_vector(b) for b in blobs]
+    dim = len(vecs[0])
+    compat = [v for v in vecs if len(v) == dim]
+    if not compat:
+        return None
+    acc = [0.0] * dim
+    for v in compat:
+        for i in range(dim):
+            acc[i] += v[i]
+    norm = math.sqrt(sum(x * x for x in acc)) or 1.0
+    return [x / norm for x in acc]
+
+
+def _vec_dot(a, b):
+    if a is None or b is None:
+        return None
+    if _np is not None and not isinstance(a, list) and not isinstance(b, list):
+        if a.shape[0] != b.shape[0]:
+            return None
+        return float(_np.dot(a, b))
+    if len(a) != len(b):
+        return None
+    return float(sum(float(x) * float(y) for x, y in zip(a, b)))
+
+
+def _lexical_similarity(tokens_a, tokens_b):
+    if not tokens_a or not tokens_b:
+        return 0.0
+    inter = tokens_a & tokens_b
+    if not inter:
+        return 0.0
+    union = tokens_a | tokens_b
+    jaccard = len(inter) / float(len(union))
+    overlap = len(inter) / float(min(len(tokens_a), len(tokens_b)))
+    return 0.65 * jaccard + 0.35 * overlap
+
+
+def build_knowledge_graph(
+    db_path,
+    semester_id=None,
+    library_dir=None,
+    slug=None,
+    max_nodes=48,
+    similarity_threshold=None,
+    max_edges_per_node=3,
+):
+    """Construit un graphe de connaissances et prérequis à partir de l'index RAG local.
+
+    Utilise en priorité les embeddings déjà mis en cache (Ollama puis Gemini) et se replie
+    transparentement sur une similarité lexicale BM25/mots-clés afin de fonctionner 100 % hors ligne.
+    Chaque arc est justifiable par une source citée (`sourceRef`).
+    """
+    max_nodes = max(4, min(int(max_nodes or 48), 120))
+    max_edges_per_node = max(1, min(int(max_edges_per_node or 3), 8))
+    now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    if not os.path.exists(db_path):
+        return {
+            "nodes": [],
+            "edges": [],
+            "basis": "empty",
+            "model": None,
+            "totalCandidates": 0,
+            "generatedAt": now_iso,
+            "semesterId": semester_id,
+            "slug": slug,
+        }
+
+    scope = "subject" if slug else "all"
+    where_scope, scope_params = _build_scope_filter(
+        scope=scope, slug=slug, semester_id=semester_id, library_dir=library_dir
+    )
+
+    with _db_lock:
+        conn = _open_db(db_path)
+        try:
+            rows = conn.execute(
+                f"""
+                SELECT c.id AS chunk_id, c.chunk_index, c.page, c.heading, c.content,
+                       d.id AS doc_id, d.rel_path, d.subject_slug, d.subject_name, d.doc_kind, d.title
+                FROM chunks c
+                JOIN documents d ON d.id = c.doc_id
+                WHERE 1=1 {where_scope}
+                ORDER BY d.subject_slug ASC, d.doc_kind ASC, d.rel_path ASC, c.chunk_index ASC
+                """,
+                scope_params,
+            ).fetchall()
+
+            if not rows:
+                return {
+                    "nodes": [],
+                    "edges": [],
+                    "basis": "empty",
+                    "model": None,
+                    "totalCandidates": 0,
+                    "generatedAt": now_iso,
+                    "semesterId": semester_id,
+                    "slug": slug,
+                }
+
+            # Choisit le modèle d'embedding ayant le plus de vecteurs en cache dans le périmètre
+            model_candidates = [_model_key("ollama"), _model_key("gemini")]
+            chosen_model = None
+            chosen_count = 0
+            for m_key in model_candidates:
+                cnt = conn.execute(
+                    f"""
+                    SELECT COUNT(*) FROM embeddings e
+                    JOIN chunks c ON c.id = e.chunk_id
+                    JOIN documents d ON d.id = c.doc_id
+                    WHERE e.model = ? {where_scope}
+                    """,
+                    [m_key, *scope_params],
+                ).fetchone()[0]
+                if cnt > chosen_count:
+                    chosen_count = cnt
+                    chosen_model = m_key
+
+            emb_by_chunk = {}
+            if chosen_model and chosen_count >= 2:
+                emb_rows = conn.execute(
+                    f"""
+                    SELECT e.chunk_id, e.vector FROM embeddings e
+                    JOIN chunks c ON c.id = e.chunk_id
+                    JOIN documents d ON d.id = c.doc_id
+                    WHERE e.model = ? {where_scope}
+                    """,
+                    [chosen_model, *scope_params],
+                ).fetchall()
+                for er in emb_rows:
+                    emb_by_chunk[er["chunk_id"]] = er["vector"]
+        finally:
+            conn.close()
+
+    # Agrège les extraits par notion (titre Markdown significatif ou titre de document)
+    grouped = {}
+    order_counter = 0
+    for r in rows:
+        label = _clean_node_label(r["heading"], r["title"])
+        if not label:
+            continue
+        key = _node_key(r["subject_slug"], label)
+        node = grouped.get(key)
+        if node is None:
+            order_counter += 1
+            page = r["page"]
+            heading = r["heading"] or ""
+            loc = f"p. {page}" if page else (heading if heading and heading != r["title"] else "")
+            source_label = f"{r['subject_name']} — {r['title']}" + (f" ({loc})" if loc else "")
+            node = {
+                "id": hashlib.sha1(key.encode("utf-8")).hexdigest()[:12],
+                "label": label[:84],
+                "subjectSlug": r["subject_slug"],
+                "subjectName": r["subject_name"],
+                "docKind": r["doc_kind"],
+                "title": r["title"],
+                "relPath": r["rel_path"],
+                "page": page,
+                "heading": heading,
+                "sourceLabel": source_label,
+                "chunkIds": [],
+                "chunkCount": 0,
+                "orderIndex": order_counter,
+                "_tokens": set(),
+                "_embBlobs": [],
+            }
+            grouped[key] = node
+        node["chunkIds"].append(r["chunk_id"])
+        node["chunkCount"] += 1
+        if len(node["_tokens"]) < 60:
+            snippet = f"{label} {r['content'][:600]}"
+            for tok in _tokenize_query(snippet):
+                node["_tokens"].add(importer_cours.normalize_ascii(tok).strip())
+        if r["chunk_id"] in emb_by_chunk and len(node["_embBlobs"]) < 8:
+            node["_embBlobs"].append(emb_by_chunk[r["chunk_id"]])
+
+    total_candidates = len(grouped)
+    all_nodes = sorted(
+        grouped.values(),
+        key=lambda n: (-n["chunkCount"], _KIND_STAGE.get(n["docKind"], 2), n["orderIndex"]),
+    )[:max_nodes]
+    all_nodes.sort(key=lambda n: (n["subjectSlug"], _KIND_STAGE.get(n["docKind"], 2), n["orderIndex"]))
+
+    for n in all_nodes:
+        n["_vec"] = _mean_normalized_vector(n["_embBlobs"])
+        n["hasEmbedding"] = n["_vec"] is not None
+
+    nodes_with_emb = sum(1 for n in all_nodes if n["hasEmbedding"])
+    use_embeddings_graph = nodes_with_emb >= 2
+    emb_threshold = float(similarity_threshold) if similarity_threshold is not None else 0.52
+    lex_threshold = float(similarity_threshold) if similarity_threshold is not None else 0.16
+
+    edges_candidates = []
+    for i in range(len(all_nodes)):
+        a = all_nodes[i]
+        for j in range(i + 1, len(all_nodes)):
+            b = all_nodes[j]
+            sim = None
+            basis = "lexical"
+            common_terms = []
+            if use_embeddings_graph and a["_vec"] is not None and b["_vec"] is not None:
+                sim = _vec_dot(a["_vec"], b["_vec"])
+                if sim is not None and sim >= emb_threshold:
+                    basis = "embedding"
+                else:
+                    sim = None
+            if sim is None:
+                lex = _lexical_similarity(a["_tokens"], b["_tokens"])
+                if lex >= lex_threshold:
+                    sim = lex
+                    basis = "lexical"
+                    common_terms = sorted(t for t in (a["_tokens"] & b["_tokens"]) if len(t) >= 3)[:4]
+            if sim is None:
+                continue
+
+            same_subject = a["subjectSlug"] == b["subjectSlug"]
+            stage_a = _KIND_STAGE.get(a["docKind"], 2)
+            stage_b = _KIND_STAGE.get(b["docKind"], 2)
+            # Détermine l'orientation prérequis -> s'applique à
+            src, dst = a, b
+            kind = "related"
+            if same_subject:
+                if (stage_a, a["orderIndex"]) <= (stage_b, b["orderIndex"]):
+                    src, dst = a, b
+                else:
+                    src, dst = b, a
+                if (src["docKind"] in ("cours", "resume", "complement") and dst["docKind"] in ("td", "correction", "note")) or (
+                    abs(src["orderIndex"] - dst["orderIndex"]) > 0
+                ):
+                    kind = "prerequisite"
+            else:
+                # Entre matières : préfère orienter un cours/résumé vers un TD/note si applicable
+                if stage_a < stage_b:
+                    src, dst = a, b
+                elif stage_b < stage_a:
+                    src, dst = b, a
+
+            if basis == "embedding":
+                reason = (
+                    f"Prérequis probable (similarité sémantique {round(sim * 100)} %)"
+                    if kind == "prerequisite"
+                    else f"Notion proche (similarité sémantique {round(sim * 100)} %)"
+                )
+            else:
+                terms_hint = f" ({', '.join(common_terms)})" if common_terms else ""
+                reason = (
+                    f"Prérequis lexical{terms_hint}"
+                    if kind == "prerequisite"
+                    else f"Notions liées{terms_hint}"
+                )
+
+            edges_candidates.append({
+                "source": src["id"],
+                "target": dst["id"],
+                "weight": round(float(sim), 4),
+                "kind": kind,
+                "basis": basis,
+                "reason": reason,
+                "sourceRef": {
+                    "relPath": src["relPath"],
+                    "page": src["page"],
+                    "heading": src["heading"],
+                    "sourceLabel": src["sourceLabel"],
+                },
+                "targetRef": {
+                    "relPath": dst["relPath"],
+                    "page": dst["page"],
+                    "heading": dst["heading"],
+                    "sourceLabel": dst["sourceLabel"],
+                },
+            })
+
+    # Trie par poids décroissant et limite le degré par nœud pour un graphe lisible
+    edges_candidates.sort(key=lambda e: (0 if e["kind"] == "prerequisite" else 1, -e["weight"]))
+    degree = {}
+    selected_edges = []
+    for e in edges_candidates:
+        d_s = degree.get(e["source"], 0)
+        d_t = degree.get(e["target"], 0)
+        if d_s >= max_edges_per_node or d_t >= max_edges_per_node:
+            continue
+        selected_edges.append(e)
+        degree[e["source"]] = d_s + 1
+        degree[e["target"]] = d_t + 1
+
+    # Garantit au moins les nœuds propres sans clés privées
+    clean_nodes = []
+    for n in all_nodes:
+        clean_nodes.append({
+            "id": n["id"],
+            "label": n["label"],
+            "subjectSlug": n["subjectSlug"],
+            "subjectName": n["subjectName"],
+            "docKind": n["docKind"],
+            "title": n["title"],
+            "relPath": n["relPath"],
+            "page": n["page"],
+            "heading": n["heading"],
+            "sourceLabel": n["sourceLabel"],
+            "chunkCount": n["chunkCount"],
+            "orderIndex": n["orderIndex"],
+            "hasEmbedding": n["hasEmbedding"],
+        })
+
+    basis_used = (
+        "hybrid"
+        if any(e["basis"] == "embedding" for e in selected_edges) and any(e["basis"] == "lexical" for e in selected_edges)
+        else ("embedding" if any(e["basis"] == "embedding" for e in selected_edges) else "lexical")
+    )
+    return {
+        "nodes": clean_nodes,
+        "edges": selected_edges,
+        "basis": basis_used,
+        "model": chosen_model if use_embeddings_graph else None,
+        "totalCandidates": total_candidates,
+        "generatedAt": now_iso,
+        "semesterId": semester_id,
+        "slug": slug,
+    }

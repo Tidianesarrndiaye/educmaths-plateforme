@@ -6,6 +6,7 @@ const suites = [
   require('./navigation-ui.test.js'),
   require('./assistant-rag.test.js'),
   require('./workspace-data.test.js'),
+  require('./learning-loop.test.js'),
 ];
 
 (async () => {
