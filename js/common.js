@@ -1577,8 +1577,30 @@ function fileKindFromExt(name) {
    Priorité au lecteur natif du navigateur (URL directe du fichier) pour tous les formats
    pris en charge (images, PDF, texte) ; lecteur.html ne sert qu'en second lieu (repli
    pour les formats non natifs ou les pièces jointes stockées en base64 dans IndexedDB). */
+function resolveCloudR2Key(filePath) {
+  if (typeof window === "undefined" || !window.EM_CLOUD?.isEnabled?.()) return null;
+  const session = window.EM_CLOUD.getSession?.();
+  if (!session?.user?.id) return null;
+  const clean = String(filePath || "").replace(/^\/+/, "").replace(/\\/g, "/");
+  const sem = window.EM_WORKSPACE?.getActiveSemesterSync?.();
+  const semId = sem?.id || "s7-2026-2027";
+  const libDir = String(sem?.libraryDir || "S7-2026-2027").replace(/^\/+|\/+$/g, "");
+  let rel = clean;
+  if (libDir && rel.toLowerCase().startsWith(libDir.toLowerCase() + "/")) {
+    rel = rel.slice(libDir.length + 1);
+  }
+  return `users/${session.user.id}/${semId}/${rel}`;
+}
+
 function openLibraryFile(filePath, title, ctx) {
   const kind = fileKindFromExt(filePath);
+  const r2Key = resolveCloudR2Key(filePath);
+  if (r2Key) {
+    window.EM_CLOUD.getSignedR2Url(r2Key, "get")
+      .then((url) => window.open(url, "_blank", "noopener,noreferrer"))
+      .catch((err) => toast(`⚠️ ${err?.message || "Impossible d'ouvrir le fichier cloud."}`));
+    return;
+  }
   if (isBrowserNativeKind(kind)) {
     window.open(encodeLibraryPath(filePath), "_blank");
     return;
@@ -1635,7 +1657,11 @@ function resetFavicon() {
 
 async function fetchLibraryFileBlock(filePath, kind, label) {
   try {
-    const res = await fetch(encodeURI(filePath));
+    const r2Key = resolveCloudR2Key(filePath);
+    const fetchUrl = r2Key
+      ? await window.EM_CLOUD.getSignedR2Url(r2Key, "get")
+      : encodeURI(filePath);
+    const res = await fetch(fetchUrl);
     if (!res.ok) return null;
     const blob = await res.blob();
     if (!blob || blob.size === 0) return null;

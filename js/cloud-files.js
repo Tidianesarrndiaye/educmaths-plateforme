@@ -407,6 +407,9 @@
     document.querySelectorAll('[data-local-only="true"]').forEach((el) => {
       el.style.display = "none";
     });
+    document.querySelectorAll('[data-cloud-only="true"]').forEach((el) => {
+      el.style.display = "";
+    });
   }
 
   function autoMount() {

@@ -454,6 +454,10 @@
       return { query: "", results: [], counts: emptyCounts, total: 0, offline: false };
     }
     const activeSemId = semester || (typeof window !== "undefined" && window.EM_WORKSPACE?.getActiveSemesterSync?.()?.id) || null;
+    const isCloud = Boolean(typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.());
+    if (isCloud) {
+      return { ...(await searchLocal(trimmed, { typeFilter, slugFilter, limit, semester: activeSemId })), cloud: true, offline: false };
+    }
     const canFetch = typeof fetch === "function" && (location.protocol === "http:" || location.protocol === "https:");
     if (canFetch) {
       try {
@@ -663,7 +667,7 @@
     if (!modalEl) return;
     const notice = modalEl.querySelector("#gs-notice");
     if (notice) {
-      if (data.offline && data.query) {
+      if (data.offline && data.query && !data.cloud) {
         notice.textContent = "Mode hors ligne : recherche locale dans les matières, cours, résumés et supports (notes .md sur disque indisponibles sans serveur).";
         notice.hidden = false;
       } else {

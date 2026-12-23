@@ -1435,6 +1435,9 @@ async function clearAllData() {
    dans la liste au prochain chargement. Nécessite le serveur local (voir SYNC_ENDPOINT
    plus haut) ; sans lui, ces fonctions échouent et l'appelant doit gérer l'absence. ---------- */
 async function listCourseNotes(slug, courseId) {
+  if (typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.()) {
+    return { notes: [], cloud: true };
+  }
   const res = await fetchLocalServer(`/api/notes?slug=${encodeURIComponent(slug)}&course=${encodeURIComponent(courseId)}`, { cache: "no-store" });
   if (!res.ok) throw new Error("Impossible de lister les notes (serveur local indisponible ?)");
   return res.json();
@@ -1480,6 +1483,9 @@ async function uploadCourseNoteImage(slug, courseId, file) {
 
 /* ---------- Résumés sur disque : S7-2026-2027/<Matière>/resumes/<Titre>.md ---------- */
 async function readCourseResume(slug, courseId) {
+  if (typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.()) {
+    return { text: "", exists: false, cloud: true };
+  }
   const res = await fetchLocalServer(`/api/resumes/read?slug=${encodeURIComponent(slug)}&course=${encodeURIComponent(courseId)}`, { cache: "no-store" });
   if (!res.ok) throw new Error("Impossible de lire le résumé sur disque (serveur local indisponible ?)");
   return res.json();

@@ -430,6 +430,7 @@ async function mount() {
   };
 
   async function refreshRagStatus() {
+    if (typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.()) return;
     const statusEl = document.getElementById("rag-status-text");
     const providerSel = document.getElementById("rag-embed-provider");
     const embedBtn = document.getElementById("rag-embed-btn");

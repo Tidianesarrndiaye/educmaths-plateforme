@@ -16,7 +16,7 @@
     <div class="page-header">
       <div>
         <h1>Réglages</h1>
-        <div class="desc">Fournisseurs IA, modèles, index RAG, semestre et sauvegardes.</div>
+        <div class="desc">Fournisseurs IA, modèles, semestre et sauvegardes.</div>
       </div>
     </div>
 
@@ -361,12 +361,16 @@
 
       <hr class="sep" />
       <h3 style="font-size:14px;">Sauvegarde de mes données</h3>
-      <p style="font-size:12px; color:var(--muted);">
+      <p data-local-only="true" style="font-size:12px; color:var(--muted);">
         Tes données (progression, résumés, TDs, corrections, résultats de tests, historique de chat) sont stockées
         localement sur ton ordinateur dans <code>data/educmaths.sqlite</code> (via <code>outils/serveur.py</code>) et
         sont donc partagées entre tous les navigateurs de cette machine. Le cache du navigateur (IndexedDB) ne sert que
         de relais hors-ligne. Exporte régulièrement une sauvegarde JSON pour conserver une archive ou transférer tes
         données vers une autre machine ou branche.
+      </p>
+      <p data-cloud-only="true" style="display:none; font-size:12px; color:var(--muted);">
+        Tes données (progression, résumés, TDs, corrections, résultats de tests, historique de chat et réglages) sont
+        synchronisées sur ton compte <strong>Supabase Cloud</strong>. Tu peux exporter une sauvegarde JSON à tout moment.
       </p>
       <div style="display:flex; gap:8px;">
         <button class="btn sm" id="export-data-btn">⬇️ Exporter une sauvegarde</button>

@@ -122,7 +122,11 @@ async function renderLibraryContent() {
   if (COURSE.libraryFile) {
     card.style.display = "block";
     card.style.borderColor = "";
-    if (labelEl) labelEl.textContent = "📚 Contenu officiel (depuis ton dossier local)";
+    if (labelEl) {
+      labelEl.textContent = (typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.())
+        ? "📚 Support officiel (Cloud R2)"
+        : "📚 Contenu officiel (depuis ton dossier local)";
+    }
     const name = COURSE.libraryFile.split("/").pop();
     if (metaEl) metaEl.textContent = name;
     if (readBtn) {

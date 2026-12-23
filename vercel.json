@@ -1,6 +1,10 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "cleanUrls": false,
+  "rewrites": [
+    { "source": "/js/data-library.js", "destination": "/api/empty-js" },
+    { "source": "/js/config.local.js", "destination": "/api/empty-js" }
+  ],
   "headers": [
     {
       "source": "/(.*)",
