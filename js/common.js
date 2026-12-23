@@ -1594,37 +1594,19 @@ function resolveCloudR2Key(filePath) {
 
 function openLibraryFile(filePath, title, ctx) {
   const kind = fileKindFromExt(filePath);
+  const name = title || filePath.split("/").pop().replace(/\.[^.]+$/, "");
   const r2Key = resolveCloudR2Key(filePath);
   if (r2Key) {
-    // Ouvre l'onglet de façon synchrone dans le geste utilisateur pour éviter
-    // le blocage des popups après l'appel async /api/r2-presign.
-    const win = window.open("", "_blank");
-    if (win) {
-      try {
-        win.document.title = title || "Chargement…";
-        win.document.body.innerHTML = "<p style='font-family:system-ui,sans-serif;padding:24px;color:#334155;'>Chargement du fichier depuis Cloudflare R2…</p>";
-      } catch (_) { /* ignore */ }
-    }
-    window.EM_CLOUD.getSignedR2Url(r2Key, "get")
-      .then((url) => {
-        if (win && !win.closed) {
-          win.opener = null;
-          win.location.replace(url);
-        } else {
-          window.location.href = url;
-        }
-      })
-      .catch((err) => {
-        if (win && !win.closed) win.close();
-        toast(`⚠️ ${err?.message || "Impossible d'ouvrir le fichier cloud."}`, 5000);
-      });
+    const params = new URLSearchParams({ r2: r2Key, kind, name });
+    if (ctx && ctx.slug) params.set("slug", ctx.slug);
+    if (ctx && ctx.slug && ctx.courseId) params.set("cid", ctx.courseId);
+    window.open(`lecteur.html?${params.toString()}`, "_blank");
     return;
   }
   if (isBrowserNativeKind(kind)) {
     window.open(encodeLibraryPath(filePath), "_blank");
     return;
   }
-  const name = title || filePath.split("/").pop().replace(/\.[^.]+$/, "");
   const params = new URLSearchParams({ src: filePath, kind, name });
   // Matière (et cours si précisé) : le lecteur en tire son favicon.
   if (ctx && ctx.slug) params.set("slug", ctx.slug);

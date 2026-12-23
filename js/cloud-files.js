@@ -212,25 +212,19 @@
       openLocalCourseFile(fileRow);
       return;
     }
-    const win = root.open("", "_blank");
-    if (win) {
-      try {
-        win.document.title = "Chargement…";
-        win.document.body.innerHTML = "<p style='font-family:system-ui,sans-serif;padding:24px;color:#334155;'>Chargement du fichier depuis Cloudflare R2…</p>";
-      } catch (_) { /* ignore */ }
-    }
-    try {
-      const url = await root.EM_CLOUD.getSignedR2Url(fileRow.r2_key, "get");
-      if (win && !win.closed) {
-        win.opener = null;
-        win.location.replace(url);
-      } else {
-        root.location.href = url;
-      }
-    } catch (err) {
-      if (win && !win.closed) win.close();
-      throw err;
-    }
+    const name = String(fileRow.rel_path || "").split("/").pop() || "Document";
+    const ext = getFileExt(name);
+    const kind = ext === ".pdf"
+      ? "pdf"
+      : [".png", ".jpg", ".jpeg", ".webp", ".svg"].includes(ext)
+        ? "image"
+        : [".md", ".txt"].includes(ext)
+          ? "text"
+          : "other";
+    const params = new URLSearchParams({ r2: fileRow.r2_key, kind, name });
+    if (fileRow.subject_slug) params.set("slug", fileRow.subject_slug);
+    if (fileRow.course_id) params.set("cid", fileRow.course_id);
+    root.open(`lecteur.html?${params.toString()}`, "_blank");
   }
 
   async function deleteCourseFile(fileRow) {

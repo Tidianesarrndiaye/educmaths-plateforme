@@ -92,11 +92,58 @@ function renderViewer(url, kind, name) {
     else document.exitFullscreen();
   });
 
+  // Fichier Cloud (Cloudflare R2) : récupère une URL signée temporaire.
+  const r2Key = qsl("r2");
+  if (r2Key) {
+    try {
+      const cfg = await window.EM_CLOUD?.detectConfig?.();
+      if (!cfg?.enabled) {
+        showError("Mode cloud indisponible pour lire ce fichier.");
+        return;
+      }
+      const session = await window.EM_CLOUD.ensureAuthenticated();
+      if (!session) {
+        showError("Connexion requise pour lire ce fichier.");
+        return;
+      }
+      const signedUrl = await window.EM_CLOUD.getSignedR2Url(r2Key, "get");
+      renderViewer(signedUrl, kind, name);
+    } catch (err) {
+      showError(err?.message || "Impossible de charger le fichier depuis Cloudflare R2.");
+    }
+    return;
+  }
+
   // Fichier du dossier local : encodage par segment pour gérer espaces, accents et caractères spéciaux.
   const src = qsl("src");
   if (src) {
     if (src.startsWith("/") || /^[a-z][a-z0-9+.-]*:/i.test(src) || src.includes("..")) {
       showError("Chemin de fichier non autorisé.");
+      return;
+    }
+    try {
+      const cfg = await window.EM_CLOUD?.detectConfig?.();
+      if (cfg?.enabled) {
+        const session = await window.EM_CLOUD.ensureAuthenticated();
+        if (!session) {
+          showError("Connexion requise pour lire ce fichier.");
+          return;
+        }
+        const clean = src.replace(/^\/+/, "").replace(/\\/g, "/");
+        const sem = window.EM_WORKSPACE?.getActiveSemesterSync?.();
+        const semId = sem?.id || "s7-2026-2027";
+        const libDir = String(sem?.libraryDir || "S7-2026-2027").replace(/^\/+|\/+$/g, "");
+        let rel = clean;
+        if (libDir && rel.toLowerCase().startsWith(libDir.toLowerCase() + "/")) {
+          rel = rel.slice(libDir.length + 1);
+        }
+        const key = `users/${session.user.id}/${semId}/${rel}`;
+        const signedUrl = await window.EM_CLOUD.getSignedR2Url(key, "get");
+        renderViewer(signedUrl, kind, name);
+        return;
+      }
+    } catch (err) {
+      showError(err?.message || "Impossible de charger le fichier depuis Cloudflare R2.");
       return;
     }
     renderViewer(encodePathSegments(src), kind, name);
