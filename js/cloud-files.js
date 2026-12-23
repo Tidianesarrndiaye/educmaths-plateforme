@@ -212,8 +212,25 @@
       openLocalCourseFile(fileRow);
       return;
     }
-    const url = await root.EM_CLOUD.getSignedR2Url(fileRow.r2_key, "get");
-    root.open(url, "_blank", "noopener,noreferrer");
+    const win = root.open("", "_blank");
+    if (win) {
+      try {
+        win.document.title = "Chargement…";
+        win.document.body.innerHTML = "<p style='font-family:system-ui,sans-serif;padding:24px;color:#334155;'>Chargement du fichier depuis Cloudflare R2…</p>";
+      } catch (_) { /* ignore */ }
+    }
+    try {
+      const url = await root.EM_CLOUD.getSignedR2Url(fileRow.r2_key, "get");
+      if (win && !win.closed) {
+        win.opener = null;
+        win.location.replace(url);
+      } else {
+        root.location.href = url;
+      }
+    } catch (err) {
+      if (win && !win.closed) win.close();
+      throw err;
+    }
   }
 
   async function deleteCourseFile(fileRow) {
