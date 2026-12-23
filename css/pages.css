@@ -398,10 +398,14 @@ label.field-label { font-size: 12.5px; font-weight: 600; color: var(--muted); di
   flex: 1;
   min-width: 0;
   min-height: 54px;
+  max-height: 45vh;
   padding: 6px 9px;
   font-size: 13px;
   line-height: 1.45;
   border-radius: 8px;
+  overflow-y: auto;
+  resize: vertical;
+  field-sizing: content;
 }
 
 .yt-transcript-actions {

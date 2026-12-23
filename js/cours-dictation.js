@@ -208,6 +208,12 @@ function initTranscription(ctx) {
   let engines = null;
   const getPendingCount = () => (engines ? engines.getPendingCount() : 0);
 
+  const autoResizeEditField = (field) => {
+    if (!field) return;
+    field.style.height = "auto";
+    field.style.height = `${field.scrollHeight + 2}px`;
+  };
+
   const renderTranscriptSegments = ({ preserveInlineEdit = false } = {}) => {
     if (document.hidden) return;
     const segments = sessionStore.getSegments();
@@ -347,6 +353,7 @@ function initTranscription(ctx) {
     if (editingSegmentId) {
       const editField = listEl.querySelector(`[data-edit-input="${CSS.escape ? CSS.escape(editingSegmentId) : editingSegmentId}"]`);
       if (editField) {
+        autoResizeEditField(editField);
         editField.focus();
         editField.setSelectionRange(editField.value.length, editField.value.length);
       }
@@ -470,6 +477,11 @@ function initTranscription(ctx) {
       if (!textSpan) return;
       editingSegmentId = textSpan.dataset.segText;
       renderTranscriptSegments();
+    });
+
+    listEl.addEventListener("input", (e) => {
+      const editInput = e.target.closest("[data-edit-input]");
+      if (editInput) autoResizeEditField(editInput);
     });
 
     listEl.addEventListener("keydown", (e) => {
