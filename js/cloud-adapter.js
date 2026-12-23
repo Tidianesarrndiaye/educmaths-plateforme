@@ -545,7 +545,10 @@
           <label style="display:block;font-size:12px;color:#d1d5db;margin-bottom:4px;" for="em-cloud-email">Email</label>
           <input id="em-cloud-email" type="email" required autocomplete="email" style="width:100%;box-sizing:border-box;padding:10px 12px;margin-bottom:12px;border-radius:8px;border:1px solid #374151;background:#1f2937;color:#f9fafb;" />
           <label style="display:block;font-size:12px;color:#d1d5db;margin-bottom:4px;" for="em-cloud-password">Mot de passe</label>
-          <input id="em-cloud-password" type="password" required minlength="6" autocomplete="current-password" style="width:100%;box-sizing:border-box;padding:10px 12px;margin-bottom:12px;border-radius:8px;border:1px solid #374151;background:#1f2937;color:#f9fafb;" />
+          <div style="position:relative;margin-bottom:12px;">
+            <input id="em-cloud-password" type="password" required minlength="6" autocomplete="current-password" style="width:100%;box-sizing:border-box;padding:10px 42px 10px 12px;border-radius:8px;border:1px solid #374151;background:#1f2937;color:#f9fafb;" />
+            <button type="button" id="em-cloud-toggle-password" aria-label="Afficher le mot de passe" title="Afficher le mot de passe" style="position:absolute;right:8px;top:50%;transform:translateY(-50%);border:0;background:transparent;color:#9ca3af;cursor:pointer;font-size:16px;padding:4px;line-height:1;">👁</button>
+          </div>
           <div id="em-cloud-login-error" style="display:none;margin-bottom:12px;font-size:12px;color:#fca5a5;"></div>
           <div id="em-cloud-login-info" style="display:none;margin-bottom:12px;font-size:12px;color:#86efac;"></div>
           <button id="em-cloud-login-btn" type="submit" style="width:100%;padding:10px 14px;border:0;border-radius:8px;background:#2563eb;color:#fff;font-weight:600;cursor:pointer;">Se connecter</button>
@@ -558,9 +561,22 @@
       const tabSignup = overlay.querySelector("#em-cloud-tab-signup");
       const emailInput = overlay.querySelector("#em-cloud-email");
       const passInput = overlay.querySelector("#em-cloud-password");
+      const togglePassBtn = overlay.querySelector("#em-cloud-toggle-password");
       const errBox = overlay.querySelector("#em-cloud-login-error");
       const infoBox = overlay.querySelector("#em-cloud-login-info");
       const btn = overlay.querySelector("#em-cloud-login-btn");
+
+      if (togglePassBtn && passInput) {
+        togglePassBtn.addEventListener("click", () => {
+          const showing = passInput.type === "text";
+          passInput.type = showing ? "password" : "text";
+          togglePassBtn.textContent = showing ? "👁" : "🙈";
+          const label = showing ? "Afficher le mot de passe" : "Masquer le mot de passe";
+          togglePassBtn.setAttribute("aria-label", label);
+          togglePassBtn.setAttribute("title", label);
+          passInput.focus();
+        });
+      }
 
       let mode = "login";
       const setMode = (next) => {
