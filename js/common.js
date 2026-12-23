@@ -1914,6 +1914,9 @@ function _applyDefaultKeysInMemory(keys) {
 }
 
 async function fetchConfigLocalKeys() {
+  if (typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.()) {
+    return { ok: true, offline: false, exists: false, cloud: true, keys: {} };
+  }
   const fallback = {};
   for (const p of API_KEY_PROVIDERS) {
     fallback[p.id] = String((typeof window !== "undefined" && window.EM_DEFAULT_KEYS?.[p.id]) || "").trim();
@@ -1937,6 +1940,9 @@ async function fetchConfigLocalKeys() {
 }
 
 async function saveConfigLocalKeys(partialKeys = {}) {
+  if (typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.()) {
+    return { ok: true, offline: false, cloud: true, keys: partialKeys, updated: [] };
+  }
   const payload = {};
   for (const p of API_KEY_PROVIDERS) {
     if (Object.prototype.hasOwnProperty.call(partialKeys, p.id)) {
@@ -2091,7 +2097,11 @@ function openApiKeysSyncModal(diffs) {
 async function refreshApiKeysSyncBanner() {
   if (typeof document === "undefined" || typeof document.createElement !== "function") return;
   if (!window.EM_DB || typeof EM_DB.getSetting !== "function") return;
-
+  if (typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.()) {
+    const existing = document.getElementById("em-apikeys-sync-banner");
+    if (existing) existing.remove();
+    return;
+  }
   let status;
   try {
     status = await getApiKeySyncStatus();

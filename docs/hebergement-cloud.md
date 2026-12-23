@@ -1,0 +1,97 @@
+# Hébergement Cloud — EV-11 (Vercel + Supabase + Cloudflare R2)
+
+Ce guide décrit le déploiement de la branche `feat/ev-11-hebergeable` en conservant la version locale (`127.0.0.1` + SQLite) 100 % intacte.
+
+## Architecture
+
+| Couche | Service | Rôle | Limite gratuite |
+|---|---|---|---|
+| **Frontend + API légère** | **Vercel** | Pages statiques (`index.html`, `js/`, `css/`, `vendor/`) + `api/public-config.js` + `api/r2-presign.js` | HTTPS auto, hobby |
+| **Auth + Base de données** | **Supabase** | Authentification privée (`allowed_users`) + 10 stores (`app_records`) + index fichiers (`library_files`) | 500 Mo Postgres |
+| **Stockage de cours** | **Cloudflare R2** | PDF, Markdown, images (aucun `.pptx`, `.csv`, `.xlsx`, `.zip`, `.pbix`) | **10 Go + egress 0 \$** |
+
+> Le mode cloud est **automatiquement inactif** sur `localhost` / `127.0.0.1`.
+
+---
+
+## 1. Configurer Supabase
+
+1. Créer un projet Supabase dédié (ex. `educmaths-cloud`, région `eu-west-1`).
+2. Désactiver les inscriptions publiques :
+   - **Authentication → Sign In / Providers → Enable Sign Ups = OFF**.
+3. Ouvrir **SQL Editor** et exécuter le script :
+   `supabase/migrations/0001_ev11_cloud_schema.sql`
+4. Créer ton compte dans **Authentication → Users** (noter l’UUID `user_id`).
+5. Ajouter ton email dans la liste blanche :
+   ```sql
+   insert into public.allowed_users (email, role, note)
+   values ('ton.email@exemple.com', 'owner', 'Compte propriétaire');
+   ```
+
+## 2. Configurer Cloudflare R2
+
+1. Activer R2 et créer un bucket privé (ex. `educmaths-library`).
+2. Créer un **API Token R2** limité à ce bucket (droits `Object Read & Write`).
+3. Noter :
+   - `R2_ACCOUNT_ID`
+   - `R2_ACCESS_KEY_ID`
+   - `R2_SECRET_ACCESS_KEY`
+   - `R2_BUCKET_NAME`
+4. Configurer une règle CORS sur le bucket pour autoriser l’origine Vercel (ex. `https://ton-app.vercel.app`) en `GET`, `PUT`, `HEAD`.
+
+## 3. Configurer Vercel
+
+Variables d’environnement à ajouter dans **Vercel → Project Settings → Environment Variables** :
+
+| Variable | Sensible ? | Exemple / Description |
+|---|---|---|
+| `EDUC_MATHS_CLOUD_MODE` | Non | `true` |
+| `SUPABASE_URL` | Non | `https://<ref>.supabase.co` |
+| `SUPABASE_ANON_KEY` | Non | Clé `anon` / publishable Supabase |
+| `SUPABASE_SERVICE_ROLE_KEY` | **Oui** | Vérification serveur de `allowed_users` |
+| `ALLOWED_EMAILS` | Non | `ton.email@exemple.com` (double sécurité) |
+| `R2_ACCOUNT_ID` | **Oui** | ID de compte Cloudflare |
+| `R2_ACCESS_KEY_ID` | **Oui** | Clé d’accès R2 |
+| `R2_SECRET_ACCESS_KEY` | **Oui** | Clé secrète R2 |
+| `R2_BUCKET_NAME` | Non | `educmaths-library` |
+
+## 4. Migrer les données depuis `main` (sans rien supprimer)
+
+1. **Simulation (dry-run, défaut)** :
+   ```powershell
+   python outils/migrer_vers_cloud.py --source-dir C:\Users\tidia\Desktop\2A\educmathsplateforme-main
+   ```
+   Vérifie la liste des fichiers **inclus** (`.pdf`, `.md`, `.png`, `.jpg`, `.jpeg`, `.webp`, `.svg`) et **exclus** (`.pptx`, `.csv`, `.xlsx`, `.pbix`, `.zip`, `.sqlite`, `.fsm`, `.odb`, `.docx`).
+
+2. **Migration réelle** (avec `boto3` installé et les variables d’environnement définies) :
+   ```powershell
+   python outils/migrer_vers_cloud.py --source-dir C:\Users\tidia\Desktop\2A\educmathsplateforme-main --apply
+   ```
+
+---
+
+## 5. Vérifier, désactiver ou réactiver le mode cloud
+
+### Vérifier
+```powershell
+# Vérifier le résumé des fichiers à migrer
+python outils/migrer_vers_cloud.py --source-dir C:\Users\tidia\Desktop\2A\educmathsplateforme-main
+
+# Vérifier les tests cloud (JS + Python)
+node tests/cloud-adapter.test.js
+python -m unittest tests/test_migrer_vers_cloud.py
+```
+
+### Désactiver temporairement l’accès cloud
+- Dans **Vercel**, passer `EDUC_MATHS_CLOUD_MODE=false` (ou supprimer les variables `SUPABASE_*` / `R2_*`) et redéployer.
+- Ou dans **Supabase**, retirer l’email de `public.allowed_users` :
+  ```sql
+  delete from public.allowed_users where lower(email) = 'ton.email@exemple.com';
+  ```
+
+### Réactiver
+- Remettre `EDUC_MATHS_CLOUD_MODE=true` dans Vercel et/ou réinsérer l’email dans `public.allowed_users` :
+  ```sql
+  insert into public.allowed_users (email, role, note)
+  values ('ton.email@exemple.com', 'owner', 'Compte propriétaire');
+  ```

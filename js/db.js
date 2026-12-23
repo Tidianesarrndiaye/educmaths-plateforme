@@ -127,6 +127,12 @@ async function checkServerConnection({ syncIfPending = true } = {}) {
 }
 
 async function _postFullStateDump() {
+  if (typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.()) {
+    const dump = await exportAllData();
+    await window.EM_CLOUD.pushStateBatch(dump);
+    reportServerStatus("online", { pendingSync: false });
+    return;
+  }
   if (typeof fetch !== "function") return;
   const dump = await exportAllData();
   const body = JSON.stringify(dump);
@@ -168,6 +174,26 @@ function scheduleServerMutation(endpoint, payload) {
   if (_isApplyingServerState) return _pushChain;
   _pushChain = _pushChain.then(async () => {
     try {
+      if (typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.()) {
+        if (endpoint === "/api/state/item" && payload?.store && payload?.value) {
+          await window.EM_CLOUD.pushRecord(payload.store, payload.value);
+        } else if (endpoint === "/api/state/delete" && payload?.store) {
+          await window.EM_CLOUD.deleteRecord(payload.store, payload.key);
+        } else if (endpoint === "/api/state/batch" && Array.isArray(payload?.changes)) {
+          for (const change of payload.changes) {
+            if (!change?.store) continue;
+            if (change.delete) {
+              await window.EM_CLOUD.deleteRecord(change.store, change.key);
+            } else if (change.value) {
+              await window.EM_CLOUD.pushRecord(change.store, change.value);
+            }
+          }
+        } else {
+          await _postFullStateDump();
+        }
+        reportServerStatus("online", { pendingSync: false });
+        return;
+      }
       if (typeof fetch !== "function") return;
       const body = JSON.stringify(payload);
       let res = await fetch(endpoint, {
@@ -204,6 +230,24 @@ function scheduleServerMutation(endpoint, payload) {
 
 async function pullFromServer() {
   try {
+    if (typeof window !== "undefined" && window.EM_CLOUD?.detectConfig) {
+      const cloudCfg = await window.EM_CLOUD.detectConfig();
+      if (cloudCfg?.enabled) {
+        const session = await window.EM_CLOUD.ensureAuthenticated();
+        if (!session) {
+          reportServerStatus("offline", { error: "Connexion requise" });
+          return false;
+        }
+        const dump = await window.EM_CLOUD.pullState();
+        if (dump && dump.stores && Object.keys(dump.stores).length) {
+          _isApplyingServerState = true;
+          await importAllData(dump);
+          _isApplyingServerState = false;
+        }
+        reportServerStatus("online", { pendingSync: false });
+        return true;
+      }
+    }
     if (typeof fetch !== "function") {
       reportServerStatus("offline", { error: "fetch indisponible" });
       return false;
