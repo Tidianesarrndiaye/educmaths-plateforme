@@ -757,6 +757,20 @@ async function run() {
     assert.match(engSrc, /\/api\/dictation\/chunks\/delete/);
   }
 
+  // findMatchRanges (sélection de l'occurrence recherchée + navigation Tab en mode édition)
+  {
+    const sample = 'Le modèle est un Modèle : chaque modele compte.';
+    const ranges = dictLiveCtx.findMatchRanges(sample, 'modele');
+    assert.deepStrictEqual(
+      Array.from(ranges, ([s, e]) => sample.slice(s, e)),
+      ['modèle', 'Modèle', 'modele'],
+    );
+    assert.deepStrictEqual(Array.from(dictLiveCtx.findMatchRanges(sample, '')), []);
+    const uiSrc = fs.readFileSync('js/cours-dictation.js', 'utf8');
+    assert.match(uiSrc, /findMatchRanges\(editField\.value, searchQuery\)/);
+    assert.match(uiSrc, /e\.key === "Tab" && searchQuery/);
+  }
+
 
 }
 

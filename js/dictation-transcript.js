@@ -56,11 +56,10 @@
     }[c]));
   }
 
-  function highlightMatchHtml(text, query, escapeHtmlFn) {
-    const esc = typeof escapeHtmlFn === "function" ? escapeHtmlFn : defaultEscapeHtml;
+  function findMatchRanges(text, query) {
     const source = String(text ?? "");
     const normQuery = normalizeForSearch(query).trim();
-    if (!normQuery) return esc(source);
+    if (!normQuery) return [];
 
     // Construit une correspondance caractère par caractère entre la chaîne normalisée
     // (sans accents, minuscules) et les indices exacts dans la chaîne source.
@@ -80,7 +79,7 @@
       i += charLen;
     }
 
-    if (!normSource) return esc(source);
+    if (!normSource) return [];
 
     const ranges = [];
     let searchFrom = 0;
@@ -96,7 +95,13 @@
       }
       searchFrom = idx + normQuery.length;
     }
+    return ranges;
+  }
 
+  function highlightMatchHtml(text, query, escapeHtmlFn) {
+    const esc = typeof escapeHtmlFn === "function" ? escapeHtmlFn : defaultEscapeHtml;
+    const source = String(text ?? "");
+    const ranges = findMatchRanges(source, query);
     if (!ranges.length) return esc(source);
 
     let out = "";
@@ -847,6 +852,7 @@
     formatClockTime,
     formatSessionHeader,
     normalizeForSearch,
+    findMatchRanges,
     highlightMatchHtml,
     migrateDraftPayload,
     buildExportText,
