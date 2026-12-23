@@ -278,8 +278,11 @@
       }
     }
     return {
+      _app: "educmaths",
+      _version: 3,
       version: 1,
       source: "supabase",
+      exportedAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
       stores,
     };

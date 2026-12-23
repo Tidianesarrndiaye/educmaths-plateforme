@@ -108,6 +108,8 @@ assert.strictEqual(rows[0].store, "subjects");
 assert.strictEqual(rows[0].record_key, "ro");
 
 const restored = EM_CLOUD.recordsRowsToState(rows);
+assert.strictEqual(restored._app, "educmaths", "_app='educmaths' requis par importAllData()");
+assert.strictEqual(restored._version, 3, "_version=3 attendu");
 assert.strictEqual(restored.stores.subjects[0].name, "Recherche Opérationnelle");
 assert.strictEqual(restored.stores.progress[0].key, "ro::cm1");
 assert.strictEqual(restored.stores.flashcards[0].id, "fc-1");
