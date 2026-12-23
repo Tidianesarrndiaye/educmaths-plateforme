@@ -362,6 +362,7 @@ async function transcribeAudio({ base64, mimeType = "audio/wav", language = "fr-
     : "";
   const res = await callGemini({
     task: "audio",
+    timeoutMs: 60000,
     system:
       `Tu es un transcripteur audio fidèle pour un étudiant ingénieur. ${contextLine}` +
       `Transcris exactement l'extrait audio en ${langLabel} (garde les termes techniques ou formules prononcées ` +

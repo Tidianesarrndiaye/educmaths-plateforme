@@ -9,17 +9,19 @@
 function createEngines(ctx) {
   const { getSubject, getCourse, statusEl, toggleBtn, langSelect, engineSelect,
     ENGINE_LABELS, AI_TIMER_TICK_MS, setCollapsed, updateTimerUi, renderTranscriptSegments,
-    persistTranscriptSession, acquireWakeLock, finishRecordingUi, currentElapsedSec, unsupportedEngineMessage } = ctx;
+    persistTranscriptSession, acquireWakeLock, finishRecordingUi, currentElapsedSec,
+    unsupportedEngineMessage, onPendingChunksChanged } = ctx;
 
-  const AI_AUDIO_MIN_MS = 15000;
-  const AI_AUDIO_MAX_MS = 30000;
+  const AI_AUDIO_MIN_MS = 30000;
+  const AI_AUDIO_MAX_MS = 60000;
   const AI_AUDIO_BG_CHUNK_MS = 60000;
-  const AI_AUDIO_FALLBACK_MS = 25000;
+  const AI_AUDIO_FALLBACK_MS = 55000;
   const AI_SILENCE_HOLD_MS = 350;
   const AI_SILENCE_POLL_MS = 500;
   const AI_AUDIO_BITS_PER_SECOND = 24000;
   const AI_SILENCE_RMS_THRESHOLD = 0.012;
   const AI_CHUNK_SILENT_RMS_THRESHOLD = 0.005;
+  const AI_CHUNK_AUTO_RETRY_DELAY_MS = 2000;
   const LIVE_AUDIO_BACKLOG_MAX = 180;
 
   const pickMediaRecorderMimeType = () => {
@@ -100,7 +102,130 @@ function createEngines(ctx) {
     aiRecorder = null;
   };
 
-  const enqueueAiAudioChunk = ({ blob, rms = null, offsetSec, iso, courseKey, generation, engine, lang }) => {
+  const notifyPendingChunks = () => {
+    if (typeof onPendingChunksChanged === "function") onPendingChunksChanged();
+  };
+
+  const makeChunkId = () => `chunk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+
+  const saveChunkToDisk = async ({ id, base64, mimeType, slug, courseId, offsetSec, iso, engine, lang }) => {
+    if (typeof fetch !== "function" || !base64) return null;
+    try {
+      const res = await fetch("/api/dictation/chunks/save", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, base64, mimeType, slug, courseId, offsetSec, iso, engine, lang, attempts: 0 }),
+      });
+      if (!res.ok) return null;
+      return await res.json();
+    } catch (_) {
+      return null;
+    }
+  };
+
+  const updateChunkStatusOnDisk = async (id, attempts, lastError) => {
+    if (typeof fetch !== "function" || !id) return;
+    try {
+      await fetch("/api/dictation/chunks/status", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, attempts, lastError: String(lastError || "") }),
+      });
+    } catch (_) { /* ignore */ }
+  };
+
+  const deleteChunkFromDisk = async (id) => {
+    if (typeof fetch !== "function" || !id) return;
+    try {
+      await fetch("/api/dictation/chunks/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id }),
+      });
+    } catch (_) { /* ignore */ }
+  };
+
+  const listPendingChunksFromDisk = async () => {
+    if (typeof fetch !== "function") return [];
+    const subj = getSubject();
+    const course = getCourse();
+    if (!subj || !course) return [];
+    try {
+      const params = new URLSearchParams({ slug: subj.slug, courseId: course.id });
+      const res = await fetch(`/api/dictation/chunks?${params.toString()}`);
+      if (!res.ok) return [];
+      const data = await res.json();
+      return Array.isArray(data?.chunks) ? data.chunks : [];
+    } catch (_) {
+      return [];
+    }
+  };
+
+  const readChunkFromDisk = async (id) => {
+    if (typeof fetch !== "function" || !id) return null;
+    try {
+      const res = await fetch(`/api/dictation/chunks/read?id=${encodeURIComponent(id)}`);
+      if (!res.ok) return null;
+      return await res.json();
+    } catch (_) {
+      return null;
+    }
+  };
+
+  const base64ToBlob = (base64, mimeType) => {
+    const byteChars = atob(base64);
+    const bytes = new Uint8Array(byteChars.length);
+    for (let i = 0; i < byteChars.length; i++) bytes[i] = byteChars.charCodeAt(i);
+    return new Blob([bytes], { type: mimeType || "audio/webm" });
+  };
+
+  const transcribeOneChunk = async ({ getAudioPayload, getCompressedPayload, activeEngine, rawMime, lang }) => {
+    let result;
+    if (window.EM_AI && typeof EM_AI.transcribeAudioWithFallback === "function") {
+      result = await EM_AI.transcribeAudioWithFallback({
+        engine: activeEngine,
+        mimeType: rawMime,
+        getAudioPayload,
+        language: lang,
+        subjectName: getSubject() ? getSubject().name : "",
+        courseTitle: getCourse() ? getCourse().title : "",
+      });
+      if (result && result.engine && result.engine !== ctx.getRecordingEngineMode() && ctx.getIsRecording()) {
+        ctx.setRecordingEngineMode(result.engine);
+        if (statusEl) statusEl.textContent = `Enregistrement (${ENGINE_LABELS[result.engine] || result.engine})…`;
+      }
+    } else if (activeEngine === "groq" && window.EM_GROQ) {
+      const payload = await getCompressedPayload();
+      result = await EM_GROQ.transcribeAudio({
+        base64: payload.base64,
+        mimeType: payload.mimeType,
+        language: lang,
+        subjectName: getSubject() ? getSubject().name : "",
+        courseTitle: getCourse() ? getCourse().title : "",
+      });
+    } else if (activeEngine === "gemini") {
+      const payload = await getCompressedPayload();
+      result = await EM_GEMINI.transcribeAudio({
+        base64: payload.base64,
+        mimeType: payload.mimeType,
+        language: lang,
+        subjectName: getSubject() ? getSubject().name : "",
+        courseTitle: getCourse() ? getCourse().title : "",
+      });
+    } else {
+      const payload = await getWavPayloadFallback(getAudioPayload);
+      if (!payload.base64) return { text: "" };
+      result = await EM_NVIDIA.transcribeAudio({
+        base64: payload.base64,
+        language: lang,
+      });
+    }
+    return result || { text: "" };
+  };
+
+  const getWavPayloadFallback = async (getAudioPayload) => getAudioPayload("nvidia");
+
+  const enqueueAiAudioChunk = ({ blob, rms = null, offsetSec, iso, courseKey, generation, engine, lang, existingChunkId = null, initialAttempts = 0, autoRetry = true }) => {
     if (!blob || blob.size < 256) return;
     // Saute immédiatement les tranches purement silencieuses (mesurées par l'AnalyserNode actif)
     // sans décoder l'audio ni créer de second AudioContext.
@@ -108,6 +233,9 @@ function createEngines(ctx) {
     aiPendingCount++;
     renderTranscriptSegments({ preserveInlineEdit: true });
     aiTranscribeChain = aiTranscribeChain.then(async () => {
+      let chunkId = existingChunkId;
+      let savedOnDisk = Boolean(existingChunkId);
+      let attempts = Number(initialAttempts) || 0;
       try {
         if (generation !== ctx.getSessionGeneration() || `${getSubject().slug}::${getCourse().id}` !== courseKey) return;
         const rawMime = normalizeAudioMime(blob.type || "audio/webm");
@@ -139,6 +267,28 @@ function createEngines(ctx) {
           }
           return cachedWav;
         };
+        // Persiste d'abord le chunk sur disque temporaire jusqu'à réussite de la transcription.
+        if (!savedOnDisk) {
+          const payload = await getCompressedPayload();
+          const newId = makeChunkId();
+          const subj = getSubject();
+          const course = getCourse();
+          const saved = await saveChunkToDisk({
+            id: newId,
+            base64: payload.base64,
+            mimeType: payload.mimeType,
+            slug: subj ? subj.slug : "",
+            courseId: course ? course.id : "",
+            offsetSec,
+            iso,
+            engine,
+            lang,
+          });
+          if (saved && saved.id) {
+            chunkId = saved.id;
+            savedOnDisk = true;
+          }
+        }
         // Groq Whisper et Gemini Audio acceptent nativement webm/ogg/mp4 compressé :
         // seule la bascule vers NVIDIA Riva gRPC convertit paresseusement en WAV 16 kHz.
         const getAudioPayload = async (engineId) => (
@@ -148,53 +298,37 @@ function createEngines(ctx) {
           ? ctx.getRecordingEngineMode()
           : engine;
         let result;
-        if (window.EM_AI && typeof EM_AI.transcribeAudioWithFallback === "function") {
-          result = await EM_AI.transcribeAudioWithFallback({
-            engine: activeEngine,
-            mimeType: rawMime,
-            getAudioPayload,
-            language: lang,
-            subjectName: getSubject() ? getSubject().name : "",
-            courseTitle: getCourse() ? getCourse().title : "",
-          });
-          if (result && result.engine && result.engine !== ctx.getRecordingEngineMode() && ctx.getIsRecording()) {
-            ctx.setRecordingEngineMode(result.engine);
-            if (statusEl) statusEl.textContent = `Enregistrement (${ENGINE_LABELS[result.engine] || result.engine})…`;
+        let lastErr = null;
+        const maxTries = autoRetry ? 2 : 1;
+        for (let t = 0; t < maxTries; t++) {
+          attempts += 1;
+          try {
+            result = await transcribeOneChunk({ getAudioPayload, getCompressedPayload, activeEngine, rawMime, lang });
+            lastErr = null;
+            break;
+          } catch (err) {
+            lastErr = err;
+            if (savedOnDisk) await updateChunkStatusOnDisk(chunkId, attempts, err?.message || String(err));
+            if (t + 1 < maxTries) {
+              await new Promise((r) => setTimeout(r, AI_CHUNK_AUTO_RETRY_DELAY_MS));
+            }
           }
-        } else if (activeEngine === "groq" && window.EM_GROQ) {
-          const payload = await getCompressedPayload();
-          result = await EM_GROQ.transcribeAudio({
-            base64: payload.base64,
-            mimeType: payload.mimeType,
-            language: lang,
-            subjectName: getSubject() ? getSubject().name : "",
-            courseTitle: getCourse() ? getCourse().title : "",
-          });
-        } else if (activeEngine === "gemini") {
-          const payload = await getCompressedPayload();
-          result = await EM_GEMINI.transcribeAudio({
-            base64: payload.base64,
-            mimeType: payload.mimeType,
-            language: lang,
-            subjectName: getSubject() ? getSubject().name : "",
-            courseTitle: getCourse() ? getCourse().title : "",
-          });
-        } else {
-          const payload = await getWavPayload();
-          if (!payload.base64) return;
-          result = await EM_NVIDIA.transcribeAudio({
-            base64: payload.base64,
-            language: lang,
-          });
         }
+        if (lastErr) throw lastErr;
         const text = (result && result.text ? result.text : "").trim();
+        if (savedOnDisk) {
+          await deleteChunkFromDisk(chunkId);
+          notifyPendingChunks();
+        }
         if (!text) return;
         if (generation !== ctx.getSessionGeneration() || `${getSubject().slug}::${getCourse().id}` !== courseKey) return;
         ctx.getSessionStore().addCommittedSegment(text, offsetSec, iso);
         persistTranscriptSession(ctx.getSessionStore());
       } catch (err) {
-        if (statusEl) statusEl.textContent = `⚠️ ${err.message}`;
-        EM_COMMON.toast(`Transcription ${ENGINE_LABELS[engine] || engine} : ${err.message}`, 5000);
+        const savedHint = savedOnDisk ? " (conservé sur disque pour réessai)" : "";
+        if (statusEl) statusEl.textContent = `⚠️ ${err.message}${savedHint}`;
+        EM_COMMON.toast(`Transcription ${ENGINE_LABELS[engine] || engine} : ${err.message}${savedHint}`, 5500);
+        if (savedOnDisk) notifyPendingChunks();
       } finally {
         aiPendingCount = Math.max(0, aiPendingCount - 1);
         if (!ctx.getIsRecording() && aiPendingCount === 0 && statusEl && statusEl.textContent.startsWith("⏳")) {
@@ -210,6 +344,45 @@ function createEngines(ctx) {
         renderTranscriptSegments({ preserveInlineEdit: true });
       }
     });
+  };
+
+  const retryPendingChunks = async () => {
+    const items = await listPendingChunksFromDisk();
+    if (!items.length) return 0;
+    const subj = getSubject();
+    const course = getCourse();
+    const courseKey = `${subj.slug}::${course.id}`;
+    const generation = ctx.getSessionGeneration();
+    let queued = 0;
+    for (const meta of items) {
+      const loaded = await readChunkFromDisk(meta.id);
+      if (!loaded || !loaded.base64) continue;
+      const blob = base64ToBlob(loaded.base64, loaded.mimeType || meta.mimeType || "audio/webm");
+      enqueueAiAudioChunk({
+        blob,
+        rms: null,
+        offsetSec: Number(meta.offsetSec) || 0,
+        iso: meta.iso || meta.createdAt || new Date().toISOString(),
+        courseKey,
+        generation,
+        engine: meta.engine || (engineSelect ? engineSelect.value : "gemini"),
+        lang: meta.lang || (langSelect ? langSelect.value : "fr-FR"),
+        existingChunkId: meta.id,
+        initialAttempts: Number(meta.attempts) || 0,
+        autoRetry: false,
+      });
+      queued += 1;
+    }
+    return queued;
+  };
+
+  const discardPendingChunks = async () => {
+    const items = await listPendingChunksFromDisk();
+    for (const meta of items) {
+      await deleteChunkFromDisk(meta.id);
+    }
+    notifyPendingChunks();
+    return items.length;
   };
 
   const ensureAiAnalyser = () => {
@@ -235,10 +408,10 @@ function createEngines(ctx) {
   const startAiSilencePolling = (recorder, cycleStartedAt) => {
     clearInterval(aiSilencePollTimer);
     aiSilencePollTimer = null;
-    if (!recorder || !aiAnalyser || !aiAnalyserData || document.hidden || !ctx.getRecordingShouldContinue()) return;
+    if (!recorder || !aiAnalyser || !aiAnalyserData || !ctx.getRecordingShouldContinue()) return;
     let silentSinceMs = 0;
     aiSilencePollTimer = setInterval(() => {
-      if (recorder.state !== "recording" || document.hidden) return;
+      if (recorder.state !== "recording") return;
       try {
         aiAnalyser.getFloatTimeDomainData(aiAnalyserData);
         const rms = EM_DICTATION.computePcmRms(aiAnalyserData);
@@ -262,9 +435,7 @@ function createEngines(ctx) {
     clearTimeout(aiChunkTimer);
     aiChunkTimer = null;
     if (!recorder || recorder.state !== "recording") return;
-    const targetMs = document.hidden
-      ? AI_AUDIO_BG_CHUNK_MS
-      : (aiAnalyser ? AI_AUDIO_MAX_MS : AI_AUDIO_FALLBACK_MS);
+    const targetMs = aiAnalyser ? AI_AUDIO_MAX_MS : AI_AUDIO_FALLBACK_MS;
     const remainingMs = Math.max(0, targetMs - Math.max(0, Date.now() - cycleStartedAt));
     aiChunkTimer = setTimeout(() => {
       if (recorder.state === "recording") {
@@ -334,13 +505,8 @@ function createEngines(ctx) {
     };
     recorder.start();
     activeAiCycleStartedAt = Date.now();
-    if (!document.hidden) {
-      activeAiChunkFullyMonitored = ensureAiAnalyser();
-      startAiSilencePolling(recorder, activeAiCycleStartedAt);
-    } else {
-      activeAiChunkFullyMonitored = false;
-      closeAiAudioContext();
-    }
+    activeAiChunkFullyMonitored = ensureAiAnalyser();
+    startAiSilencePolling(recorder, activeAiCycleStartedAt);
     scheduleAiChunkTimeout(recorder, activeAiCycleStartedAt);
   };
 
@@ -843,39 +1009,16 @@ function createEngines(ctx) {
   };
 
   const onEnterBackground = () => {
-    const mode = ctx.getRecordingEngineMode();
-    if (mode !== "browser" && mode !== "gemini-live") {
-      // Une partie de la tranche va être enregistrée sans AnalyserNode : on désactive
-      // l'élimination de silence pour ne jamais jeter de parole captée écran éteint.
-      activeAiChunkFullyMonitored = false;
-      activeAiChunkMaxRms = -1;
-      closeAiAudioContext();
-      if (aiRecorder && aiRecorder.state === "recording") {
-        scheduleAiChunkTimeout(aiRecorder, activeAiCycleStartedAt || Date.now());
-      }
-    }
+    // Aucun changement de découpage ni fermeture d'AudioContext en arrière-plan :
+    // l'enregistrement reste strictement continu (30-60 s sur silence) sans coupure.
   };
 
   const onExitBackground = () => {
     const mode = ctx.getRecordingEngineMode();
-    if (mode === "gemini-live") {
-      if (liveAudioContext && liveAudioContext.state === "suspended") {
-        liveAudioContext.resume?.().catch?.(() => {});
-      }
-    } else if (mode !== "browser") {
-      if (aiStream) ensureAiAnalyser();
-      if (aiRecorder && aiRecorder.state === "recording") {
-        const cycleElapsed = Date.now() - (activeAiCycleStartedAt || Date.now());
-        if (cycleElapsed >= AI_AUDIO_MAX_MS) {
-          clearTimeout(aiChunkTimer);
-          aiChunkTimer = null;
-          try { aiRecorder.stop(); } catch (_) { /* ignore */ }
-        } else {
-          startAiSilencePolling(aiRecorder, activeAiCycleStartedAt || Date.now());
-          scheduleAiChunkTimeout(aiRecorder, activeAiCycleStartedAt || Date.now());
-        }
-      }
+    if (mode === "gemini-live" && liveAudioContext && liveAudioContext.state === "suspended") {
+      liveAudioContext.resume?.().catch?.(() => {});
     }
+    // Ne force jamais aiRecorder.stop() au retour en avant-plan pour éviter de couper un mot.
   };
 
   return {
@@ -888,6 +1031,9 @@ function createEngines(ctx) {
     resetLiveSegmentState,
     onEnterBackground,
     onExitBackground,
+    listPendingChunksFromDisk,
+    retryPendingChunks,
+    discardPendingChunks,
     getPendingCount: () => aiPendingCount,
   };
 }

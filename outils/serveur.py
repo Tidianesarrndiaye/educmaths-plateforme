@@ -38,6 +38,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+import uuid
 
 import ai_proxy  # outils/ai_proxy.py (relais NVIDIA NIM, Riva gRPC, Groq Chat & Whisper)
 import importer_cours  # outils/importer_cours.py (même dossier que ce script)
@@ -63,6 +64,7 @@ PORT = 8743
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 _DEFAULT_REPO_ROOT = REPO_ROOT
 DATA_DIR = os.path.join(REPO_ROOT, "data")
+AUDIO_QUEUE_DIR = os.path.join(DATA_DIR, "audio_queue")
 STATE_PATH = os.path.join(DATA_DIR, "state.json")
 _DEFAULT_STATE_PATH = STATE_PATH
 STATE_DB_PATH = os.path.join(DATA_DIR, "educmaths.sqlite")
@@ -835,6 +837,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if parsed.path == "/api/config/keys":
             self._handle_get_config_keys()
             return
+        if parsed.path == "/api/dictation/chunks":
+            self._handle_list_dictation_chunks(urllib.parse.parse_qs(parsed.query))
+            return
+        if parsed.path == "/api/dictation/chunks/read":
+            self._handle_read_dictation_chunk(urllib.parse.parse_qs(parsed.query))
+            return
         super().do_GET()
 
     def do_POST(self):
@@ -895,6 +903,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return
         if parsed.path == "/api/config/keys":
             self._handle_post_config_keys()
+            return
+        if parsed.path == "/api/dictation/chunks/save":
+            self._handle_save_dictation_chunk()
+            return
+        if parsed.path == "/api/dictation/chunks/delete":
+            self._handle_delete_dictation_chunk()
+            return
+        if parsed.path == "/api/dictation/chunks/status":
+            self._handle_status_dictation_chunk()
             return
         self.send_error(404, "Not found")
 
@@ -1451,6 +1468,185 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         rel_url = os.path.relpath(final_path, REPO_ROOT).replace("\\", "/")
         logger.info(f"{self.address_string()} - Image de note enregistrée : {rel_url} ({len(raw_bytes)} octets)")
         self._send_json(200, {"ok": True, "url": rel_url, "name": candidate, "size": len(raw_bytes)})
+
+    _AUDIO_CHUNK_ID_RE = re.compile(r"^chunk_[a-zA-Z0-9_-]{4,64}$")
+    _AUDIO_CHUNK_EXT_BY_MIME = {
+        "audio/webm": ".webm",
+        "audio/ogg": ".ogg",
+        "audio/mp4": ".mp4",
+        "audio/wav": ".wav",
+        "audio/x-wav": ".wav",
+        "audio/mpeg": ".mp3",
+        "audio/mp3": ".mp3",
+        "audio/m4a": ".m4a",
+        "audio/x-m4a": ".m4a",
+    }
+
+    def _dictation_chunk_meta_path(self, chunk_id):
+        if not self._AUDIO_CHUNK_ID_RE.fullmatch(str(chunk_id or "")):
+            raise ValueError("Identifiant de chunk audio invalide")
+        return os.path.join(AUDIO_QUEUE_DIR, f"{chunk_id}.json")
+
+    def _handle_save_dictation_chunk(self):
+        """Enregistre temporairement un extrait audio en attente dans data/audio_queue/."""
+        try:
+            body = self._read_json_body()
+            data_b64 = str(body.get("base64") or "").strip()
+            if not data_b64:
+                raise ValueError("base64 manquant")
+            raw_bytes = base64.b64decode(data_b64)
+            if not raw_bytes:
+                raise ValueError("Audio vide")
+            if len(raw_bytes) > 20 * 1024 * 1024:
+                raise ValueError("Chunk audio trop volumineux (> 20 Mo)")
+            mime = str(body.get("mimeType") or "audio/webm").split(";")[0].strip().lower()
+            ext = self._AUDIO_CHUNK_EXT_BY_MIME.get(mime, ".webm")
+            chunk_id = str(body.get("id") or "").strip() or f"chunk_{uuid.uuid4().hex}"
+            meta_path = self._dictation_chunk_meta_path(chunk_id)
+            audio_name = f"{chunk_id}{ext}"
+            audio_path = os.path.join(AUDIO_QUEUE_DIR, audio_name)
+            meta = {
+                "id": chunk_id,
+                "audioFile": audio_name,
+                "mimeType": mime or "audio/webm",
+                "size": len(raw_bytes),
+                "slug": str(body.get("slug") or "").strip(),
+                "courseId": str(body.get("courseId") or "").strip(),
+                "offsetSec": int(body.get("offsetSec") or 0),
+                "iso": str(body.get("iso") or "").strip(),
+                "engine": str(body.get("engine") or "gemini").strip(),
+                "lang": str(body.get("lang") or "fr-FR").strip(),
+                "attempts": int(body.get("attempts") or 0),
+                "lastError": str(body.get("lastError") or "").strip(),
+                "createdAt": str(body.get("createdAt") or datetime.datetime.now().isoformat()).strip(),
+            }
+            os.makedirs(AUDIO_QUEUE_DIR, exist_ok=True)
+            tmp_audio = f"{audio_path}.tmp"
+            with open(tmp_audio, "wb") as f:
+                f.write(raw_bytes)
+            os.replace(tmp_audio, audio_path)
+            tmp_meta = f"{meta_path}.tmp"
+            with open(tmp_meta, "w", encoding="utf-8") as f:
+                json.dump(meta, f, ensure_ascii=False)
+            os.replace(tmp_meta, meta_path)
+        except Exception as exc:
+            logger.warning(f"{self.address_string()} - [_handle_save_dictation_chunk] Requête invalide : {exc}")
+            self.send_error(400, f"Chunk audio invalide : {exc}")
+            return
+        self._send_json(200, {"ok": True, "id": chunk_id, "size": len(raw_bytes), "mimeType": meta["mimeType"]})
+
+    def _handle_list_dictation_chunks(self, query):
+        """Liste les métadonnées des chunks audio en attente (optionnellement filtrés par slug/courseId)."""
+        want_slug = (query.get("slug") or [""])[0].strip()
+        want_course = (query.get("courseId") or [""])[0].strip()
+        items = []
+        if os.path.isdir(AUDIO_QUEUE_DIR):
+            for entry in os.listdir(AUDIO_QUEUE_DIR):
+                if not entry.endswith(".json"):
+                    continue
+                meta_path = os.path.join(AUDIO_QUEUE_DIR, entry)
+                try:
+                    with open(meta_path, "r", encoding="utf-8") as f:
+                        meta = json.load(f)
+                    if not isinstance(meta, dict):
+                        continue
+                    audio_file = str(meta.get("audioFile") or "")
+                    if not audio_file or not os.path.isfile(os.path.join(AUDIO_QUEUE_DIR, audio_file)):
+                        continue
+                    if want_slug and meta.get("slug") != want_slug:
+                        continue
+                    if want_course and meta.get("courseId") != want_course:
+                        continue
+                    items.append(meta)
+                except Exception:
+                    continue
+        items.sort(key=lambda m: (str(m.get("createdAt") or ""), int(m.get("offsetSec") or 0)))
+        self._send_json(200, {"chunks": items})
+
+    def _handle_read_dictation_chunk(self, query):
+        """Lit un chunk audio en attente (base64 + métadonnées) pour le réessayer."""
+        chunk_id = (query.get("id") or [""])[0].strip()
+        try:
+            meta_path = self._dictation_chunk_meta_path(chunk_id)
+        except ValueError as exc:
+            self.send_error(400, str(exc))
+            return
+        if not os.path.isfile(meta_path):
+            self.send_error(404, "Chunk audio introuvable")
+            return
+        try:
+            with open(meta_path, "r", encoding="utf-8") as f:
+                meta = json.load(f)
+            audio_name = os.path.basename(str(meta.get("audioFile") or ""))
+            audio_path = os.path.join(AUDIO_QUEUE_DIR, audio_name)
+            if not audio_name or not os.path.isfile(audio_path):
+                self.send_error(404, "Fichier audio introuvable")
+                return
+            with open(audio_path, "rb") as f:
+                raw_bytes = f.read()
+        except Exception as exc:
+            self.send_error(500, f"Lecture chunk impossible : {exc}")
+            return
+        self._send_json(200, {
+            "id": chunk_id,
+            "mimeType": meta.get("mimeType") or "audio/webm",
+            "base64": base64.b64encode(raw_bytes).decode("ascii"),
+            "meta": meta,
+        })
+
+    def _handle_status_dictation_chunk(self):
+        """Met à jour le nombre de tentatives et la dernière erreur d'un chunk en attente."""
+        try:
+            body = self._read_json_body()
+            chunk_id = str(body.get("id") or "").strip()
+            meta_path = self._dictation_chunk_meta_path(chunk_id)
+        except Exception as exc:
+            self.send_error(400, f"Requête invalide : {exc}")
+            return
+        if not os.path.isfile(meta_path):
+            self.send_error(404, "Chunk audio introuvable")
+            return
+        try:
+            with open(meta_path, "r", encoding="utf-8") as f:
+                meta = json.load(f)
+            if "attempts" in body:
+                meta["attempts"] = int(body.get("attempts") or 0)
+            if "lastError" in body:
+                meta["lastError"] = str(body.get("lastError") or "").strip()[:500]
+            tmp_meta = f"{meta_path}.tmp"
+            with open(tmp_meta, "w", encoding="utf-8") as f:
+                json.dump(meta, f, ensure_ascii=False)
+            os.replace(tmp_meta, meta_path)
+        except Exception as exc:
+            self.send_error(500, f"Mise à jour chunk impossible : {exc}")
+            return
+        self._send_json(200, {"ok": True, "meta": meta})
+
+    def _handle_delete_dictation_chunk(self):
+        """Supprime un chunk audio temporaire et ses métadonnées après transcription réussie."""
+        try:
+            body = self._read_json_body()
+            chunk_id = str(body.get("id") or "").strip()
+            meta_path = self._dictation_chunk_meta_path(chunk_id)
+        except Exception as exc:
+            self.send_error(400, f"Requête invalide : {exc}")
+            return
+        if os.path.isfile(meta_path):
+            try:
+                with open(meta_path, "r", encoding="utf-8") as f:
+                    meta = json.load(f)
+                audio_name = os.path.basename(str(meta.get("audioFile") or ""))
+                if audio_name:
+                    audio_path = os.path.join(AUDIO_QUEUE_DIR, audio_name)
+                    if os.path.isfile(audio_path):
+                        os.remove(audio_path)
+            except Exception:
+                pass
+            try:
+                os.remove(meta_path)
+            except Exception:
+                pass
+        self._send_json(200, {"ok": True})
 
     def _handle_read_resume(self, query):
         try:

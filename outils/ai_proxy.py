@@ -17,7 +17,7 @@ import wave
 NVIDIA_ENDPOINT = "https://integrate.api.nvidia.com/v1/chat/completions"
 GROQ_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions"
 GROQ_AUDIO_ENDPOINT = "https://api.groq.com/openai/v1/audio/transcriptions"
-GROQ_AUDIO_TIMEOUT_SEC = 60
+GROQ_AUDIO_TIMEOUT_SEC = 90
 NVIDIA_RIVA_URI = "grpc.nvcf.nvidia.com:443"
 
 _GROQ_AUDIO_FORMATS = {

@@ -744,6 +744,17 @@ async function run() {
     assert.ok(liveFallback, 'stopGeminiLiveRecording doit programmer le timer de repli de 300 ms');
     liveFallback.fn();
     assert.equal(finishCalls, 2);
+
+    // Vérifie la fenêtre 30-60 s et l'absence de coupure forcée au retour d'arrière-plan
+    const engSrc = fs.readFileSync('js/cours-dictation-engines.js', 'utf8');
+    assert.match(engSrc, /AI_AUDIO_MIN_MS\s*=\s*30000;/);
+    assert.match(engSrc, /AI_AUDIO_MAX_MS\s*=\s*60000;/);
+    assert.match(engSrc, /AI_AUDIO_FALLBACK_MS\s*=\s*55000;/);
+    const onExitBlock = engSrc.slice(engSrc.indexOf('const onExitBackground ='));
+    const onExitCode = onExitBlock.slice(0, onExitBlock.indexOf('return {')).replace(/\/\/.*/g, '');
+    assert.doesNotMatch(onExitCode, /aiRecorder\.stop\(\)/);
+    assert.match(engSrc, /\/api\/dictation\/chunks\/save/);
+    assert.match(engSrc, /\/api\/dictation\/chunks\/delete/);
   }
 
 
