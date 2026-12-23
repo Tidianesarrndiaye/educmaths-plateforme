@@ -683,6 +683,9 @@ async function mount() {
     document.addEventListener("em:semesterchange", workspaceChangeHandler);
     document.addEventListener("em:workspacechange", workspaceChangeHandler);
   }
+  if (window.EM_CLOUD_FILES?.autoMount) {
+    window.EM_CLOUD_FILES.autoMount();
+  }
 }
 
 function unmount() {

@@ -400,8 +400,18 @@
     await refresh();
   }
 
+  async function applyCloudVisibility() {
+    if (typeof document === "undefined" || !root.EM_CLOUD?.detectConfig) return;
+    const cfg = await root.EM_CLOUD.detectConfig();
+    if (!cfg?.enabled) return;
+    document.querySelectorAll('[data-local-only="true"]').forEach((el) => {
+      el.style.display = "none";
+    });
+  }
+
   function autoMount() {
     if (typeof document === "undefined") return;
+    applyCloudVisibility().catch(() => {});
     const accountEl = document.getElementById("cloud-account-mount");
     if (accountEl) {
       renderAccountCard(accountEl).catch(() => {});
@@ -428,6 +438,12 @@
     } else {
       autoMount();
     }
+    document.addEventListener("em:serverstatus", (ev) => {
+      if (ev?.detail?.state === "online") {
+        autoMount();
+      }
+    });
+    document.addEventListener("em:pagechange", autoMount);
   }
 
   root.EM_CLOUD_FILES = {
@@ -447,5 +463,6 @@
     deleteCourseFile,
     renderAccountCard,
     renderCourseFilesPanel,
+    autoMount,
   };
 })(typeof window !== "undefined" ? window : globalThis);
