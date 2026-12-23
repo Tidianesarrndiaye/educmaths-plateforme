@@ -355,7 +355,14 @@ function initTranscription(ctx) {
       if (editField) {
         autoResizeEditField(editField);
         editField.focus();
-        editField.setSelectionRange(editField.value.length, editField.value.length);
+        const matches = searchQuery && typeof EM_DICTATION.findMatchRanges === "function"
+          ? EM_DICTATION.findMatchRanges(editField.value, searchQuery)
+          : [];
+        if (matches.length) {
+          editField.setSelectionRange(matches[0][0], matches[0][1]);
+        } else {
+          editField.setSelectionRange(editField.value.length, editField.value.length);
+        }
       }
     } else if (isRecording && !normQuery && wasAtBottom) {
       listEl.scrollTop = listEl.scrollHeight;
@@ -488,6 +495,35 @@ function initTranscription(ctx) {
       const editInput = e.target.closest("[data-edit-input]");
       if (!editInput) return;
       const id = editInput.dataset.editInput;
+      if (e.key === "Tab" && searchQuery && typeof EM_DICTATION.findMatchRanges === "function") {
+        const matches = EM_DICTATION.findMatchRanges(editInput.value, searchQuery);
+        if (matches.length) {
+          e.preventDefault();
+          const curStart = editInput.selectionStart;
+          const curEnd = editInput.selectionEnd;
+          let targetIdx = 0;
+          if (e.shiftKey) {
+            const prevIdx = matches.findLastIndex
+              ? matches.findLastIndex(([s]) => s < curStart)
+              : [...matches].reverse().findIndex(([s]) => s < curStart);
+            if (matches.findLastIndex) {
+              targetIdx = prevIdx !== -1 ? prevIdx : matches.length - 1;
+            } else {
+              targetIdx = prevIdx !== -1 ? matches.length - 1 - prevIdx : matches.length - 1;
+            }
+          } else {
+            const curMatchIdx = matches.findIndex(([s, end]) => s === curStart && end === curEnd);
+            if (curMatchIdx !== -1) {
+              targetIdx = (curMatchIdx + 1) % matches.length;
+            } else {
+              const nextIdx = matches.findIndex(([s]) => s >= curEnd);
+              targetIdx = nextIdx !== -1 ? nextIdx : 0;
+            }
+          }
+          editInput.setSelectionRange(matches[targetIdx][0], matches[targetIdx][1]);
+          return;
+        }
+      }
       if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();
         commitInlineEdit(id);
