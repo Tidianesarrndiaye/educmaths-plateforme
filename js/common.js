@@ -606,7 +606,14 @@ function renderSidebar(activeId, options = {}) {
     const importBtn = document.getElementById("import-library-btn");
     if (nameEl) nameEl.textContent = meta.appName;
     if (subEl) subEl.textContent = meta.subText;
-    if (importBtn) importBtn.title = `Synchroniser les fichiers déposés dans ${meta.sem.libraryDir}/`;
+    if (importBtn) {
+      const isCloud = Boolean(typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.());
+      importBtn.title = isCloud
+        ? "Synchroniser ton compte avec Supabase Cloud"
+        : `Synchroniser les fichiers déposés dans ${meta.sem.libraryDir}/`;
+      const lbl = importBtn.querySelector(".label");
+      if (lbl) lbl.textContent = isCloud ? "Synchroniser" : "Importer les fichiers";
+    }
     if (semesterSwitchers.length) {
       const ws = typeof window !== "undefined" ? window.EM_WORKSPACE : null;
       const list = meta.semesters || [];
@@ -1128,6 +1135,26 @@ function toast(message, ms = 3000) {
 // puis applique toujours la bibliothèque fraîche.
 async function importLibraryFiles(btn) {
   if (btn.disabled) return;
+  const isCloud = Boolean(typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.());
+  if (isCloud) {
+    const originalLabel = btn.innerHTML;
+    btn.disabled = true;
+    btn.setAttribute("aria-busy", "true");
+    btn.textContent = "Synchronisation…";
+    try {
+      const ok = await window.EM_DB?.checkServerConnection?.({ syncIfPending: true });
+      if (ok) {
+        toast("Données synchronisées depuis Supabase Cloud ✅");
+      } else {
+        toast("⚠️ Impossible de joindre Supabase Cloud.");
+      }
+    } finally {
+      btn.disabled = false;
+      btn.removeAttribute("aria-busy");
+      btn.innerHTML = originalLabel;
+    }
+    return;
+  }
   const originalLabel = btn.innerHTML;
   btn.disabled = true;
   btn.setAttribute("aria-busy", "true");
