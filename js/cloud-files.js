@@ -296,18 +296,48 @@
     container.style.display = "";
 
     const refresh = async () => {
-      const files = cloud
-        ? await root.EM_CLOUD.listCourseFiles(subjectSlug, courseId).catch(() => [])
-        : await listLocalCourseFiles(subjectSlug, courseId).catch(() => []);
-      const quota = cloud
-        ? await getQuota().catch(() => ({
-            usedBytes: 0,
-            quotaBytes: DEFAULT_QUOTA_BYTES,
-            remainingBytes: DEFAULT_QUOTA_BYTES,
-            fileCount: 0,
-            pct: 0,
-          }))
-        : null;
+      const [files, quota, subject] = await Promise.all([
+        cloud
+          ? root.EM_CLOUD.listCourseFiles(subjectSlug, courseId).catch(() => [])
+          : listLocalCourseFiles(subjectSlug, courseId).catch(() => []),
+        cloud
+          ? getQuota().catch(() => ({
+              usedBytes: 0,
+              quotaBytes: DEFAULT_QUOTA_BYTES,
+              remainingBytes: DEFAULT_QUOTA_BYTES,
+              fileCount: 0,
+              pct: 0,
+            }))
+          : null,
+        root.EM_DB?.getSubject?.(subjectSlug).catch(() => null),
+      ]);
+
+      const courseObj = (subject?.courses || []).find((c) => c.id === courseId) || null;
+      const officialFile = courseObj?.libraryFile || null;
+
+      // En mode cloud, on unifie le bloc "Support officiel" dans cette carte unique
+      if (cloud && typeof document !== "undefined") {
+        const legacyCard = document.getElementById("library-content-card");
+        if (legacyCard && officialFile) {
+          legacyCard.style.display = "none";
+        }
+      }
+
+      const officialRowHtml = (cloud && officialFile)
+        ? `
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 0;border-top:1px solid rgba(148,163,184,0.18);">
+            <div style="min-width:0;flex:1;">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <span style="font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(officialFile.split("/").pop())}</span>
+                <span class="chip" style="font-size:10.5px;padding:1px 7px;">Support officiel</span>
+              </div>
+            </div>
+            <div style="display:flex;gap:6px;flex-shrink:0;">
+              <button type="button" class="btn primary sm" data-cf-official-open="1">▶ Lire</button>
+            </div>
+          </div>
+        `
+        : "";
 
       const rowsHtml = files.length
         ? files.map((f, idx) => {
@@ -322,15 +352,19 @@
                   <div style="font-size:11.5px;color:var(--muted);">${formatBytes(sz)}</div>
                 </div>
                 <div style="display:flex;gap:6px;flex-shrink:0;">
-                  <button type="button" class="btn sm ghost" data-cf-open="${idx}">Ouvrir</button>
+                  <button type="button" class="btn sm ghost" data-cf-open="${idx}">▶ Lire</button>
                   <button type="button" class="btn sm danger" data-cf-del="${idx}" title="Supprimer">🗑</button>
                 </div>
               </div>
             `;
           }).join("")
-        : `<div style="font-size:12.5px;color:var(--muted);margin-top:8px;">Aucun fichier associé à ce cours.</div>`;
+        : "";
 
-      const title = cloud ? "☁️ Fichiers cloud du cours" : "📁 Fichiers associés au cours";
+      const emptyHtml = (!officialRowHtml && !rowsHtml)
+        ? `<div style="font-size:12.5px;color:var(--muted);margin-top:8px;">Aucun fichier associé à ce cours.</div>`
+        : "";
+
+      const title = cloud ? "☁️ Fichiers du cours (Cloud R2)" : "📁 Fichiers associés au cours";
       const subtitle = cloud
         ? "PDF, Markdown, TXT ou images (max 50 Mo/fichier, 500 Mo/compte)"
         : "PDF, Markdown, TXT ou images (enregistrés localement dans data/attachments/)";
@@ -348,9 +382,16 @@
             </div>
           </div>
           ${quota ? renderQuotaBarHtml(quota) : ""}
-          <div id="em-cloud-files-list" style="margin-top:8px;">${rowsHtml}</div>
+          <div id="em-cloud-files-list" style="margin-top:8px;">${officialRowHtml}${rowsHtml}${emptyHtml}</div>
         </div>
       `;
+
+      const officialOpenBtn = container.querySelector("[data-cf-official-open]");
+      if (officialOpenBtn && officialFile) {
+        officialOpenBtn.addEventListener("click", () => {
+          root.EM_COMMON?.openLibraryFile?.(officialFile, courseObj?.title, { slug: subjectSlug, courseId });
+        });
+      }
 
       const input = container.querySelector("#em-cloud-file-input");
       const uploadBtn = container.querySelector("#em-cloud-upload-btn");
