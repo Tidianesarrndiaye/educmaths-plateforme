@@ -316,7 +316,14 @@
       throw new Error(`Erreur lecture Supabase (HTTP ${res.status})`);
     }
     const rows = await res.json();
-    return recordsRowsToState(rows);
+    const state = recordsRowsToState(rows);
+    // Hydrate la bibliothèque de cours (TD/TP, Corrections, Compléments) depuis Supabase
+    const libSetting = (state.stores.settings || []).find((item) => item?.key === "course_library_index");
+    if (libSetting && libSetting.value && typeof libSetting.value === "object") {
+      root.COURSE_LIBRARY_DIR = libSetting.libraryDir || "S7-2026-2027";
+      root.COURSE_LIBRARY = libSetting.value;
+    }
+    return state;
   }
 
   async function pushRecord(store, record) {

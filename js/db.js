@@ -266,6 +266,13 @@ async function pullFromServer() {
           await importAllData(dump);
           _isApplyingServerState = false;
         }
+        if (typeof window.COURSE_LIBRARY === "object" && window.COURSE_LIBRARY) {
+          const libDir = window.COURSE_LIBRARY_DIR || DEFAULT_LIBRARY_DIR;
+          for (const [slug, lib] of Object.entries(window.COURSE_LIBRARY)) {
+            _subjectLibraries.set(slug, lib);
+          }
+          _activeLibraryDirCache = libDir;
+        }
         reportServerStatus("online", { pendingSync: false });
         return true;
       }
