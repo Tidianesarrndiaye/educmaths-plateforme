@@ -37,7 +37,7 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
 | `EV-08` | Transcription vocale hors ligne en local (Whisper / faster-whisper) | `À l'étude` | `P3` | `outils/serveur.py`, `js/app-cours.js` |
 | `EV-09` | Architecture multi-semestres et gestion des cycles / années (S7 → S8…) | `Livré` | `P1` | `js/workspace-config.js`, `js/db.js`, `js/common.js`, `outils/workspace_config.py`, `outils/serveur.py`, `outils/importer_cours.py` |
 | `EV-10` | Plateforme modulaire multi-niveaux et multi-établissements (profils configurables) | `Livré` | `P1` | `js/workspace-config.js`, `js/common.js`, `js/edt-import.js`, `assistant.html`, `planning.html`, `outils/regenerer_donnees.py` |
-| `EV-11` | Version hébergeable avec base de données et authentification (multi-utilisateurs / HTTPS) | `À l'étude` | `P2` | `js/db.js`, backend API / BDD, authentification, déploiement HTTPS |
+| `EV-11` | Version hébergeable avec base de données et authentification (Vercel + Supabase + Cloudflare R2) | `Livré` | `P2` | `js/cloud-adapter.js`, `js/cloud-files.js`, `api/`, `supabase/`, `docs/hebergement-cloud.md` |
 | `EV-12` | Dictée vocale en streaming temps réel via Gemini Live API (`WebSocket`) | `Livré` | `P1` | `js/ai-gemini.js`, `js/dictation-transcript.js`, `js/app-cours.js`, `cours.html`, `assistant.html`, `js/app-assistant.js` |
 | `EV-13` | RAG hybride local (SQLite FTS5 BM25 + embeddings Ollama / Gemini) | `Livré` | `P1` | `outils/rag_index.py`, `outils/serveur.py`, `js/rag-client.js`, `js/context-chat.js`, `js/app-assistant.js`, `assistant.html` |
 | `EV-14` | Routeur IA local & modèles spécialisés par tâche (Ollama → LLM experts) | `À l'étude` | `P2` | `outils/serveur.py`, `js/ai-providers.js`, `js/context-chat.js`, `js/app-assistant.js`, `assistant.html` |
@@ -51,6 +51,8 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
 | `EV-22` | Tester la validité des clés API et afficher l’état des fournisseurs IA | `À l'étude` | `P2` | `assistant.html`, `js/app-assistant.js`, `js/ai-*.js` |
 | `EV-23` | Indicateurs visuels de sauvegarde et synchronisation des autres réglages locaux | `À l'étude` | `P3` | `assistant.html`, `js/app-assistant.js`, `js/common.js`, `outils/serveur.py` |
 | `EV-24` | Diagrammes UML (`mermaid`) dans le lecteur, les notes et les retours/mises en forme IA ([étude détaillée](diagrammes-uml-graphiques.md)) | `Livré` | `P2` | `js/diagram-renderer.js`, `js/common.js`, `js/editor-enhanced.js`, `css/markdown.css`, `css/pages.css`, `js/export-doc.js`, `js/app-cours.js`, `vendor/mermaid/` |
+| `EV-25` | Mode dossier local dans le navigateur (sans compte, `showDirectoryPicker`) & mode hybride Cloud + Local | `À l'étude` | `P3` | `js/db.js`, `js/cloud-adapter.js`, `js/cloud-files.js` |
+| `EV-26` | Application bureau installable (Tauri) autour du frontend HTML/JS/CSS existant | `À l'étude` | `P3` | Packaging desktop (`src-tauri/`), accès disque natif, multi-OS |
 
 > [!NOTE]
 > `EV-15` à `EV-20` forment une **boucle d'apprentissage actif** complémentaire de `EV-03` (priorisation) et `EV-13` (RAG) : mesurer (`EV-19`), diagnostiquer (`EV-16`), ancrer (`EV-15`), réciter (`EV-17`) et guider (`EV-20`). `EV-21` prolonge les pistes locales `EV-07` et `EV-14`.
@@ -284,6 +286,27 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
   - Adaptation de l’impression PDF (`js/export-doc.js`), du thème clair/sombre et du repli lisible en cas d’erreur syntaxique.
 - **Phase ultérieure (en attente)** : Graphiques quantitatifs Chart.js (` ```chart `), traceur mathématique (` ```plot `), rendu `.md` dans `lecteur.html` et correction IA sur erreur de syntaxe.
 - **Critères de validation** : Fonctionnement 100 % hors ligne sans CDN, saisie manuelle + aperçu fonctionnels, repli lisible sur erreur Mermaid, impression PDF/mode clair/sombre validés, aucune régression sécurité XSS ni sur les pages sans diagramme.
+
+---
+
+### `EV-25` — Mode dossier local dans le navigateur (sans compte) & mode hybride Cloud + Local
+- **Statut** : `À l'étude` · **Priorité** : `P3`
+- **Contexte / besoin** : Le mode Cloud (`EV-11`) apporte le multi-appareils (PC + téléphone) et l’accès instantané sur tous les navigateurs, mais reste plafonné en stockage (500 Mo par compte testeur). Sur ordinateur (Chrome/Edge), un utilisateur souhaitant garder tous ses fichiers uniquement sur son disque (sans compte ni quota) devrait pouvoir pointer son propre dossier de cours directement depuis le site en ligne.
+- **Objectif** : Permettre dès l’écran d’accueil de choisir entre **Mode Cloud** (multi-appareils, 500 Mo) et **Mode Dossier local** (stockage illimité sur disque via `window.showDirectoryPicker()`), avec bascule possible entre les deux sans perte de données, puis éventuellement un **mode hybride** combinant Cloud et dossier local partageant la même arborescence.
+- **Pistes techniques** :
+  - Adaptateur `File System Access API` (`DirectoryHandle` mémorisé dans IndexedDB) respectant la même interface de persistance que `js/cloud-adapter.js` et `js/cloud-files.js`.
+  - État sauvegardé dans un fichier JSON local (`educmaths-state.json`) à la racine du dossier choisi (compatible synchronisation OneDrive / Google Drive / iCloud Drive par l’utilisateur).
+  - Limites connues à afficher clairement : non supporté sur Safari, Firefox et mobile Android ; permission à re-valider après fermeture complète du navigateur.
+- **Critères de validation** : Sélection d’un dossier vierge ou existant sur Chrome/Edge, lecture/écriture/suppression de fichiers et bascule Cloud ↔ Local sans perte de données.
+
+### `EV-26` — Application bureau installable (Tauri)
+- **Statut** : `À l'étude` · **Priorité** : `P3`
+- **Contexte / besoin** : Pour un usage 100 % hors ligne sur ordinateur (Windows, macOS, Linux) sans installer Python ni dépendre d’un navigateur spécifique ou des limites de `showDirectoryPicker()`, une application installable offre la meilleure intégration système.
+- **Objectif** : Empaqueter le frontend HTML/JS/CSS existant (sans recodage dans un autre langage) en application bureau légère (`.exe`, `.dmg`, `.AppImage`) avec accès natif aux dossiers de cours et possibilité de basculer vers le compte Cloud existant.
+- **Pistes techniques** :
+  - Intégration **Tauri** (~5–10 Mo) autour des pages statiques actuelles, en remplaçant progressivement les appels à `outils/serveur.py` par des commandes natives Rust pour la lecture/écriture de fichiers.
+  - Option future : embarquer un moteur de recherche local (SQLite FTS5) et garder la compatibilité avec le format de sauvegarde JSON / Cloud `EV-11`.
+- **Critères de validation** : Installation autonome sans Python sur Windows/macOS/Linux, ouverture native des dossiers locaux et synchronisation optionnelle avec un compte Cloud.
 
 ---
 
