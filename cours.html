@@ -38,6 +38,7 @@
       <button data-tab="resume">📝 Résumé</button>
       <button data-tab="tds">🧮 TD/TP</button>
       <button data-tab="test">✅ Test de maîtrise</button>
+      <button data-tab="oral">🎙 Oral</button>
       <button data-tab="cartes">🃏 Cartes mémoire</button>
     </div>
 
@@ -231,10 +232,113 @@
         </div>
       </div>
       <div id="quiz-box"></div>
+      <div class="card" id="quiz-diagnostic-box" style="margin-top:16px; display:none;"></div>
       <div class="card" style="margin-top:16px;">
         <h3 style="font-size:14px;">Historique des tentatives</h3>
-        <p class="desc" style="margin-top:6px;">Ouvre une tentative pour revoir les questions, tes réponses et le corrigé.</p>
+        <p class="desc" style="margin-top:6px;">Ouvre une tentative pour revoir les questions, tes réponses et le corrigé (QCM et interrogations orales).</p>
         <div id="attempts-list" style="margin-top:8px;"></div>
+      </div>
+    </div>
+
+    <!-- ORAL (EV-17) -->
+    <div class="tab-panel" id="panel-oral">
+      <div class="card">
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+          <div>
+            <h3 style="margin:0; font-size:15px;">🎙 Interrogation orale &amp; Speech-to-Speech</h3>
+            <div class="desc" style="margin-top:4px;">Récite à voix haute (voix + micro optionnels, repli écrit toujours disponible). Les évaluations sont enregistrées séparément des QCM.</div>
+          </div>
+          <div style="display:flex; gap:12px; flex-wrap:wrap; align-items:center;">
+            <label class="ctx-check"><input type="checkbox" id="oral-voice-enabled" checked /><span>Voix active</span></label>
+            <label class="ctx-check"><input type="checkbox" id="oral-mic-enabled" checked /><span>Micro actif</span></label>
+          </div>
+        </div>
+
+        <div class="grid cols-2" style="gap:10px; margin-bottom:12px;">
+          <div class="field" style="margin:0;">
+            <label class="field-label" for="oral-mode-select">Mode</label>
+            <select id="oral-mode-select">
+              <option value="qa">Question-Réponse évaluée (TTS + micro → note /20)</option>
+              <option value="s2s">Dialogue Speech-to-Speech (voix ↔ voix)</option>
+            </select>
+          </div>
+          <div class="field" style="margin:0;">
+            <label class="field-label" for="oral-lang-select">Langue</label>
+            <select id="oral-lang-select">
+              <option value="fr-FR">🇫🇷 Français (fr-FR)</option>
+              <option value="en-US">🇬🇧 English (en-US)</option>
+              <option value="ar-SA">🇸🇦 العربية (ar-SA)</option>
+            </select>
+          </div>
+          <div class="field" style="margin:0;">
+            <label class="field-label" for="oral-tts-select">Moteur synthèse vocale (TTS)</label>
+            <select id="oral-tts-select">
+              <option value="browser">🌐 Navigateur (SpeechSynthesis)</option>
+              <option value="local">💻 Local serveur (Piper / SAPI / espeak-ng)</option>
+              <option value="gemini">✨ Gemini TTS</option>
+              <option value="groq">🚀 Groq TTS</option>
+            </select>
+          </div>
+          <div class="field" style="margin:0;">
+            <label class="field-label" for="oral-asr-select">Moteur micro (ASR)</label>
+            <select id="oral-asr-select">
+              <option value="browser">🌐 Navigateur (Web Speech)</option>
+              <option value="local">💻 Whisper local (hors ligne)</option>
+              <option value="groq">🚀 Groq Whisper</option>
+              <option value="gemini">✨ Gemini Audio</option>
+              <option value="nvidia">🟢 NVIDIA NIM</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="oral-status" role="status" style="font-size:12.5px; color:var(--muted); min-height:18px; margin-bottom:8px;"></div>
+
+        <!-- Mode QA -->
+        <div id="oral-qa-wrap">
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:10px;">
+            <select id="oral-difficulty-select" class="btn sm ghost" aria-label="Niveau">
+              <option value="easy">Fondamental</option>
+              <option value="standard" selected>Équilibré</option>
+              <option value="hard">Approfondi</option>
+            </select>
+            <button type="button" class="btn primary sm" id="oral-gen-question-btn">🎲 Générer une question orale</button>
+            <button type="button" class="btn sm" id="oral-speak-question-btn">🔊 Écouter la question</button>
+            <button type="button" class="btn sm ghost" id="oral-stop-speak-btn">⏹ Stop</button>
+          </div>
+          <div class="field">
+            <label class="field-label" for="oral-question-input">Question de l'examinateur (modifiable)</label>
+            <textarea id="oral-question-input" rows="2" placeholder="Clique sur « Générer une question orale » ou écris ta propre question…"></textarea>
+          </div>
+          <div id="oral-hints-box" style="margin-bottom:10px; font-size:12.5px;"></div>
+          <div class="field">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:4px;">
+              <label class="field-label" for="oral-answer-input" style="margin:0;">Ta réponse (dictée ou écrite)</label>
+              <button type="button" class="btn sm" id="oral-record-btn">🎙 Répondre au micro</button>
+            </div>
+            <textarea id="oral-answer-input" rows="4" placeholder="Parle au micro ou tape ta réponse ici…"></textarea>
+          </div>
+          <div style="display:flex; justify-content:flex-end; gap:8px;">
+            <button type="button" class="btn primary sm" id="oral-eval-btn">✅ Évaluer ma réponse</button>
+          </div>
+          <div id="oral-result-box" style="margin-top:14px;"></div>
+        </div>
+
+        <!-- Mode Speech-to-Speech -->
+        <div id="oral-s2s-wrap" style="display:none;">
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:10px;">
+            <select id="oral-s2s-select" class="btn sm ghost" aria-label="Moteur Speech-to-Speech">
+              <option value="pipeline">🔁 Pipeline universel (ASR → LLM local/cloud → TTS)</option>
+              <option value="gemini-live">⚡ Gemini Live Speech-to-Speech (WebSocket audio)</option>
+            </select>
+            <button type="button" class="btn primary sm" id="oral-s2s-start-btn">▶ Démarrer le dialogue</button>
+            <button type="button" class="btn sm danger" id="oral-s2s-stop-btn" disabled>⏹ Arrêter</button>
+          </div>
+          <div id="oral-s2s-log" class="oral-s2s-log"></div>
+          <div style="display:flex; gap:8px; margin-top:10px;">
+            <input type="text" id="oral-s2s-text-input" placeholder="Réponds par écrit (ou parle directement avec Gemini Live)…" style="flex:1;" />
+            <button type="button" class="btn sm primary" id="oral-s2s-send-text-btn">Envoyer</button>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -306,7 +410,9 @@
 <script src="js/ai-mistral.js"></script>
 <script src="js/ai-nvidia.js"></script>
 <script src="js/ai-groq.js"></script>
+<script src="js/ai-local.js"></script>
 <script src="js/ai-providers.js"></script>
+<script src="js/voice-engines.js"></script>
 <script src="js/stats.js"></script>
 <script src="vendor/katex/katex.min.js"></script>
 <script src="vendor/katex/auto-render.min.js"></script>
@@ -318,6 +424,7 @@
 <script src="js/editor-enhanced.js"></script>
 <script src="js/quiz-history.js"></script>
 <script src="js/quiz-generator.js"></script>
+<script src="js/quiz-diagnostic.js"></script>
 <script src="js/flashcards.js"></script>
 <script src="js/dictation-transcript.js"></script>
 <script src="js/export-doc.js"></script>
@@ -326,6 +433,7 @@
 <script src="js/cours-dictation.js"></script>
 <script src="js/cours-notes.js"></script>
 <script src="js/cours-flashcards.js"></script>
+<script src="js/cours-oral.js"></script>
 <script src="js/app-cours.js"></script>
 <script src="js/rag-client.js"></script>
 <script src="js/context-chat.js"></script>

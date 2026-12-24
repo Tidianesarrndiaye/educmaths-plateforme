@@ -26,7 +26,49 @@ window.EM_QUIZ = (() => {
     };
   }
 
+  function isOralAttempt(attempt) {
+    return Boolean(attempt && attempt.type === "oral");
+  }
+
+  function createOralAttempt({
+    slug,
+    courseId,
+    question,
+    transcript,
+    reference = "",
+    feedback = "",
+    missingPoints = [],
+    modelAnswer = "",
+    score = 0,
+    total = 20,
+    mode = "qa",
+    language = "fr-FR",
+    ttsEngine = "browser",
+    asrEngine = "browser",
+  }) {
+    const cleanScore = Math.max(0, Math.min(Number(total) || 20, Number(score) || 0));
+    return {
+      type: "oral",
+      mode: mode === "s2s" ? "s2s" : "qa",
+      slug: String(slug || ""),
+      courseId: String(courseId || ""),
+      question: String(question || "").trim(),
+      transcript: String(transcript || "").trim(),
+      reference: String(reference || "").trim(),
+      feedback: String(feedback || "").trim(),
+      missingPoints: Array.isArray(missingPoints) ? missingPoints.map((x) => String(x || "").trim()).filter(Boolean) : [],
+      modelAnswer: String(modelAnswer || "").trim(),
+      score: Math.round(cleanScore * 10) / 10,
+      total: Number(total) || 20,
+      language: String(language || "fr-FR"),
+      ttsEngine: String(ttsEngine || "browser"),
+      asrEngine: String(asrEngine || "browser"),
+      date: new Date().toISOString(),
+    };
+  }
+
   function hasReview(attempt) {
+    if (!attempt || isOralAttempt(attempt)) return false;
     return Array.isArray(attempt.questions) && attempt.questions.length > 0 &&
       attempt.questions.length === attempt.total && Array.isArray(attempt.answers) &&
       attempt.answers.length === attempt.total && attempt.questions.every((q) =>
@@ -34,7 +76,23 @@ window.EM_QUIZ = (() => {
         Number.isInteger(q.correctIndex) && q.correctIndex >= 0 && q.correctIndex < q.options.length);
   }
 
+  function oralReviewHtml(attempt) {
+    const escape = EM_COMMON.escapeHtml;
+    const missing = Array.isArray(attempt.missingPoints) && attempt.missingPoints.length
+      ? `<ul class="oral-missing-list">${attempt.missingPoints.map((m) => `<li>${escape(m)}</li>`).join("")}</ul>`
+      : "";
+    return `<div class="oral-review-block">
+      <div class="oral-review-row"><strong>Question posée :</strong> <span>${escape(attempt.question || "")}</span></div>
+      <div class="oral-review-row"><strong>Ta réponse orale :</strong> <span>${escape(attempt.transcript || "—")}</span></div>
+      ${attempt.feedback ? `<div class="quiz-explanation">🗣️ ${escape(attempt.feedback)}</div>` : ""}
+      ${missing ? `<div class="oral-review-row"><strong>Points à compléter :</strong>${missing}</div>` : ""}
+      ${attempt.modelAnswer ? `<div class="oral-review-row"><strong>Réponse attendue :</strong> <span>${escape(attempt.modelAnswer)}</span></div>` : ""}
+      <div class="oral-review-meta">Mode : ${attempt.mode === "s2s" ? "Speech-to-Speech" : "Interrogation orale"} · TTS : ${escape(attempt.ttsEngine || "browser")} · Micro/ASR : ${escape(attempt.asrEngine || "browser")}</div>
+    </div>`;
+  }
+
   function reviewHtml(attempt) {
+    if (isOralAttempt(attempt)) return oralReviewHtml(attempt);
     if (!hasReview(attempt)) {
       // Les anciennes réponses sont des indices sans lien fiable vers un test.
       // Ne pas leur associer le questionnaire courant, qui a pu changer depuis.
@@ -64,5 +122,5 @@ window.EM_QUIZ = (() => {
     }).join("");
   }
 
-  return { createAttempt, hasReview, reviewHtml };
+  return { createAttempt, createOralAttempt, isOralAttempt, hasReview, reviewHtml, oralReviewHtml };
 })();

@@ -37,6 +37,21 @@
     return res.json();
   }
 
+  async function getGraph({ semesterId = null, libraryDir = null, slug = null, maxNodes = 48 } = {}) {
+    const active = getActiveSemesterParams();
+    const sem = semesterId ?? active.semesterId;
+    const lib = libraryDir ?? active.libraryDir;
+    const params = new URLSearchParams();
+    if (sem) params.set("semester", sem);
+    if (lib) params.set("libraryDir", lib);
+    if (slug) params.set("slug", slug);
+    if (maxNodes) params.set("maxNodes", String(maxNodes));
+    const qs = params.toString();
+    const res = await fetch(`/api/rag/graph${qs ? "?" + qs : ""}`, { cache: "no-store" });
+    if (!res.ok) throw new Error(`Graphe RAG indisponible (HTTP ${res.status})`);
+    return res.json();
+  }
+
   async function search({ query, scope = "all", slug = null, slugs = null, relPaths = null, topK = 8, useEmbeddings = true, embeddingProvider = "auto", semesterId = null, libraryDir = null } = {}) {
     const active = getActiveSemesterParams();
     const effSem = semesterId ?? active.semesterId;
@@ -189,6 +204,7 @@
 
   window.EM_RAG = {
     getStatus,
+    getGraph,
     search,
     reindex,
     buildRagContextBlock,

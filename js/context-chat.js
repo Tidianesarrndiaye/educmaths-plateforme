@@ -10,6 +10,9 @@
   let clearedDisplaySessions = new Set();
   let sessionsFilter = "all";
   let sessionsDrawerOpen = false;
+  const LOCAL_BACKUP_KEY = "em_context_chat_sessions_backup";
+  const BACKUP_API_URL = "/api/chat/sessions/backup";
+  let serverBackupTimer = null;
   let history = [];
   let dictation = null;
   let ragScope = "course";
@@ -265,13 +268,109 @@
     return { key: "general", label: "Contexte général", blocks: [{ type: "text", text: await buildScheduleContextForChat({ weeks: scheduleWeeks }) }] };
   }
 
-  /* Gestion des sessions de discussion */
+  /* Gestion des sessions de discussion & sauvegarde locale */
+  function readLocalBackupSessions() {
+    try {
+      const raw = localStorage.getItem(LOCAL_BACKUP_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      const list = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.sessions) ? parsed.sessions : []);
+      return list.filter((s) => s && typeof s === "object" && s.id);
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function writeLocalBackupSessions(sessions) {
+    try {
+      localStorage.setItem(LOCAL_BACKUP_KEY, JSON.stringify({
+        version: 1,
+        updatedAt: new Date().toISOString(),
+        count: sessions.length,
+        sessions,
+      }));
+    } catch (_) { /* quota localStorage ou mode privé */ }
+  }
+
+  function mergeSessionBackups(current, incoming) {
+    const map = new Map();
+    for (const s of [...(Array.isArray(current) ? current : []), ...(Array.isArray(incoming) ? incoming : [])]) {
+      if (!s || typeof s !== "object" || !s.id) continue;
+      const prev = map.get(s.id);
+      if (!prev || (Number(s.updatedAt) || 0) >= (Number(prev.updatedAt) || 0)) {
+        map.set(s.id, s);
+      }
+    }
+    return [...map.values()].sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0));
+  }
+
+  async function pushSessionsBackupToServer(sessions, { allowEmpty = false } = {}) {
+    if (typeof fetch !== "function") return { ok: false, offline: true };
+    try {
+      const res = await fetch(BACKUP_API_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessions, allowEmpty }),
+      });
+      if (!res.ok) return { ok: false, status: res.status };
+      return await res.json();
+    } catch (_) {
+      return { ok: false, offline: true };
+    }
+  }
+
+  function scheduleServerBackup(sessions, { allowEmpty = false } = {}) {
+    clearTimeout(serverBackupTimer);
+    serverBackupTimer = setTimeout(() => {
+      pushSessionsBackupToServer(sessions, { allowEmpty }).catch(() => {});
+    }, 1200);
+  }
+
+  async function fetchServerBackupSessions() {
+    if (typeof fetch !== "function") return [];
+    try {
+      const res = await fetch(BACKUP_API_URL, { cache: "no-store" });
+      if (!res.ok) return [];
+      const data = await res.json();
+      return Array.isArray(data?.sessions) ? data.sessions.filter((s) => s && typeof s === "object" && s.id) : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function downloadSessionsBackupFile(sessions) {
+    const payload = {
+      version: 1,
+      app: "educmaths",
+      exportedAt: new Date().toISOString(),
+      count: sessions.length,
+      sessions,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `educmaths-sessions-chat-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    setTimeout(() => { try { URL.revokeObjectURL(url); } catch (_) {} }, 1000);
+  }
+
   async function loadAllSessions() {
     try {
       const stored = await EM_DB.getSetting("context_chat_sessions", []);
       allSessions = Array.isArray(stored) ? stored : [];
     } catch (_) {
       allSessions = [];
+    }
+    // Reprise automatique depuis la sauvegarde locale si la base principale est vide
+    if (!allSessions.length) {
+      const localBackup = readLocalBackupSessions();
+      const serverBackup = await fetchServerBackupSessions();
+      const restored = mergeSessionBackups(localBackup, serverBackup);
+      if (restored.length) {
+        allSessions = restored;
+        await saveAllSessions();
+      }
     }
     // Purge des sessions actives vides créées par erreur (0 message),
     // en conservant au plus une session active vide par contexte (la plus récente)
@@ -315,7 +414,9 @@
     return allSessions;
   }
 
-  async function saveAllSessions() {
+  async function saveAllSessions({ allowEmpty = false } = {}) {
+    writeLocalBackupSessions(allSessions);
+    scheduleServerBackup(allSessions, { allowEmpty });
     try {
       await EM_DB.setSetting("context_chat_sessions", allSessions);
     } catch (_) { /* ignore */ }
@@ -383,7 +484,7 @@
     const idx = allSessions.findIndex((s) => s.id === id);
     if (idx === -1) return;
     allSessions.splice(idx, 1);
-    await saveAllSessions();
+    await saveAllSessions({ allowEmpty: allSessions.length === 0 });
     if (currentSession && currentSession.id === id) {
       currentSession = getActiveSessionForContext(currentContext, false);
       history = currentSession ? currentSession.messages : [];
@@ -529,6 +630,11 @@
     }
   }
 
+  function syncClearViewVisibility() {
+    const clearBtn = document.getElementById("context-chat-clear-view");
+    if (clearBtn) clearBtn.hidden = sessionsDrawerOpen;
+  }
+
   function toggleSessionsDrawer() {
     const drawer = document.getElementById("context-chat-sessions-drawer");
     const btn = document.getElementById("context-chat-toggle-sessions");
@@ -536,6 +642,7 @@
     sessionsDrawerOpen = !sessionsDrawerOpen;
     drawer.hidden = !sessionsDrawerOpen;
     if (btn) btn.classList.toggle("is-active", sessionsDrawerOpen);
+    syncClearViewVisibility();
     if (sessionsDrawerOpen) {
       renderSessionsList();
     }
@@ -548,6 +655,7 @@
     sessionsDrawerOpen = false;
     drawer.hidden = true;
     if (btn) btn.classList.remove("is-active");
+    syncClearViewVisibility();
   }
 
   function updateSessionUI() {
@@ -574,6 +682,7 @@
     }
 
     if (clearBtn) {
+      clearBtn.hidden = sessionsDrawerOpen;
       const isCleared = clearedDisplaySessions.has(currentSession.id);
       clearBtn.title = isCleared
         ? "Réafficher les messages masqués"
@@ -917,7 +1026,7 @@
     if (document.querySelector(".context-chat-root, .context-chat")) return;
     const root = document.createElement("div");
     root.className = "context-chat context-chat-root";
-    root.innerHTML = `<button type="button" class="context-chat-launcher" aria-expanded="false" aria-controls="context-chat-panel">✦ <span>Assistant IA</span></button>
+    root.innerHTML = `<button type="button" class="context-chat-launcher" aria-expanded="false" aria-controls="context-chat-panel" aria-label="Ouvrir l’assistant IA" title="Assistant IA"><svg class="context-chat-bot-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v3"/><circle cx="12" cy="3" r="1"/><rect x="4" y="7" width="16" height="12" rx="4"/><path d="M2 12h2M20 12h2"/><circle cx="9.2" cy="12.8" r="1.2" fill="currentColor" stroke="none"/><circle cx="14.8" cy="12.8" r="1.2" fill="currentColor" stroke="none"/><path d="M9.5 16h5"/></svg><span class="context-chat-sr">Assistant IA</span></button>
       <section class="context-chat-panel" id="context-chat-panel" aria-label="Assistant IA contextuel" hidden>
         <header class="context-chat-header">
           <div class="context-chat-header-main">
@@ -929,7 +1038,7 @@
             </button>
             <div class="context-chat-header-text">
               <div class="context-chat-title-row">
-                <strong>✦ Assistant IA</strong>
+                <strong class="context-chat-brand-title"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v3"/><rect x="4" y="7" width="16" height="12" rx="4"/><circle cx="9.2" cy="12.8" r="1.2" fill="currentColor" stroke="none"/><circle cx="14.8" cy="12.8" r="1.2" fill="currentColor" stroke="none"/><path d="M9.5 16h5"/></svg> Assistant IA</strong>
                 <span class="context-chat-session-badge" id="context-chat-session-badge">Session en cours</span>
               </div>
               <div id="context-chat-label">Chargement du contexte…</div>
@@ -951,6 +1060,13 @@
             <button type="button" class="context-chat-filter-btn" data-filter="current">Cette page</button>
             <button type="button" class="context-chat-filter-btn" data-filter="active">En cours</button>
             <button type="button" class="context-chat-filter-btn" data-filter="closed">Closes</button>
+          </div>
+          <div class="context-chat-sessions-backup-bar">
+            <button type="button" class="context-chat-backup-btn" id="context-chat-backup-save" title="Enregistrer sur disque (data/chat_backups/) et télécharger un fichier JSON">💾 Sauvegarder</button>
+            <label class="context-chat-backup-btn" title="Restaurer ou fusionner des sessions depuis un fichier JSON">
+              📂 Importer
+              <input type="file" id="context-chat-backup-import" accept=".json" hidden />
+            </label>
           </div>
           <div class="context-chat-sessions-list" id="context-chat-sessions-list"></div>
         </div>
@@ -1056,6 +1172,34 @@
     });
     document.getElementById("context-chat-new-from-closed")?.addEventListener("click", () => {
       createNewSession(currentContext);
+    });
+
+    // Sauvegarde et import local des sessions (localStorage + disque + export JSON)
+    document.getElementById("context-chat-backup-save")?.addEventListener("click", async () => {
+      writeLocalBackupSessions(allSessions);
+      const srv = await pushSessionsBackupToServer(allSessions, { allowEmpty: allSessions.length === 0 });
+      downloadSessionsBackupFile(allSessions);
+      const detail = srv?.ok ? " (navigateur, serveur local et JSON)" : " (navigateur et fichier JSON)";
+      window.EM_COMMON?.toast?.(`${allSessions.length} session(s) sauvegardée(s)${detail} ✅`, 4000);
+    });
+    document.getElementById("context-chat-backup-import")?.addEventListener("change", async (ev) => {
+      const file = ev.target.files?.[0];
+      ev.target.value = "";
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const parsed = JSON.parse(text);
+        const list = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.sessions) ? parsed.sessions : null);
+        if (!Array.isArray(list)) throw new Error("Format de sauvegarde invalide.");
+        const before = allSessions.length;
+        allSessions = mergeSessionBackups(allSessions, list);
+        await saveAllSessions();
+        renderSessionsList();
+        const added = Math.max(0, allSessions.length - before);
+        window.EM_COMMON?.toast?.(`Sauvegarde importée : ${list.length} lue(s), ${added} nouvelle(s) ✅`, 4000);
+      } catch (err) {
+        window.EM_COMMON?.toast?.(`⚠️ Import impossible : ${err?.message || err}`, 5000);
+      }
     });
 
     // Bouton effacer l'affichage (uniquement côté affichage)

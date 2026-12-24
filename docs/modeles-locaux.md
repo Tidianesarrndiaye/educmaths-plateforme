@@ -111,3 +111,41 @@ Documentation officielle : [démarrage](https://lmstudio.ai/docs/app/basics), [t
 ## À propos de l’entraînement
 
 Faire tourner un modèle localement signifie généralement **l’utiliser pour générer des réponses**, pas le réentraîner. Il ne mémorise pas ses conversations en modifiant automatiquement ses poids. Pour travailler avec ses propres cours, commencer par joindre les documents ou utiliser la recherche/RAG; l’entraînement ou le fine-tuning est une opération séparée, plus complexe et plus exigeante en matériel.
+
+## Utiliser un modèle local, TTS et Speech-to-Speech dans EducMaths (`EV-07` / `EV-17`)
+
+EducMaths intègre désormais un fournisseur **`local`** (compatible OpenAI, strictement restreint à `localhost`, `127.0.0.1` et `::1` côté serveur dans `outils/ai_proxy.py`), ainsi que des moteurs **Text-to-Speech (TTS)** et **Speech-to-Speech (S2S)** configurables dans **Réglages**.
+
+### 1. Fournisseur IA local (Ollama / LM Studio)
+1. Lance Ollama (`http://127.0.0.1:11434/v1`) ou LM Studio (`http://127.0.0.1:1234/v1` → *Developer → Start server*).
+2. Ouvre **Réglages → Fournisseur IA → Local (Ollama / LM Studio)**.
+3. Clique sur **Ollama** ou **LM Studio**, puis sur **↻ Détecter** pour choisir un modèle installé (ex. `qwen3:8b`, `gemma4:e4b`).
+4. Optionnel : coche **Autoriser le modèle local en secours automatique** pour que la chaîne de secours bascule en local si les API cloud sont indisponibles.
+
+### 2. Text-to-Speech (TTS) — local et API
+Dans **Réglages → Modèles vocaux**, choisis :
+- **Navigateur (`SpeechSynthesis`)** : gratuit, aucune installation requise, fonctionne hors ligne.
+- **Local serveur (`POST /api/tts/local`)** : détecte automatiquement dans cet ordre :
+  1. **Piper** (ex. binaire `piper` sur le `PATH` + chemin d’un modèle `.onnx` renseigné dans *Modèle Piper local*).
+  2. **Windows SAPI (`System.Speech.Synthesis`)** : disponible nativement sous Windows, aucune installation supplémentaire.
+  3. **espeak-ng / espeak** (si installé sur le `PATH`).
+- **Gemini TTS** (`gemini-2.5-flash-preview-tts`) : utilise ta clé API Gemini existante (retour PCM 24 kHz converti automatiquement en WAV).
+- **Groq TTS** (`canopylabs/orpheus-v1-english` via `POST /api/groq/tts`) : utilise ta clé API Groq existante.
+
+### 3. ASR local (Whisper / faster-whisper, optionnel)
+Pour activer la transcription vocale locale hors ligne dans l’interrogation orale (`POST /api/asr/local`) :
+```powershell
+uv pip install faster-whisper
+```
+Vérifier / retirer :
+```powershell
+uv pip show faster-whisper
+uv pip uninstall faster-whisper
+```
+Sans `faster-whisper` ni `whisper`, EducMaths répond proprement (`HTTP 501`) et reste utilisable avec le micro du navigateur ou les moteurs IA cloud.
+
+### 4. Speech-to-Speech (S2S)
+Dans **Cours → onglet 🎙 Oral → Mode Dialogue Speech-to-Speech** :
+- **Pipeline universel** : enchaîne `ASR → LLM (local Ollama/LM Studio ou cloud) → TTS (navigateur / local / Gemini / Groq)` — peut fonctionner **100 % hors ligne**.
+- **Gemini Live Speech-to-Speech** : dialogue audio bidirectionnel en streaming WebSocket (`gemini-2.5-flash-native-audio-preview-12-2025`, configurable dans Réglages).
+

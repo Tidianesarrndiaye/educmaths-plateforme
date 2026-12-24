@@ -96,6 +96,19 @@ def _get_rag_db_path():
     return RAG_DB_PATH
 
 
+CHAT_BACKUP_DIR = os.path.join(DATA_DIR, "chat_backups")
+_DEFAULT_CHAT_BACKUP_DIR = CHAT_BACKUP_DIR
+
+
+def _get_chat_backup_dir():
+    """Résout le dossier data/chat_backups/ en restant isolé si REPO_ROOT est patché (tests)."""
+    if CHAT_BACKUP_DIR != _DEFAULT_CHAT_BACKUP_DIR:
+        return CHAT_BACKUP_DIR
+    if REPO_ROOT != _DEFAULT_REPO_ROOT:
+        return os.path.join(REPO_ROOT, "data", "chat_backups")
+    return CHAT_BACKUP_DIR
+
+
 CONFIG_LOCAL_PATH = os.path.join(REPO_ROOT, "js", "config.local.js")
 _DEFAULT_CONFIG_LOCAL_PATH = CONFIG_LOCAL_PATH
 CONFIG_KEY_PROVIDERS = ("claude", "mistral", "nvidia", "groq", "gemini")
@@ -828,6 +841,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if parsed.path == "/api/rag/status":
             self._handle_rag_status(urllib.parse.parse_qs(parsed.query))
             return
+        if parsed.path == "/api/rag/graph":
+            self._handle_rag_graph(urllib.parse.parse_qs(parsed.query))
+            return
+        if parsed.path == "/api/local/models":
+            self._handle_local_models_proxy(urllib.parse.parse_qs(parsed.query))
+            return
+        if parsed.path == "/api/voice/status":
+            self._handle_voice_status()
+            return
         if parsed.path == "/api/library":
             self._handle_get_library(urllib.parse.parse_qs(parsed.query))
             return
@@ -842,6 +864,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return
         if parsed.path == "/api/dictation/chunks/read":
             self._handle_read_dictation_chunk(urllib.parse.parse_qs(parsed.query))
+            return
+        if parsed.path == "/api/chat/sessions/backup":
+            self._handle_get_chat_sessions_backup()
             return
         super().do_GET()
 
@@ -895,6 +920,18 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if parsed.path == "/api/groq/audio":
             self._handle_groq_audio_proxy()
             return
+        if parsed.path == "/api/groq/tts":
+            self._handle_groq_tts_proxy()
+            return
+        if parsed.path == "/api/local/chat":
+            self._handle_local_chat_proxy()
+            return
+        if parsed.path == "/api/tts/local":
+            self._handle_local_tts_proxy()
+            return
+        if parsed.path == "/api/asr/local":
+            self._handle_local_asr_proxy()
+            return
         if parsed.path == "/api/rag/search":
             self._handle_rag_search()
             return
@@ -913,6 +950,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if parsed.path == "/api/dictation/chunks/status":
             self._handle_status_dictation_chunk()
             return
+        if parsed.path == "/api/chat/sessions/backup":
+            self._handle_save_chat_sessions_backup()
+            return
         self.send_error(404, "Not found")
 
     def _relay_api_request(self, target_url, content_type, timeout=180, context_label="_relay_api_request", provider_label="API"):
@@ -925,6 +965,101 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self._relay_api_request(
             target_url, content_type, timeout=timeout, context_label=context_label, provider_label="NVIDIA",
         )
+
+    def _handle_get_chat_sessions_backup(self):
+        """Lit la sauvegarde locale des sessions de discussion (data/chat_backups/context_sessions.json)."""
+        backup_path = os.path.join(_get_chat_backup_dir(), "context_sessions.json")
+        if not os.path.isfile(backup_path):
+            self._send_json(200, {"exists": False, "sessions": [], "count": 0, "updatedAt": None})
+            return
+        try:
+            with open(backup_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            sessions = data.get("sessions", []) if isinstance(data, dict) else (data if isinstance(data, list) else [])
+            if not isinstance(sessions, list):
+                sessions = []
+            updated_at = data.get("updatedAt") if isinstance(data, dict) else None
+            self._send_json(200, {
+                "exists": True,
+                "sessions": sessions,
+                "count": len(sessions),
+                "updatedAt": updated_at,
+                "path": "data/chat_backups/context_sessions.json",
+            })
+        except Exception as exc:
+            logger.warning(f"{self.address_string()} - [_handle_get_chat_sessions_backup] Lecture impossible : {exc}")
+            self._send_json(500, {"ok": False, "error": str(exc)})
+
+    def _handle_save_chat_sessions_backup(self):
+        """Écrit de façon atomique la sauvegarde locale des sessions de discussion (avec rotation .prev.json)."""
+        try:
+            body = self._read_json_body()
+            sessions = body.get("sessions") if isinstance(body, dict) else None
+            if not isinstance(sessions, list):
+                raise ValueError("Le champ 'sessions' doit être un tableau JSON.")
+            allow_empty = bool(body.get("allowEmpty", False))
+            cleaned = [s for s in sessions if isinstance(s, dict) and s.get("id")]
+            payload_obj = {
+                "version": 1,
+                "app": "educmaths",
+                "updatedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                "count": len(cleaned),
+                "sessions": cleaned,
+            }
+            raw_bytes = json.dumps(payload_obj, ensure_ascii=False, indent=2).encode("utf-8")
+            if len(raw_bytes) > 20 * 1024 * 1024:
+                raise ValueError("Sauvegarde trop volumineuse (> 20 Mo).")
+        except Exception as exc:
+            logger.warning(f"{self.address_string()} - [_handle_save_chat_sessions_backup] Requête invalide : {exc}")
+            self._send_json(400, {"ok": False, "error": str(exc)})
+            return
+
+        backup_dir = _get_chat_backup_dir()
+        os.makedirs(backup_dir, exist_ok=True)
+        main_path = os.path.join(backup_dir, "context_sessions.json")
+        prev_path = os.path.join(backup_dir, "context_sessions.prev.json")
+
+        # Protège contre l'écrasement accidentel d'une sauvegarde non vide par un tableau vide
+        if os.path.isfile(main_path):
+            try:
+                with open(main_path, "r", encoding="utf-8") as f:
+                    old_data = json.load(f)
+                old_sessions = old_data.get("sessions", []) if isinstance(old_data, dict) else []
+                if old_sessions and not cleaned and not allow_empty:
+                    self._send_json(200, {
+                        "ok": True,
+                        "skipped": True,
+                        "reason": "Sauvegarde existante non vide préservée",
+                        "count": len(old_sessions),
+                    })
+                    return
+                if old_sessions:
+                    shutil.copy2(main_path, prev_path)
+            except Exception:
+                pass
+
+        tmp_path = f"{main_path}.tmp"
+        try:
+            with open(tmp_path, "wb") as f:
+                f.write(raw_bytes)
+            os.replace(tmp_path, main_path)
+        except Exception as exc:
+            if os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+            logger.error(f"{self.address_string()} - [_handle_save_chat_sessions_backup] Écriture impossible : {exc}")
+            self._send_json(500, {"ok": False, "error": str(exc)})
+            return
+
+        self._send_json(200, {
+            "ok": True,
+            "count": len(cleaned),
+            "updatedAt": payload_obj["updatedAt"],
+            "size": len(raw_bytes),
+            "path": "data/chat_backups/context_sessions.json",
+        })
 
     def _handle_nvidia_proxy(self):
         self._relay_nvidia_request(NVIDIA_ENDPOINT, "application/json", timeout=180, context_label="_handle_nvidia_proxy")
@@ -939,6 +1074,24 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def _handle_nvidia_audio_proxy(self):
         ai_proxy.handle_nvidia_audio_proxy(self, logger)
+
+    def _handle_local_models_proxy(self, query_params=None):
+        ai_proxy.handle_local_models_proxy(self, logger, query_params)
+
+    def _handle_local_chat_proxy(self):
+        ai_proxy.handle_local_chat_proxy(self, logger)
+
+    def _handle_groq_tts_proxy(self):
+        ai_proxy.handle_groq_tts_proxy(self, logger)
+
+    def _handle_voice_status(self):
+        ai_proxy.handle_voice_status(self, logger)
+
+    def _handle_local_tts_proxy(self):
+        ai_proxy.handle_local_tts_proxy(self, logger)
+
+    def _handle_local_asr_proxy(self):
+        ai_proxy.handle_local_asr_proxy(self, logger)
 
     def _handle_get_library(self, query_params):
         semester_id = (query_params.get("semester", [""])[0] or "").strip() or None
@@ -1753,6 +1906,39 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self._send_json(200, status)
         except Exception as exc:
             logger.error(f"{self.address_string()} - [_handle_rag_status] Erreur : {exc}")
+            self._send_json(500, {"ok": False, "error": str(exc)})
+
+    def _handle_rag_graph(self, query_params=None):
+        query_params = query_params or {}
+        semester_id = (query_params.get("semester", [""])[0] or "").strip() or None
+        raw_lib_dir = (query_params.get("libraryDir", [""])[0] or "").strip() or None
+        slug = (query_params.get("slug", [""])[0] or "").strip() or None
+        raw_max_nodes = (query_params.get("maxNodes", ["48"])[0] or "48").strip()
+        try:
+            max_nodes = max(4, min(int(raw_max_nodes), 120))
+        except ValueError:
+            max_nodes = 48
+        if slug:
+            try:
+                slug = _safe_segment(slug)
+            except ValueError as exc:
+                self.send_error(400, str(exc))
+                return
+        if raw_lib_dir and not workspace_config.is_safe_library_dir(raw_lib_dir):
+            self.send_error(400, "libraryDir invalide")
+            return
+        lib_dir = _resolve_library_dir(semester_id=semester_id, library_dir=raw_lib_dir) if (semester_id or raw_lib_dir) else None
+        try:
+            graph = rag_index.build_knowledge_graph(
+                _get_rag_db_path(),
+                semester_id=semester_id,
+                library_dir=lib_dir,
+                slug=slug,
+                max_nodes=max_nodes,
+            )
+            self._send_json(200, graph)
+        except Exception as exc:
+            logger.error(f"{self.address_string()} - [_handle_rag_graph] Erreur : {exc}")
             self._send_json(500, {"ok": False, "error": str(exc)})
 
     def _handle_rag_search(self):
