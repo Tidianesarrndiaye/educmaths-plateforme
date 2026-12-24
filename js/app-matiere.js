@@ -232,6 +232,174 @@ function ensureActiveTabVisible() {
   }
 }
 
+async function renderExams() {
+  const tabBtn = document.getElementById("tab-examens");
+  const list = document.getElementById("examens-list");
+  if (!tabBtn || !list) return;
+  tabBtn.hidden = false;
+
+  const isCloud = Boolean(window.EM_CLOUD_FILES?.isCloudMode && (await window.EM_CLOUD_FILES.isCloudMode()));
+  const semId = window.EM_WORKSPACE?.getActiveSemesterSync?.()?.id || "s7-2026-2027";
+  const lib = EM_DB.getSubjectLibrary(CURRENT_SLUG) || {};
+  const libExams = Array.isArray(lib.examStatements) ? lib.examStatements : [];
+  const libExamCorrections = Array.isArray(lib.examCorrections) ? lib.examCorrections : [];
+
+  const [subjectFiles, correctionFiles] = await Promise.all([
+    isCloud
+      ? window.EM_CLOUD.listCourseFiles(CURRENT_SLUG, "__exams__").catch(() => [])
+      : window.EM_CLOUD_FILES?.listLocalCourseFiles?.(CURRENT_SLUG, "__exams__").catch(() => []) || [],
+    isCloud
+      ? window.EM_CLOUD.listCourseFiles(CURRENT_SLUG, "__exam_corrections__").catch(() => [])
+      : window.EM_CLOUD_FILES?.listLocalCourseFiles?.(CURRENT_SLUG, "__exam_corrections__").catch(() => []) || [],
+  ]);
+
+  const buildSection = (sectionKey, title, subtitle, addLabel, libDocs, uploadedDocs) => {
+    const libHtml = libDocs.map((doc) => `
+      <div class="card doc-row-card" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
+        <div role="button" tabindex="0" class="doc-row-link" data-exam-lib-open="${EM_COMMON.escapeHtml(doc.file)}" style="flex:1; min-width:0; cursor:pointer;">
+          <div style="font-weight:600; font-size:14px;">${EM_COMMON.escapeHtml(doc.title || doc.file.split("/").pop())}</div>
+          <div style="font-size:12px; color:var(--muted); margin-top:2px;">${EM_COMMON.escapeHtml(doc.file.split("/").pop())}</div>
+        </div>
+        <button class="btn sm ghost" data-exam-lib-open="${EM_COMMON.escapeHtml(doc.file)}">▶ Lire</button>
+      </div>
+    `).join("");
+
+    const upHtml = uploadedDocs.map((f, idx) => {
+      const label = isCloud
+        ? (String(f.rel_path || "").split("/").pop() || "fichier")
+        : (f.name || String(f.file || "").split("/").pop() || "fichier");
+      const sz = isCloud ? f.size_bytes : f.size;
+      const szText = window.EM_CLOUD_FILES?.formatBytes ? window.EM_CLOUD_FILES.formatBytes(sz) : "";
+      return `
+        <div class="card doc-row-card" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
+          <div role="button" tabindex="0" class="doc-row-link" data-exam-open="${sectionKey}:${idx}" style="flex:1; min-width:0; cursor:pointer;">
+            <div style="font-weight:600; font-size:14px;">${EM_COMMON.escapeHtml(label)}</div>
+            <div style="font-size:12px; color:var(--muted); margin-top:2px;">${EM_COMMON.escapeHtml(szText)}</div>
+          </div>
+          <div style="display:flex; gap:8px; align-items:center; flex-shrink:0;">
+            <button type="button" class="btn sm ghost" data-exam-open="${sectionKey}:${idx}">▶ Lire</button>
+            <button type="button" class="btn sm ghost" data-exam-del="${sectionKey}:${idx}" title="Supprimer">🗑</button>
+          </div>
+        </div>
+      `;
+    }).join("");
+
+    const empty = !libHtml && !upHtml
+      ? `<div class="empty-state" style="padding:18px;">Aucun fichier dans cette section pour l’instant.</div>`
+      : "";
+
+    return `
+      <div class="card" style="display:flex; flex-direction:column; gap:10px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+          <div>
+            <h3 style="font-size:14.5px; margin:0;">${title}</h3>
+            <div style="font-size:12px; color:var(--muted); margin-top:2px;">${subtitle}</div>
+          </div>
+          <div>
+            <input type="file" id="exam-upload-input-${sectionKey}" accept=".pdf,.md,.txt,.png,.jpg,.jpeg,.webp,.svg" multiple style="display:none;" />
+            <button type="button" class="btn primary sm" data-exam-upload="${sectionKey}">${addLabel}</button>
+          </div>
+        </div>
+        ${libHtml}${upHtml}${empty}
+      </div>
+    `;
+  };
+
+  list.innerHTML =
+    buildSection(
+      "subject",
+      "📝 Sujets d’examens",
+      "Annales, partiels, examens finaux et rattrapages.",
+      "⬆ Ajouter un sujet",
+      libExams,
+      subjectFiles
+    ) +
+    buildSection(
+      "correction",
+      "✅ Corrigés d’examens",
+      "Corrections officielles, barèmes et fiches de résolution.",
+      "⬆ Ajouter un corrigé",
+      libExamCorrections,
+      correctionFiles
+    );
+
+  const courseIdFor = (sectionKey) => (sectionKey === "correction" ? "__exam_corrections__" : "__exams__");
+  const filesFor = (sectionKey) => (sectionKey === "correction" ? correctionFiles : subjectFiles);
+
+  list.querySelectorAll("[data-exam-lib-open]").forEach((el) => {
+    el.addEventListener("click", () => EM_COMMON.openLibraryFile(el.dataset.examLibOpen, undefined, { slug: CURRENT_SLUG }));
+  });
+
+  list.querySelectorAll("[data-exam-upload]").forEach((btn) => {
+    const key = btn.dataset.examUpload;
+    const input = list.querySelector(`#exam-upload-input-${key}`);
+    if (!input) return;
+    btn.addEventListener("click", () => input.click());
+    input.addEventListener("change", async () => {
+      const selected = Array.from(input.files || []);
+      if (!selected.length) return;
+      btn.disabled = true;
+      btn.textContent = "Envoi…";
+      try {
+        for (const f of selected) {
+          await window.EM_CLOUD_FILES.uploadCourseFile({
+            semesterId: semId,
+            subjectSlug: CURRENT_SLUG,
+            courseId: courseIdFor(key),
+            file: f,
+          });
+        }
+        EM_COMMON.toast("Examen ajouté ✅");
+      } catch (err) {
+        EM_COMMON.toast(`⚠️ ${err?.message || "Échec de l’ajout."}`, 5000);
+      } finally {
+        input.value = "";
+        await renderExams();
+      }
+    });
+  });
+
+  list.querySelectorAll("[data-exam-open]").forEach((el) => {
+    el.addEventListener("click", async () => {
+      const [key, idxStr] = el.dataset.examOpen.split(":");
+      const row = filesFor(key)[Number(idxStr)];
+      if (!row) return;
+      try {
+        await window.EM_CLOUD_FILES.openCourseFile(row);
+      } catch (err) {
+        EM_COMMON.toast(`⚠️ ${err?.message || "Ouverture impossible."}`);
+      }
+    });
+  });
+
+  list.querySelectorAll("[data-exam-del]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const [key, idxStr] = btn.dataset.examDel.split(":");
+      const idx = Number(idxStr);
+      const row = filesFor(key)[idx];
+      if (!row) return;
+      if (!confirm("Supprimer ce fichier d’examen ?")) return;
+      btn.disabled = true;
+      try {
+        if (isCloud) {
+          await window.EM_CLOUD_FILES.deleteCourseFile(row);
+        } else {
+          await window.EM_CLOUD_FILES.deleteLocalCourseFile({
+            subjectSlug: CURRENT_SLUG,
+            courseId: courseIdFor(key),
+            index: idx,
+          });
+        }
+        EM_COMMON.toast("Fichier supprimé 🗑");
+      } catch (err) {
+        EM_COMMON.toast(`⚠️ ${err?.message || "Suppression impossible."}`);
+      } finally {
+        await renderExams();
+      }
+    });
+  });
+}
+
 function renderTdCorrections() {
   const tabBtn = document.getElementById("tab-corrections");
   const list = document.getElementById("corrections-list");
@@ -401,6 +569,7 @@ async function refreshAll({ syncSidebar = true, reloadSidebarSubjects = true, se
   if (seq !== NAVIGATION_SEQ) return;
   renderTds();
   renderTdCorrections();
+  await renderExams();
   renderComplements();
   ensureActiveTabVisible();
   if (syncSidebar && SIDEBAR) {
