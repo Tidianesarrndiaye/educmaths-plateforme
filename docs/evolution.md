@@ -18,6 +18,7 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
 | `P1` | Prioritaire (impact fort sur le quotidien ou suite logique immédiate) |
 | `P2` | Utile (confort, révision ou productivité) |
 | `P3` | Exploration (confort avancé ou amélioration progressive) |
+| `Personnalisation` | Idées à forte valeur ajoutée / spécifiques à un déploiement établissement ou commercial (activables selon l’installation, non prioritaires pour le cœur produit) |
 
 ---
 
@@ -54,6 +55,8 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
 | `EV-25` | Mode dossier local dans le navigateur (sans compte, `showDirectoryPicker`) & mode hybride Cloud + Local | `À l'étude` | `P3` | `js/db.js`, `js/cloud-adapter.js`, `js/cloud-files.js` |
 | `EV-26` | Application bureau installable (Tauri) autour du frontend HTML/JS/CSS existant | `À l'étude` | `P3` | Packaging desktop (`src-tauri/`), accès disque natif, multi-OS |
 | `EV-27` | RAG v2 : dédoublonnage/fusion des extraits, diversité MMR, chunking parent-enfant et reranking | `À l'étude` | `P1` | `outils/rag_index.py`, `js/rag-client.js`, `js/app-assistant.js`, `js/context-chat.js` |
+| `EV-28` | Optimisation stockage Cloud (`halfvec`, images notes R2), purge RAG des semestres archivés & archive `.zip` de semestre réimportable | `À l'étude` | `P2` | `supabase/migrations/`, `js/db.js`, `js/cloud-files.js`, `js/app-reglages.js` |
+| `EV-29` | Déploiement école : bibliothèque commune de promo (admin + RAG partagé) & connecteurs de stockage établissement (ex. OneDrive / Microsoft 365) | `À l'étude` | `Personnalisation` | `supabase/migrations/`, `js/cloud-adapter.js`, `js/cloud-files.js`, `api/` |
 
 > [!NOTE]
 > `EV-15` à `EV-20` forment une **boucle d'apprentissage actif** complémentaire de `EV-03` (priorisation) et `EV-13` (RAG) : mesurer (`EV-19`), diagnostiquer (`EV-16`), ancrer (`EV-15`), réciter (`EV-17`) et guider (`EV-20`). `EV-21` prolonge les pistes locales `EV-07` et `EV-14`.
@@ -333,6 +336,27 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
   - Intégration **Tauri** (~5–10 Mo) autour des pages statiques actuelles, en remplaçant progressivement les appels à `outils/serveur.py` par des commandes natives Rust pour la lecture/écriture de fichiers.
   - Option future : embarquer un moteur de recherche local (SQLite FTS5) et garder la compatibilité avec le format de sauvegarde JSON / Cloud `EV-11`.
 - **Critères de validation** : Installation autonome sans Python sur Windows/macOS/Linux, ouverture native des dossiers locaux et synchronisation optionnelle avec un compte Cloud.
+
+### `EV-28` — Optimisation stockage Cloud (`halfvec`, images notes R2), purge RAG & archive `.zip` de semestre
+- **Statut** : `À l'étude` · **Priorité** : `P2`
+- **Contexte / besoin** : Sur le plan gratuit Supabase (500 Mo Postgres partagés entre tous les utilisateurs), les notes/résumés JSON pèsent très peu (~1–2 Mo/étudiant/semestre), tandis que les deux vrais facteurs de saturation sont les vecteurs `rag_chunks` (`vector(768)` + index HNSW) et les images intégrées en base64 dans `progress.cloudNotes`.
+- **Objectif** : Tenir confortablement une vingtaine d’utilisateurs (et plus) sur le socle cloud gratuit, et faciliter le passage d’un semestre à l’autre (ou le partage vers la promotion suivante) via une archive `.zip` organisée et réimportable.
+- **Pistes techniques** :
+  - **Images de notes vers R2** : remplacer l’encodage `data:` base64 de `EM_DB.uploadCourseNoteImage` en mode cloud par un upload direct vers Cloudflare R2 (`courses/<slug>/<course_id>/assets/...`).
+  - **Compression RAG `halfvec(768)`** : migrer `rag_chunks.embedding` de `vector(768)` (FP32) vers `halfvec(768)` (FP16, `pgvector >= 0.7`), divisant par ~2 la taille des vecteurs et de l’index HNSW sans perte perceptible de qualité de recherche.
+  - **Purge RAG des semestres archivés** : à l’archivage d’un semestre, proposer de supprimer ses lignes `rag_chunks` dans Postgres tout en conservant les fichiers dans R2 et l’export `.zip`.
+  - **Archive `.zip` de semestre organisée & réimportable** : exporter `<Semestre>/<Matière>/{cours/<Cours>/, td-tp/<TD>/, examens/<Examen>/, complements/<Complément>/}` (supports R2/locaux + notes `.md` + résumés `.md` + métadonnées JSON) et permettre son réimport direct dans le cloud pour les promotions suivantes.
+- **Critères de validation** : Aucune image base64 dans `app_records` en mode cloud, division par ~2 de la taille de `rag_chunks` vérifiée en SQL, et export/réimport `.zip` sans perte.
+
+### `EV-29` — Déploiement école : bibliothèque commune de promo (admin + RAG partagé) & stockage établissement (OneDrive / Microsoft 365)
+- **Statut** : `À l'étude` · **Priorité** : `Personnalisation`
+- **Contexte / besoin** : Pour un déploiement multi-utilisateurs au sein d’une école ou en offre commerciale (à la manière d’une plateforme pédagogique type Edunao), tous les étudiants d’une même promotion suivent en grande partie les mêmes cours officiels. Dupliquer ces mêmes supports et leur index RAG dans un cloud commun n’a pas de sens, et de nombreuses écoles fournissent déjà des espaces de stockage importants à leurs élèves (ex. Microsoft 365 / OneDrive ~100 Go par étudiant).
+- **Objectif** : Rendre configurable, selon l’installation, la séparation entre un **socle commun de promo** (publié par un administrateur) et l’**espace personnel** de chaque étudiant, avec possibilité d’utiliser le stockage déjà fourni par l’établissement.
+- **Pistes techniques** :
+  - **Bibliothèque commune de promo (option configurable)** : espace administrateur permettant de publier les matières, supports officiels et leurs `rag_chunks` partagés (lecture seule pour tous les inscrits de la promo), chaque étudiant conservant la liberté d’ajouter, masquer ou personnaliser ses propres cours, notes et fichiers par-dessus.
+  - **Connecteurs de stockage établissement** : étudier l’intégration OAuth/API **OneDrive / Microsoft Graph** (ou Google Drive) en alternative à Cloudflare R2 pour déléguer les fichiers personnels et supports lourds au quota déjà payé par l’école.
+  - **Configuration par déploiement** : piloter l’activation (solo vs promo partagée, R2 vs OneDrive) via configuration d’instance sans alourdir la version personnelle de base.
+- **Critères de validation** : Isolation stricte entre données communes (lecture seule étudiant) et données personnelles (RLS), zéro duplication inutile de supports/vecteurs communs en mode promo, et compatibilité totale avec le mode individuel existant.
 
 ---
 
