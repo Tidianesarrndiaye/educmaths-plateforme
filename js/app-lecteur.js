@@ -28,15 +28,116 @@ function encodePathSegments(src) {
   return String(src || "").split("/").map((seg) => encodeURIComponent(seg)).join("/");
 }
 
+const _createdBlobUrls = [];
+
+function trackBlobUrl(blobUrl) {
+  if (blobUrl) _createdBlobUrls.push(blobUrl);
+  return blobUrl;
+}
+
+function downloadFilenameFor(name, kind) {
+  const base = String(name || "document").trim() || "document";
+  if (kind === "pdf" && !/\.pdf$/i.test(base)) return `${base}.pdf`;
+  return base;
+}
+
+function formatFileSize(bytes) {
+  const n = Number(bytes) || 0;
+  if (n <= 0) return "";
+  if (n < 1024) return `${n} o`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1).replace(".", ",")} Ko`;
+  return `${(n / (1024 * 1024)).toFixed(2).replace(".", ",")} Mo`;
+}
+
+function canRenderInlinePdf() {
+  if (typeof navigator === "undefined") return true;
+  if (navigator.pdfViewerEnabled === false) return false;
+  // Chrome Android et certains navigateurs mobiles affichent un écran natif
+  // cassé (UUID du blob + bouton « Ouvrir ») à l'intérieur des <iframe>/<embed>.
+  if (/Android/i.test(navigator.userAgent || "")) return false;
+  return true;
+}
+
+function setHeaderFileActions(localUrl, name, { allowOpen = true, kind = "other" } = {}) {
+  const openBtn = document.getElementById("blob-open-btn");
+  const dlBtn = document.getElementById("download-btn");
+  if (openBtn) {
+    if (localUrl && allowOpen) {
+      openBtn.href = localUrl;
+      openBtn.hidden = false;
+    } else {
+      openBtn.removeAttribute("href");
+      openBtn.hidden = true;
+    }
+  }
+  if (dlBtn) {
+    if (localUrl) {
+      dlBtn.href = localUrl;
+      dlBtn.setAttribute("download", downloadFilenameFor(name, kind));
+      dlBtn.hidden = false;
+    } else {
+      dlBtn.removeAttribute("href");
+      dlBtn.hidden = true;
+    }
+  }
+}
+
+function isRemoteHttpUrl(url) {
+  return /^https?:\/\//i.test(String(url || ""));
+}
+
+function mountInlinePdf(box, targetUrl, safeName, useIframe) {
+  if (useIframe) {
+    box.innerHTML = `<iframe src="${EM_COMMON.escapeHtml(targetUrl)}" title="${safeName}"></iframe>`;
+  } else {
+    box.innerHTML = `<embed src="${EM_COMMON.escapeHtml(targetUrl)}" type="application/pdf" />`;
+  }
+}
+
+function mountMobilePdfCard(box, targetUrl, name, { sizeBytes = 0, useIframe = true } = {}) {
+  const fileName = downloadFilenameFor(name, "pdf");
+  const safeFileName = EM_COMMON.escapeHtml(fileName);
+  const safeTarget = EM_COMMON.escapeHtml(targetUrl);
+  const sizeLabel = formatFileSize(sizeBytes);
+  const metaText = sizeLabel
+    ? `PDF · ${sizeLabel} — L’aperçu intégré est limité sur ce navigateur mobile.`
+    : "L’aperçu intégré est limité sur ce navigateur mobile.";
+
+  box.innerHTML =
+    `<div class="pdf-mobile-wrap">` +
+      `<div class="pdf-mobile-card">` +
+        `<div class="pdf-mobile-icon" aria-hidden="true">PDF</div>` +
+        `<div class="pdf-mobile-title">${safeFileName}</div>` +
+        `<div class="pdf-mobile-meta">${EM_COMMON.escapeHtml(metaText)}</div>` +
+        `<div class="pdf-mobile-actions">` +
+          `<a class="btn primary" href="${safeTarget}" download="${safeFileName}">⬇ Télécharger le PDF</a>` +
+          `<a class="btn ghost" href="${safeTarget}" target="_blank" rel="noopener noreferrer">↗ Ouvrir</a>` +
+        `</div>` +
+        `<button type="button" class="pdf-mobile-preview-btn" id="pdf-force-inline-btn">Essayer l’aperçu intégré</button>` +
+      `</div>` +
+    `</div>`;
+
+  const inlineBtn = document.getElementById("pdf-force-inline-btn");
+  if (inlineBtn) {
+    inlineBtn.addEventListener("click", () => {
+      mountInlinePdf(box, targetUrl, safeFileName, useIframe);
+    });
+  }
+}
+
 function renderViewer(url, kind, name) {
   const box = document.getElementById("viewer-box");
   const safeUrl = EM_COMMON.escapeHtml(url);
   const safeName = EM_COMMON.escapeHtml(name);
+  const remote = isRemoteHttpUrl(url);
+  setHeaderFileActions(null, name, { kind });
+
   if (kind === "pdf") {
     box.innerHTML = `<div style="padding:40px; text-align:center; color:var(--muted);">Chargement de « ${safeName} »…</div>`;
-    // Pour les URLs distantes (Cloudflare R2), tente un fetch en blob afin
-    // d'afficher immédiatement la page 1 et de remonter clairement toute erreur HTTP.
-    if (/^https?:\/\//i.test(url)) {
+    const inlineSupported = canRenderInlinePdf();
+    // Pour les URLs distantes (Cloudflare R2), récupère le PDF en blob local afin
+    // d'afficher la page 1 dans le lecteur sans jamais exposer l'URL R2 signée.
+    if (remote) {
       fetch(url)
         .then(async (res) => {
           if (!res.ok) {
@@ -47,45 +148,89 @@ function renderViewer(url, kind, name) {
           const pdfBlob = blob.type && /pdf/i.test(blob.type)
             ? blob
             : new Blob([blob], { type: "application/pdf" });
-          const blobUrl = URL.createObjectURL(pdfBlob);
-          box.innerHTML = `<iframe src="${EM_COMMON.escapeHtml(blobUrl)}" title="${safeName}"></iframe>`;
+          const blobUrl = trackBlobUrl(URL.createObjectURL(pdfBlob));
+          setHeaderFileActions(blobUrl, name, { allowOpen: true, kind: "pdf" });
+          if (inlineSupported) {
+            mountInlinePdf(box, blobUrl, safeName, true);
+          } else {
+            mountMobilePdfCard(box, blobUrl, name, { sizeBytes: pdfBlob.size, useIframe: true });
+          }
         })
         .catch((err) => {
-          // Si c'est un blocage CORS (pas un 403/404 HTTP), repli sur <embed> direct.
           if (/^HTTP \d+/i.test(String(err?.message || ""))) {
-            box.innerHTML =
-              `<div style="padding:40px; text-align:center; color:var(--muted);">Impossible de charger « ${safeName} » (${EM_COMMON.escapeHtml(err.message)}).<br>` +
-              `<a class="btn sm" href="${safeUrl}" target="_blank" rel="noopener noreferrer" style="margin-top:12px; display:inline-flex;">↗ Ouvrir nativement</a></div>`;
+            showError(`Impossible de charger « ${name} » (${err.message}).`);
           } else {
+            // Repli CORS : affichage intégré dans lecteur.html (l'URL de l'onglet reste propre).
             box.innerHTML = `<embed src="${safeUrl}" type="application/pdf" />`;
           }
         });
     } else {
-      box.innerHTML = `<embed src="${safeUrl}" type="application/pdf" />`;
+      setHeaderFileActions(url, name, { allowOpen: true, kind: "pdf" });
+      if (inlineSupported) {
+        mountInlinePdf(box, url, safeName, false);
+      } else {
+        mountMobilePdfCard(box, url, name, { useIframe: false });
+      }
     }
   } else if (kind === "image") {
-    box.innerHTML = "";
-    const wrap = document.createElement("div");
-    wrap.style.cssText = "width:100%; height:100%; display:flex; align-items:center; justify-content:center; overflow:auto; padding:12px; box-sizing:border-box;";
-    const img = document.createElement("img");
-    img.src = url;
-    img.alt = name;
-    img.style.cssText = "max-width:100%; max-height:100%; object-fit:contain; display:block;";
-    img.onerror = () => {
-      box.innerHTML =
-        `<div style="padding:40px; text-align:center; color:var(--muted);">Impossible d’afficher l’image « ${safeName} » dans le lecteur.<br>` +
-        `<a class="btn sm" href="${safeUrl}" target="_blank" rel="noopener noreferrer" style="margin-top:12px; display:inline-flex;">↗ Ouvrir dans le navigateur</a></div>`;
+    const mountImg = (imgSrc, isLocal) => {
+      box.innerHTML = "";
+      if (isLocal) setHeaderFileActions(imgSrc, name, { allowOpen: true, kind: "image" });
+      const wrap = document.createElement("div");
+      wrap.style.cssText = "width:100%; height:100%; display:flex; align-items:center; justify-content:center; overflow:auto; padding:12px; box-sizing:border-box;";
+      const img = document.createElement("img");
+      img.src = imgSrc;
+      img.alt = name;
+      img.style.cssText = "max-width:100%; max-height:100%; object-fit:contain; display:block;";
+      img.onerror = () => {
+        showError(`Impossible d’afficher l’image « ${name} » dans le lecteur.`);
+      };
+      wrap.appendChild(img);
+      box.appendChild(wrap);
     };
-    wrap.appendChild(img);
-    box.appendChild(wrap);
+    if (remote) {
+      box.innerHTML = `<div style="padding:40px; text-align:center; color:var(--muted);">Chargement de « ${safeName} »…</div>`;
+      fetch(url)
+        .then(async (res) => {
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const blob = await res.blob();
+          const blobUrl = trackBlobUrl(URL.createObjectURL(blob));
+          mountImg(blobUrl, true);
+        })
+        .catch((err) => {
+          if (/^HTTP \d+/i.test(String(err?.message || ""))) {
+            showError(`Impossible d’afficher l’image « ${name} » (${err.message}).`);
+          } else {
+            mountImg(url, false);
+          }
+        });
+    } else {
+      mountImg(url, true);
+    }
   } else if (kind === "text") {
     fetch(url).then((r) => {
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       return r.text();
     }).then((txt) => {
+      const textBlobUrl = trackBlobUrl(URL.createObjectURL(new Blob([txt], { type: "text/plain;charset=utf-8" })));
+      setHeaderFileActions(textBlobUrl, name, { allowOpen: false });
       box.innerHTML = `<pre style="width:100%; height:100%; margin:0; padding:24px; overflow:auto; white-space:pre-wrap; font-size:14px; box-sizing:border-box;">${EM_COMMON.escapeHtml(txt)}</pre>`;
     }).catch(() => showError(`Impossible de lire "${name}".`));
+  } else if (remote) {
+    box.innerHTML = `<div style="padding:40px; text-align:center; color:var(--muted);">Préparation du téléchargement de « ${safeName} »…</div>`;
+    fetch(url)
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const blob = await res.blob();
+        const blobUrl = trackBlobUrl(URL.createObjectURL(blob));
+        setHeaderFileActions(blobUrl, name, { allowOpen: false });
+        box.innerHTML =
+          `<div style="padding:40px; text-align:center;">Format non prévisualisable dans le navigateur.<br>` +
+          `<a class="btn sm" href="${EM_COMMON.escapeHtml(blobUrl)}" download="${safeName}" style="margin-top:12px; display:inline-flex;">⬇ Télécharger "${safeName}"</a></div>`;
+      })
+      .catch(() => showError(`Format non prévisualisable et téléchargement impossible pour "${name}".`));
   } else {
+    setHeaderFileActions(url, name, { allowOpen: false });
     box.innerHTML =
       `<div style="padding:40px; text-align:center;">Format non prévisualisable dans le navigateur.<br>` +
       `<a class="btn sm" href="${safeUrl}" download="${safeName}" style="margin-top:12px; display:inline-flex;">Télécharger "${safeName}"</a></div>`;
@@ -119,6 +264,12 @@ function renderViewer(url, kind, name) {
       }
     }, 120);
   });
+  window.addEventListener("beforeunload", () => {
+    while (_createdBlobUrls.length) {
+      try { URL.revokeObjectURL(_createdBlobUrls.pop()); } catch (_) { /* ignore */ }
+    }
+  });
+
   document.getElementById("fullscreen-btn").addEventListener("click", () => {
     if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
     else document.exitFullscreen();
@@ -162,11 +313,13 @@ function renderViewer(url, kind, name) {
           return;
         }
         const clean = src.replace(/^\/+/, "").replace(/\\/g, "/");
+        const rawSem = qsl("sem");
+        const safeSem = rawSem && /^[a-zA-Z0-9._-]+$/.test(rawSem) ? rawSem : "";
         const sem = window.EM_WORKSPACE?.getActiveSemesterSync?.();
-        const semId = sem?.id || "s7-2026-2027";
+        const semId = safeSem || sem?.id || "s7-2026-2027";
         const libDir = String(sem?.libraryDir || "S7-2026-2027").replace(/^\/+|\/+$/g, "");
         let rel = clean;
-        if (libDir && rel.toLowerCase().startsWith(libDir.toLowerCase() + "/")) {
+        if (!safeSem && libDir && rel.toLowerCase().startsWith(libDir.toLowerCase() + "/")) {
           rel = rel.slice(libDir.length + 1);
         }
         const key = `users/${session.user.id}/${semId}/${rel}`;

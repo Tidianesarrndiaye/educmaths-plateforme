@@ -286,6 +286,12 @@
     if (!src || !src.relPath) return null;
     const rel = String(src.relPath);
     if (rel.toLowerCase().endsWith(".pdf")) {
+      if (typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.()) {
+        const name = rel.split("/").pop() || "Document.pdf";
+        const params = new URLSearchParams({ src: rel, kind: "pdf", name });
+        if (src.subjectSlug) params.set("slug", src.subjectSlug);
+        return `lecteur.html?${params.toString()}`;
+      }
       const pageSuffix = src.page ? `#page=${encodeURIComponent(src.page)}` : "";
       return `${encodeURI(rel)}${pageSuffix}`;
     }
@@ -313,7 +319,7 @@
       chip.className = "rag-source-chip";
       if (href) {
         chip.href = href;
-        if (href.toLowerCase().includes(".pdf")) {
+        if (href.toLowerCase().includes(".pdf") || href.startsWith("lecteur.html")) {
           chip.target = "_blank";
           chip.rel = "noopener";
           chip.setAttribute("data-no-spa", "true");

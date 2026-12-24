@@ -114,4 +114,154 @@ assert.strictEqual(restored.stores.subjects[0].name, "Recherche Opérationnelle"
 assert.strictEqual(restored.stores.progress[0].key, "ro::cm1");
 assert.strictEqual(restored.stores.flashcards[0].id, "fc-1");
 
-console.log("cloud-adapter.test.js: OK");
+// 3. Ouverture des fichiers cloud : nouvel onglet via lecteur.html (URL propre, sans URL R2 brute)
+{
+  const opened = [];
+  let redirectedTo = null;
+  let blockPopup = false;
+  let lastOpenedWin = null;
+  let signedUrlCalls = 0;
+
+  const commonCode = fs.readFileSync(path.join(__dirname, "..", "js", "common.js"), "utf8");
+  const cloudFilesCode = fs.readFileSync(path.join(__dirname, "..", "js", "cloud-files.js"), "utf8");
+
+  const docStub = {
+    readyState: "complete",
+    documentElement: { setAttribute() {}, removeAttribute() {}, getAttribute() { return null; } },
+    body: { appendChild() {} },
+    addEventListener() {},
+    getElementById() { return null; },
+    createElement() { return { style: {}, classList: { add() {}, remove() {} }, appendChild() {}, setAttribute() {}, remove() {} }; },
+    querySelectorAll() { return []; },
+  };
+  const winCtx = {
+    console,
+    Date,
+    Math,
+    JSON,
+    Object,
+    Array,
+    String,
+    Number,
+    Boolean,
+    Promise,
+    Set,
+    Map,
+    URLSearchParams,
+    RegExp,
+    encodeURI,
+    encodeURIComponent,
+    decodeURI,
+    decodeURIComponent,
+    setTimeout,
+    clearTimeout,
+    localStorage: {
+      getItem() { return null; },
+      setItem() {},
+      removeItem() {},
+    },
+    location: {
+      hostname: "educmaths.example.com",
+      protocol: "https:",
+      search: "",
+      get href() { return redirectedTo || "https://educmaths.example.com/cours.html"; },
+      set href(v) { redirectedTo = v; },
+    },
+    open(url, target, features) {
+      opened.push({ url, target, features });
+      if (blockPopup) return null;
+      lastOpenedWin = { opener: winCtx, closed: false, location: { replace() {} } };
+      return lastOpenedWin;
+    },
+    document: docStub,
+    EM_CLOUD: {
+      isEnabled: () => true,
+      getSession: () => ({ user: { id: "user-uuid-99" } }),
+      getSignedR2Url: async () => { signedUrlCalls++; return "https://acc.r2.cloudflarestorage.com/bucket/signed?X-Amz-Signature=deadbeef"; },
+    },
+    EM_WORKSPACE: {
+      getActiveSemesterSync: () => ({ id: "s7-2026-2027", libraryDir: "S7-2026-2027" }),
+    },
+  };
+  winCtx.window = winCtx;
+  winCtx.globalThis = winCtx;
+  vm.runInNewContext(commonCode, winCtx, { filename: "common.js" });
+  vm.runInNewContext(cloudFilesCode, winCtx, { filename: "cloud-files.js" });
+
+  // 3a. buildReaderUrlForR2Key génère une URL interne propre sans UUID ni signature R2
+  const cleanUrl = winCtx.EM_COMMON.buildReaderUrlForR2Key(
+    "users/user-uuid-99/s7-2026-2027/courses/projet/rb/Rapport.PDF",
+    { kind: "pdf", name: "Rapport.PDF", slug: "projet", courseId: "rb" }
+  );
+  assert.ok(cleanUrl.startsWith("lecteur.html?"), "Doit pointer vers lecteur.html");
+  assert.ok(!cleanUrl.includes("r2.cloudflarestorage.com"), "Ne doit jamais exposer r2.cloudflarestorage.com");
+  assert.ok(!cleanUrl.includes("X-Amz-Signature"), "Ne doit jamais exposer de signature R2");
+  assert.ok(!cleanUrl.includes("user-uuid-99"), "Ne doit pas exposer l'UUID utilisateur dans l'URL");
+  const cleanParams = new URLSearchParams(cleanUrl.split("?")[1]);
+  assert.strictEqual(cleanParams.get("src"), "courses/projet/rb/Rapport.PDF");
+  assert.strictEqual(cleanParams.get("sem"), null, "sem omis pour le semestre actif");
+  assert.strictEqual(cleanParams.get("kind"), "pdf");
+  assert.strictEqual(cleanParams.get("name"), "Rapport.PDF");
+
+  // 3b. Autre semestre : conserve ?sem=...
+  const otherSemUrl = winCtx.EM_COMMON.buildReaderUrlForR2Key(
+    "users/user-uuid-99/s8-2026-2027/Algebre/CM1.pdf",
+    { kind: "pdf", name: "CM1.pdf" }
+  );
+  assert.strictEqual(new URLSearchParams(otherSemUrl.split("?")[1]).get("sem"), "s8-2026-2027");
+
+  // 3c. openLibraryFile en cloud : ouvre un nouvel onglet sur lecteur.html sans noopener en 3e arg
+  winCtx.EM_COMMON.openLibraryFile("S7-2026-2027/RO/Cours1.pdf", "Cours 1", { slug: "ro", courseId: "c1" });
+  assert.strictEqual(opened.length, 1);
+  assert.strictEqual(opened[0].target, "_blank");
+  assert.strictEqual(opened[0].features, undefined, "Ne doit pas passer noopener qui force window.open à retourner null");
+  assert.strictEqual(lastOpenedWin.opener, null, "opener doit être remis à null après ouverture");
+  assert.ok(opened[0].url.startsWith("lecteur.html?src=RO%2FCours1.pdf"));
+  assert.strictEqual(signedUrlCalls, 0, "openLibraryFile ne doit pas rediriger vers une URL R2 signée");
+  assert.strictEqual(redirectedTo, null, "Ne doit pas modifier l'onglet courant quand le nouvel onglet s'ouvre");
+
+  // 3d. Repli si le navigateur bloque le nouvel onglet : lecteur.html interne (jamais URL R2)
+  blockPopup = true;
+  winCtx.EM_COMMON.openLibraryFile("S7-2026-2027/RO/Cours2.pdf", "Cours 2", { slug: "ro", courseId: "c2" });
+  assert.ok(redirectedTo && redirectedTo.startsWith("lecteur.html?src=RO%2FCours2.pdf"), "Repli attendu sur lecteur.html");
+  assert.ok(!redirectedTo.includes("r2.cloudflarestorage.com"));
+  assert.strictEqual(signedUrlCalls, 0);
+
+  // 3e. openCourseFile (EM_CLOUD_FILES) suit exactement le même comportement
+  (async () => {
+    blockPopup = false;
+    redirectedTo = null;
+    opened.length = 0;
+    await winCtx.EM_CLOUD_FILES.openCourseFile({
+      r2_key: "users/user-uuid-99/s7-2026-2027/courses/projet/rb/Recherche_bibliographique_Groupe28_v2_1_.PDF",
+      rel_path: "courses/projet/rb/Recherche_bibliographique_Groupe28_v2_1_.PDF",
+      subject_slug: "projet",
+      course_id: "rb",
+    });
+    assert.strictEqual(opened.length, 1);
+    assert.strictEqual(opened[0].target, "_blank");
+    assert.ok(opened[0].url.startsWith("lecteur.html?src="));
+    assert.ok(!opened[0].url.includes("r2.cloudflarestorage.com"));
+    assert.ok(!opened[0].url.includes("X-Amz-"));
+    assert.strictEqual(signedUrlCalls, 0, "openCourseFile ne doit plus rediriger directement vers R2");
+
+    blockPopup = true;
+    await winCtx.EM_CLOUD_FILES.openCourseFile({
+      r2_key: "users/user-uuid-99/s7-2026-2027/courses/projet/rb/TD1.pdf",
+      rel_path: "courses/projet/rb/TD1.pdf",
+    });
+    assert.ok(redirectedTo && redirectedTo.startsWith("lecteur.html?src=courses%2Fprojet%2Frb%2FTD1.pdf"));
+    assert.ok(!redirectedTo.includes("r2.cloudflarestorage.com"));
+
+    // 3f. Liens markdown en mode cloud : restent sur le même onglet, via lecteur.html (pas de 404 sur Vercel)
+    const mdHtml = winCtx.EM_COMMON.renderMarkdown("[TD 1](S7-2026-2027/RO/TD1.pdf)");
+    assert.ok(mdHtml.includes('href="lecteur.html?src=S7-2026-2027%2FRO%2FTD1.pdf'));
+    assert.ok(!mdHtml.includes('target="_blank"'), "Les liens Markdown restent sur le même onglet");
+    assert.ok(mdHtml.includes('data-no-spa="true"'));
+
+    console.log("cloud-adapter.test.js: OK");
+  })().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}

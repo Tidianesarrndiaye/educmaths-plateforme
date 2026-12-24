@@ -136,14 +136,47 @@
     return true;
   }
 
-  function openLocalCourseFile(att) {
+  async function openLocalCourseFile(att) {
     if (!att) return;
     if (att.file && typeof att.file === "string") {
-      root.open(`/${att.file.replace(/^\/+/, "")}`, "_blank", "noopener,noreferrer");
+      if (root.EM_COMMON?.openLibraryFile) {
+        root.EM_COMMON.openLibraryFile(att.file, att.name || undefined);
+        return;
+      }
+      const clean = `/${att.file.replace(/^\/+/, "")}`;
+      const win = root.open(clean, "_blank");
+      if (win) {
+        try { win.opener = null; } catch (_) { /* ignore */ }
+      } else {
+        const name = att.name || att.file.split("/").pop() || "Document";
+        const kind = root.EM_COMMON?.fileKindFromExt?.(name) || "other";
+        root.location.href = `lecteur.html?src=${encodeURIComponent(att.file.replace(/^\/+/, ""))}&kind=${encodeURIComponent(kind)}&name=${encodeURIComponent(name)}`;
+      }
       return;
     }
     if (att.data) {
+      const name = att.name || "Document";
       const mime = att.mime || "application/octet-stream";
+      const kind = mime.startsWith("image/")
+        ? "image"
+        : mime === "application/pdf"
+          ? "pdf"
+          : (root.EM_COMMON?.fileKindFromExt?.(name) || "other");
+      if (root.EM_DB?.putViewerTransfer) {
+        const id = await root.EM_DB.putViewerTransfer({ name, mime, data: att.data });
+        const readerUrl = `lecteur.html?${new URLSearchParams({ transferId: id, kind, name }).toString()}`;
+        if (root.EM_COMMON?.openInNewTabOrReader) {
+          root.EM_COMMON.openInNewTabOrReader(readerUrl, readerUrl);
+        } else {
+          const win = root.open(readerUrl, "_blank");
+          if (win) {
+            try { win.opener = null; } catch (_) { /* ignore */ }
+          } else {
+            root.location.href = readerUrl;
+          }
+        }
+        return;
+      }
       root.open(`data:${mime};base64,${att.data}`, "_blank", "noopener,noreferrer");
     }
   }
@@ -209,7 +242,7 @@
 
   async function openCourseFile(fileRow) {
     if (!fileRow?.r2_key) {
-      openLocalCourseFile(fileRow);
+      await openLocalCourseFile(fileRow);
       return;
     }
     const name = String(fileRow.rel_path || "").split("/").pop() || "Document";
@@ -221,34 +254,32 @@
         : [".md", ".txt"].includes(ext)
           ? "text"
           : "other";
-    // Formats natifs (PDF, images, texte) : ouverture directe dans le lecteur du navigateur
-    if (kind === "pdf" || kind === "image" || kind === "text") {
-      const win = root.open("", "_blank");
-      if (win) {
-        try {
-          win.document.title = name;
-          win.document.body.innerHTML = "<p style='font-family:system-ui,sans-serif;padding:24px;color:#334155;'>Chargement du fichier…</p>";
-        } catch (_) { /* ignore */ }
-      }
-      try {
-        const url = await root.EM_CLOUD.getSignedR2Url(fileRow.r2_key, "get");
-        if (win && !win.closed) {
-          win.opener = null;
-          win.location.replace(url);
-        } else {
-          root.location.href = url;
-        }
-      } catch (err) {
-        if (win && !win.closed) win.close();
-        throw err;
-      }
+    // Ouvre toujours dans un nouvel onglet via lecteur.html (URL interne propre,
+    // sans jamais exposer l'URL R2 signée brute ni écraser l'onglet courant).
+    // Si le navigateur bloque l'ouverture du nouvel onglet, repli sur lecteur.html.
+    const readerUrl = root.EM_COMMON?.buildReaderUrlForR2Key
+      ? root.EM_COMMON.buildReaderUrlForR2Key(fileRow.r2_key, {
+          kind,
+          name,
+          slug: fileRow.subject_slug || "",
+          courseId: fileRow.course_id || "",
+        })
+      : (() => {
+          const params = new URLSearchParams({ r2: fileRow.r2_key, kind, name });
+          if (fileRow.subject_slug) params.set("slug", fileRow.subject_slug);
+          if (fileRow.course_id) params.set("cid", fileRow.course_id);
+          return `lecteur.html?${params.toString()}`;
+        })();
+    if (root.EM_COMMON?.openInNewTabOrReader) {
+      root.EM_COMMON.openInNewTabOrReader(readerUrl, readerUrl);
       return;
     }
-    // Repli sur lecteur.html uniquement pour les autres formats
-    const params = new URLSearchParams({ r2: fileRow.r2_key, kind, name });
-    if (fileRow.subject_slug) params.set("slug", fileRow.subject_slug);
-    if (fileRow.course_id) params.set("cid", fileRow.course_id);
-    root.open(`lecteur.html?${params.toString()}`, "_blank");
+    const win = root.open(readerUrl, "_blank");
+    if (win) {
+      try { win.opener = null; } catch (_) { /* ignore */ }
+    } else {
+      root.location.href = readerUrl;
+    }
   }
 
   async function deleteCourseFile(fileRow) {

@@ -1316,7 +1316,8 @@ function libraryViewerHref(url, fallbackKind = "image", label = "") {
     : ["png", "jpg", "jpeg", "gif", "webp", "svg"].includes(ext) ? "image"
     : ["md", "txt"].includes(ext) ? "text"
     : fallbackKind;
-  if (isBrowserNativeKind(kind)) {
+  const cloudActive = typeof window !== "undefined" && Boolean(window.EM_CLOUD?.isEnabled?.());
+  if (!cloudActive && isBrowserNativeKind(kind)) {
     return encodeLibraryPath(decoded);
   }
   const name = label || decoded.split("/").pop() || "Document";
@@ -1337,7 +1338,7 @@ function inlineMd(text) {
       if (isSafeLibraryPath(url)) {
         const viewerHref = libraryViewerHref(url, "image", alt);
         return keep(
-          `<a class="md-image-link" href="${viewerHref}" target="_blank" rel="noopener noreferrer" data-no-spa="true" title="Ouvrir l’image dans le lecteur">` +
+          `<a class="md-image-link" href="${viewerHref}" data-no-spa="true" title="Ouvrir l’image dans le lecteur">` +
           `<img class="md-inline-img" src="${url}" alt="${alt}" loading="lazy" /></a>`
         );
       }
@@ -1352,7 +1353,7 @@ function inlineMd(text) {
     .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (match, label, url) => {
       if (isSafeLibraryPath(url)) {
         const viewerHref = libraryViewerHref(url, "other", label);
-        return keep(`<a href="${viewerHref}" target="_blank" rel="noopener noreferrer" data-no-spa="true">${label}</a>`);
+        return keep(`<a href="${viewerHref}" data-no-spa="true">${label}</a>`);
       }
       if (!/^(?:https?:\/\/|mailto:)/i.test(url)) return match;
       return `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`;
@@ -1524,7 +1525,7 @@ function renderMarkdown(raw) {
         closeQuote();
         const label = imgAlt.trim() ? `Image · ${safeAlt}` : "Image";
         const linkHtml = safeLib
-          ? `<a class="md-image-link" href="${libraryViewerHref(safeUrl, "image", safeAlt)}" target="_blank" rel="noopener noreferrer" data-no-spa="true" title="Ouvrir l’image dans le lecteur">` +
+          ? `<a class="md-image-link" href="${libraryViewerHref(safeUrl, "image", safeAlt)}" data-no-spa="true" title="Ouvrir l’image dans le lecteur">` +
             `<img class="md-inline-img" src="${safeUrl}" alt="${safeAlt}" loading="lazy" /></a>`
           : `<a class="md-image-link" href="${safeUrl}" target="_blank" rel="noopener noreferrer">` +
             `<img class="md-inline-img" src="${safeUrl}" alt="${safeAlt}" loading="lazy" /></a>`;
@@ -1651,52 +1652,70 @@ function resolveCloudR2Key(filePath) {
   return `users/${session.user.id}/${semId}/${rel}`;
 }
 
+function buildReaderUrlForR2Key(r2Key, { kind = "other", name = "Document", slug = "", courseId = "" } = {}) {
+  const params = new URLSearchParams();
+  const raw = String(r2Key || "");
+  const match = raw.match(/^users\/[^/]+\/([^/]+)\/(.+)$/);
+  if (match && /^[a-zA-Z0-9._-]+$/.test(match[1]) && !match[2].includes("..")) {
+    const keySem = match[1];
+    const relPath = match[2];
+    const activeSem = typeof window !== "undefined" ? window.EM_WORKSPACE?.getActiveSemesterSync?.()?.id : "";
+    params.set("src", relPath);
+    if (keySem && keySem !== activeSem) params.set("sem", keySem);
+  } else {
+    params.set("r2", raw);
+  }
+  params.set("kind", kind);
+  params.set("name", name);
+  if (slug) params.set("slug", slug);
+  if (slug && courseId) params.set("cid", courseId);
+  return `lecteur.html?${params.toString()}`;
+}
+
+function openInNewTabOrReader(targetUrl, fallbackReaderUrl) {
+  const readerUrl = fallbackReaderUrl || targetUrl;
+  let win = null;
+  try {
+    // Ne pas passer "noopener" en 3e argument : selon la spec HTML cela force
+    // window.open() à retourner null même quand l'onglet s'est bien ouvert.
+    win = window.open(targetUrl, "_blank");
+  } catch (_) {
+    win = null;
+  }
+  if (win) {
+    try { win.opener = null; } catch (_) { /* ignore */ }
+    return true;
+  }
+  // Le navigateur n'a pas pu ouvrir de nouvel onglet : repli sur le lecteur
+  // interne EducMaths (URL propre, jamais d'URL R2 signée brute).
+  window.location.href = readerUrl;
+  return false;
+}
+
 function openLibraryFile(filePath, title, ctx) {
   const kind = fileKindFromExt(filePath);
   const name = title || filePath.split("/").pop().replace(/\.[^.]+$/, "");
   const r2Key = resolveCloudR2Key(filePath);
   if (r2Key) {
-    // Priorité au lecteur natif du navigateur (indispensable sur mobile Chrome) :
-    // on ouvre l'onglet de façon synchrone pour éviter les blocages popup.
-    if (isBrowserNativeKind(kind)) {
-      const win = window.open("", "_blank");
-      if (win) {
-        try {
-          win.document.title = name;
-          win.document.body.innerHTML = "<p style='font-family:system-ui,sans-serif;padding:24px;color:#334155;'>Chargement du fichier…</p>";
-        } catch (_) { /* ignore */ }
-      }
-      window.EM_CLOUD.getSignedR2Url(r2Key, "get")
-        .then((url) => {
-          if (win && !win.closed) {
-            win.opener = null;
-            win.location.replace(url);
-          } else {
-            window.location.href = url;
-          }
-        })
-        .catch((err) => {
-          if (win && !win.closed) win.close();
-          toast(`⚠️ ${err?.message || "Impossible d'ouvrir le fichier cloud."}`, 5000);
-        });
-      return;
-    }
-    // Repli sur lecteur.html pour les formats non natifs
-    const params = new URLSearchParams({ r2: r2Key, kind, name });
-    if (ctx && ctx.slug) params.set("slug", ctx.slug);
-    if (ctx && ctx.slug && ctx.courseId) params.set("cid", ctx.courseId);
-    window.open(`lecteur.html?${params.toString()}`, "_blank");
-    return;
-  }
-  if (isBrowserNativeKind(kind)) {
-    window.open(encodeLibraryPath(filePath), "_blank");
+    const readerUrl = buildReaderUrlForR2Key(r2Key, {
+      kind,
+      name,
+      slug: ctx && ctx.slug ? ctx.slug : "",
+      courseId: ctx && ctx.courseId ? ctx.courseId : "",
+    });
+    openInNewTabOrReader(readerUrl, readerUrl);
     return;
   }
   const params = new URLSearchParams({ src: filePath, kind, name });
   // Matière (et cours si précisé) : le lecteur en tire son favicon.
   if (ctx && ctx.slug) params.set("slug", ctx.slug);
   if (ctx && ctx.slug && ctx.courseId) params.set("cid", ctx.courseId);
-  window.open(`lecteur.html?${params.toString()}`, "_blank");
+  const readerUrl = `lecteur.html?${params.toString()}`;
+  if (isBrowserNativeKind(kind)) {
+    openInNewTabOrReader(encodeLibraryPath(filePath), readerUrl);
+    return;
+  }
+  openInNewTabOrReader(readerUrl, readerUrl);
 }
 
 /* ---------- Favicon par matière / par cours ----------
@@ -2269,7 +2288,7 @@ window.EM_COMMON = {
   toast, fmtDate, escapeHtml, slugify, toggleTheme, renderMarkdown, renderMath, renderAiText,
   LATEX_INSTRUCTION, READER_FORMAT_INSTRUCTION, DIAGRAM_INSTRUCTION, DIAGRAM_FORMAT_INSTRUCTION, firstUnusedColor,
   activateTab, initTabs,
-  fileKindFromExt, fetchLibraryFileBlock, openLibraryFile, subjectInitials, courseBadge, setFavicon, resetFavicon,
+  fileKindFromExt, fetchLibraryFileBlock, openLibraryFile, buildReaderUrlForR2Key, openInNewTabOrReader, subjectInitials, courseBadge, setFavicon, resetFavicon,
   API_KEY_PROVIDERS, maskApiKey, computeApiKeyDiffs, fetchConfigLocalKeys, saveConfigLocalKeys,
   getApiKeySyncStatus, openApiKeysSyncModal, refreshApiKeysSyncBanner,
 };

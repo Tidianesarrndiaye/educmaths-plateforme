@@ -16,14 +16,46 @@
   }
   .lecteur-bar .name { font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .lecteur-actions { display: flex; gap: 8px; flex-shrink: 0; }
-  #viewer-box { flex: 1; min-height: 0; background: var(--surface-2); }
+  #viewer-box { flex: 1; min-height: 0; background: var(--surface-2); overflow: auto; }
   #viewer-box embed, #viewer-box iframe { display: block; width: 100%; height: 100%; border: 0; }
+  .pdf-mobile-wrap {
+    min-height: 100%; display: flex; align-items: center; justify-content: center;
+    padding: 20px; box-sizing: border-box;
+  }
+  .pdf-mobile-card {
+    width: 100%; max-width: 420px; background: var(--surface); border: 1px solid var(--border);
+    border-radius: 14px; padding: 24px 20px; text-align: center; box-sizing: border-box;
+    display: flex; flex-direction: column; align-items: center; gap: 12px;
+  }
+  .pdf-mobile-icon {
+    width: 54px; height: 54px; border-radius: 12px; display: flex; align-items: center; justify-content: center;
+    background: rgba(239, 68, 68, 0.12); color: #dc2626; font-weight: 800; font-size: 14px; letter-spacing: .04em;
+  }
+  .pdf-mobile-title {
+    font-weight: 600; font-size: 15px; line-height: 1.35; word-break: break-word; max-width: 100%;
+  }
+  .pdf-mobile-meta { font-size: 12.5px; color: var(--muted); }
+  .pdf-mobile-actions {
+    display: flex; flex-direction: column; gap: 8px; width: 100%; margin-top: 4px;
+  }
+  .pdf-mobile-actions .btn { width: 100%; justify-content: center; }
+  .pdf-mobile-preview-btn {
+    background: none; border: 0; color: var(--muted); font-size: 12.5px;
+    text-decoration: underline; cursor: pointer; padding: 4px 8px;
+  }
+  @media (max-width: 640px) {
+    .lecteur-bar { flex-wrap: wrap; gap: 8px; padding: 8px 12px; }
+    .lecteur-bar .name { flex: 1 1 100%; }
+    .lecteur-actions { width: 100%; justify-content: flex-end; gap: 6px; flex-wrap: wrap; }
+  }
 </style>
 </head>
 <body>
   <div class="lecteur-bar">
     <div class="name" id="viewer-title">Chargement…</div>
     <div class="lecteur-actions">
+      <a class="btn sm ghost" id="blob-open-btn" target="_blank" rel="noopener noreferrer" hidden>↗ Ouvrir</a>
+      <a class="btn sm ghost" id="download-btn" hidden>⬇ Télécharger</a>
       <button class="btn sm" id="fullscreen-btn">⛶ Plein écran</button>
       <button class="btn sm ghost" id="close-btn">✕ Fermer</button>
     </div>

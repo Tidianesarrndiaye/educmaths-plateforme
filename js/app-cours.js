@@ -73,7 +73,12 @@ async function openViewerForAttachment(att) {
     : EM_COMMON.fileKindFromExt(att.name);
   const id = await EM_DB.putViewerTransfer({ name: att.name, mime: att.mime, data: att.data });
   const params = new URLSearchParams({ transferId: id, kind, name: att.name, slug: SLUG, cid: COURSE_ID });
-  window.open(`lecteur.html?${params.toString()}`, "_blank");
+  const readerUrl = `lecteur.html?${params.toString()}`;
+  if (EM_COMMON.openInNewTabOrReader) {
+    EM_COMMON.openInNewTabOrReader(readerUrl, readerUrl);
+  } else {
+    window.open(readerUrl, "_blank");
+  }
 }
 
 async function renderLibraryContent() {
