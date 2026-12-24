@@ -19,7 +19,7 @@
 
   function currentPageSlug() {
     const page = location.pathname.split("/").pop();
-    if (page !== "cours.html" && page !== "matiere.html") return null;
+    if (page !== "cours.html" && page !== "matiere.html" && page !== "lecteur.html") return null;
     const rawSlug = new URLSearchParams(location.search).get("slug");
     if (!rawSlug) return null;
     return (typeof EM_DB !== "undefined" && EM_DB.resolveSubjectSlug?.(rawSlug)) || rawSlug;
@@ -203,6 +203,9 @@
   async function context({ includeBlocks = true, includeSchedule = true } = {}) {
     const page = location.pathname.split("/").pop();
     const params = new URLSearchParams(location.search);
+    if (page === "lecteur.html" && typeof window.EM_READER_CONTEXT?.getContext === "function") {
+      return window.EM_READER_CONTEXT.getContext({ includeBlocks, includeSchedule });
+    }
     if (page === "planning.html") {
       const index = Number(document.getElementById("week-select")?.value || 0);
       const tdGroup = document.getElementById("my-group-select")?.value || "";
@@ -769,6 +772,9 @@
         } else {
           message.textContent = item.text;
         }
+        if (typeof window.EM_READER_CONTEXT?.decorateMessage === "function") {
+          try { window.EM_READER_CONTEXT.decorateMessage(message); } catch (_) { /* ignore */ }
+        }
         const copyBtn = document.createElement("button");
         copyBtn.type = "button";
         copyBtn.className = "msg-copy-btn";
@@ -964,6 +970,7 @@
         + "Va directement à la réponse : pas de « Bonjour », pas de « En tant qu'assistant pédagogique », ni de formule de politesse répétitive en introduction ou conclusion. "
         + "Adapte la longueur à la question (explique en détail quand on te demande d'approfondir une notion, reste concis sinon). "
         + "Utilise le contexte transmis et indique si une information manque. "
+        + (ctx.systemAddon ? `${ctx.systemAddon} ` : "")
         + scheduleRule
         + (EM_COMMON.READER_FORMAT_INSTRUCTION || EM_COMMON.LATEX_INSTRUCTION);
       const result = await EM_AI.callAI({
@@ -1232,8 +1239,8 @@
       });
     }
     const close = () => { dictation.stop(); panel.hidden = true; root.classList.remove("is-open"); launcher.setAttribute("aria-expanded", "false"); launcher.focus(); };
-    launcher.addEventListener("click", async () => {
-      if (!panel.hidden) { close(); return; }
+    const openPanel = async () => {
+      if (!panel.hidden) return;
       panel.hidden = false;
       root.classList.add("is-open");
       launcher.setAttribute("aria-expanded", "true");
@@ -1241,7 +1248,13 @@
       resizeInput();
       try { await selectContext(await context({ includeBlocks: false }), true); } catch (err) { document.getElementById("context-chat-status").textContent = err.message; }
       document.getElementById("context-chat-input").focus();
+    };
+    launcher.addEventListener("click", async () => {
+      if (!panel.hidden) { close(); return; }
+      await openPanel();
     });
+    window.EM_CONTEXT_CHAT.openPanel = openPanel;
+    window.EM_CONTEXT_CHAT.closePanel = close;
     root.querySelector(".context-chat-close").addEventListener("click", close);
     document.getElementById("context-chat-regenerate").addEventListener("click", async () => {
       try { await regenerateContextSuggestions(await context()); } catch (_) { /* Les erreurs restent optionnelles. */ }

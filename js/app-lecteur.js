@@ -4,8 +4,9 @@
      numéroté, CSV/TSV et Excel .xlsx via js/xlsx-lite.js),
    - saut direct vers une page (?page=N / #page=N) ou une ligne
      (?line=N / #L-N) avec mise en évidence temporaire,
-   - assistant IA contextuel centré uniquement sur le fichier
-     ouvert, avec citations de pages/lignes cliquables et appui RAG.
+   - intégration directe avec le vrai assistant contextuel
+     flottant (js/context-chat.js) via window.EM_READER_CONTEXT,
+     avec citations de pages/lignes cliquables.
    ============================================================ */
 
 const CODE_EXTS = new Set([
@@ -39,10 +40,6 @@ const READER_DOC = {
   viewMode: "preview", // "preview" | "source"
   activeSheetIndex: 0,
 };
-
-let CHAT_HISTORY = [];
-let CHAT_BUSY = false;
-let CHAT_INITIALIZED = false;
 
 function qsl(name) { return new URLSearchParams(location.search).get(name); }
 
@@ -168,23 +165,6 @@ function setModeToggle(modes, activeId, onChange) {
   });
 }
 
-function updateChatContextLabel() {
-  const labelEl = document.getElementById("reader-chat-context-label");
-  if (!labelEl) return;
-  const parts = [READER_DOC.name];
-  if (READER_DOC.subtype === "pdf") {
-    parts.push("PDF");
-    if (READER_DOC.blob?.size) parts.push(formatFileSize(READER_DOC.blob.size));
-  } else if (READER_DOC.subtype === "image") {
-    parts.push("Image");
-  } else if (READER_DOC.subtype === "xlsx" && READER_DOC.sheets) {
-    parts.push(`Excel · ${READER_DOC.sheets.length} feuille${READER_DOC.sheets.length > 1 ? "s" : ""}`);
-  } else if (READER_DOC.totalLines) {
-    parts.push(`${READER_DOC.totalLines} ligne${READER_DOC.totalLines > 1 ? "s" : ""}`);
-  }
-  labelEl.textContent = parts.filter(Boolean).join(" · ");
-}
-
 /* ---------- Navigation directe vers une page (PDF) ou une ligne (texte) ---------- */
 
 function withPageHash(baseUrl, page) {
@@ -266,7 +246,9 @@ function mountMobilePdfCard(box, targetUrl, name, { sizeBytes = 0, useIframe = t
   }
   const askBtn = document.getElementById("pdf-ask-ai-btn");
   if (askBtn) {
-    askBtn.addEventListener("click", () => toggleChatPanel(true));
+    askBtn.addEventListener("click", () => {
+      window.EM_CONTEXT_CHAT?.openPanel?.();
+    });
   }
 }
 
@@ -441,7 +423,6 @@ function renderXlsxViewer(box, sheets) {
       renderXlsxViewer(box, sheets);
     });
   });
-  updateChatContextLabel();
 }
 
 function renderViewer(url, kind, name, { initialBlob = null, initialMime = "" } = {}) {
@@ -463,7 +444,6 @@ function renderViewer(url, kind, name, { initialBlob = null, initialMime = "" } 
 
   setHeaderFileActions(null, name, { kind });
   setModeToggle([], "", () => {});
-  updateChatContextLabel();
 
   if (subtype === "pdf") {
     box.innerHTML = `<div style="padding:40px; text-align:center; color:var(--muted);">Chargement de « ${safeName} »…</div>`;
@@ -484,7 +464,6 @@ function renderViewer(url, kind, name, { initialBlob = null, initialMime = "" } 
           READER_DOC.blobUrl = blobUrl;
           READER_DOC.mimeType = "application/pdf";
           setHeaderFileActions(blobUrl, name, { allowOpen: true, kind: "pdf" });
-          updateChatContextLabel();
           if (inlineSupported) {
             mountInlinePdf(box, blobUrl, safeName, true, READER_DOC.initialPage);
           } else {
@@ -507,12 +486,10 @@ function renderViewer(url, kind, name, { initialBlob = null, initialMime = "" } 
       } else {
         mountMobilePdfCard(box, url, name, { useIframe: false });
       }
-      // Précharge en tâche de fond pour l'assistant IA contextuel (sans bloquer l'affichage)
       if (!READER_DOC.blob) {
         fetch(url).then((r) => (r.ok ? r.blob() : null)).then((b) => {
           if (b) {
             READER_DOC.blob = b.type && /pdf/i.test(b.type) ? b : new Blob([b], { type: "application/pdf" });
-            updateChatContextLabel();
           }
         }).catch(() => {});
       }
@@ -558,12 +535,14 @@ function renderViewer(url, kind, name, { initialBlob = null, initialMime = "" } 
     } else {
       READER_DOC.blobUrl = url;
       mountImg(url, true);
-      fetch(url).then((r) => (r.ok ? r.blob() : null)).then((b) => {
-        if (b) {
-          READER_DOC.blob = b;
-          READER_DOC.mimeType = b.type || "image/png";
-        }
-      }).catch(() => {});
+      if (!READER_DOC.blob) {
+        fetch(url).then((r) => (r.ok ? r.blob() : null)).then((b) => {
+          if (b) {
+            READER_DOC.blob = b;
+            READER_DOC.mimeType = b.type || "image/png";
+          }
+        }).catch(() => {});
+      }
     }
     return;
   }
@@ -608,7 +587,6 @@ function renderViewer(url, kind, name, { initialBlob = null, initialMime = "" } 
         READER_DOC.blobUrl = textBlobUrl;
         setHeaderFileActions(textBlobUrl, name, { allowOpen: false, kind: "text" });
         renderCurrentTextSubtype();
-        updateChatContextLabel();
         if (READER_DOC.initialLine) {
           setTimeout(() => jumpToLine(READER_DOC.initialLine), 80);
         }
@@ -617,7 +595,6 @@ function renderViewer(url, kind, name, { initialBlob = null, initialMime = "" } 
     return;
   }
 
-  // Autres formats : téléchargement propre (blob local pour R2)
   if (remote) {
     box.innerHTML = `<div style="padding:40px; text-align:center; color:var(--muted);">Préparation du téléchargement de « ${safeName} »…</div>`;
     fetch(url)
@@ -641,43 +618,56 @@ function renderViewer(url, kind, name, { initialBlob = null, initialMime = "" } 
   }
 }
 
-/* ---------- Chat contextuel centré sur le fichier ouvert ---------- */
+/* ---------- Pont avec le vrai assistant contextuel (js/context-chat.js) ---------- */
 
-function chatStorageKey() {
-  return `em_reader_chat_${READER_DOC.relPath || READER_DOC.name}`;
-}
-
-function loadChatHistory() {
-  try {
-    const raw = sessionStorage.getItem(chatStorageKey());
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.slice(-30) : [];
-  } catch (_) {
-    return [];
+function serializeSheetsForAi(sheets) {
+  const parts = [];
+  let total = 0;
+  for (const s of sheets || []) {
+    const rows = gridObjToRows(s.grid);
+    parts.push(`=== Feuille : ${s.name || "Sans nom"} ===`);
+    for (let r = 0; r < rows.length; r++) {
+      const line = `L${r + 1}: ${rows[r].join(" | ")}`;
+      if (total + line.length > MAX_TEXT_CONTEXT_CHARS) {
+        parts.push("...(tronqué)");
+        return parts.join("\n");
+      }
+      parts.push(line);
+      total += line.length;
+    }
   }
+  return parts.join("\n");
 }
 
-function saveChatHistory() {
-  try {
-    sessionStorage.setItem(chatStorageKey(), JSON.stringify(CHAT_HISTORY.slice(-30)));
-  } catch (_) { /* ignore */ }
+function numberLinesForAi(txt) {
+  const lines = String(txt ?? "").split(/\r?\n/);
+  const out = [];
+  let total = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const line = `${i + 1} | ${lines[i]}`;
+    if (total + line.length > MAX_TEXT_CONTEXT_CHARS) {
+      out.push(`...(tronqué à la ligne ${i + 1} sur ${lines.length})`);
+      break;
+    }
+    out.push(line);
+    total += line.length;
+  }
+  return out.join("\n");
 }
 
 function linkifyCitationsInElement(container) {
-  if (!container) return;
+  if (!container || typeof document.createTreeWalker !== "function") return;
   const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, {
     acceptNode(node) {
       const parent = node.parentElement;
       if (!parent) return NodeFilter.FILTER_REJECT;
-      if (parent.closest("code, pre, .katex, button, a")) return NodeFilter.FILTER_REJECT;
+      if (parent.closest("code, pre, .katex, button, a, .rag-sources")) return NodeFilter.FILTER_REJECT;
       return NodeFilter.FILTER_ACCEPT;
     },
   });
   const textNodes = [];
   while (walker.nextNode()) textNodes.push(walker.currentNode);
 
-  // Convertit "p. 3", "page 3", "ligne 42", "l. 42", "L. 42" en boutons de navigation directe.
   const citeRe = /\b(?:(pages?|p\.)\s*(\d{1,4})|(lignes?|[lL]\.)\s*(\d{1,6}))\b/g;
   for (const node of textNodes) {
     const text = node.nodeValue || "";
@@ -719,281 +709,50 @@ function linkifyCitationsInElement(container) {
   }
 }
 
-function renderChatMessages() {
-  const list = document.getElementById("reader-chat-messages");
-  if (!list) return;
-  if (!CHAT_HISTORY.length) {
-    list.innerHTML = `<div class="reader-chat-empty">Pose une question sur <b>${EM_COMMON.escapeHtml(READER_DOC.name)}</b> : l’IA s’appuie uniquement sur ce fichier et cite les pages ou lignes cliquables.</div>`;
-    return;
-  }
-  list.innerHTML = "";
-  for (const msg of CHAT_HISTORY) {
-    const div = document.createElement("div");
-    div.className = `msg ${msg.role === "user" ? "user" : msg.role === "error" ? "error" : "bot"}`;
-    if (msg.role === "assistant") {
-      div.classList.add("markdown-body");
-      EM_COMMON.renderAiText(div, msg.text || "");
-      linkifyCitationsInElement(div);
-    } else if (msg.role === "error") {
-      div.innerHTML = `<div class="msg-error-header">⚠️ Erreur</div><div class="msg-error-text">${EM_COMMON.escapeHtml(msg.text || "")}</div>`;
-    } else {
-      div.textContent = msg.text || "";
+window.EM_READER_CONTEXT = {
+  async getContext({ includeBlocks = true } = {}) {
+    const key = `lecteur::${READER_DOC.slug || "fichier"}::${READER_DOC.relPath || READER_DOC.name}`;
+    const label = `📄 ${READER_DOC.name}`;
+    const systemAddon = READER_DOC.subtype === "pdf"
+      ? `Le sujet principal est le fichier ouvert « ${READER_DOC.name} ». Quand tu cites un passage précis, indique son numéro de page sous la forme « p. N » (ex. p. 3) afin que le lecteur puisse y sauter directement.`
+      : READER_DOC.text != null
+        ? `Le sujet principal est le fichier ouvert « ${READER_DOC.name} ». Quand tu cites un passage précis, indique son numéro de ligne sous la forme « ligne N » ou « L. N » (ex. ligne 14) afin que le lecteur puisse y sauter et le surligner.`
+        : `Le sujet principal est le fichier ouvert « ${READER_DOC.name} ».`;
+
+    if (!includeBlocks) {
+      return { key, label, blocks: null, systemAddon };
     }
-    list.appendChild(div);
-  }
-  list.scrollTop = list.scrollHeight;
-}
 
-function buildStarterPrompts() {
-  if (READER_DOC.subtype === "xlsx") {
-    return [
-      "Résume le contenu de ce tableau",
-      "Quelles sont les tendances ou anomalies clés ?",
-      "Explique la structure des colonnes",
-    ];
-  }
-  if (READER_DOC.subtype === "code" || READER_DOC.subtype === "markdown" || READER_DOC.subtype === "csv" || READER_DOC.subtype === "tsv") {
-    return [
-      "Résume ce fichier et cite les lignes clés",
-      "Explique les points complexes étape par étape",
-      "Repère d’éventuelles erreurs ou améliorations",
-    ];
-  }
-  return [
-    "Résume l’essentiel de ce document",
-    "Explique les notions clés avec les numéros de page",
-    "Pose-moi 3 questions pour tester ma compréhension",
-  ];
-}
-
-function initChatPrompts() {
-  const el = document.getElementById("reader-chat-prompts");
-  if (!el) return;
-  const prompts = buildStarterPrompts();
-  el.innerHTML = prompts
-    .map((p) => `<button type="button" class="reader-prompt-chip">${EM_COMMON.escapeHtml(p)}</button>`)
-    .join("");
-  el.querySelectorAll(".reader-prompt-chip").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const inp = document.getElementById("reader-chat-input");
-      if (inp) {
-        inp.value = btn.textContent || "";
-        sendChatMessage();
-      }
-    });
-  });
-}
-
-function setChatStatus(text) {
-  const el = document.getElementById("reader-chat-status");
-  if (!el) return;
-  if (!text) {
-    el.hidden = true;
-    el.textContent = "";
-    return;
-  }
-  el.hidden = false;
-  el.textContent = text;
-}
-
-function serializeSheetsForAi(sheets) {
-  const parts = [];
-  let total = 0;
-  for (const s of sheets || []) {
-    const rows = gridObjToRows(s.grid);
-    parts.push(`=== Feuille : ${s.name || "Sans nom"} ===`);
-    for (let r = 0; r < rows.length; r++) {
-      const line = `L${r + 1}: ${rows[r].join(" | ")}`;
-      if (total + line.length > MAX_TEXT_CONTEXT_CHARS) {
-        parts.push("...(tronqué)");
-        return parts.join("\n");
-      }
-      parts.push(line);
-      total += line.length;
+    const blocks = [{ type: "text", text: `Fichier actuellement ouvert dans le lecteur : « ${READER_DOC.name} » (${READER_DOC.subtype}).` }];
+    if (READER_DOC.subtype === "pdf" && READER_DOC.blob && READER_DOC.blob.size <= MAX_INLINE_PDF_BYTES) {
+      const b64 = await blobToBase64(READER_DOC.blob);
+      blocks.push({
+        type: "document",
+        source: { type: "base64", media_type: "application/pdf", data: b64 },
+      });
+    } else if (READER_DOC.subtype === "image" && READER_DOC.blob && READER_DOC.blob.size <= MAX_INLINE_IMAGE_BYTES) {
+      const b64 = await blobToBase64(READER_DOC.blob);
+      blocks.push({
+        type: "image",
+        source: { type: "base64", media_type: READER_DOC.mimeType || "image/png", data: b64 },
+      });
+    } else if (READER_DOC.text != null) {
+      blocks.push({
+        type: "text",
+        text: `Contenu numéroté du fichier « ${READER_DOC.name} » :\n\n${numberLinesForAi(READER_DOC.text)}`,
+      });
+    } else if (READER_DOC.subtype === "xlsx" && READER_DOC.sheets) {
+      blocks.push({
+        type: "text",
+        text: `Contenu du classeur Excel « ${READER_DOC.name} » :\n\n${serializeSheetsForAi(READER_DOC.sheets)}`,
+      });
     }
-  }
-  return parts.join("\n");
-}
-
-function numberLinesForAi(txt) {
-  const lines = String(txt ?? "").split(/\r?\n/);
-  const out = [];
-  let total = 0;
-  for (let i = 0; i < lines.length; i++) {
-    const line = `${i + 1} | ${lines[i]}`;
-    if (total + line.length > MAX_TEXT_CONTEXT_CHARS) {
-      out.push(`...(tronqué à la ligne ${i + 1} sur ${lines.length})`);
-      break;
-    }
-    out.push(line);
-    total += line.length;
-  }
-  return out.join("\n");
-}
-
-async function fetchRagSnippetsForCurrentFile(question) {
-  if (!window.EM_RAG?.search || !READER_DOC.relPath) return "";
-  try {
-    const res = await window.EM_RAG.search({
-      query: question,
-      scope: READER_DOC.slug ? "subject" : "all",
-      slug: READER_DOC.slug || null,
-      relPaths: [READER_DOC.relPath],
-      topK: 6,
-      useEmbeddings: false,
-      semesterId: READER_DOC.semId || null,
-    });
-    const list = Array.isArray(res?.results) ? res.results : [];
-    const targetLower = READER_DOC.relPath.toLowerCase();
-    const matched = list.filter((r) => {
-      const rp = String(r.relPath || "").toLowerCase();
-      return rp === targetLower || rp.endsWith("/" + targetLower) || targetLower.endsWith("/" + rp);
-    });
-    if (!matched.length) return "";
-    return matched
-      .map((r, i) => `[Extrait RAG ${i + 1}${r.page ? ` — p. ${r.page}` : ""}]\n${r.text || ""}`)
-      .join("\n\n");
-  } catch (_) {
-    return "";
-  }
-}
-
-async function buildFileContextBlocks(question) {
-  const blocks = [];
-  const statusNotes = [];
-
-  if (READER_DOC.subtype === "pdf" && READER_DOC.blob && READER_DOC.blob.size <= MAX_INLINE_PDF_BYTES) {
-    const b64 = await blobToBase64(READER_DOC.blob);
-    blocks.push({
-      type: "document",
-      source: { type: "base64", media_type: "application/pdf", data: b64 },
-    });
-    statusNotes.push(`PDF joint (${formatFileSize(READER_DOC.blob.size)})`);
-  } else if (READER_DOC.subtype === "image" && READER_DOC.blob && READER_DOC.blob.size <= MAX_INLINE_IMAGE_BYTES) {
-    const b64 = await blobToBase64(READER_DOC.blob);
-    blocks.push({
-      type: "image",
-      source: { type: "base64", media_type: READER_DOC.mimeType || "image/png", data: b64 },
-    });
-    statusNotes.push("Image jointe");
-  } else if (READER_DOC.text != null) {
-    blocks.push({
-      type: "text",
-      text: `Contenu numéroté du fichier « ${READER_DOC.name} » :\n\n${numberLinesForAi(READER_DOC.text)}`,
-    });
-    statusNotes.push(`${READER_DOC.totalLines} lignes`);
-  } else if (READER_DOC.subtype === "xlsx" && READER_DOC.sheets) {
-    blocks.push({
-      type: "text",
-      text: `Contenu du classeur Excel « ${READER_DOC.name} » :\n\n${serializeSheetsForAi(READER_DOC.sheets)}`,
-    });
-    statusNotes.push(`${READER_DOC.sheets.length} feuille(s)`);
-  }
-
-  const ragText = await fetchRagSnippetsForCurrentFile(question);
-  if (ragText) {
-    blocks.push({
-      type: "text",
-      text: `Extraits RAG indexés pour ce même fichier « ${READER_DOC.name} » :\n\n${ragText}`,
-    });
-    statusNotes.push("RAG actif");
-  }
-
-  return { blocks, statusNote: statusNotes.join(" · ") };
-}
-
-function buildSystemPrompt() {
-  const citeInstruction = READER_DOC.subtype === "pdf"
-    ? "Quand tu fais référence à un passage précis, indique son numéro de page sous la forme « p. N » (ex. p. 3) afin que l’interface rende le lien cliquable."
-    : READER_DOC.text != null
-      ? "Quand tu fais référence à un passage précis, indique son numéro de ligne sous la forme « ligne N » ou « L. N » (ex. ligne 14) afin que l’interface puisse s’y déplacer et le surligner."
-      : "Cite précisément les sections, feuilles ou colonnes concernées.";
-  return [
-    `Tu es l’assistant pédagogique d’EducMaths intégré au lecteur de fichiers.`,
-    `Le sujet exclusif de cette discussion est le fichier actuellement ouvert : « ${READER_DOC.name} ».`,
-    `Réponds en français, de manière claire et structurée, avec LaTeX ($...$, $$...$$) pour les formules.`,
-    citeInstruction,
-    `Si une information n’apparaît pas dans le document fourni, dis-le honnêtement.`,
-  ].join("\n");
-}
-
-async function sendChatMessage() {
-  if (CHAT_BUSY) return;
-  const input = document.getElementById("reader-chat-input");
-  const sendBtn = document.getElementById("reader-chat-send-btn");
-  const question = (input?.value || "").trim();
-  if (!question) return;
-
-  if (!window.EM_AI?.callAI) {
-    CHAT_HISTORY.push({ role: "error", text: "Module IA indisponible sur cette page." });
-    renderChatMessages();
-    return;
-  }
-
-  CHAT_BUSY = true;
-  if (input) input.value = "";
-  if (sendBtn) sendBtn.disabled = true;
-  CHAT_HISTORY.push({ role: "user", text: question });
-  renderChatMessages();
-  setChatStatus("Analyse du fichier en cours…");
-
-  try {
-    const { blocks, statusNote } = await buildFileContextBlocks(question);
-    const hasPdf = blocks.some((b) => b.type === "document");
-    const convTurns = CHAT_HISTORY
-      .filter((m) => m.role === "user" || m.role === "assistant")
-      .slice(-10);
-
-    const messages = convTurns.map((m, idx) => {
-      if (idx === convTurns.length - 1 && m.role === "user") {
-        return { role: "user", content: [...blocks, { type: "text", text: m.text }] };
-      }
-      return { role: m.role, content: m.text };
-    });
-
-    setChatStatus(`Envoi à l’IA…${statusNote ? ` (${statusNote})` : ""}`);
-    const res = await window.EM_AI.callAI({
-      system: buildSystemPrompt(),
-      messages,
-      maxTokens: 2048,
-      hasPdf,
-      task: "chat",
-    });
-
-    CHAT_HISTORY.push({ role: "assistant", text: res?.text || "(Réponse vide)" });
-    saveChatHistory();
-    renderChatMessages();
-    setChatStatus(res?.model ? `Réponse : ${res.providerLabel || res.provider || "IA"} (${res.model})` : "");
-  } catch (err) {
-    CHAT_HISTORY.push({ role: "error", text: err?.message || "Erreur lors de l’appel IA." });
-    renderChatMessages();
-    setChatStatus("");
-  } finally {
-    CHAT_BUSY = false;
-    if (sendBtn) sendBtn.disabled = false;
-    if (input) input.focus();
-  }
-}
-
-function toggleChatPanel(forceOpen) {
-  const panel = document.getElementById("reader-chat-panel");
-  const toggleBtn = document.getElementById("chat-toggle-btn");
-  if (!panel) return;
-  const open = typeof forceOpen === "boolean" ? forceOpen : panel.hidden;
-  panel.hidden = !open;
-  if (toggleBtn) toggleBtn.classList.toggle("active", open);
-  if (open && !CHAT_INITIALIZED) {
-    CHAT_INITIALIZED = true;
-    CHAT_HISTORY = loadChatHistory();
-    initChatPrompts();
-    renderChatMessages();
-  }
-  if (open) {
-    updateChatContextLabel();
-    const inp = document.getElementById("reader-chat-input");
-    if (inp) setTimeout(() => inp.focus(), 50);
-  }
-}
+    return { key, label, blocks, systemAddon };
+  },
+  decorateMessage: linkifyCitationsInElement,
+  jumpToPage,
+  jumpToLine,
+};
 
 /* ---------- Initialisation ---------- */
 
@@ -1023,7 +782,6 @@ function parseInitialTarget() {
   document.title = name;
   document.getElementById("viewer-title").textContent = name;
 
-  // Favicon propre à la matière, et au cours s'il est précisé.
   if (READER_DOC.slug) {
     try {
       const subject = await EM_DB.getSubject(READER_DOC.slug);
@@ -1053,27 +811,6 @@ function parseInitialTarget() {
     else document.exitFullscreen();
   });
 
-  // Contrôles du chat contextuel
-  document.getElementById("chat-toggle-btn")?.addEventListener("click", () => toggleChatPanel());
-  document.getElementById("reader-chat-close-btn")?.addEventListener("click", () => toggleChatPanel(false));
-  document.getElementById("reader-chat-clear-btn")?.addEventListener("click", () => {
-    CHAT_HISTORY = [];
-    saveChatHistory();
-    renderChatMessages();
-    setChatStatus("");
-  });
-  document.getElementById("reader-chat-form")?.addEventListener("submit", (e) => {
-    e.preventDefault();
-    sendChatMessage();
-  });
-  document.getElementById("reader-chat-input")?.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      sendChatMessage();
-    }
-  });
-
-  // Fichier Cloud (Cloudflare R2) : récupère une URL signée temporaire.
   const r2Key = qsl("r2");
   if (r2Key) {
     READER_DOC.relPath = r2Key;
@@ -1101,7 +838,6 @@ function parseInitialTarget() {
     return;
   }
 
-  // Fichier du dossier local / cloud relatif via ?src=...
   const src = qsl("src");
   if (src) {
     if (src.startsWith("/") || /^[a-z][a-z0-9+.-]*:/i.test(src) || src.includes("..")) {
