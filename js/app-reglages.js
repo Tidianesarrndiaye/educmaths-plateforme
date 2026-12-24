@@ -503,7 +503,6 @@ async function mount() {
   };
 
   async function refreshRagStatus() {
-    if (typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.()) return;
     const statusEl = document.getElementById("rag-status-text");
     const providerSel = document.getElementById("rag-embed-provider");
     const embedBtn = document.getElementById("rag-embed-btn");
@@ -557,9 +556,11 @@ async function mount() {
           EM_COMMON.toast(`Embeddings ${selected === "ollama" ? "Ollama" : "Gemini"} : ${activeCount} / ${st.totalChunks} vecteur(s) (${embPct} %) ✅`, 4500);
         }
       }
-    } catch (_) {
+    } catch (err) {
       stopRagPolling();
-      statusEl.textContent = "Index RAG indisponible (lance python outils/serveur.py).";
+      statusEl.textContent = (typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.())
+        ? `Index RAG cloud indisponible (${err?.message || "erreur réseau"}).`
+        : "Index RAG indisponible (lance python outils/serveur.py).";
     }
   }
 
@@ -691,6 +692,11 @@ async function mount() {
     const vEl = document.getElementById("voice-status-text");
     if (!vEl || !window.EM_VOICE?.getVoiceStatus) return;
     try {
+      const cfg = window.EM_CLOUD?.detectConfig ? await window.EM_CLOUD.detectConfig() : null;
+      if (cfg?.enabled) {
+        vEl.textContent = "Mode Cloud — synthèse navigateur, Gemini et Groq disponibles (détection locale Ollama/Whisper inactive en ligne).";
+        return;
+      }
       const st = await EM_VOICE.getVoiceStatus();
       const parts = [];
       parts.push(`Ollama : ${st.localAi?.ollama?.available ? `✅ (${(st.localAi.ollama.models || []).length} modèle(s))` : "arrêté"}`);
