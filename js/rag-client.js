@@ -116,6 +116,7 @@
       return {
         nodes,
         edges,
+        basis: "cloud",
         stats: { docCount: nodes.length, edgeCount: edges.length },
         cloud: true,
       };

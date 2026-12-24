@@ -512,6 +512,7 @@ async function renderKnowledgeGraph(stats) {
       const path = EM_GRAPH.computeStudyPath(graph, { maxItems: 6 });
       const basisLabel = graph.basis === "embedding" ? "sémantique (embeddings)"
         : graph.basis === "hybrid" ? "hybride (embeddings + BM25)"
+        : graph.basis === "cloud" ? "Supabase Cloud (pgvector)"
         : "lexical (hors ligne)";
       if (metaEl) {
         metaEl.textContent = graph.nodes.length
