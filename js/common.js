@@ -1145,6 +1145,7 @@ async function importLibraryFiles(btn) {
       const ok = await window.EM_DB?.checkServerConnection?.({ syncIfPending: true });
       if (ok) {
         toast("Données synchronisées depuis Supabase Cloud ✅");
+        setTimeout(() => window.location.reload(), 350);
       } else {
         toast("⚠️ Impossible de joindre Supabase Cloud.");
       }

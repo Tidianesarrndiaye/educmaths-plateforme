@@ -114,7 +114,12 @@ async function checkServerConnection({ syncIfPending = true } = {}) {
           return false;
         }
         const hadPending = _serverStatus.pendingSync;
-        await window.EM_CLOUD.pullState();
+        const dump = await window.EM_CLOUD.pullState();
+        if (dump && dump.stores && Object.keys(dump.stores).length) {
+          _isApplyingServerState = true;
+          await importAllData(dump);
+          _isApplyingServerState = false;
+        }
         reportServerStatus("online", { pendingSync: false });
         if (hadPending && syncIfPending) {
           await scheduleServerPush();
