@@ -58,6 +58,68 @@
   async function getGraph({ semesterId = null, libraryDir = null, slug = null, maxNodes = 48 } = {}) {
     const active = getActiveSemesterParams();
     const sem = semesterId ?? active.semesterId;
+    if (typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.()) {
+      const cfg = await window.EM_CLOUD.detectConfig();
+      const session = window.EM_CLOUD.getSession?.();
+      if (!cfg?.enabled || !session?.access_token) {
+        return { nodes: [], edges: [], cloud: true };
+      }
+      const params = [
+        "select=rel_path,subject_slug,subject_name,doc_kind,title",
+        "chunk_index=eq.0",
+        sem ? `semester_id=eq.${encodeURIComponent(sem)}` : "",
+        slug ? `subject_slug=eq.${encodeURIComponent(slug)}` : "",
+        `limit=${Math.max(12, Math.min(Number(maxNodes) || 48, 80))}`,
+        "order=subject_slug.asc,doc_kind.asc,title.asc",
+      ].filter(Boolean).join("&");
+      const res = await fetch(`${cfg.supabaseUrl}/rest/v1/rag_chunks?${params}`, {
+        headers: {
+          apikey: cfg.supabaseAnonKey,
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        cache: "no-store",
+      });
+      if (!res.ok) throw new Error(`Graphe RAG cloud indisponible (HTTP ${res.status})`);
+      const rows = await res.json();
+      const stageOrder = { cours: 0, resume: 1, complement: 1, note: 2, td: 3, correction: 4 };
+      const nodes = (Array.isArray(rows) ? rows : []).map((r, idx) => ({
+        id: r.rel_path || `node-${idx}`,
+        label: String(r.title || r.rel_path || "Document").slice(0, 48),
+        title: r.title || r.rel_path || "Document",
+        relPath: r.rel_path || "",
+        subjectSlug: r.subject_slug || "",
+        subjectName: r.subject_name || r.subject_slug || "",
+        docKind: r.doc_kind || "cours",
+        orderIndex: idx,
+      }));
+      // Construit les liens de prérequis au sein de chaque matière (cours -> résumé -> TD -> correction)
+      const bySubject = new Map();
+      for (const n of nodes) {
+        if (!bySubject.has(n.subjectSlug)) bySubject.set(n.subjectSlug, []);
+        bySubject.get(n.subjectSlug).push(n);
+      }
+      const edges = [];
+      for (const group of bySubject.values()) {
+        group.sort((a, b) => (stageOrder[a.docKind] ?? 2) - (stageOrder[b.docKind] ?? 2) || a.title.localeCompare(b.title));
+        for (let i = 0; i < group.length - 1; i++) {
+          const src = group[i];
+          const dst = group[i + 1];
+          edges.push({
+            source: src.id,
+            target: dst.id,
+            kind: (stageOrder[src.docKind] ?? 2) < (stageOrder[dst.docKind] ?? 2) ? "prerequisite" : "related",
+            weight: 0.75,
+            reason: `Progression ${src.subjectName}`,
+          });
+        }
+      }
+      return {
+        nodes,
+        edges,
+        stats: { docCount: nodes.length, edgeCount: edges.length },
+        cloud: true,
+      };
+    }
     const lib = libraryDir ?? active.libraryDir;
     const params = new URLSearchParams();
     if (sem) params.set("semester", sem);
