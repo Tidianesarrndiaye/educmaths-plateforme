@@ -1045,6 +1045,15 @@ async function deleteCourseData(slug, courseId) {
   for (const c of flashcards) {
     if (c.slug === slug && String(c.courseId) === String(courseId)) await DB.delete("flashcards", c.id);
   }
+  // En mode cloud, supprime aussi les fichiers R2 + index library_files rattachés au cours
+  if (typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.() && window.EM_CLOUD_FILES?.deleteCourseFile) {
+    try {
+      const files = await window.EM_CLOUD.listCourseFiles(slug, courseId);
+      for (const f of files || []) {
+        await window.EM_CLOUD_FILES.deleteCourseFile(f);
+      }
+    } catch (_) { /* ignore si déjà absent */ }
+  }
   return subject;
 }
 
