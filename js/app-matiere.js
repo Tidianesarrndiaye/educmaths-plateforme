@@ -482,21 +482,65 @@ async function removeDocConfirmed(exclude) {
 function openCourseModal() {
   document.getElementById("new-course-title").value = "";
   document.getElementById("new-course-date").value = EM_DATE.todayLocalIso();
+  const fileInput = document.getElementById("new-course-file");
+  if (fileInput) {
+    fileInput.value = "";
+    fileInput.onchange = () => {
+      const f = fileInput.files?.[0];
+      const titleInput = document.getElementById("new-course-title");
+      if (f && titleInput && !titleInput.value.trim()) {
+        titleInput.value = f.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim();
+      }
+    };
+  }
   document.getElementById("course-modal").style.display = "flex";
 }
 function closeCourseModal() {
   document.getElementById("course-modal").style.display = "none";
 }
 async function saveNewCourse() {
-  const title = document.getElementById("new-course-title").value.trim();
+  const saveBtn = document.getElementById("save-course-btn");
+  const fileInput = document.getElementById("new-course-file");
+  const selectedFile = fileInput?.files?.[0] || null;
+  let title = document.getElementById("new-course-title").value.trim();
+  if (!title && selectedFile) {
+    title = selectedFile.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim();
+  }
   if (!title) return;
   const date = document.getElementById("new-course-date").value.trim();
   const id = EM_COMMON.slugify(title) + "-" + Date.now().toString(36).slice(-4);
-  CURRENT_SUBJECT.courses.push({ id, title, type: "cours", date: date || null });
-  await EM_DB.saveSubject(CURRENT_SUBJECT);
-  closeCourseModal();
-  await refreshAll();
-  EM_COMMON.toast("Cours ajouté ✅");
+  const newCourse = { id, title, type: "cours", date: date || null };
+  CURRENT_SUBJECT.courses.push(newCourse);
+  const origText = saveBtn?.textContent;
+  if (saveBtn) {
+    saveBtn.disabled = true;
+    saveBtn.textContent = selectedFile ? "Envoi…" : "Ajout…";
+  }
+  try {
+    await EM_DB.saveSubject(CURRENT_SUBJECT);
+    if (selectedFile && window.EM_CLOUD_FILES?.uploadCourseFile) {
+      const semId = window.EM_WORKSPACE?.getActiveSemesterSync?.()?.id || "s7-2026-2027";
+      await window.EM_CLOUD_FILES.uploadCourseFile({
+        semesterId: semId,
+        subjectSlug: CURRENT_SLUG,
+        courseId: id,
+        file: selectedFile,
+      });
+    }
+    closeCourseModal();
+    await refreshAll();
+    EM_COMMON.toast(selectedFile ? "Cours créé et fichier envoyé ✅" : "Cours ajouté ✅");
+  } catch (err) {
+    EM_COMMON.toast(`⚠️ Cours créé, mais échec d'envoi du fichier : ${err?.message || err}`, 5500);
+    closeCourseModal();
+    await refreshAll();
+  } finally {
+    if (saveBtn) {
+      saveBtn.disabled = false;
+      saveBtn.textContent = origText || "Ajouter";
+    }
+    if (fileInput) fileInput.value = "";
+  }
 }
 
 /* ---------- Modale : éditer la matière ---------- */

@@ -52,6 +52,10 @@ function openQuickAddCourseModal(slug, onCreated) {
           <label class="field-label" for="quick-course-date">Date (optionnel)</label>
           <input type="date" id="quick-course-date" />
         </div>
+        <div class="field">
+          <label class="field-label" for="quick-course-file">Fichier (optionnel — PDF, MD, TXT, image)</label>
+          <input type="file" id="quick-course-file" accept=".pdf,.md,.txt,.png,.jpg,.jpeg,.webp,.svg" />
+        </div>
         <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:16px;">
           <button type="button" class="btn sm ghost" id="quick-course-cancel">Annuler</button>
           <button type="button" class="btn sm primary" id="quick-course-save">Ajouter</button>
@@ -64,16 +68,32 @@ function openQuickAddCourseModal(slug, onCreated) {
   }
   const titleInput = backdrop.querySelector("#quick-course-title");
   const dateInput = backdrop.querySelector("#quick-course-date");
+  const fileInput = backdrop.querySelector("#quick-course-file");
   const saveBtn = backdrop.querySelector("#quick-course-save");
   titleInput.value = "";
   dateInput.value = typeof window.EM_DATE?.todayLocalIso === "function" ? window.EM_DATE.todayLocalIso() : "";
+  if (fileInput) {
+    fileInput.value = "";
+    fileInput.onchange = () => {
+      const f = fileInput.files?.[0];
+      if (f && !titleInput.value.trim()) {
+        titleInput.value = f.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim();
+      }
+    };
+  }
   backdrop.style.display = "flex";
   titleInput.focus();
 
   const submit = async () => {
-    const title = titleInput.value.trim();
+    const selectedFile = fileInput?.files?.[0] || null;
+    let title = titleInput.value.trim();
+    if (!title && selectedFile) {
+      title = selectedFile.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim();
+    }
     if (!title) { titleInput.focus(); return; }
     saveBtn.disabled = true;
+    const origText = saveBtn.textContent;
+    saveBtn.textContent = selectedFile ? "Envoi…" : "Ajout…";
     try {
       const subject = await EM_DB.getSubject(slug);
       if (!subject) throw new Error("Matière introuvable.");
@@ -82,13 +102,24 @@ function openQuickAddCourseModal(slug, onCreated) {
       subject.courses = Array.isArray(subject.courses) ? subject.courses : [];
       subject.courses.push(newCourse);
       await EM_DB.saveSubject(subject);
+      if (selectedFile && window.EM_CLOUD_FILES?.uploadCourseFile) {
+        const semId = window.EM_WORKSPACE?.getActiveSemesterSync?.()?.id || "s7-2026-2027";
+        await window.EM_CLOUD_FILES.uploadCourseFile({
+          semesterId: semId,
+          subjectSlug: slug,
+          courseId: id,
+          file: selectedFile,
+        });
+      }
       backdrop.style.display = "none";
-      toast("Cours ajouté ✅");
+      toast(selectedFile ? "Cours créé et fichier envoyé ✅" : "Cours ajouté ✅");
       if (typeof onCreated === "function") await onCreated(newCourse);
     } catch (err) {
-      toast(`⚠️ ${err?.message || "Impossible d'ajouter le cours."}`);
+      toast(`⚠️ ${err?.message || "Impossible d'ajouter le cours."}`, 5000);
     } finally {
       saveBtn.disabled = false;
+      saveBtn.textContent = origText || "Ajouter";
+      if (fileInput) fileInput.value = "";
     }
   };
   saveBtn.onclick = submit;
