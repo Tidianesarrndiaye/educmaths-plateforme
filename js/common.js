@@ -1672,6 +1672,27 @@ function buildReaderUrlForR2Key(r2Key, { kind = "other", name = "Document", slug
   return `lecteur.html?${params.toString()}`;
 }
 
+function showNewTabFallbackBanner(url, label = "Ouvrir dans un nouvel onglet") {
+  if (typeof document === "undefined" || !document.body) return;
+  const existing = document.getElementById("em-newtab-fallback-bar");
+  if (existing && typeof existing.remove === "function") existing.remove();
+  const bar = document.createElement("div");
+  bar.id = "em-newtab-fallback-bar";
+  bar.style.cssText =
+    "position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:99999;" +
+    "display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px;border-radius:10px;" +
+    "background:var(--surface,#1e293b);color:var(--text,#f8fafc);border:1px solid var(--border,#334155);" +
+    "box-shadow:0 8px 28px rgba(0,0,0,0.28);font-size:13px;max-width:calc(100vw - 24px);";
+  bar.innerHTML =
+    `<span>Le navigateur a bloqué le nouvel onglet.</span>` +
+    `<a class="btn primary sm" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" data-no-spa="true">↗ ${escapeHtml(label)}</a>` +
+    `<button type="button" class="btn ghost sm" aria-label="Fermer">✕</button>`;
+  const close = () => { if (typeof bar.remove === "function") bar.remove(); };
+  bar.querySelector?.("a")?.addEventListener("click", () => setTimeout(close, 50));
+  bar.querySelector?.("button")?.addEventListener("click", close);
+  document.body.appendChild(bar);
+}
+
 function openInNewTabOrReader(targetUrl, fallbackReaderUrl) {
   const readerUrl = fallbackReaderUrl || targetUrl;
   let win = null;
@@ -1686,10 +1707,31 @@ function openInNewTabOrReader(targetUrl, fallbackReaderUrl) {
     try { win.opener = null; } catch (_) { /* ignore */ }
     return true;
   }
-  // Le navigateur n'a pas pu ouvrir de nouvel onglet : repli sur le lecteur
-  // interne EducMaths (URL propre, jamais d'URL R2 signée brute).
-  window.location.href = readerUrl;
+  // Ne JAMAIS remplacer l'onglet courant (window.location.href = ...) :
+  // on propose un vrai lien <a target="_blank"> cliquable que le navigateur ne bloquera pas.
+  showNewTabFallbackBanner(readerUrl);
   return false;
+}
+
+function resolveLibraryOpenUrl(filePath, title, ctx) {
+  const kind = fileKindFromExt(filePath);
+  const name = title || String(filePath || "").split("/").pop().replace(/\.[^.]+$/, "");
+  const r2Key = resolveCloudR2Key(filePath);
+  if (r2Key) {
+    return buildReaderUrlForR2Key(r2Key, {
+      kind,
+      name,
+      slug: ctx && ctx.slug ? ctx.slug : "",
+      courseId: ctx && ctx.courseId ? ctx.courseId : "",
+    });
+  }
+  if (isBrowserNativeKind(kind)) {
+    return encodeLibraryPath(filePath);
+  }
+  const params = new URLSearchParams({ src: filePath, kind, name });
+  if (ctx && ctx.slug) params.set("slug", ctx.slug);
+  if (ctx && ctx.slug && ctx.courseId) params.set("cid", ctx.courseId);
+  return `lecteur.html?${params.toString()}`;
 }
 
 function openLibraryFile(filePath, title, ctx) {
@@ -2288,7 +2330,7 @@ window.EM_COMMON = {
   toast, fmtDate, escapeHtml, slugify, toggleTheme, renderMarkdown, renderMath, renderAiText,
   LATEX_INSTRUCTION, READER_FORMAT_INSTRUCTION, DIAGRAM_INSTRUCTION, DIAGRAM_FORMAT_INSTRUCTION, firstUnusedColor,
   activateTab, initTabs,
-  fileKindFromExt, fetchLibraryFileBlock, openLibraryFile, buildReaderUrlForR2Key, openInNewTabOrReader, subjectInitials, courseBadge, setFavicon, resetFavicon,
+  fileKindFromExt, fetchLibraryFileBlock, resolveLibraryOpenUrl, openLibraryFile, buildReaderUrlForR2Key, openInNewTabOrReader, subjectInitials, courseBadge, setFavicon, resetFavicon,
   API_KEY_PROVIDERS, maskApiKey, computeApiKeyDiffs, fetchConfigLocalKeys, saveConfigLocalKeys,
   getApiKeySyncStatus, openApiKeysSyncModal, refreshApiKeysSyncBanner,
 };

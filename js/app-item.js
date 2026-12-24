@@ -176,15 +176,21 @@
     if (seq !== MOUNT_SEQ) return;
 
     const buildSection = (bucket, title, subtitle, btnLabel, libDocs, uploads) => {
-      const libHtml = (libDocs || []).map((doc) => `
+      const libHtml = (libDocs || []).map((doc) => {
+        const href = EM_COMMON.resolveLibraryOpenUrl
+          ? EM_COMMON.resolveLibraryOpenUrl(doc.file, doc.title, { slug: SLUG })
+          : doc.file;
+        const safeHref = EM_COMMON.escapeHtml(href);
+        return `
         <div class="card doc-row-card" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
-          <div role="button" tabindex="0" class="doc-row-link" data-lib-open="${EM_COMMON.escapeHtml(doc.file)}" style="flex:1; min-width:0; cursor:pointer;">
+          <a href="${safeHref}" target="_blank" rel="noopener noreferrer" data-no-spa="true" class="doc-row-link" style="flex:1; min-width:0; text-decoration:none; color:inherit;">
             <div style="font-weight:600; font-size:14px;">${EM_COMMON.escapeHtml(doc.title || doc.file.split("/").pop())}</div>
             <div style="font-size:12px; color:var(--muted); margin-top:2px;">${EM_COMMON.escapeHtml(doc.file.split("/").pop())} · Support officiel</div>
-          </div>
-          <button type="button" class="btn primary sm" data-lib-open="${EM_COMMON.escapeHtml(doc.file)}">▶ Lire</button>
+          </a>
+          <a class="btn primary sm" href="${safeHref}" target="_blank" rel="noopener noreferrer" data-no-spa="true">▶ Lire</a>
         </div>
-      `).join("");
+      `;
+      }).join("");
 
       const upHtml = (uploads || []).map((f, idx) => {
         const label = isCloud
@@ -192,14 +198,24 @@
           : (f.name || String(f.file || "").split("/").pop() || "fichier");
         const sz = isCloud ? f.size_bytes : f.size;
         const szText = window.EM_CLOUD_FILES?.formatBytes ? window.EM_CLOUD_FILES.formatBytes(sz) : "";
+        const href = window.EM_CLOUD_FILES?.readerUrlForRow
+          ? window.EM_CLOUD_FILES.readerUrlForRow({ kind: isCloud ? "cloud" : "local", label, raw: f })
+          : "";
+        const titleEl = href
+          ? `<a href="${EM_COMMON.escapeHtml(href)}" target="_blank" rel="noopener noreferrer" data-no-spa="true" class="doc-row-link" style="flex:1; min-width:0; text-decoration:none; color:inherit;">`
+          : `<div role="button" tabindex="0" class="doc-row-link" data-up-open="${bucket}:${idx}" style="flex:1; min-width:0; cursor:pointer;">`;
+        const titleClose = href ? `</a>` : `</div>`;
+        const readControl = href
+          ? `<a class="btn sm ghost" href="${EM_COMMON.escapeHtml(href)}" target="_blank" rel="noopener noreferrer" data-no-spa="true">▶ Lire</a>`
+          : `<button type="button" class="btn sm ghost" data-up-open="${bucket}:${idx}">▶ Lire</button>`;
         return `
           <div class="card doc-row-card" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
-            <div role="button" tabindex="0" class="doc-row-link" data-up-open="${bucket}:${idx}" style="flex:1; min-width:0; cursor:pointer;">
+            ${titleEl}
               <div style="font-weight:600; font-size:14px;">${EM_COMMON.escapeHtml(label)}</div>
               <div style="font-size:12px; color:var(--muted); margin-top:2px;">${EM_COMMON.escapeHtml(szText)}</div>
-            </div>
+            ${titleClose}
             <div style="display:flex; gap:6px; flex-shrink:0;">
-              <button type="button" class="btn sm ghost" data-up-open="${bucket}:${idx}">▶ Lire</button>
+              ${readControl}
               <button type="button" class="btn sm danger" data-up-del="${bucket}:${idx}" title="Supprimer">🗑</button>
             </div>
           </div>

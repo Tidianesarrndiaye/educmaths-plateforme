@@ -137,9 +137,20 @@ async function renderLibraryContent() {
     if (metaEl) metaEl.textContent = name;
     if (readBtn) {
       readBtn.style.display = "";
-      readBtn.onclick = () => {
-        EM_COMMON.openLibraryFile(COURSE.libraryFile, COURSE.title, { slug: SLUG, courseId: COURSE_ID });
-      };
+      const readUrl = EM_COMMON.resolveLibraryOpenUrl
+        ? EM_COMMON.resolveLibraryOpenUrl(COURSE.libraryFile, COURSE.title, { slug: SLUG, courseId: COURSE_ID })
+        : COURSE.libraryFile;
+      if (readBtn.tagName === "A") {
+        readBtn.href = readUrl;
+        readBtn.target = "_blank";
+        readBtn.rel = "noopener noreferrer";
+        readBtn.setAttribute("data-no-spa", "true");
+        readBtn.onclick = null;
+      } else {
+        readBtn.onclick = () => {
+          EM_COMMON.openLibraryFile(COURSE.libraryFile, COURSE.title, { slug: SLUG, courseId: COURSE_ID });
+        };
+      }
     }
     if (dismissBtn) dismissBtn.style.display = "none";
     if (replaceBtn) replaceBtn.textContent = "📎 Remplacer";
@@ -672,7 +683,7 @@ function renderTdSlots() {
           ${slot.statementLibraryFile ? `
             <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
               <span class="filename">📄 ${EM_COMMON.escapeHtml(slot.statementLibraryFile.split("/").pop())} (dossier local)</span>
-              <button class="btn sm ghost" data-read-statement="${i}">▶ Lire</button>
+              <a class="btn sm ghost" href="${EM_COMMON.escapeHtml(EM_COMMON.resolveLibraryOpenUrl ? EM_COMMON.resolveLibraryOpenUrl(slot.statementLibraryFile, undefined, { slug: SLUG, courseId: COURSE_ID }) : slot.statementLibraryFile)}" target="_blank" rel="noopener noreferrer" data-no-spa="true">▶ Lire</a>
               <button class="btn sm ghost" data-unlink-statement="${i}" title="Ce n'est pas le bon énoncé ? Le détacher">🗑</button>
             </div>
           ` : `

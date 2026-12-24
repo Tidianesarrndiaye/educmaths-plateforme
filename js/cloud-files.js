@@ -147,10 +147,6 @@
       const win = root.open(clean, "_blank");
       if (win) {
         try { win.opener = null; } catch (_) { /* ignore */ }
-      } else {
-        const name = att.name || att.file.split("/").pop() || "Document";
-        const kind = root.EM_COMMON?.fileKindFromExt?.(name) || "other";
-        root.location.href = `lecteur.html?src=${encodeURIComponent(att.file.replace(/^\/+/, ""))}&kind=${encodeURIComponent(kind)}&name=${encodeURIComponent(name)}`;
       }
       return;
     }
@@ -171,8 +167,6 @@
           const win = root.open(readerUrl, "_blank");
           if (win) {
             try { win.opener = null; } catch (_) { /* ignore */ }
-          } else {
-            root.location.href = readerUrl;
           }
         }
         return;
@@ -240,36 +234,51 @@
     });
   }
 
+  function readerUrlForRow(row) {
+    if (!row) return "";
+    if (row.kind === "library") {
+      return root.EM_COMMON?.resolveLibraryOpenUrl
+        ? root.EM_COMMON.resolveLibraryOpenUrl(row.filePath, row.label)
+        : row.filePath;
+    }
+    const r2Key = row.kind === "official-r2" ? row.r2_key : row.raw?.r2_key;
+    if (r2Key) {
+      const name = String(row.raw?.rel_path || row.label || "").split("/").pop() || "Document";
+      const ext = getFileExt(name);
+      const kind = ext === ".pdf"
+        ? "pdf"
+        : [".png", ".jpg", ".jpeg", ".webp", ".svg"].includes(ext)
+          ? "image"
+          : [".md", ".txt"].includes(ext)
+            ? "text"
+            : "other";
+      if (root.EM_COMMON?.buildReaderUrlForR2Key) {
+        return root.EM_COMMON.buildReaderUrlForR2Key(r2Key, {
+          kind,
+          name,
+          slug: row.raw?.subject_slug || "",
+          courseId: row.raw?.course_id || "",
+        });
+      }
+      const params = new URLSearchParams({ r2: r2Key, kind, name });
+      if (row.raw?.subject_slug) params.set("slug", row.raw.subject_slug);
+      if (row.raw?.course_id) params.set("cid", row.raw.course_id);
+      return `lecteur.html?${params.toString()}`;
+    }
+    if (row.raw?.file && typeof row.raw.file === "string") {
+      return root.EM_COMMON?.resolveLibraryOpenUrl
+        ? root.EM_COMMON.resolveLibraryOpenUrl(row.raw.file, row.label)
+        : `/${row.raw.file.replace(/^\/+/, "")}`;
+    }
+    return "";
+  }
+
   async function openCourseFile(fileRow) {
     if (!fileRow?.r2_key) {
       await openLocalCourseFile(fileRow);
       return;
     }
-    const name = String(fileRow.rel_path || "").split("/").pop() || "Document";
-    const ext = getFileExt(name);
-    const kind = ext === ".pdf"
-      ? "pdf"
-      : [".png", ".jpg", ".jpeg", ".webp", ".svg"].includes(ext)
-        ? "image"
-        : [".md", ".txt"].includes(ext)
-          ? "text"
-          : "other";
-    // Ouvre toujours dans un nouvel onglet via lecteur.html (URL interne propre,
-    // sans jamais exposer l'URL R2 signée brute ni écraser l'onglet courant).
-    // Si le navigateur bloque l'ouverture du nouvel onglet, repli sur lecteur.html.
-    const readerUrl = root.EM_COMMON?.buildReaderUrlForR2Key
-      ? root.EM_COMMON.buildReaderUrlForR2Key(fileRow.r2_key, {
-          kind,
-          name,
-          slug: fileRow.subject_slug || "",
-          courseId: fileRow.course_id || "",
-        })
-      : (() => {
-          const params = new URLSearchParams({ r2: fileRow.r2_key, kind, name });
-          if (fileRow.subject_slug) params.set("slug", fileRow.subject_slug);
-          if (fileRow.course_id) params.set("cid", fileRow.course_id);
-          return `lecteur.html?${params.toString()}`;
-        })();
+    const readerUrl = readerUrlForRow({ kind: "cloud", raw: fileRow });
     if (root.EM_COMMON?.openInNewTabOrReader) {
       root.EM_COMMON.openInNewTabOrReader(readerUrl, readerUrl);
       return;
@@ -277,8 +286,6 @@
     const win = root.open(readerUrl, "_blank");
     if (win) {
       try { win.opener = null; } catch (_) { /* ignore */ }
-    } else {
-      root.location.href = readerUrl;
     }
   }
 
@@ -434,18 +441,33 @@
       }
 
       const rowsHtml = unifiedRows.length
-        ? unifiedRows.map((row, idx) => `
+        ? unifiedRows.map((row, idx) => {
+            const href = row.kind === "library"
+              ? (root.EM_COMMON?.resolveLibraryOpenUrl
+                  ? root.EM_COMMON.resolveLibraryOpenUrl(row.filePath, courseObj?.title, { slug: subjectSlug, courseId })
+                  : row.filePath)
+              : row.kind === "official-r2"
+                ? readerUrlForRow({ kind: "official-r2", label: row.label, r2_key: row.r2_key, raw: { subject_slug: subjectSlug, course_id: courseId } })
+                : readerUrlForRow(row);
+            const openControl = href
+              ? `<a class="btn sm ghost" href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer" data-no-spa="true">▶ Lire</a>`
+              : `<button type="button" class="btn sm ghost" data-cf-uni-open="${idx}">▶ Lire</button>`;
+            const titleHtml = href
+              ? `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer" data-no-spa="true" style="color:inherit;text-decoration:none;display:block;font-size:13px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(row.label)}</a>`
+              : `<div style="font-size:13px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(row.label)}</div>`;
+            return `
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0;border-top:1px solid rgba(148,163,184,0.18);flex-wrap:wrap;">
               <div style="min-width:0;flex:1;">
-                <div style="font-size:13px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(row.label)}</div>
+                ${titleHtml}
                 ${row.size != null ? `<div style="font-size:11.5px;color:var(--muted);">${formatBytes(row.size)}</div>` : ""}
               </div>
               <div style="display:flex;gap:6px;flex-shrink:0;">
-                <button type="button" class="btn sm ghost" data-cf-uni-open="${idx}">▶ Lire</button>
+                ${openControl}
                 <button type="button" class="btn sm danger" data-cf-uni-del="${idx}" title="Retirer ce fichier">🗑</button>
               </div>
             </div>
-          `).join("")
+          `;
+          }).join("")
         : `<div style="font-size:12.5px;color:var(--muted);margin-top:8px;">Aucun fichier associé à ce cours.</div>`;
 
       const title = cloud ? "☁️ Fichiers du cours (Cloud R2)" : "📁 Fichiers associés au cours";
@@ -650,6 +672,7 @@
     deleteLocalCourseFile,
     openLocalCourseFile,
     uploadCourseFile,
+    readerUrlForRow,
     openCourseFile,
     deleteCourseFile,
     renderAccountCard,

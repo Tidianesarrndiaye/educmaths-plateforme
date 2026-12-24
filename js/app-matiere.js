@@ -287,15 +287,21 @@ async function renderExams() {
     </div>
   `).join("");
 
-  const libHtml = libExams.map((doc) => `
+  const libHtml = libExams.map((doc) => {
+    const href = EM_COMMON.resolveLibraryOpenUrl
+      ? EM_COMMON.resolveLibraryOpenUrl(doc.file, doc.title, { slug: CURRENT_SLUG })
+      : doc.file;
+    const safeHref = EM_COMMON.escapeHtml(href);
+    return `
     <div class="card doc-row-card" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
-      <div role="button" tabindex="0" class="doc-row-link" data-exam-lib-open="${EM_COMMON.escapeHtml(doc.file)}" style="flex:1; min-width:0; cursor:pointer;">
+      <a href="${safeHref}" target="_blank" rel="noopener noreferrer" data-no-spa="true" class="doc-row-link" style="flex:1; min-width:0; text-decoration:none; color:inherit;">
         <div style="font-weight:600; font-size:14px;">📝 ${EM_COMMON.escapeHtml(doc.title || doc.file.split("/").pop())}</div>
         <div style="font-size:12px; color:var(--muted); margin-top:2px;">${EM_COMMON.escapeHtml(doc.file.split("/").pop())}</div>
-      </div>
-      <button class="btn sm ghost" data-exam-lib-open="${EM_COMMON.escapeHtml(doc.file)}">▶ Lire</button>
+      </a>
+      <a class="btn sm ghost" href="${safeHref}" target="_blank" rel="noopener noreferrer" data-no-spa="true">▶ Lire</a>
     </div>
-  `).join("");
+  `;
+  }).join("");
 
   list.innerHTML = customHtml + libHtml;
   list.querySelectorAll("[data-exam-lib-open]").forEach((el) => {

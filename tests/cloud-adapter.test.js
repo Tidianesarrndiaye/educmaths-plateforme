@@ -220,12 +220,16 @@ assert.strictEqual(restored.stores.flashcards[0].id, "fc-1");
   assert.strictEqual(signedUrlCalls, 0, "openLibraryFile ne doit pas rediriger vers une URL R2 signée");
   assert.strictEqual(redirectedTo, null, "Ne doit pas modifier l'onglet courant quand le nouvel onglet s'ouvre");
 
-  // 3d. Repli si le navigateur bloque le nouvel onglet : lecteur.html interne (jamais URL R2)
+  // 3d. Repli si le navigateur bloque le nouvel onglet : NE remplace JAMAIS l'onglet courant
   blockPopup = true;
   winCtx.EM_COMMON.openLibraryFile("S7-2026-2027/RO/Cours2.pdf", "Cours 2", { slug: "ro", courseId: "c2" });
-  assert.ok(redirectedTo && redirectedTo.startsWith("lecteur.html?src=RO%2FCours2.pdf"), "Repli attendu sur lecteur.html");
-  assert.ok(!redirectedTo.includes("r2.cloudflarestorage.com"));
+  assert.strictEqual(redirectedTo, null, "Ne doit JAMAIS remplacer l'onglet courant quand window.open est bloqué");
   assert.strictEqual(signedUrlCalls, 0);
+
+  // 3d-bis. resolveLibraryOpenUrl fournit directement l'URL propre pour les liens <a target="_blank">
+  const resolvedUrl = winCtx.EM_COMMON.resolveLibraryOpenUrl("S7-2026-2027/RO/Cours2.pdf", "Cours 2", { slug: "ro", courseId: "c2" });
+  assert.ok(resolvedUrl.startsWith("lecteur.html?src=RO%2FCours2.pdf"));
+  assert.ok(!resolvedUrl.includes("r2.cloudflarestorage.com"));
 
   // 3e. openCourseFile (EM_CLOUD_FILES) suit exactement le même comportement
   (async () => {
@@ -250,8 +254,17 @@ assert.strictEqual(restored.stores.flashcards[0].id, "fc-1");
       r2_key: "users/user-uuid-99/s7-2026-2027/courses/projet/rb/TD1.pdf",
       rel_path: "courses/projet/rb/TD1.pdf",
     });
-    assert.ok(redirectedTo && redirectedTo.startsWith("lecteur.html?src=courses%2Fprojet%2Frb%2FTD1.pdf"));
-    assert.ok(!redirectedTo.includes("r2.cloudflarestorage.com"));
+    assert.strictEqual(redirectedTo, null, "openCourseFile ne doit JAMAIS remplacer l'onglet courant");
+
+    // 3e-bis. readerUrlForRow génère un vrai href propre pour <a target="_blank">
+    const rowHref = winCtx.EM_CLOUD_FILES.readerUrlForRow({
+      kind: "cloud",
+      raw: {
+        r2_key: "users/user-uuid-99/s7-2026-2027/courses/projet/rb/TD1.pdf",
+        rel_path: "courses/projet/rb/TD1.pdf",
+      },
+    });
+    assert.ok(rowHref.startsWith("lecteur.html?src=courses%2Fprojet%2Frb%2FTD1.pdf"));
 
     // 3f. Liens markdown en mode cloud : restent sur le même onglet, via lecteur.html (pas de 404 sur Vercel)
     const mdHtml = winCtx.EM_COMMON.renderMarkdown("[TD 1](S7-2026-2027/RO/TD1.pdf)");

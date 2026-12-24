@@ -769,8 +769,6 @@
         const win = window.open(item.url, "_blank");
         if (win) {
           try { win.opener = null; } catch (_) { /* ignore */ }
-        } else {
-          location.href = item.url;
         }
       }
       return;

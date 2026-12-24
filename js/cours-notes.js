@@ -24,16 +24,24 @@ function renderAttachments() {
   const atts = getProgress().content.attachments || [];
   const box = document.getElementById("attach-list");
   if (!atts.length) { box.innerHTML = `<span style="color:var(--muted); font-size:12.5px;">Aucune pièce jointe.</span>`; return; }
-  box.innerHTML = atts.map((att, i) => `
+  box.innerHTML = atts.map((att, i) => {
+    const directHref = (att.file && !att.data && EM_COMMON.resolveLibraryOpenUrl)
+      ? EM_COMMON.resolveLibraryOpenUrl(att.file, att.name)
+      : "";
+    const readEl = directHref
+      ? `<a class="btn sm ghost" href="${EM_COMMON.escapeHtml(directHref)}" target="_blank" rel="noopener noreferrer" data-no-spa="true">▶ Lire</a>`
+      : `<button class="btn sm ghost" data-preview="${i}">▶ Lire</button>`;
+    return `
     <div style="display:flex; justify-content:space-between; align-items:center; padding:6px 0; border-bottom:1px solid var(--border); font-size:12.5px;">
       <span>📎 ${EM_COMMON.escapeHtml(att.name)}</span>
       <span>
-        <button class="btn sm ghost" data-preview="${i}">▶ Lire</button>
+        ${readEl}
         <button class="btn sm ghost" data-dl="${i}">Télécharger</button>
         <button class="btn sm danger" data-rm="${i}">Suppr.</button>
       </span>
     </div>
-  `).join("");
+  `;
+  }).join("");
   box.querySelectorAll("[data-preview]").forEach((b) => b.addEventListener("click", () => {
     openViewerForAttachment(atts[Number(b.dataset.preview)]);
   }));
