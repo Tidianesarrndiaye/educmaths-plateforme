@@ -100,6 +100,7 @@ async function renderSemestersListUI() {
         </div>
         <div class="workspace-item-actions">
           ${!isActive ? `<button type="button" class="btn sm primary" data-sem-activate="${EM_COMMON.escapeHtml(sem.id)}">Activer</button>` : ""}
+          <button type="button" class="btn sm" data-sem-export-zip="${EM_COMMON.escapeHtml(sem.id)}" title="Télécharger une archive .zip organisée (cours, TD/TP, examens, notes et résumés)">📦 .zip</button>
           <button type="button" class="btn sm" data-sem-archive="${EM_COMMON.escapeHtml(sem.id)}" data-sem-next-archived="${!sem.archived}">${sem.archived ? "Désarchiver" : "Archiver"}</button>
           ${semesters.length > 1 ? `<button type="button" class="btn sm danger" data-sem-delete="${EM_COMMON.escapeHtml(sem.id)}">Supprimer</button>` : ""}
         </div>
@@ -118,13 +119,49 @@ async function renderSemestersListUI() {
       }
     });
   });
+  box.querySelectorAll("[data-sem-export-zip]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!window.EM_ARCHIVE?.exportSemesterArchive) {
+        EM_COMMON.toast("⚠️ Module d’archive indisponible.");
+        return;
+      }
+      const orig = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "⏳…";
+      try {
+        const res = await window.EM_ARCHIVE.exportSemesterArchive({
+          semesterId: btn.dataset.semExportZip,
+          onProgress: ({ phase, done, total }) => {
+            btn.textContent = phase === "download" ? `⏳ ${done}/${total}` : "⏳ ZIP…";
+          },
+        });
+        EM_COMMON.toast(`Archive exportée : ${res.fileName} (${res.entryCount} fichiers) ✅`, 5000);
+      } catch (err) {
+        EM_COMMON.toast(`⚠️ ${err?.message || "Échec export archive."}`, 5000);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = orig;
+      }
+    });
+  });
   box.querySelectorAll("[data-sem-archive]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       try {
+        const semId = btn.dataset.semArchive;
         const nextVal = btn.dataset.semNextArchived === "true";
-        await window.EM_WORKSPACE.setSemesterArchived(btn.dataset.semArchive, nextVal);
+        await window.EM_WORKSPACE.setSemesterArchived(semId, nextVal);
+        let purgedMsg = "";
+        if (nextVal && window.EM_CLOUD?.isEnabled?.() && typeof window.EM_CLOUD.purgeRagChunksForSemester === "function") {
+          const wantPurge = confirm(
+            "Semestre archivé !\n\nSouhaites-tu aussi purger l’index RAG de ce semestre dans Supabase pour libérer de l’espace ?\n(Les fichiers dans R2 et l’archive .zip restent intacts.)"
+          );
+          if (wantPurge) {
+            const deleted = await window.EM_CLOUD.purgeRagChunksForSemester(semId);
+            purgedMsg = ` · ${deleted} extrait(s) RAG purgé(s)`;
+          }
+        }
         await loadWorkspaceSettingsUI();
-        EM_COMMON.toast(nextVal ? "Semestre archivé 📦" : "Semestre désarchivé ✅");
+        EM_COMMON.toast((nextVal ? "Semestre archivé 📦" : "Semestre désarchivé ✅") + purgedMsg, 4500);
       } catch (err) {
         EM_COMMON.toast(`⚠️ ${err.message}`, 5000);
       }
@@ -573,6 +610,51 @@ async function mount() {
 
   const ragReindexBtn = document.getElementById("rag-reindex-btn");
   const ragEmbedBtn = document.getElementById("rag-embed-btn");
+  const migrateNoteImgsBtn = document.getElementById("cloud-migrate-note-images-btn");
+  migrateNoteImgsBtn?.addEventListener("click", async () => {
+    if (!window.EM_CLOUD_FILES?.migrateBase64NoteImagesToR2) return;
+    migrateNoteImgsBtn.disabled = true;
+    migrateNoteImgsBtn.textContent = "⏳ Migration…";
+    try {
+      const res = await window.EM_CLOUD_FILES.migrateBase64NoteImagesToR2({
+        onProgress: ({ migratedImages }) => {
+          migrateNoteImgsBtn.textContent = `⏳ ${migratedImages} image(s)…`;
+        },
+      });
+      EM_COMMON.toast(
+        res.migratedImages > 0
+          ? `${res.migratedImages} image(s) migrée(s) vers R2 (${res.updatedRecords} fiche(s)) ✅`
+          : "Aucune image base64 à migrer ✅",
+        5000
+      );
+    } catch (err) {
+      EM_COMMON.toast(`⚠️ ${err?.message || "Échec migration images."}`, 5000);
+    } finally {
+      migrateNoteImgsBtn.disabled = false;
+      migrateNoteImgsBtn.textContent = "🖼 Migrer images notes → R2";
+    }
+  });
+  const importArchiveInput = document.getElementById("ws-import-archive-input");
+  importArchiveInput?.addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || !window.EM_ARCHIVE?.importSemesterArchive) return;
+    EM_COMMON.toast("Import de l’archive .zip en cours…", 4000);
+    try {
+      const res = await window.EM_ARCHIVE.importSemesterArchive(file, {
+        onProgress: ({ phase, done, total }) => {
+          if (phase === "upload") {
+            const st = document.getElementById("rag-status-text");
+            if (st) st.textContent = `Import archive : envoi R2 ${done}/${total}…`;
+          }
+        },
+      });
+      await loadWorkspaceSettingsUI();
+      EM_COMMON.toast(`Archive importée (${res.recordCount} enregistrement(s), ${res.uploadedFiles} fichier(s) R2) ✅`, 5500);
+    } catch (err) {
+      EM_COMMON.toast(`⚠️ ${err?.message || "Échec import archive."}`, 5500);
+    }
+  });
   ragReindexBtn?.addEventListener("click", async () => {
     const statusEl = document.getElementById("rag-status-text");
     ragReindexBtn.disabled = true;

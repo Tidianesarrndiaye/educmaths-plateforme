@@ -1342,6 +1342,16 @@ function inlineMd(text) {
           `<img class="md-inline-img" src="${url}" alt="${alt}" loading="lazy" /></a>`
         );
       }
+      if (/^r2:\/\/(users\/[^()\s]+)$/i.test(url)) {
+        const r2Key = url.slice(5);
+        const viewerHref = typeof buildReaderUrlForR2Key === "function"
+          ? buildReaderUrlForR2Key(r2Key, { kind: "image", name: alt || r2Key.split("/").pop() || "Image" })
+          : "#";
+        return keep(
+          `<a class="md-image-link" href="${escapeHtml(viewerHref)}" target="_blank" rel="noopener noreferrer" data-no-spa="true" title="Ouvrir l’image dans le lecteur">` +
+          `<img class="md-inline-img" data-r2-key="${escapeHtml(r2Key)}" alt="${alt}" loading="lazy" /></a>`
+        );
+      }
       if (/^https?:\/\//i.test(url)) {
         return keep(
           `<a class="md-image-link" href="${url}" target="_blank" rel="noopener noreferrer">` +
@@ -1619,6 +1629,9 @@ function renderAiText(el, raw) {
   renderMath(el);
   if (window.EM_DIAGRAMS && typeof window.EM_DIAGRAMS.enhance === "function") {
     window.EM_DIAGRAMS.enhance(el);
+  }
+  if (window.EM_CLOUD_FILES && typeof window.EM_CLOUD_FILES.hydrateR2Images === "function") {
+    window.EM_CLOUD_FILES.hydrateR2Images(el);
   }
 }
 

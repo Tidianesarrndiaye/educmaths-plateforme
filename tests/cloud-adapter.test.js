@@ -396,6 +396,88 @@ assert.strictEqual(restored.stores.flashcards[0].id, "fc-1");
     assert.strictEqual(upsertedBatches.length, 1);
     assert.strictEqual(upsertedBatches[0].relPath, "courses/projet/rb/notes.md");
 
+    // 4. EV-28 : migration halfvec(768) + purge RPC + images notes R2 + archive .zip
+    const mig0008 = fs.readFileSync(
+      path.join(__dirname, "..", "supabase", "migrations", "0008_ev28_halfvec_and_archive.sql"),
+      "utf8"
+    );
+    assert.match(mig0008, /alter column embedding type halfvec\(768\)/i);
+    assert.match(mig0008, /halfvec_cosine_ops/i);
+    assert.match(mig0008, /p_query_embedding halfvec\(768\)/i);
+    assert.match(mig0008, /create or replace function public\.purge_rag_chunks_for_semester/i);
+
+    const commonSrc = fs.readFileSync(path.join(__dirname, "..", "js", "common.js"), "utf8");
+    assert.ok(commonSrc.includes('r2:\\/\\/(users\\/[^()\\s]+)'), "common.js doit supporter les images r2://");
+    assert.match(commonSrc, /hydrateR2Images/);
+
+    const dbSrc = fs.readFileSync(path.join(__dirname, "..", "js", "db.js"), "utf8");
+    assert.doesNotMatch(dbSrc, /data:\$\{mime\};base64/, "db.js ne doit plus stocker d'images base64 en mode cloud");
+    assert.match(dbSrc, /uploadNoteImage/);
+
+    // 4b. Test uploadNoteImage (retourne r2:// et enregistre category="note")
+    const registeredRows = [];
+    winCtx.EM_CLOUD.getSession = () => ({ user: { id: "user-ev28" }, access_token: "tok" });
+    winCtx.EM_CLOUD.getMyStorageUsage = async () => ({ used_bytes: 0, quota_bytes: QUOTA_500, file_count: 0 });
+    winCtx.EM_CLOUD.getSignedR2Url = async (key, op) => `https://r2.example.com/${op}/${key}`;
+    winCtx.EM_CLOUD.registerLibraryFile = async (row) => { registeredRows.push(row); return row; };
+    winCtx.fetch = async () => ({ ok: true, status: 200 });
+    const imgFile = { name: "schema.png", size: 1234, type: "image/png" };
+    const upImg = await winCtx.EM_CLOUD_FILES.uploadNoteImage({
+      semesterId: "s7-2026-2027",
+      subjectSlug: "acsp",
+      courseId: "c1",
+      file: imgFile,
+    });
+    assert.ok(upImg.url.startsWith("r2://users/user-ev28/s7-2026-2027/courses/acsp/c1/assets/"));
+    assert.strictEqual(registeredRows[0].category, "note");
+
+    // 4c. Test module archive .zip (zero-CDN STORE + UTF-8 + arborescence lisible)
+    const archiveSrc = fs.readFileSync(path.join(__dirname, "..", "js", "semester-archive.js"), "utf8");
+    vm.runInContext(archiveSrc, winCtx);
+    const subjMap = new Map([
+      ["acsp", {
+        slug: "acsp",
+        shortName: "ACSP",
+        courses: [{ id: "c1", title: "Cours 1" }],
+        tdItems: [{ id: "td-1", title: "TD 1" }],
+        examItems: [{ id: "ex-1", title: "Partiel 2026" }],
+        complementItems: [{ id: "cmp-1", title: "Polycopié" }],
+      }],
+    ]);
+    assert.strictEqual(
+      winCtx.EM_ARCHIVE.resolveReadableFilePath("S7-2026-2027", subjMap, {
+        subject_slug: "acsp", course_id: "c1", rel_path: "courses/acsp/c1/slides.pdf",
+      }),
+      "S7-2026-2027/ACSP/cours/Cours 1/supports/slides.pdf"
+    );
+    assert.strictEqual(
+      winCtx.EM_ARCHIVE.resolveReadableFilePath("S7-2026-2027", subjMap, {
+        subject_slug: "acsp", course_id: "c1", rel_path: "courses/acsp/c1/assets/fig.png",
+      }),
+      "S7-2026-2027/ACSP/cours/Cours 1/notes/assets/fig.png"
+    );
+    assert.strictEqual(
+      winCtx.EM_ARCHIVE.resolveReadableFilePath("S7-2026-2027", subjMap, {
+        subject_slug: "acsp", course_id: "__item_td_td-1_primary__", rel_path: "enonce.pdf",
+      }),
+      "S7-2026-2027/ACSP/td-tp/TD 1/enonces/enonce.pdf"
+    );
+    assert.strictEqual(
+      winCtx.EM_ARCHIVE.resolveReadableFilePath("S7-2026-2027", subjMap, {
+        subject_slug: "acsp", course_id: "__item_exam_ex-1_correction__", rel_path: "corr.pdf",
+      }),
+      "S7-2026-2027/ACSP/examens/Partiel 2026/corriges/corr.pdf"
+    );
+
+    const zipBytes = winCtx.EM_ARCHIVE.buildZipBytes([
+      { path: "S7-2026-2027/archive-manifest.json", data: '{"ok":true}' },
+      { path: "S7-2026-2027/ACSP/cours/Cours 1/notes/Résumé éàü.md", data: "# Bonjour $\\alpha$" },
+    ]);
+    const extracted = await winCtx.EM_ARCHIVE.readZipEntries(zipBytes);
+    assert.strictEqual(extracted.size, 2);
+    assert.strictEqual(Buffer.from(extracted.get("S7-2026-2027/archive-manifest.json")).toString("utf8"), '{"ok":true}');
+    assert.strictEqual(Buffer.from(extracted.get("S7-2026-2027/ACSP/cours/Cours 1/notes/Résumé éàü.md")).toString("utf8"), "# Bonjour $\\alpha$");
+
     console.log("cloud-adapter.test.js: OK");
   })().catch((err) => {
     console.error(err);

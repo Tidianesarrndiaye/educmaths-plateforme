@@ -423,7 +423,7 @@
     }
   }
 
-  function initNoteEditor(initialContent, isCloudDb) {
+  function initNoteEditor(initialContent) {
     destroyNoteEditor();
     LAST_SAVED_NOTE = initialContent || "";
     NOTE_DIRTY = false;
@@ -445,7 +445,7 @@
     NOTE_EDITOR = new window.EnhancedMathEditor(editorSurface, {
       placeholder: "Rédige tes notes, pistes de résolution, questions ou points clés…",
       initialContent: initialContent || "",
-      onUploadImage: !isCloudDb && typeof window.EM_DB?.uploadCourseNoteImage === "function"
+      onUploadImage: typeof window.EM_DB?.uploadCourseNoteImage === "function"
         ? (file) => window.EM_DB.uploadCourseNoteImage(SLUG, uploadCourseId, file)
         : null,
       onChange: (content) => {
@@ -685,10 +685,8 @@
     }
 
     NOTE_RECORD = await EM_DB.DB.get("progress", progressKey(SLUG, TYPE, ITEM_ID)).catch(() => null);
-    const cloudCfg = window.EM_CLOUD?.detectConfig ? await window.EM_CLOUD.detectConfig().catch(() => null) : null;
-    const isCloudDb = Boolean(cloudCfg?.enabled || window.EM_CLOUD?.isEnabled?.());
     if (seq !== MOUNT_SEQ) return;
-    initNoteEditor(NOTE_RECORD?.notes || "", isCloudDb);
+    initNoteEditor(NOTE_RECORD?.notes || "");
     CHAT_HISTORY = Array.isArray(NOTE_RECORD?.itemChat) ? [...NOTE_RECORD.itemChat] : [];
     renderAiMessages();
 

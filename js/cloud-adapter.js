@@ -506,6 +506,20 @@
     return res.ok;
   }
 
+  async function purgeRagChunksForSemester(semesterId) {
+    if (!semesterId) return 0;
+    const res = await supabaseFetch("/rest/v1/rpc/purge_rag_chunks_for_semester", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ p_semester_id: String(semesterId) }),
+    });
+    if (!res.ok) {
+      throw new Error(`Purge RAG cloud impossible (HTTP ${res.status})`);
+    }
+    const deleted = await res.json();
+    return Number(deleted) || 0;
+  }
+
   async function upsertRagChunks({
     semesterId,
     subjectSlug = "",
@@ -739,6 +753,7 @@
     listIndexedRagPaths,
     upsertRagChunks,
     deleteRagChunksForFile,
+    purgeRagChunksForSemester,
     getMyStorageUsage,
     getSignedR2Url,
     recordsRowsToState,

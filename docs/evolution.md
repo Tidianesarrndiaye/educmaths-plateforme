@@ -55,7 +55,7 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
 | `EV-25` | Mode dossier local dans le navigateur (sans compte, `showDirectoryPicker`) & mode hybride Cloud + Local | `À l'étude` | `P3` | `js/db.js`, `js/cloud-adapter.js`, `js/cloud-files.js` |
 | `EV-26` | Application bureau installable (Tauri) autour du frontend HTML/JS/CSS existant | `À l'étude` | `P3` | Packaging desktop (`src-tauri/`), accès disque natif, multi-OS |
 | `EV-27` | RAG v2 : dédoublonnage/fusion des extraits, diversité MMR, chunking parent-enfant et reranking | `À l'étude` | `P1` | `outils/rag_index.py`, `js/rag-client.js`, `js/app-assistant.js`, `js/context-chat.js` |
-| `EV-28` | Optimisation stockage Cloud (`halfvec`, images notes R2), purge RAG des semestres archivés & archive `.zip` de semestre réimportable | `À l'étude` | `P2` | `supabase/migrations/`, `js/db.js`, `js/cloud-files.js`, `js/app-reglages.js` |
+| `EV-28` | Optimisation stockage Cloud (`halfvec`, images notes R2), purge RAG des semestres archivés & archive `.zip` de semestre réimportable | `Livré` | `P2` | `supabase/migrations/`, `js/db.js`, `js/cloud-files.js`, `js/semester-archive.js`, `js/app-reglages.js` |
 | `EV-29` | Déploiement école : bibliothèque commune de promo (admin + RAG partagé) & connecteurs de stockage établissement (ex. OneDrive / Microsoft 365) | `À l'étude` | `Personnalisation` | `supabase/migrations/`, `js/cloud-adapter.js`, `js/cloud-files.js`, `api/` |
 
 > [!NOTE]
@@ -338,7 +338,7 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
 - **Critères de validation** : Installation autonome sans Python sur Windows/macOS/Linux, ouverture native des dossiers locaux et synchronisation optionnelle avec un compte Cloud.
 
 ### `EV-28` — Optimisation stockage Cloud (`halfvec`, images notes R2), purge RAG & archive `.zip` de semestre
-- **Statut** : `À l'étude` · **Priorité** : `P2`
+- **Statut** : `Livré` · **Priorité** : `P2`
 - **Contexte / besoin** : Sur le plan gratuit Supabase (500 Mo Postgres partagés entre tous les utilisateurs), les notes/résumés JSON pèsent très peu (~1–2 Mo/étudiant/semestre), tandis que les deux vrais facteurs de saturation sont les vecteurs `rag_chunks` (`vector(768)` + index HNSW) et les images intégrées en base64 dans `progress.cloudNotes`.
 - **Objectif** : Tenir confortablement une vingtaine d’utilisateurs (et plus) sur le socle cloud gratuit, et faciliter le passage d’un semestre à l’autre (ou le partage vers la promotion suivante) via une archive `.zip` organisée et réimportable.
 - **Pistes techniques** :

@@ -673,6 +673,175 @@
     return row && typeof row === "object" ? { ...row, indexedChunks } : row;
   }
 
+  /* ---------- Images de notes directement sur R2 (EV-28 : zéro base64 en Postgres) ---------- */
+  const IMAGE_EXTS = [".png", ".jpg", ".jpeg", ".webp", ".svg"];
+  const _signedGetCache = new Map(); // r2Key -> { url, expiresAt }
+
+  function guessImageExtFromMime(mime) {
+    const m = String(mime || "").toLowerCase();
+    if (m.includes("jpeg") || m.includes("jpg")) return ".jpg";
+    if (m.includes("webp")) return ".webp";
+    if (m.includes("svg")) return ".svg";
+    return ".png";
+  }
+
+  async function uploadNoteImage({ semesterId, subjectSlug, courseId, file }) {
+    const session = root.EM_CLOUD?.getSession?.();
+    if (!session?.user?.id) throw new Error("Session cloud requise.");
+    if (!file) throw new Error("Aucune image sélectionnée.");
+
+    const origName = String(file.name || `image${guessImageExtFromMime(file.type)}`);
+    let ext = getFileExt(origName);
+    if (!IMAGE_EXTS.includes(ext)) {
+      if (String(file.type || "").startsWith("image/")) {
+        ext = guessImageExtFromMime(file.type);
+      } else {
+        throw new Error(`Format d’image non supporté (${ext || "inconnu"}). Utilise PNG, JPG, WEBP ou SVG.`);
+      }
+    }
+    const basePart = origName.replace(/\.[^.]+$/, "");
+    const uniqueName = `${safeSegment(basePart, "image")}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}${ext}`;
+    const safeSem = safeSegment(semesterId || "s7-2026-2027", "s7-2026-2027");
+    const safeSub = safeSegment(subjectSlug || "general", "general");
+    const safeCourse = safeSegment(courseId || "commun", "commun");
+    const relPath = `courses/${safeSub}/${safeCourse}/assets/${uniqueName}`;
+    const r2Key = `users/${session.user.id}/${safeSem}/${relPath}`;
+    const mimeType = file.type || (ext === ".jpg" ? "image/jpeg" : ext === ".svg" ? "image/svg+xml" : `image/${ext.slice(1)}`);
+
+    if (file.size > MAX_FILE_BYTES) {
+      throw new Error("Image trop volumineuse (max 50 Mo).");
+    }
+    const quota = await getQuota();
+    if (quota.usedBytes + file.size > quota.quotaBytes) {
+      throw new Error(
+        `Espace insuffisant (${formatBytes(quota.remainingBytes)} restants sur ${formatBytes(quota.quotaBytes)}).`
+      );
+    }
+
+    const putUrl = await root.EM_CLOUD.getSignedR2Url(r2Key, "put", {
+      sizeBytes: file.size,
+      mimeType,
+    });
+    const putRes = await fetch(putUrl, {
+      method: "PUT",
+      headers: { "Content-Type": mimeType },
+      body: file,
+    });
+    if (!putRes.ok) {
+      throw new Error(`Upload image R2 refusé (HTTP ${putRes.status}).`);
+    }
+
+    await root.EM_CLOUD.registerLibraryFile({
+      semesterId: safeSem,
+      subjectSlug: subjectSlug || null,
+      courseId: courseId || null,
+      relPath,
+      r2Key,
+      mimeType,
+      sizeBytes: file.size,
+      category: "note",
+    });
+
+    return {
+      ok: true,
+      url: `r2://${r2Key}`,
+      r2Key,
+      relPath,
+      name: uniqueName,
+      size: file.size,
+    };
+  }
+
+  async function resolveSignedR2GetUrl(r2Key) {
+    if (!r2Key || !root.EM_CLOUD?.getSignedR2Url) return "";
+    const cached = _signedGetCache.get(r2Key);
+    if (cached && cached.expiresAt > Date.now()) return cached.url;
+    const url = await root.EM_CLOUD.getSignedR2Url(r2Key, "get");
+    if (url) {
+      _signedGetCache.set(r2Key, { url, expiresAt: Date.now() + 20 * 60 * 1000 });
+    }
+    return url;
+  }
+
+  function hydrateR2Images(container) {
+    if (!container || typeof container.querySelectorAll !== "function") return;
+    if (!root.EM_CLOUD?.isEnabled?.()) return;
+    const imgs = container.querySelectorAll("img[data-r2-key]");
+    imgs.forEach((img) => {
+      const r2Key = img.getAttribute("data-r2-key");
+      if (!r2Key || img.dataset.r2Hydrated === "1") return;
+      img.dataset.r2Hydrated = "1";
+      resolveSignedR2GetUrl(r2Key)
+        .then((url) => { if (url) img.src = url; })
+        .catch(() => { img.alt = `${img.alt || "Image"} (indisponible)`; });
+    });
+  }
+
+  function dataUrlToFile(dataUrl, fallbackBase = "image") {
+    const m = String(dataUrl || "").match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)$/);
+    if (!m) return null;
+    const mime = m[1].toLowerCase();
+    const b64 = m[2].replace(/\s+/g, "");
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const ext = guessImageExtFromMime(mime);
+    const blob = new Blob([bytes], { type: mime });
+    return typeof File === "function"
+      ? new File([blob], `${fallbackBase}${ext}`, { type: mime })
+      : Object.assign(blob, { name: `${fallbackBase}${ext}` });
+  }
+
+  async function migrateBase64NoteImagesToR2({ semesterId = null, onProgress = null } = {}) {
+    if (!(await isCloudMode())) {
+      throw new Error("Disponible uniquement en mode cloud (R2 activé).");
+    }
+    const sem = semesterId || root.EM_WORKSPACE?.getActiveSemesterSync?.()?.id || "s7-2026-2027";
+    const allProgress = await root.EM_DB.DB.getAll("progress");
+    const dataImgRe = /!\[([^\]]*)\]\((data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+)\)/g;
+    let migratedImages = 0;
+    let updatedRecords = 0;
+
+    for (const rec of allProgress || []) {
+      let changed = false;
+      const slug = rec?.slug || "general";
+      const courseId = rec?.courseId || "commun";
+
+      const replaceInText = async (text) => {
+        if (typeof text !== "string" || !text.includes("data:image/")) return text;
+        const matches = [...text.matchAll(dataImgRe)];
+        if (!matches.length) return text;
+        let next = text;
+        for (const m of matches) {
+          const file = dataUrlToFile(m[2], safeSegment(m[1] || "note-img", "note-img"));
+          if (!file) continue;
+          const uploaded = await uploadNoteImage({ semesterId: sem, subjectSlug: slug, courseId, file });
+          next = next.replace(m[0], `![${m[1]}](${uploaded.url})`);
+          migratedImages++;
+          changed = true;
+          if (typeof onProgress === "function") onProgress({ migratedImages, updatedRecords });
+        }
+        return next;
+      };
+
+      if (typeof rec?.notes === "string") {
+        rec.notes = await replaceInText(rec.notes);
+      }
+      if (Array.isArray(rec?.cloudNotes)) {
+        for (const n of rec.cloudNotes) {
+          if (typeof n?.text === "string") {
+            n.text = await replaceInText(n.text);
+          }
+        }
+      }
+      if (changed) {
+        await root.EM_DB.DB.put("progress", rec);
+        updatedRecords++;
+      }
+    }
+    return { migratedImages, updatedRecords };
+  }
+
   function readerUrlForRow(row) {
     if (!row) return "";
     if (row.kind === "library") {
@@ -1125,6 +1294,10 @@
     deleteLocalCourseFile,
     openLocalCourseFile,
     uploadCourseFile,
+    uploadNoteImage,
+    resolveSignedR2GetUrl,
+    hydrateR2Images,
+    migrateBase64NoteImagesToR2,
     readerUrlForRow,
     openCourseFile,
     deleteCourseFile,
