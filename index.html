@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="fr">
 <head>
 <meta charset="UTF-8" />
@@ -56,9 +56,45 @@
       </div>
     </section>
 
+    <section class="card" id="dashboard-diagnostic-card" aria-label="Confusions QCM à corriger" style="margin-bottom:22px; display:none;"></section>
+
     <section aria-label="Mes matières">
       <h2 style="font-size:16px; margin-bottom:12px;">Mes matières</h2>
       <div class="grid cols-3" id="subjects-grid"></div>
+    </section>
+
+    <section class="card" id="knowledge-graph-card" aria-label="Graphe de connaissances et prérequis" style="margin-top:22px;">
+      <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px; flex-wrap:wrap; margin-bottom:10px;">
+        <div>
+          <h2 style="font-size:16px; margin:0;">🕸 Graphe de connaissances &amp; prérequis</h2>
+          <div id="kg-meta" style="font-size:12px; color:var(--muted); margin-top:3px;">Chargement du graphe depuis le RAG local…</div>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+          <select id="kg-subject-filter" class="btn sm ghost" aria-label="Filtrer le graphe par matière">
+            <option value="">Toutes les matières</option>
+          </select>
+          <button type="button" class="btn sm" id="kg-refresh-btn">↻ Actualiser</button>
+        </div>
+      </div>
+      <div class="kg-legend" aria-label="Légende">
+        <span><i class="kg-dot" style="background:#dc2626"></i> Fragile</span>
+        <span><i class="kg-dot" style="background:#d97706"></i> Moyen</span>
+        <span><i class="kg-dot" style="background:#16a34a"></i> Maîtrisé</span>
+        <span><i class="kg-dot" style="background:#64748b"></i> Non évalué</span>
+        <span>→ Prérequis</span>
+        <span>╌ Notion liée</span>
+      </div>
+      <div class="kg-layout">
+        <div class="kg-canvas-wrap">
+          <svg id="kg-svg" class="kg-svg" role="img" aria-label="Carte des notions et prérequis"></svg>
+        </div>
+        <aside class="kg-side" id="kg-side-panel">
+          <div id="kg-detail" class="kg-detail">
+            <span style="color:var(--muted); font-size:12.5px;">Clique sur un nœud du graphe pour voir sa source citée et ses liens de prérequis.</span>
+          </div>
+          <div id="kg-path-box" class="kg-path-box"></div>
+        </aside>
+      </div>
     </section>
   </main>
 </div>
@@ -67,6 +103,8 @@
 <script src="js/data-subjects.js"></script>
 <script src="js/data-library.js"></script>
 <script src="js/data-quizzes.js"></script>
+<script src="js/cloud-adapter.js"></script>
+<script src="js/cloud-files.js"></script>
 <script src="js/db.js"></script>
 <script src="js/workspace-config.js"></script>
 <script src="js/date-utils.js"></script>
@@ -76,9 +114,11 @@
 <script src="js/ai-mistral.js"></script>
 <script src="js/ai-nvidia.js"></script>
 <script src="js/ai-groq.js"></script>
+<script src="js/ai-local.js"></script>
 <script src="js/ai-providers.js"></script>
 <script src="js/stats.js"></script>
 <script src="js/flashcards.js"></script>
+<script src="js/knowledge-graph.js"></script>
   <script src="js/edt-import.js"></script>
 <script src="vendor/katex/katex.min.js"></script>
 <script src="vendor/katex/auto-render.min.js"></script>

@@ -26,17 +26,19 @@ async function computeSubjectStats(slug) {
   }
   const completionPct = total ? Math.round((completedCount / total) * 100) : 0;
 
-  // dernière tentative de test par cours
+  // dernière tentative de test QCM par cours (EV-17 : exclut les tentatives orales)
   const allAttempts = await EM_DB.DB.getAll("attempts");
   const attemptsForSubject = allAttempts.filter((a) => a.slug === slug);
+  const quizAttemptsForSubject = attemptsForSubject.filter((a) => a.type !== "oral");
+  const oralAttemptsForSubject = attemptsForSubject.filter((a) => a.type === "oral");
   const latestByCourseId = {};
-  for (const a of attemptsForSubject) {
+  for (const a of quizAttemptsForSubject) {
     const prev = latestByCourseId[a.courseId];
     if (!prev || new Date(a.date) > new Date(prev.date)) latestByCourseId[a.courseId] = a;
   }
   const latestAttempts = Object.values(latestByCourseId);
   const avgTestScore = latestAttempts.length
-    ? Math.round(latestAttempts.reduce((s, a) => s + (a.score / a.total) * 100, 0) / latestAttempts.length)
+    ? Math.round(latestAttempts.reduce((s, a) => s + (a.total ? (a.score / a.total) * 100 : 0), 0) / latestAttempts.length)
     : null;
 
   // niveau général : 60% progression, 40% résultats de tests (si dispo)
@@ -51,7 +53,10 @@ async function computeSubjectStats(slug) {
     completionPct,
     avgTestScore,
     testCount: latestAttempts.length,
+    oralCount: oralAttemptsForSubject.length,
     allAttempts: attemptsForSubject.sort((a, b) => new Date(b.date) - new Date(a.date)),
+    quizAttempts: quizAttemptsForSubject.sort((a, b) => new Date(b.date) - new Date(a.date)),
+    oralAttempts: oralAttemptsForSubject.sort((a, b) => new Date(b.date) - new Date(a.date)),
     level: levelFromScore(globalScore),
     globalScore: Math.round(globalScore),
   };
@@ -155,7 +160,7 @@ async function computeRevisionPlan(options = {}) {
     const progresses = await EM_DB.getAllProgressForSubject(sub.slug);
     const latest = {};
     for (const a of allAttempts) {
-      if (a.slug !== sub.slug) continue;
+      if (a.slug !== sub.slug || a.type === "oral") continue;
       if (!latest[a.courseId] || new Date(a.date) > new Date(latest[a.courseId].date)) latest[a.courseId] = a;
     }
     const lastScores = {};
@@ -174,4 +179,138 @@ async function computeRevisionPlan(options = {}) {
   return buildRevisionPlan(input, options);
 }
 
-window.EM_STATS = { computeSubjectStats, computeOverallStats, levelFromScore, revisionPriority, buildRevisionPlan, computeRevisionPlan };
+/* ------------------------------------------------------------
+   EV-16 — Diagnostic des erreurs de QCM et confusions récurrentes
+   Fonctions pures : aucune modification des scores ni des données.
+   ------------------------------------------------------------ */
+function normalizeDiagnosticLabel(value) {
+  return String(value ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function isReviewableQuizAttempt(attempt) {
+  if (!attempt || attempt.type === "oral") return false;
+  return Array.isArray(attempt.questions) &&
+    attempt.questions.length > 0 &&
+    Array.isArray(attempt.answers) &&
+    attempt.answers.length === attempt.questions.length;
+}
+
+function collectMistakes(attempts, { slug = null, courseId = null } = {}) {
+  const byKey = new Map();
+  const list = Array.isArray(attempts) ? attempts : [];
+  for (const attempt of list) {
+    if (!isReviewableQuizAttempt(attempt)) continue;
+    if (slug !== null && String(attempt.slug || "") !== String(slug)) continue;
+    if (courseId !== null && String(attempt.courseId || "") !== String(courseId)) continue;
+    const attemptDate = attempt.date || "";
+    const attemptTs = Date.parse(attemptDate) || 0;
+
+    attempt.questions.forEach((q, qi) => {
+      if (!q || typeof q.question !== "string" || !Array.isArray(q.options)) return;
+      const correctIdx = q.correctIndex;
+      if (!Number.isInteger(correctIdx) || correctIdx < 0 || correctIdx >= q.options.length) return;
+      const chosen = attempt.answers[qi];
+      const answered = Number.isInteger(chosen) && chosen >= 0 && chosen < q.options.length;
+      if (answered && chosen === correctIdx) return;
+
+      const normQ = normalizeDiagnosticLabel(q.question);
+      const normCorrect = normalizeDiagnosticLabel(q.options[correctIdx]);
+      const key = `${attempt.slug || ""}::${attempt.courseId || ""}::${normQ}::${normCorrect}`;
+
+      let entry = byKey.get(key);
+      if (!entry) {
+        entry = {
+          key,
+          slug: String(attempt.slug || ""),
+          courseId: String(attempt.courseId || ""),
+          question: q.question.trim(),
+          options: [...q.options],
+          correctIndex: correctIdx,
+          correctOption: String(q.options[correctIdx] || "").trim(),
+          explanation: String(q.explanation || "").trim(),
+          count: 0,
+          unansweredCount: 0,
+          chosenCounts: {},
+          lastDate: attemptDate,
+          _lastTs: attemptTs,
+          lastChosenOption: null,
+        };
+        byKey.set(key, entry);
+      }
+
+      entry.count += 1;
+      const chosenLabel = answered ? String(q.options[chosen] || "").trim() : "";
+      if (answered && chosenLabel) {
+        const optKey = normalizeDiagnosticLabel(chosenLabel);
+        if (!entry.chosenCounts[optKey]) {
+          entry.chosenCounts[optKey] = { label: chosenLabel, count: 0 };
+        }
+        entry.chosenCounts[optKey].count += 1;
+      } else {
+        entry.unansweredCount += 1;
+      }
+      if (attemptTs >= entry._lastTs) {
+        entry._lastTs = attemptTs;
+        entry.lastDate = attemptDate;
+        entry.lastChosenOption = answered ? chosenLabel : null;
+        if (q.explanation && !entry.explanation) entry.explanation = String(q.explanation).trim();
+      }
+    });
+  }
+
+  return [...byKey.values()]
+    .map((entry) => {
+      const topWrong = Object.values(entry.chosenCounts).sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+      const { _lastTs, ...clean } = entry;
+      return {
+        ...clean,
+        topWrongOption: topWrong[0] ? topWrong[0].label : null,
+        topWrongCount: topWrong[0] ? topWrong[0].count : 0,
+        wrongOptions: topWrong,
+        confusionLabel: topWrong[0]
+          ? `${topWrong[0].label} vs ${entry.correctOption}`
+          : `Sans réponse (attendu : ${entry.correctOption})`,
+        lastTs: _lastTs,
+      };
+    })
+    .sort((a, b) => b.count - a.count || b.lastTs - a.lastTs || a.question.localeCompare(b.question));
+}
+
+function findRecurringConfusions(attempts, { minCount = 2, limit = 12, slug = null, courseId = null } = {}) {
+  const threshold = Math.max(1, Number(minCount) || 2);
+  return collectMistakes(attempts, { slug, courseId })
+    .filter((item) => item.count >= threshold)
+    .slice(0, Math.max(1, Number(limit) || 12));
+}
+
+async function computeDiagnosticSummary({ minCount = 2, limit = 10, slug = null, courseId = null } = {}) {
+  const allAttempts = await EM_DB.DB.getAll("attempts");
+  const mistakes = collectMistakes(allAttempts, { slug, courseId });
+  const recurring = mistakes.filter((m) => m.count >= minCount).slice(0, limit);
+  const recent = mistakes.slice(0, limit);
+  return {
+    totalMistakes: mistakes.reduce((sum, m) => sum + m.count, 0),
+    uniqueMistakes: mistakes.length,
+    recurringCount: mistakes.filter((m) => m.count >= minCount).length,
+    recurring,
+    recent,
+  };
+}
+
+window.EM_STATS = {
+  computeSubjectStats,
+  computeOverallStats,
+  levelFromScore,
+  revisionPriority,
+  buildRevisionPlan,
+  computeRevisionPlan,
+  normalizeDiagnosticLabel,
+  collectMistakes,
+  findRecurringConfusions,
+  computeDiagnosticSummary,
+};

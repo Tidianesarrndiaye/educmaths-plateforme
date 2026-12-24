@@ -19,6 +19,7 @@ let RESUME_CTRL = null;
 let TEST_CTRL = null;
 let PRINT_CTRL = null;
 let FLASHCARDS_CTRL = null;
+let ORAL_CTRL = null;
 
 function navigateOut(targetUrl, { historyMode = "replace", reloadSidebarSubjects = false } = {}) {
   if (window.EM_ROUTER) {
@@ -72,7 +73,12 @@ async function openViewerForAttachment(att) {
     : EM_COMMON.fileKindFromExt(att.name);
   const id = await EM_DB.putViewerTransfer({ name: att.name, mime: att.mime, data: att.data });
   const params = new URLSearchParams({ transferId: id, kind, name: att.name, slug: SLUG, cid: COURSE_ID });
-  window.open(`lecteur.html?${params.toString()}`, "_blank");
+  const readerUrl = `lecteur.html?${params.toString()}`;
+  if (EM_COMMON.openInNewTabOrReader) {
+    EM_COMMON.openInNewTabOrReader(readerUrl, readerUrl);
+  } else {
+    window.open(readerUrl, "_blank");
+  }
 }
 
 async function renderLibraryContent() {
@@ -122,14 +128,29 @@ async function renderLibraryContent() {
   if (COURSE.libraryFile) {
     card.style.display = "block";
     card.style.borderColor = "";
-    if (labelEl) labelEl.textContent = "📚 Contenu officiel (depuis ton dossier local)";
+    if (labelEl) {
+      labelEl.textContent = (typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.())
+        ? "📚 Support officiel (Cloud R2)"
+        : "📚 Contenu officiel (depuis ton dossier local)";
+    }
     const name = COURSE.libraryFile.split("/").pop();
     if (metaEl) metaEl.textContent = name;
     if (readBtn) {
       readBtn.style.display = "";
-      readBtn.onclick = () => {
-        EM_COMMON.openLibraryFile(COURSE.libraryFile, COURSE.title, { slug: SLUG, courseId: COURSE_ID });
-      };
+      const readUrl = EM_COMMON.resolveLibraryOpenUrl
+        ? EM_COMMON.resolveLibraryOpenUrl(COURSE.libraryFile, COURSE.title, { slug: SLUG, courseId: COURSE_ID })
+        : COURSE.libraryFile;
+      if (readBtn.tagName === "A") {
+        readBtn.href = readUrl;
+        readBtn.target = "_blank";
+        readBtn.rel = "noopener noreferrer";
+        readBtn.setAttribute("data-no-spa", "true");
+        readBtn.onclick = null;
+      } else {
+        readBtn.onclick = () => {
+          EM_COMMON.openLibraryFile(COURSE.libraryFile, COURSE.title, { slug: SLUG, courseId: COURSE_ID });
+        };
+      }
     }
     if (dismissBtn) dismissBtn.style.display = "none";
     if (replaceBtn) replaceBtn.textContent = "📎 Remplacer";
@@ -543,11 +564,20 @@ function initResumeTab() {
     }
   };
   const flushPendingSave = async () => {
-    if (!autosaveTimer) return;
+    if (!autosaveTimer && !hasUnsavedInput) return;
     clearTimeout(autosaveTimer);
     autosaveTimer = null;
     await doSaveResume();
   };
+  const onResumePageLeave = () => {
+    flushPendingSave().catch(() => {});
+  };
+  const onResumeVisibilityChange = () => {
+    if (document.visibilityState === "hidden") onResumePageLeave();
+  };
+  window.addEventListener("pagehide", onResumePageLeave);
+  window.addEventListener("beforeunload", onResumePageLeave);
+  document.addEventListener("visibilitychange", onResumeVisibilityChange);
   const RESUME_AUTOSAVE_DELAY_MS = 15000;
   textEl.addEventListener("input", () => {
     hasUnsavedInput = true;
@@ -635,6 +665,9 @@ function initResumeTab() {
 
   document.getElementById("gen-resume-btn").addEventListener("click", triggerGenerateResume);
   const destroy = () => {
+    window.removeEventListener("pagehide", onResumePageLeave);
+    window.removeEventListener("beforeunload", onResumePageLeave);
+    document.removeEventListener("visibilitychange", onResumeVisibilityChange);
     clearTimeout(autosaveTimer);
     autosaveTimer = null;
   };
@@ -662,7 +695,7 @@ function renderTdSlots() {
           ${slot.statementLibraryFile ? `
             <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
               <span class="filename">📄 ${EM_COMMON.escapeHtml(slot.statementLibraryFile.split("/").pop())} (dossier local)</span>
-              <button class="btn sm ghost" data-read-statement="${i}">▶ Lire</button>
+              <a class="btn sm ghost" href="${EM_COMMON.escapeHtml(EM_COMMON.resolveLibraryOpenUrl ? EM_COMMON.resolveLibraryOpenUrl(slot.statementLibraryFile, undefined, { slug: SLUG, courseId: COURSE_ID }) : slot.statementLibraryFile)}" target="_blank" rel="noopener noreferrer" data-no-spa="true">▶ Lire</a>
               <button class="btn sm ghost" data-unlink-statement="${i}" title="Ce n'est pas le bon énoncé ? Le détacher">🗑</button>
             </div>
           ` : `
@@ -905,21 +938,119 @@ async function submitQuiz(quiz) {
   }
 }
 
+async function renderDiagnosticBox(allAttemptsForCourse = null) {
+  const box = document.getElementById("quiz-diagnostic-box");
+  if (!box || !window.EM_STATS?.collectMistakes) return;
+  const attempts = allAttemptsForCourse || (await EM_DB.DB.getAll("attempts")).filter((a) => a.slug === SLUG && a.courseId === COURSE_ID);
+  const mistakes = EM_STATS.collectMistakes(attempts, { slug: SLUG, courseId: COURSE_ID });
+  const recurring = mistakes.filter((m) => m.count >= 2);
+  const savedLessons = Array.isArray(PROGRESS?.microLessons) ? PROGRESS.microLessons : [];
+
+  if (!mistakes.length && !savedLessons.length) {
+    box.style.display = "none";
+    box.innerHTML = "";
+    return;
+  }
+
+  const escape = EM_COMMON.escapeHtml;
+  const targetList = recurring.length ? recurring : mistakes.slice(0, 4);
+  const heading = recurring.length
+    ? `🩺 Diagnostic : ${recurring.length} confusion(s) récurrente(s)`
+    : `🩺 Diagnostic : ${mistakes.length} erreur(s) à consolider`;
+
+  box.style.display = "";
+  box.innerHTML = `
+    <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px; flex-wrap:wrap;">
+      <div>
+        <h3 style="font-size:14px; margin:0;">${heading}</h3>
+        <div class="desc" style="margin-top:4px;">Analyse locale de l'historique (hors ligne, ne modifie ni ton score ni le résumé principal).</div>
+      </div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <button type="button" class="btn sm ghost" id="diag-open-cards-btn">🃏 Voir les cartes</button>
+        ${mistakes.length && window.EM_QUIZ_DIAGNOSTIC ? `<button type="button" class="btn primary sm" id="diag-gen-lesson-btn">✨ Micro-leçon + cartes</button>` : ""}
+      </div>
+    </div>
+    ${targetList.length ? `<ul class="diag-list">${targetList.map((m) => `
+      <li class="diag-item">
+        <div class="diag-item-head">
+          <span class="diag-badge${m.count >= 2 ? " is-recurring" : ""}">${m.count}×</span>
+          <span class="diag-question">${escape(m.question)}</span>
+        </div>
+        <div class="diag-confusion">${escape(m.confusionLabel)}</div>
+      </li>`).join("")}</ul>` : ""}
+    ${savedLessons.length ? `<div class="diag-lessons-wrap">
+      <div style="font-size:12px; font-weight:600; color:var(--muted); margin:10px 0 6px;">Micro-leçons générées (${savedLessons.length})</div>
+      ${savedLessons.slice(0, 4).map((l, idx) => `
+        <details class="diag-lesson-details">
+          <summary>${escape(l.title || "Micro-leçon")} <span style="color:var(--muted); font-weight:400;">· ${escape(new Date(l.createdAt || Date.now()).toLocaleDateString("fr-FR"))}${l.cardCount ? ` · ${l.cardCount} carte(s)` : ""}</span></summary>
+          <div class="markdown-body diag-lesson-body" data-diag-lesson-idx="${idx}"></div>
+        </details>`).join("")}
+    </div>` : ""}
+  `;
+
+  if (typeof EM_COMMON.renderMath === "function") EM_COMMON.renderMath(box);
+  box.querySelectorAll("[data-diag-lesson-idx]").forEach((el) => {
+    const idx = Number(el.dataset.diagLessonIdx);
+    const lesson = savedLessons[idx];
+    if (lesson?.markdown) EM_COMMON.renderAiText(el, lesson.markdown);
+  });
+  box.querySelector("#diag-open-cards-btn")?.addEventListener("click", () => {
+    EM_COMMON.activateTab("cartes", { updateUrl: true });
+  });
+  box.querySelector("#diag-gen-lesson-btn")?.addEventListener("click", async (ev) => {
+    const btn = ev.currentTarget;
+    btn.disabled = true;
+    btn.textContent = "Génération…";
+    try {
+      const lesson = await EM_QUIZ_DIAGNOSTIC.generateMicroLesson({
+        slug: SLUG,
+        courseId: COURSE_ID,
+        subjectName: SUBJECT?.name || "",
+        courseTitle: COURSE?.title || "",
+        confusions: targetList,
+      });
+      const saved = await EM_QUIZ_DIAGNOSTIC.saveMicroLessonAndCards({
+        slug: SLUG,
+        courseId: COURSE_ID,
+        lesson,
+        progress: PROGRESS,
+      });
+      FLASHCARDS_CTRL?.renderList?.();
+      await renderDiagnosticBox();
+      EM_COMMON.toast(`Micro-leçon créée ✅ (${saved.savedCards.length} carte(s) ciblée(s) ajoutée(s))`, 4500);
+    } catch (err) {
+      EM_COMMON.toast(`Erreur micro-leçon : ${err.message}`, 5000);
+    } finally {
+      if (btn.isConnected) {
+        btn.disabled = false;
+        btn.textContent = "✨ Micro-leçon + cartes";
+      }
+    }
+  });
+}
+
 async function renderAttemptsList() {
   const all = (await EM_DB.DB.getAll("attempts")).filter((a) => a.slug === SLUG && a.courseId === COURSE_ID);
   all.sort((a, b) => new Date(b.date) - new Date(a.date));
   const box = document.getElementById("attempts-list");
-  if (!all.length) { box.innerHTML = `<span style="color:var(--muted); font-size:12.5px;">Aucune tentative pour l'instant.</span>`; return; }
+  if (!all.length) {
+    box.innerHTML = `<span style="color:var(--muted); font-size:12.5px;">Aucune tentative pour l'instant.</span>`;
+    await renderDiagnosticBox(all);
+    return;
+  }
   box.innerHTML = "";
   all.forEach((attempt) => {
     const details = document.createElement("details");
     details.className = "quiz-attempt";
     const escape = EM_COMMON.escapeHtml;
+    const isOral = Boolean(window.EM_QUIZ?.isOralAttempt?.(attempt));
     const percent = attempt.total > 0 ? Math.round((attempt.score / attempt.total) * 100) : 0;
+    const typeBadge = isOral ? `<span class="attempt-type-badge is-oral">🎙 Oral</span> ` : "";
+    const actionText = isOral ? "Voir le retour oral" : (EM_QUIZ.hasReview(attempt) ? "Voir le corrigé" : "Questions non archivées");
     details.innerHTML = `<summary>
-      <span class="quiz-attempt-date">${escape(new Date(attempt.date).toLocaleString("fr-FR"))}</span>
+      <span class="quiz-attempt-date">${typeBadge}${escape(new Date(attempt.date).toLocaleString("fr-FR"))}</span>
       <span class="quiz-attempt-score"><b>${escape(percent)}%</b> (${escape(attempt.score)}/${escape(attempt.total)})</span>
-      <span class="quiz-attempt-action">${EM_QUIZ.hasReview(attempt) ? "Voir le corrigé" : "Questions non archivées"}</span>
+      <span class="quiz-attempt-action">${actionText}</span>
     </summary><div class="quiz-attempt-review quiz-container"></div>`;
     // Les longs QCM ne sont rendus qu'à l'ouverture de leur tentative.
     let rendered = false;
@@ -932,6 +1063,7 @@ async function renderAttemptsList() {
     });
     box.appendChild(details);
   });
+  await renderDiagnosticBox(all);
 }
 
 function initTestTab() {
@@ -1077,6 +1209,7 @@ async function navigateToCourse(targetCourseId, targetSlug = SLUG, { tab = "cont
   if (seq !== NAVIGATION_SEQ) return;
   RESUME_CTRL?.reloadForCourse();
   FLASHCARDS_CTRL?.renderList?.();
+  ORAL_CTRL?.resetForCourse?.();
   renderTdSlots();
   await TEST_CTRL?.reloadForCourse(seq);
   if (seq !== NAVIGATION_SEQ) return;
@@ -1135,6 +1268,14 @@ async function mount({ reloadSidebarSubjects = false } = {}) {
   CONTENT_CTRL = initContentTab();
   RESUME_CTRL = initResumeTab();
   FLASHCARDS_CTRL = initFlashcardsTab();
+  ORAL_CTRL = window.EM_COURS_ORAL?.initOralTab?.({
+    getSubject: () => SUBJECT,
+    getCourse: () => COURSE,
+    getSlug: () => SLUG,
+    getCourseId: () => COURSE_ID,
+    getProgress: () => PROGRESS,
+    onAttemptSaved: () => { renderAttemptsList().catch(() => {}); },
+  }) || null;
   initTdsTab();
   TEST_CTRL = initTestTab();
   PRINT_CTRL = initPrintHooks();
@@ -1266,12 +1407,14 @@ function unmount() {
   TRANSCRIPTION_CTRL?.destroy?.();
   CONTENT_CTRL?.destroy?.();
   RESUME_CTRL?.destroy?.();
+  ORAL_CTRL?.destroy?.();
   closeFlashcardReview();
   PRINT_CTRL?.destroy?.();
   TRANSCRIPTION_CTRL = null;
   CONTENT_CTRL = null;
   RESUME_CTRL = null;
   FLASHCARDS_CTRL = null;
+  ORAL_CTRL = null;
   TEST_CTRL = null;
   PRINT_CTRL = null;
   SIDEBAR = null;

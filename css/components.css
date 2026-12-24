@@ -703,13 +703,16 @@ hr.sep { border: none; border-top: 1px solid var(--border); margin: 20px 0; }
 .semester-switcher {
   height: 32px;
   max-width: 190px;
-  padding: 4px 10px;
+  padding: 0 12px;
+  line-height: 30px;
+  box-sizing: border-box;
   border-radius: 999px;
   border: 1px solid var(--border);
   background: var(--surface-2);
   color: var(--text);
   font-size: 12px;
   font-weight: 600;
+  vertical-align: middle;
   cursor: pointer;
   flex-shrink: 0;
 }

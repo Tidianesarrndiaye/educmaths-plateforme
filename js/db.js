@@ -104,6 +104,33 @@ async function fetchLocalServer(url, options) {
 }
 
 async function checkServerConnection({ syncIfPending = true } = {}) {
+  if (typeof window !== "undefined" && window.EM_CLOUD?.detectConfig) {
+    try {
+      const cloudCfg = await window.EM_CLOUD.detectConfig();
+      if (cloudCfg?.enabled) {
+        const session = window.EM_CLOUD.getSession?.();
+        if (!session?.access_token) {
+          reportServerStatus("offline", { error: "Session cloud requise" });
+          return false;
+        }
+        const hadPending = _serverStatus.pendingSync;
+        const dump = await window.EM_CLOUD.pullState();
+        if (dump && dump.stores && Object.keys(dump.stores).length) {
+          _isApplyingServerState = true;
+          await importAllData(dump);
+          _isApplyingServerState = false;
+        }
+        reportServerStatus("online", { pendingSync: false });
+        if (hadPending && syncIfPending) {
+          await scheduleServerPush();
+        }
+        return true;
+      }
+    } catch (err) {
+      reportServerStatus("offline", { error: err?.message || "Cloud inaccessible" });
+      return false;
+    }
+  }
   if (typeof fetch !== "function") {
     reportServerStatus("offline", { error: "fetch indisponible" });
     return false;
@@ -127,6 +154,12 @@ async function checkServerConnection({ syncIfPending = true } = {}) {
 }
 
 async function _postFullStateDump() {
+  if (typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.()) {
+    const dump = await exportAllData();
+    await window.EM_CLOUD.pushStateBatch(dump);
+    reportServerStatus("online", { pendingSync: false });
+    return;
+  }
   if (typeof fetch !== "function") return;
   const dump = await exportAllData();
   const body = JSON.stringify(dump);
@@ -168,6 +201,26 @@ function scheduleServerMutation(endpoint, payload) {
   if (_isApplyingServerState) return _pushChain;
   _pushChain = _pushChain.then(async () => {
     try {
+      if (typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.()) {
+        if (endpoint === "/api/state/item" && payload?.store && payload?.value) {
+          await window.EM_CLOUD.pushRecord(payload.store, payload.value);
+        } else if (endpoint === "/api/state/delete" && payload?.store) {
+          await window.EM_CLOUD.deleteRecord(payload.store, payload.key);
+        } else if (endpoint === "/api/state/batch" && Array.isArray(payload?.changes)) {
+          for (const change of payload.changes) {
+            if (!change?.store) continue;
+            if (change.delete) {
+              await window.EM_CLOUD.deleteRecord(change.store, change.key);
+            } else if (change.value) {
+              await window.EM_CLOUD.pushRecord(change.store, change.value);
+            }
+          }
+        } else {
+          await _postFullStateDump();
+        }
+        reportServerStatus("online", { pendingSync: false });
+        return;
+      }
       if (typeof fetch !== "function") return;
       const body = JSON.stringify(payload);
       let res = await fetch(endpoint, {
@@ -204,6 +257,31 @@ function scheduleServerMutation(endpoint, payload) {
 
 async function pullFromServer() {
   try {
+    if (typeof window !== "undefined" && window.EM_CLOUD?.detectConfig) {
+      const cloudCfg = await window.EM_CLOUD.detectConfig();
+      if (cloudCfg?.enabled) {
+        const session = await window.EM_CLOUD.ensureAuthenticated();
+        if (!session) {
+          reportServerStatus("offline", { error: "Connexion requise" });
+          return false;
+        }
+        const dump = await window.EM_CLOUD.pullState();
+        if (dump && dump.stores && Object.keys(dump.stores).length) {
+          _isApplyingServerState = true;
+          await importAllData(dump);
+          _isApplyingServerState = false;
+        }
+        if (typeof window.COURSE_LIBRARY === "object" && window.COURSE_LIBRARY) {
+          const libDir = window.COURSE_LIBRARY_DIR || DEFAULT_LIBRARY_DIR;
+          for (const [slug, lib] of Object.entries(window.COURSE_LIBRARY)) {
+            _subjectLibraries.set(slug, lib);
+          }
+          _activeLibraryDirCache = libDir;
+        }
+        reportServerStatus("online", { pendingSync: false });
+        return true;
+      }
+    }
     if (typeof fetch !== "function") {
       reportServerStatus("offline", { error: "fetch indisponible" });
       return false;
@@ -967,6 +1045,15 @@ async function deleteCourseData(slug, courseId) {
   for (const c of flashcards) {
     if (c.slug === slug && String(c.courseId) === String(courseId)) await DB.delete("flashcards", c.id);
   }
+  // En mode cloud, supprime aussi les fichiers R2 + index library_files rattachés au cours
+  if (typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.() && window.EM_CLOUD_FILES?.deleteCourseFile) {
+    try {
+      const files = await window.EM_CLOUD.listCourseFiles(slug, courseId);
+      for (const f of files || []) {
+        await window.EM_CLOUD_FILES.deleteCourseFile(f);
+      }
+    } catch (_) { /* ignore si déjà absent */ }
+  }
   return subject;
 }
 
@@ -1364,21 +1451,74 @@ async function clearAllData() {
 }
 
 /* ---------- Notes de cours : fichiers .md réels sur le disque (data/notes/<slug>/<courseId>/),
-   servis par outils/serveur.py — pas IndexedDB. Un cours peut avoir plusieurs notes, et un
-   fichier .md ajouté à la main dans ce dossier (hors de la plateforme) apparaît lui aussi
-   dans la liste au prochain chargement. Nécessite le serveur local (voir SYNC_ENDPOINT
-   plus haut) ; sans lui, ces fonctions échouent et l'appelant doit gérer l'absence. ---------- */
+   servis par outils/serveur.py en local — ou stockés dans progress.cloudNotes (Supabase
+   app_records) en mode cloud pour éviter tout appel au serveur local. ---------- */
+async function isCloudBackendActive() {
+  if (typeof window === "undefined") return false;
+  if (window.EM_CLOUD?.isEnabled?.()) return true;
+  if (window.EM_CLOUD?.detectConfig) {
+    try {
+      const cfg = await window.EM_CLOUD.detectConfig();
+      return Boolean(cfg?.enabled);
+    } catch (_) {
+      return false;
+    }
+  }
+  return false;
+}
+function _makeCloudNoteName() {
+  return `note-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.md`;
+}
+function _sortNotesDesc(notes) {
+  return [...notes].sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")));
+}
 async function listCourseNotes(slug, courseId) {
+  if (await isCloudBackendActive()) {
+    const progress = await getProgress(slug, courseId);
+    const notes = Array.isArray(progress?.cloudNotes) ? progress.cloudNotes : [];
+    return _sortNotesDesc(notes).map((n) => ({
+      name: n.name,
+      title: n.title || "Note sans titre",
+      updatedAt: n.updatedAt || new Date().toISOString(),
+      size: String(n.text || "").length,
+    }));
+  }
   const res = await fetchLocalServer(`/api/notes?slug=${encodeURIComponent(slug)}&course=${encodeURIComponent(courseId)}`, { cache: "no-store" });
   if (!res.ok) throw new Error("Impossible de lister les notes (serveur local indisponible ?)");
   return res.json();
 }
 async function readCourseNote(slug, courseId, name) {
+  if (await isCloudBackendActive()) {
+    const progress = await getProgress(slug, courseId);
+    const notes = Array.isArray(progress?.cloudNotes) ? progress.cloudNotes : [];
+    const found = notes.find((n) => n.name === name);
+    if (!found) throw new Error("Note introuvable");
+    return {
+      name: found.name,
+      title: found.title || "Note sans titre",
+      text: found.text || "",
+      updatedAt: found.updatedAt || new Date().toISOString(),
+    };
+  }
   const res = await fetchLocalServer(`/api/notes/read?slug=${encodeURIComponent(slug)}&course=${encodeURIComponent(courseId)}&name=${encodeURIComponent(name)}`, { cache: "no-store" });
   if (!res.ok) throw new Error("Note introuvable");
   return res.json();
 }
 async function saveCourseNote(slug, courseId, name, title, text) {
+  if (await isCloudBackendActive()) {
+    const progress = await getProgress(slug, courseId);
+    const notes = Array.isArray(progress?.cloudNotes) ? [...progress.cloudNotes] : [];
+    const cleanTitle = String(title || "").trim() || "Note sans titre";
+    const noteName = name ? String(name) : _makeCloudNoteName();
+    const updatedAt = new Date().toISOString();
+    const nextEntry = { name: noteName, title: cleanTitle, text: String(text ?? ""), updatedAt };
+    const idx = notes.findIndex((n) => n.name === noteName);
+    if (idx >= 0) notes[idx] = nextEntry;
+    else notes.push(nextEntry);
+    progress.cloudNotes = notes;
+    await saveProgress(progress);
+    return nextEntry;
+  }
   const res = await fetchLocalServer("/api/notes/save", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -1388,6 +1528,13 @@ async function saveCourseNote(slug, courseId, name, title, text) {
   return res.json();
 }
 async function deleteCourseNote(slug, courseId, name) {
+  if (await isCloudBackendActive()) {
+    const progress = await getProgress(slug, courseId);
+    const notes = Array.isArray(progress?.cloudNotes) ? progress.cloudNotes : [];
+    progress.cloudNotes = notes.filter((n) => n.name !== name);
+    await saveProgress(progress);
+    return { ok: true };
+  }
   const res = await fetchLocalServer("/api/notes/delete", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -1396,6 +1543,20 @@ async function deleteCourseNote(slug, courseId, name) {
   if (!res.ok) throw new Error("Échec de la suppression de la note");
 }
 async function uploadCourseNoteImage(slug, courseId, file) {
+  if (await isCloudBackendActive()) {
+    const maxBytes = 2 * 1024 * 1024;
+    if ((file?.size || 0) > maxBytes) {
+      throw new Error("En mode cloud, les images intégrées aux notes sont limitées à 2 Mo.");
+    }
+    const mime = file?.type || "image/png";
+    const dataBase64 = await fileToBase64(file);
+    return {
+      ok: true,
+      url: `data:${mime};base64,${dataBase64}`,
+      name: file?.name || "image.png",
+      size: file?.size || 0,
+    };
+  }
   const dataBase64 = await fileToBase64(file);
   const res = await fetchLocalServer("/api/notes/upload-image", {
     method: "POST",
@@ -1414,11 +1575,17 @@ async function uploadCourseNoteImage(slug, courseId, file) {
 
 /* ---------- Résumés sur disque : S7-2026-2027/<Matière>/resumes/<Titre>.md ---------- */
 async function readCourseResume(slug, courseId) {
+  if (await isCloudBackendActive()) {
+    return { text: "", exists: false, cloud: true };
+  }
   const res = await fetchLocalServer(`/api/resumes/read?slug=${encodeURIComponent(slug)}&course=${encodeURIComponent(courseId)}`, { cache: "no-store" });
   if (!res.ok) throw new Error("Impossible de lire le résumé sur disque (serveur local indisponible ?)");
   return res.json();
 }
 async function saveCourseResume(slug, courseId, text) {
+  if (await isCloudBackendActive()) {
+    return { ok: true, cloud: true };
+  }
   const res = await fetchLocalServer("/api/resumes/save", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -1429,6 +1596,9 @@ async function saveCourseResume(slug, courseId, text) {
 }
 
 async function uploadAttachment(slug, courseId, file) {
+  if (await isCloudBackendActive()) {
+    throw new Error("En mode cloud, utilise l'ajout de fichiers cloud (R2).");
+  }
   const dataBase64 = await fileToBase64(file);
   const res = await fetchLocalServer("/api/attachments/upload", {
     method: "POST",

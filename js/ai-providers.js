@@ -53,12 +53,19 @@ const AI_PROVIDERS = {
     getModel: async () => (typeof window.EM_GROQ?.groqModel === "function" ? await window.EM_GROQ.groqModel() : ""),
     call: (opts) => EM_GROQ.callGroq(opts),
   },
+  local: {
+    label: "Local (Ollama / LM Studio)",
+    supportsPdf: false,
+    hasKey: async () => (typeof window.EM_LOCAL?.isLocalConfigured === "function" ? Boolean(await window.EM_LOCAL.isLocalConfigured()) : false),
+    getModel: async () => (typeof window.EM_LOCAL?.localModel === "function" ? await window.EM_LOCAL.localModel() : ""),
+    call: (opts) => EM_LOCAL.callLocal(opts),
+  },
 };
 
 const DEFAULT_AI_PROVIDER = "gemini";
-const AI_FALLBACK_ORDER = ["gemini", "groq", "nvidia", "mistral", "claude"];
-const AI_PDF_FALLBACK_ORDER = ["gemini", "mistral", "claude", "groq", "nvidia"];
-const AUDIO_FALLBACK_ORDER = ["groq", "gemini", "nvidia"];
+const AI_FALLBACK_ORDER = ["gemini", "groq", "nvidia", "mistral", "claude", "local"];
+const AI_PDF_FALLBACK_ORDER = ["gemini", "mistral", "claude", "groq", "nvidia", "local"];
+const AUDIO_FALLBACK_ORDER = ["groq", "gemini", "nvidia", "local"];
 
 const AUDIO_ENGINES = {
   groq: {
@@ -75,6 +82,11 @@ const AUDIO_ENGINES = {
     label: "NVIDIA NIM",
     hasKey: async () => (typeof window.EM_NVIDIA?.nvidiaApiKey === "function" ? Boolean(await window.EM_NVIDIA.nvidiaApiKey()) : false),
     transcribe: (opts) => EM_NVIDIA.transcribeAudio(opts),
+  },
+  local: {
+    label: "Whisper local",
+    hasKey: async () => (typeof window.EM_LOCAL?.isLocalAsrEnabled === "function" ? Boolean(await window.EM_LOCAL.isLocalAsrEnabled()) : false),
+    transcribe: (opts) => EM_LOCAL.transcribeAudioLocal(opts),
   },
 };
 

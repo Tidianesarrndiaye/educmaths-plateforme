@@ -209,6 +209,42 @@ async function loadSettings() {
   if (groqAsrInput && window.EM_GROQ) {
     groqAsrInput.value = await EM_DB.getSetting("groq_asr_model", EM_GROQ.DEFAULT_ASR_MODEL || "whisper-large-v3-turbo");
   }
+  const localUrlInput = document.getElementById("s-local-url");
+  if (localUrlInput && window.EM_LOCAL) {
+    localUrlInput.value = await EM_DB.getSetting("local_ai_url", EM_LOCAL.DEFAULT_URL);
+  }
+  const localModelInput = document.getElementById("s-local-model");
+  if (localModelInput && window.EM_LOCAL) {
+    localModelInput.value = await EM_DB.getSetting("local_ai_model", "");
+  }
+  const localEnabledEl = document.getElementById("s-local-enabled");
+  if (localEnabledEl) {
+    localEnabledEl.checked = Boolean(await EM_DB.getSetting("local_ai_enabled", false));
+  }
+  const localAsrModelEl = document.getElementById("s-local-asr-model");
+  if (localAsrModelEl && window.EM_LOCAL) {
+    localAsrModelEl.value = await EM_DB.getSetting("local_asr_model", EM_LOCAL.DEFAULT_ASR_MODEL);
+  }
+  const localAsrEnabledEl = document.getElementById("s-local-asr-enabled");
+  if (localAsrEnabledEl) {
+    localAsrEnabledEl.checked = Boolean(await EM_DB.getSetting("local_asr_enabled", false));
+  }
+  if (window.EM_VOICE) {
+    const ttsCfg = await EM_VOICE.getTtsSettings();
+    const s2sCfg = await EM_VOICE.getS2SSettings();
+    const setV = (id, v) => { const el = document.getElementById(id); if (el) el.value = v ?? ""; };
+    setV("s-tts-provider", ttsCfg.provider);
+    setV("s-tts-voice", ttsCfg.voice);
+    setV("s-local-tts-model", ttsCfg.localModel);
+    setV("s-gemini-tts-model", ttsCfg.geminiModel);
+    setV("s-gemini-tts-voice", ttsCfg.geminiVoice);
+    setV("s-groq-tts-model", ttsCfg.groqModel);
+    setV("s-groq-tts-voice", ttsCfg.groqVoice);
+    setV("s-s2s-provider", s2sCfg.provider);
+    setV("s-oral-asr-engine", s2sCfg.asrEngine);
+    setV("s-gemini-s2s-model", s2sCfg.geminiModel);
+    setV("s-gemini-s2s-voice", s2sCfg.geminiVoice);
+  }
   updateProviderFieldsVisibility();
   document.getElementById("s-semester-start").value = await EM_DATE.getSemesterStart();
   document.getElementById("s-td-count").value = await EM_DB.getSetting("default_td_slots", 3);
@@ -274,6 +310,43 @@ async function saveSettings() {
     if (aiAutoFallback) {
       entries.ai_auto_fallback = Boolean(aiAutoFallback.checked);
     }
+    const localUrlInput = document.getElementById("s-local-url");
+    if (localUrlInput && window.EM_LOCAL) {
+      entries.local_ai_url = localUrlInput.value.trim() || EM_LOCAL.DEFAULT_URL;
+    }
+    const localModelInput = document.getElementById("s-local-model");
+    if (localModelInput) {
+      entries.local_ai_model = localModelInput.value.trim();
+    }
+    const localEnabledEl = document.getElementById("s-local-enabled");
+    if (localEnabledEl) {
+      entries.local_ai_enabled = Boolean(localEnabledEl.checked);
+    }
+    const localAsrModelEl = document.getElementById("s-local-asr-model");
+    if (localAsrModelEl && window.EM_LOCAL) {
+      entries.local_asr_model = localAsrModelEl.value.trim() || EM_LOCAL.DEFAULT_ASR_MODEL;
+    }
+    const localAsrEnabledEl = document.getElementById("s-local-asr-enabled");
+    if (localAsrEnabledEl) {
+      entries.local_asr_enabled = Boolean(localAsrEnabledEl.checked);
+    }
+    const setOpt = (key, id, fallback = "") => {
+      const el = document.getElementById(id);
+      if (el) entries[key] = el.value.trim() || fallback;
+    };
+    if (window.EM_VOICE) {
+      setOpt("tts_provider", "s-tts-provider", EM_VOICE.DEFAULT_TTS_PROVIDER);
+      setOpt("tts_voice", "s-tts-voice", "");
+      setOpt("local_tts_model", "s-local-tts-model", "");
+      setOpt("gemini_tts_model", "s-gemini-tts-model", EM_VOICE.DEFAULT_GEMINI_TTS_MODEL);
+      setOpt("gemini_tts_voice", "s-gemini-tts-voice", EM_VOICE.DEFAULT_GEMINI_TTS_VOICE);
+      setOpt("groq_tts_model", "s-groq-tts-model", EM_VOICE.DEFAULT_GROQ_TTS_MODEL);
+      setOpt("groq_tts_voice", "s-groq-tts-voice", EM_VOICE.DEFAULT_GROQ_TTS_VOICE);
+      setOpt("s2s_provider", "s-s2s-provider", EM_VOICE.DEFAULT_S2S_PROVIDER);
+      setOpt("oral_asr_engine", "s-oral-asr-engine", "browser");
+      setOpt("gemini_s2s_model", "s-gemini-s2s-model", EM_VOICE.DEFAULT_GEMINI_S2S_MODEL);
+      setOpt("gemini_s2s_voice", "s-gemini-s2s-voice", EM_VOICE.DEFAULT_GEMINI_S2S_VOICE);
+    }
     await EM_DB.setSettings(entries);
     if (window.EM_WORKSPACE) {
       const activeSem = await window.EM_WORKSPACE.getActiveSemester();
@@ -294,7 +367,9 @@ async function saveSettings() {
     if (typeof document !== "undefined") {
       document.dispatchEvent(new CustomEvent("em:apikeyschange"));
     }
-    if (syncRes.ok) {
+    if (syncRes.cloud) {
+      EM_COMMON.toast("Réglages et clés API enregistrés sur ton compte cloud ✅");
+    } else if (syncRes.ok) {
       EM_COMMON.toast("Réglages enregistrés et clés synchronisées avec js/config.local.js ✅");
     } else if (syncRes.offline) {
       EM_COMMON.toast("Réglages enregistrés dans le navigateur (serveur local arrêté : js/config.local.js non mis à jour) ⚠️", 5000);
@@ -435,6 +510,17 @@ async function mount() {
     if (!statusEl || !window.EM_RAG?.getStatus) return;
     try {
       const st = await window.EM_RAG.getStatus();
+      if (st.cloud) {
+        stopRagPolling();
+        const docs = Number(st.docCount ?? st.indexedFiles ?? 0);
+        const chunks = Number(st.chunkCount ?? st.totalChunks ?? 0);
+        const vecs = Number(st.embeddedCount ?? 0);
+        const stateTag = docs > 0 ? "Prêt (Cloud)" : "Non indexé (Cloud)";
+        statusEl.textContent = `${stateTag} — ${docs} fichier(s) · ${chunks} extrait(s) · ${vecs} vecteur(s). L’indexation se fait directement depuis le navigateur (à l’upload ou via Réindexer).`;
+        if (reindexBtn) reindexBtn.disabled = false;
+        if (embedBtn) embedBtn.disabled = true;
+        return;
+      }
       const byModel = st.embeddedByModel || {};
       const ollamaCount = byModel[`ollama:${st.ollamaModel || "nomic-embed-text"}`] || 0;
       const geminiCount = byModel[st.embeddingModel || "gemini-embedding-001"] || 0;
@@ -470,9 +556,11 @@ async function mount() {
           EM_COMMON.toast(`Embeddings ${selected === "ollama" ? "Ollama" : "Gemini"} : ${activeCount} / ${st.totalChunks} vecteur(s) (${embPct} %) ✅`, 4500);
         }
       }
-    } catch (_) {
+    } catch (err) {
       stopRagPolling();
-      statusEl.textContent = "Index RAG indisponible (lance python outils/serveur.py).";
+      statusEl.textContent = (typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.())
+        ? `Index RAG cloud indisponible (${err?.message || "erreur réseau"}).`
+        : "Index RAG indisponible (lance python outils/serveur.py).";
     }
   }
 
@@ -491,8 +579,20 @@ async function mount() {
     if (ragEmbedBtn) ragEmbedBtn.disabled = true;
     if (statusEl) statusEl.textContent = "Réindexation des fichiers en cours…";
     try {
-      const res = await window.EM_RAG.reindex({ force: false, embed: false });
-      EM_COMMON.toast(`Index RAG mis à jour : ${res.sync?.indexed || 0} fichier(s) indexé(s) ✅`);
+      const res = await window.EM_RAG.reindex({
+        force: false,
+        embed: false,
+        onProgress: ({ done, total, fileName }) => {
+          if (statusEl) {
+            statusEl.textContent = `Indexation cloud : ${done}/${total} — ${fileName || ""}…`;
+          }
+        },
+      });
+      const s = res.sync || {};
+      const detail = s.skipped || s.failed
+        ? `${s.indexed || 0} indexé(s), ${s.skipped || 0} déjà à jour/ignoré(s)${s.failed ? `, ${s.failed} erreur(s)` : ""}`
+        : `${s.indexed || 0} fichier(s) indexé(s)`;
+      EM_COMMON.toast(`Index RAG mis à jour : ${detail} ✅`);
       await refreshRagStatus();
     } catch (err) {
       EM_COMMON.toast(`Échec RAG : ${err.message}`, 5000);
@@ -541,6 +641,73 @@ async function mount() {
     regenerateAssistantSuggestions(document.getElementById("settings-suggestions-status"));
   });
   document.getElementById("s-provider").addEventListener("change", updateProviderFieldsVisibility);
+  document.getElementById("s-local-preset-ollama")?.addEventListener("click", () => {
+    const el = document.getElementById("s-local-url");
+    if (el && window.EM_LOCAL) el.value = EM_LOCAL.DEFAULT_URL;
+  });
+  document.getElementById("s-local-preset-lmstudio")?.addEventListener("click", () => {
+    const el = document.getElementById("s-local-url");
+    if (el && window.EM_LOCAL) el.value = EM_LOCAL.LMSTUDIO_URL;
+  });
+  document.getElementById("s-local-detect-btn")?.addEventListener("click", async () => {
+    const statusEl = document.getElementById("s-local-status");
+    const url = document.getElementById("s-local-url")?.value.trim() || window.EM_LOCAL?.DEFAULT_URL;
+    if (!window.EM_LOCAL) return;
+    if (statusEl) statusEl.textContent = "Détection des modèles locaux…";
+    try {
+      const models = await EM_LOCAL.listModels(url);
+      const list = document.getElementById("local-model-options");
+      if (list && models.length) {
+        list.innerHTML = models.map((m) => `<option value="${EM_COMMON.escapeHtml(m.id)}">${EM_COMMON.escapeHtml(m.label || m.id)}</option>`).join("");
+      }
+      const modelInp = document.getElementById("s-local-model");
+      if (modelInp && !modelInp.value.trim() && models[0]?.id) modelInp.value = models[0].id;
+      if (statusEl) statusEl.textContent = models.length ? `✅ ${models.length} modèle(s) détecté(s) : ${models.slice(0, 6).map((m) => m.id).join(", ")}` : "Serveur local accessible, mais aucun modèle installé.";
+    } catch (err) {
+      if (statusEl) statusEl.textContent = `⚠️ ${err.message}`;
+    }
+  });
+  document.getElementById("s-tts-test-btn")?.addEventListener("click", async () => {
+    if (!window.EM_VOICE) return;
+    const provider = document.getElementById("s-tts-provider")?.value || "browser";
+    const voice = document.getElementById("s-tts-voice")?.value.trim() || "";
+    const model = provider === "local"
+      ? (document.getElementById("s-local-tts-model")?.value.trim() || "")
+      : provider === "gemini"
+        ? (document.getElementById("s-gemini-tts-model")?.value.trim() || EM_VOICE.DEFAULT_GEMINI_TTS_MODEL)
+        : provider === "groq"
+          ? (document.getElementById("s-groq-tts-model")?.value.trim() || EM_VOICE.DEFAULT_GROQ_TTS_MODEL)
+          : "";
+    const res = await EM_VOICE.speak({
+      text: "Bonjour ! La synthèse vocale d'EducMaths fonctionne correctement.",
+      lang: "fr-FR",
+      provider,
+      voice: voice || (provider === "gemini" ? document.getElementById("s-gemini-tts-voice")?.value.trim() : provider === "groq" ? document.getElementById("s-groq-tts-voice")?.value.trim() : ""),
+      model,
+      fallbackToBrowser: false,
+    });
+    if (!res?.ok) EM_COMMON.toast(`⚠️ Test voix échoué : ${res?.error?.message || "moteur indisponible"}`, 5000);
+  });
+  (async () => {
+    const vEl = document.getElementById("voice-status-text");
+    if (!vEl || !window.EM_VOICE?.getVoiceStatus) return;
+    try {
+      const cfg = window.EM_CLOUD?.detectConfig ? await window.EM_CLOUD.detectConfig() : null;
+      if (cfg?.enabled) {
+        vEl.textContent = "Mode Cloud — synthèse navigateur, Gemini et Groq disponibles (détection locale Ollama/Whisper inactive en ligne).";
+        return;
+      }
+      const st = await EM_VOICE.getVoiceStatus();
+      const parts = [];
+      parts.push(`Ollama : ${st.localAi?.ollama?.available ? `✅ (${(st.localAi.ollama.models || []).length} modèle(s))` : "arrêté"}`);
+      parts.push(`LM Studio : ${st.localAi?.lmStudio?.available ? "✅" : "arrêté"}`);
+      parts.push(`TTS local : ${st.tts?.localAvailable ? `✅ (${st.tts.engines.join(", ")})` : "navigateur seul"}`);
+      parts.push(`ASR local : ${st.asr?.localAvailable ? `✅ (${st.asr.engines.join(", ")})` : "non installé"}`);
+      vEl.textContent = parts.join(" · ");
+    } catch (_) {
+      vEl.textContent = "Détection locale indisponible (lance python outils/serveur.py).";
+    }
+  })();
   document.getElementById("save-settings-btn").addEventListener("click", saveSettings);
   document.getElementById("ws-new-semester-btn")?.addEventListener("click", () => {
     EM_COMMON.openNewSemesterModal?.(async () => {
@@ -680,6 +847,9 @@ async function mount() {
     };
     document.addEventListener("em:semesterchange", workspaceChangeHandler);
     document.addEventListener("em:workspacechange", workspaceChangeHandler);
+  }
+  if (window.EM_CLOUD_FILES?.autoMount) {
+    window.EM_CLOUD_FILES.autoMount();
   }
 }
 

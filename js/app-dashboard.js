@@ -438,6 +438,154 @@ async function openFlashcardsReview() {
   }
 }
 
+async function renderDashboardDiagnostic(stats) {
+  const card = document.getElementById("dashboard-diagnostic-card");
+  if (!card || !window.EM_STATS?.computeDiagnosticSummary) return;
+  let summary;
+  try {
+    summary = await EM_STATS.computeDiagnosticSummary({ minCount: 2, limit: 4 });
+  } catch (_) {
+    card.style.display = "none";
+    return;
+  }
+  const items = summary.recurring.length ? summary.recurring : [];
+  if (!items.length) {
+    card.style.display = "none";
+    card.innerHTML = "";
+    return;
+  }
+  const bySlug = new Map((stats?.perSubject || []).map((s) => [s.slug, s]));
+  const escape = EM_COMMON.escapeHtml;
+  card.style.display = "";
+  card.innerHTML = `
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
+      <h3 style="margin:0; font-size:14px;">🩺 À corriger en priorité (${summary.recurringCount} confusion(s) récurrente(s))</h3>
+      <span style="font-size:12px; color:var(--muted);">Issu de tes tentatives QCM locales</span>
+    </div>
+    <ul class="diag-list">
+      ${items.map((m) => {
+        const sub = bySlug.get(m.slug);
+        const subName = sub?.subject?.shortName || sub?.subject?.name || m.slug;
+        const href = `cours.html?slug=${encodeURIComponent(m.slug)}&id=${encodeURIComponent(m.courseId)}&tab=test`;
+        return `<li class="diag-item">
+          <a href="${href}" style="color:inherit; text-decoration:none; display:block;">
+            <div class="diag-item-head">
+              <span class="diag-badge is-recurring">${m.count}×</span>
+              <span class="diag-question">${escape(subName)} — ${escape(m.question)}</span>
+            </div>
+            <div class="diag-confusion">${escape(m.confusionLabel)}</div>
+          </a>
+        </li>`;
+      }).join("")}
+    </ul>
+  `;
+  if (typeof EM_COMMON.renderMath === "function") EM_COMMON.renderMath(card);
+}
+
+let KG_SELECTED_NODE_ID = null;
+
+async function renderKnowledgeGraph(stats) {
+  const card = document.getElementById("knowledge-graph-card");
+  const svg = document.getElementById("kg-svg");
+  const metaEl = document.getElementById("kg-meta");
+  const filterSel = document.getElementById("kg-subject-filter");
+  const detailEl = document.getElementById("kg-detail");
+  const pathBox = document.getElementById("kg-path-box");
+  const refreshBtn = document.getElementById("kg-refresh-btn");
+  if (!card || !svg || !window.EM_GRAPH || !window.EM_RAG?.getGraph) return;
+
+  if (filterSel && stats?.perSubject) {
+    const prev = filterSel.value;
+    filterSel.innerHTML = `<option value="">Toutes les matières</option>` +
+      stats.perSubject.map((s) => `<option value="${EM_COMMON.escapeHtml(s.slug)}">${EM_COMMON.escapeHtml(s.subject.shortName || s.subject.name)}</option>`).join("");
+    if ([...filterSel.options].some((o) => o.value === prev)) filterSel.value = prev;
+  }
+
+  const draw = async () => {
+    const slug = filterSel?.value || null;
+    if (metaEl) metaEl.textContent = "Calcul du graphe depuis l'index RAG local…";
+    try {
+      const rawGraph = await EM_RAG.getGraph({ slug, maxNodes: 40 });
+      const attempts = await EM_DB.DB.getAll("attempts").catch(() => []);
+      const graph = EM_GRAPH.enrichGraphWithMastery(rawGraph, stats?.perSubject || [], attempts);
+      const layout = EM_GRAPH.layoutGraph(graph, { width: 900, height: 380 });
+      const path = EM_GRAPH.computeStudyPath(graph, { maxItems: 6 });
+      const basisLabel = graph.basis === "embedding" ? "sémantique (embeddings)"
+        : graph.basis === "hybrid" ? "hybride (embeddings + BM25)"
+        : graph.basis === "cloud" ? "Supabase Cloud (pgvector)"
+        : "lexical (hors ligne)";
+      if (metaEl) {
+        metaEl.textContent = graph.nodes.length
+          ? `${graph.nodes.length} notion(s) · ${graph.edges.length} lien(s) · mode ${basisLabel}`
+          : "Aucune notion indexée pour l'instant (indexe tes cours dans Réglages → Index RAG).";
+      }
+
+      const showDetail = (node) => {
+        if (!detailEl) return;
+        if (!node) {
+          detailEl.innerHTML = `<span style="color:var(--muted); font-size:12.5px;">Clique sur un nœud du graphe pour voir sa source citée et ses liens de prérequis.</span>`;
+          return;
+        }
+        const escape = EM_COMMON.escapeHtml;
+        const href = EM_RAG.buildSourceHref?.({ relPath: node.relPath, page: node.page, subjectSlug: node.subjectSlug });
+        const incoming = graph.edges.filter((e) => e.target === node.id);
+        const outgoing = graph.edges.filter((e) => e.source === node.id);
+        const byId = new Map(graph.nodes.map((n) => [n.id, n]));
+        detailEl.innerHTML = `
+          <div style="font-weight:700; font-size:13.5px; margin-bottom:4px;">${escape(node.label)}</div>
+          <div style="font-size:12px; color:var(--muted); margin-bottom:6px;">${escape(node.subjectName)} · ${escape(node.docKind)}${node.masteryScore !== null ? ` · maîtrise ${node.masteryScore}%` : ""}</div>
+          ${href ? `<a class="rag-source-chip" href="${escape(href)}" ${(href.toLowerCase().includes(".pdf") || href.startsWith("lecteur.html")) ? 'target="_blank" rel="noopener" data-no-spa="true"' : ""}>📚 ${escape(node.sourceLabel)}</a>` : `<span class="rag-source-chip">📚 ${escape(node.sourceLabel)}</span>`}
+          ${incoming.length ? `<div style="margin-top:8px; font-size:12px;"><b>Prérequis (${incoming.length}) :</b><ul style="margin:4px 0 0; padding-left:16px;">${incoming.slice(0, 4).map((e) => `<li>${escape(byId.get(e.source)?.label || "")} <span style="color:var(--muted);">— ${escape(e.reason)}</span></li>`).join("")}</ul></div>` : ""}
+          ${outgoing.length ? `<div style="margin-top:8px; font-size:12px;"><b>S'applique à (${outgoing.length}) :</b><ul style="margin:4px 0 0; padding-left:16px;">${outgoing.slice(0, 4).map((e) => `<li>${escape(byId.get(e.target)?.label || "")} <span style="color:var(--muted);">— ${escape(e.reason)}</span></li>`).join("")}</ul></div>` : ""}
+        `;
+      };
+
+      const renderSvg = () => {
+        EM_GRAPH.renderGraphSvg(svg, layout, {
+          selectedNodeId: KG_SELECTED_NODE_ID,
+          onSelectNode: (node) => {
+            KG_SELECTED_NODE_ID = KG_SELECTED_NODE_ID === node.id ? null : node.id;
+            renderSvg();
+            showDetail(KG_SELECTED_NODE_ID ? node : null);
+          },
+        });
+      };
+      renderSvg();
+      const pre = KG_SELECTED_NODE_ID ? graph.nodes.find((n) => n.id === KG_SELECTED_NODE_ID) : null;
+      showDetail(pre || null);
+
+      if (pathBox) {
+        if (!path.length) {
+          pathBox.innerHTML = "";
+        } else {
+          const escape = EM_COMMON.escapeHtml;
+          pathBox.innerHTML = `<div style="font-size:12px; font-weight:700; margin-bottom:6px;">🧭 Chemin de révision recommandé</div>
+            <ol class="kg-path-list">${path.map((n) => {
+              const dot = EM_GRAPH.MASTERY_COLORS[n.masteryLevel] || "#64748b";
+              return `<li><button type="button" class="kg-path-btn" data-kg-jump="${escape(n.id)}"><i class="kg-dot" style="background:${dot}"></i>${escape(n.label)}</button></li>`;
+            }).join("")}</ol>`;
+          pathBox.querySelectorAll("[data-kg-jump]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              const target = graph.nodes.find((n) => n.id === btn.dataset.kgJump);
+              if (!target) return;
+              KG_SELECTED_NODE_ID = target.id;
+              renderSvg();
+              showDetail(target);
+            });
+          });
+        }
+      }
+    } catch (_) {
+      if (metaEl) metaEl.textContent = "Graphe RAG indisponible (lance python outils/serveur.py).";
+      if (detailEl) detailEl.innerHTML = `<span style="color:var(--muted); font-size:12.5px;">Démarre le serveur local pour afficher le graphe.</span>`;
+    }
+  };
+
+  if (filterSel) filterSel.onchange = () => { KG_SELECTED_NODE_ID = null; draw(); };
+  if (refreshBtn) refreshBtn.onclick = () => draw();
+  await draw();
+}
+
 async function mount({ reloadSidebarSubjects = false } = {}) {
   const seq = ++MOUNT_SEQ;
   EM_COMMON.ensureSidebar("dashboard", { reloadSubjects: reloadSidebarSubjects });
@@ -461,6 +609,8 @@ async function mount({ reloadSidebarSubjects = false } = {}) {
   if (seq !== MOUNT_SEQ) return;
   await renderRevisionPlan();
   await renderFlashcardsBox();
+  await renderDashboardDiagnostic(stats);
+  await renderKnowledgeGraph(stats);
   const fullBtn = document.getElementById("revision-full-btn");
   if (fullBtn) fullBtn.onclick = openFullPlan;
   EM_COMMON.renderArchiveBanner?.();

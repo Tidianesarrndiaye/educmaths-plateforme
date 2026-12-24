@@ -304,7 +304,9 @@ async function saveSettings() {
     if (typeof document !== "undefined") {
       document.dispatchEvent(new CustomEvent("em:apikeyschange"));
     }
-    if (syncRes.ok) {
+    if (syncRes.cloud) {
+      EM_COMMON.toast("Réglages et clés API enregistrés sur ton compte cloud ✅");
+    } else if (syncRes.ok) {
       EM_COMMON.toast("Réglages enregistrés et clés synchronisées avec js/config.local.js ✅");
     } else if (syncRes.offline) {
       EM_COMMON.toast("Réglages enregistrés dans le navigateur (serveur local arrêté : js/config.local.js non mis à jour) ⚠️", 5000);

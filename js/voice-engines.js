@@ -1,0 +1,607 @@
+/* ============================================================
+   EducMaths — Moteurs Text-to-Speech (TTS) & Speech-to-Speech (S2S)
+   Supporte :
+   - TTS navigateur (`window.speechSynthesis`, zéro dépendance)
+   - TTS local (`POST /api/tts/local` : Piper / Windows SAPI / espeak-ng)
+   - TTS API Gemini (`gemini-2.5-flash-preview-tts`, PCM 24 kHz → WAV)
+   - TTS API Groq (`POST /api/groq/tts`, Canopylabs Orpheus / PlayAI)
+   - S2S Gemini Live WebSocket (`responseModalities: ["AUDIO"]`)
+   - S2S pipeline universel : ASR (navigateur / Whisper local / cloud) → LLM (local ou cloud) → TTS
+   ============================================================ */
+
+(function (global) {
+  const DEFAULT_TTS_PROVIDER = "browser";
+  const DEFAULT_GEMINI_TTS_MODEL = "gemini-2.5-flash-preview-tts";
+  const DEFAULT_GEMINI_TTS_VOICE = "Kore";
+  const DEFAULT_GROQ_TTS_MODEL = "canopylabs/orpheus-v1-english";
+  const DEFAULT_GROQ_TTS_VOICE = "autumn";
+  const DEFAULT_S2S_PROVIDER = "pipeline";
+  const DEFAULT_GEMINI_S2S_MODEL = "gemini-2.5-flash-native-audio-preview-12-2025";
+  const DEFAULT_GEMINI_S2S_VOICE = "Aoede";
+  const GEMINI_WS_ENDPOINT = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
+
+  const TTS_PROVIDERS = [
+    { id: "browser", label: "Navigateur (SpeechSynthesis — gratuit, hors ligne)" },
+    { id: "local", label: "Local serveur (Piper / Windows SAPI / espeak-ng)" },
+    { id: "gemini", label: "Gemini TTS (API Google)" },
+    { id: "groq", label: "Groq TTS (Orpheus via serveur local)" },
+  ];
+
+  const S2S_PROVIDERS = [
+    { id: "pipeline", label: "Pipeline universel (ASR → LLM local/cloud → TTS)" },
+    { id: "gemini-live", label: "Gemini Live Speech-to-Speech (WebSocket audio)" },
+  ];
+
+  const GEMINI_VOICES = ["Kore", "Aoede", "Puck", "Charon", "Fenrir", "Leda", "Orus", "Zephyr"];
+
+  let activeAudioEl = null;
+  let activeAudioUrl = null;
+
+  function stripMarkdownForSpeech(input) {
+    let text = String(input || "");
+    if (!text.trim()) return "";
+    // Retire les blocs mermaid/code verbeux
+    text = text.replace(/```[\s\S]*?```/g, " (schéma ou code affiché à l'écran) ");
+    // Convertit quelques macros LaTeX courantes pour une lecture orale compréhensible
+    text = text
+      .replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, "$1 sur $2")
+      .replace(/\\sqrt\{([^{}]+)\}/g, "racine de $1")
+      .replace(/\\infty/g, "infini")
+      .replace(/\\alpha/g, "alpha").replace(/\\beta/g, "bêta").replace(/\\gamma/g, "gamma")
+      .replace(/\\delta/g, "delta").replace(/\\theta/g, "thêta").replace(/\\lambda/g, "lambda")
+      .replace(/\\mu/g, "mu").replace(/\\pi/g, "pi").replace(/\\sigma/g, "sigma")
+      .replace(/\\phi/g, "phi").replace(/\\omega/g, "oméga").replace(/\\ell/g, "l")
+      .replace(/\\leq?/g, "inférieur ou égal à ").replace(/\\geq?/g, "supérieur ou égal à ")
+      .replace(/\\neq?/g, "différent de ").replace(/\\approx/g, "environ égal à ")
+      .replace(/\\to|\\rightarrow/g, "tend vers ").replace(/\\sum/g, "somme ")
+      .replace(/\\int/g, "intégrale ");
+    // Retire les délimiteurs Markdown / LaTeX
+    text = text
+      .replace(/\$\$?/g, " ")
+      .replace(/\\\(|\\\)|\\\[|\\\]/g, " ")
+      .replace(/!\[([^\]]*)\]\([^)]+\)/g, "$1")
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+      .replace(/^#{1,6}\s+/gm, "")
+      .replace(/[*_`~>]+/g, " ")
+      .replace(/\\[a-zA-Z]+/g, " ")
+      .replace(/[{}]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    return text;
+  }
+
+  function base64ToUint8(b64) {
+    if (typeof global.atob === "function") {
+      const bin = global.atob(b64);
+      const out = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+      return out;
+    }
+    if (typeof Buffer !== "undefined") {
+      return new Uint8Array(Buffer.from(b64, "base64"));
+    }
+    throw new Error("Décodage base64 indisponible");
+  }
+
+  function uint8ToBase64(bytes) {
+    if (typeof global.btoa === "function") {
+      let binary = "";
+      const step = 0x8000;
+      for (let i = 0; i < bytes.length; i += step) {
+        binary += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
+      }
+      return global.btoa(binary);
+    }
+    if (typeof Buffer !== "undefined") {
+      return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
+    }
+    throw new Error("Encodage base64 indisponible");
+  }
+
+  function pcm16BytesToWavBytes(pcmBytes, sampleRate = 24000, channels = 1) {
+    const dataLen = pcmBytes.byteLength;
+    const buffer = new ArrayBuffer(44 + dataLen);
+    const view = new DataView(buffer);
+    const writeStr = (offset, str) => {
+      for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+    };
+    writeStr(0, "RIFF");
+    view.setUint32(4, 36 + dataLen, true);
+    writeStr(8, "WAVE");
+    writeStr(12, "fmt ");
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, channels, true);
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, sampleRate * channels * 2, true);
+    view.setUint16(32, channels * 2, true);
+    view.setUint16(34, 16, true);
+    writeStr(36, "data");
+    view.setUint32(40, dataLen, true);
+    new Uint8Array(buffer, 44).set(pcmBytes);
+    return new Uint8Array(buffer);
+  }
+
+  function pcm16Base64ToWavBase64(pcmBase64, sampleRate = 24000, channels = 1) {
+    const pcmBytes = base64ToUint8(pcmBase64);
+    const wavBytes = pcm16BytesToWavBytes(pcmBytes, sampleRate, channels);
+    return uint8ToBase64(wavBytes);
+  }
+
+  function parseSampleRateFromMime(mimeType, fallback = 24000) {
+    const m = /rate=(\d+)/i.exec(String(mimeType || ""));
+    return m ? Number(m[1]) || fallback : fallback;
+  }
+
+  function buildGeminiTtsPayload({ text, voiceName = DEFAULT_GEMINI_TTS_VOICE }) {
+    return {
+      contents: [{ parts: [{ text: String(text || "").slice(0, 3500) }] }],
+      generationConfig: {
+        responseModalities: ["AUDIO"],
+        speechConfig: {
+          voiceConfig: {
+            prebuiltVoiceConfig: { voiceName: String(voiceName || DEFAULT_GEMINI_TTS_VOICE) },
+          },
+        },
+      },
+    };
+  }
+
+  function buildGeminiS2SSetupMessage({ model = DEFAULT_GEMINI_S2S_MODEL, systemInstruction = "", voiceName = DEFAULT_GEMINI_S2S_VOICE }) {
+    const modelPath = String(model || DEFAULT_GEMINI_S2S_MODEL).startsWith("models/")
+      ? String(model || DEFAULT_GEMINI_S2S_MODEL)
+      : `models/${model || DEFAULT_GEMINI_S2S_MODEL}`;
+    const setup = {
+      model: modelPath,
+      generationConfig: {
+        responseModalities: ["AUDIO"],
+        speechConfig: {
+          voiceConfig: {
+            prebuiltVoiceConfig: { voiceName: String(voiceName || DEFAULT_GEMINI_S2S_VOICE) },
+          },
+        },
+      },
+      inputAudioTranscription: {},
+      outputAudioTranscription: {},
+    };
+    if (systemInstruction && String(systemInstruction).trim()) {
+      setup.systemInstruction = { parts: [{ text: String(systemInstruction).trim() }] };
+    }
+    return { setup };
+  }
+
+  function extractGeminiS2SEvents(msg) {
+    const events = [];
+    if (!msg || typeof msg !== "object") return events;
+    if (msg.setupComplete !== undefined) events.push({ type: "setupComplete" });
+    const sc = msg.serverContent;
+    if (!sc) return events;
+    if (sc.inputTranscription?.text) {
+      events.push({ type: "userTranscript", text: String(sc.inputTranscription.text) });
+    }
+    if (sc.outputTranscription?.text) {
+      events.push({ type: "assistantText", text: String(sc.outputTranscription.text) });
+    }
+    const parts = sc.modelTurn?.parts;
+    if (Array.isArray(parts)) {
+      for (const p of parts) {
+        if (p?.inlineData?.data && /^audio\//i.test(String(p.inlineData.mimeType || ""))) {
+          events.push({
+            type: "assistantAudio",
+            base64: p.inlineData.data,
+            mimeType: p.inlineData.mimeType,
+            sampleRate: parseSampleRateFromMime(p.inlineData.mimeType, 24000),
+          });
+        } else if (typeof p?.text === "string" && p.text.trim() && !p.thought) {
+          events.push({ type: "assistantText", text: p.text });
+        }
+      }
+    }
+    if (sc.turnComplete) events.push({ type: "turnComplete" });
+    if (sc.interrupted) events.push({ type: "interrupted" });
+    return events;
+  }
+
+  function stopSpeaking() {
+    try {
+      if (global.speechSynthesis && typeof global.speechSynthesis.cancel === "function") {
+        global.speechSynthesis.cancel();
+      }
+    } catch (_) { /* ignore */ }
+    if (activeAudioEl) {
+      try { activeAudioEl.pause(); activeAudioEl.currentTime = 0; } catch (_) { /* ignore */ }
+      activeAudioEl = null;
+    }
+    if (activeAudioUrl && typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
+      try { URL.revokeObjectURL(activeAudioUrl); } catch (_) { /* ignore */ }
+      activeAudioUrl = null;
+    }
+  }
+
+  function playBase64Audio(base64, mimeType = "audio/wav", { onStart, onEnd, onError } = {}) {
+    stopSpeaking();
+    const bytes = base64ToUint8(base64);
+    const blob = new Blob([bytes], { type: mimeType || "audio/wav" });
+    const url = URL.createObjectURL(blob);
+    const audio = new Audio(url);
+    activeAudioEl = audio;
+    activeAudioUrl = url;
+    return new Promise((resolve) => {
+      const cleanup = () => {
+        if (activeAudioEl === audio) activeAudioEl = null;
+        if (activeAudioUrl === url) {
+          try { URL.revokeObjectURL(url); } catch (_) { /* ignore */ }
+          activeAudioUrl = null;
+        }
+      };
+      audio.onplay = () => { onStart?.(); };
+      audio.onended = () => { cleanup(); onEnd?.(); resolve({ ok: true }); };
+      audio.onerror = (err) => { cleanup(); onError?.(err); resolve({ ok: false, error: err }); };
+      const p = audio.play();
+      if (p && typeof p.catch === "function") {
+        p.catch((err) => { cleanup(); onError?.(err); resolve({ ok: false, error: err }); });
+      }
+    });
+  }
+
+  function hasBrowserTts() {
+    return Boolean(global.speechSynthesis && typeof global.SpeechSynthesisUtterance !== "undefined");
+  }
+
+  function listBrowserVoices(lang = "") {
+    if (!hasBrowserTts()) return [];
+    const voices = global.speechSynthesis.getVoices?.() || [];
+    if (!lang) return voices;
+    const prefix = String(lang).split("-")[0].toLowerCase();
+    return voices.filter((v) => String(v.lang || "").toLowerCase().startsWith(prefix));
+  }
+
+  async function getVoiceStatus() {
+    if (typeof window !== "undefined" && window.EM_CLOUD?.detectConfig) {
+      const cfg = await window.EM_CLOUD.detectConfig();
+      if (cfg?.enabled) {
+        return {
+          cloud: true,
+          localAi: { ollama: { available: false, models: [] }, lmStudio: { available: false } },
+          tts: { localAvailable: false, engines: [] },
+          asr: { localAvailable: false, engines: [] },
+        };
+      }
+    }
+    const res = await fetch("/api/voice/status", { cache: "no-store" });
+    if (!res.ok) throw new Error(`Statut vocal indisponible (HTTP ${res.status})`);
+    return res.json();
+  }
+
+  async function getTtsSettings() {
+    const provider = (await EM_DB.getSetting("tts_provider", DEFAULT_TTS_PROVIDER)) || DEFAULT_TTS_PROVIDER;
+    const voice = String((await EM_DB.getSetting("tts_voice", "")) || "").trim();
+    const localModel = String((await EM_DB.getSetting("local_tts_model", "")) || "").trim();
+    const geminiModel = String((await EM_DB.getSetting("gemini_tts_model", DEFAULT_GEMINI_TTS_MODEL)) || DEFAULT_GEMINI_TTS_MODEL).trim();
+    const geminiVoice = String((await EM_DB.getSetting("gemini_tts_voice", DEFAULT_GEMINI_TTS_VOICE)) || DEFAULT_GEMINI_TTS_VOICE).trim();
+    const groqModel = String((await EM_DB.getSetting("groq_tts_model", DEFAULT_GROQ_TTS_MODEL)) || DEFAULT_GROQ_TTS_MODEL).trim();
+    const groqVoice = String((await EM_DB.getSetting("groq_tts_voice", DEFAULT_GROQ_TTS_VOICE)) || DEFAULT_GROQ_TTS_VOICE).trim();
+    return { provider, voice, localModel, geminiModel, geminiVoice, groqModel, groqVoice };
+  }
+
+  async function getS2SSettings() {
+    const provider = (await EM_DB.getSetting("s2s_provider", DEFAULT_S2S_PROVIDER)) || DEFAULT_S2S_PROVIDER;
+    const geminiModel = String((await EM_DB.getSetting("gemini_s2s_model", DEFAULT_GEMINI_S2S_MODEL)) || DEFAULT_GEMINI_S2S_MODEL).trim();
+    const geminiVoice = String((await EM_DB.getSetting("gemini_s2s_voice", DEFAULT_GEMINI_S2S_VOICE)) || DEFAULT_GEMINI_S2S_VOICE).trim();
+    const asrEngine = String((await EM_DB.getSetting("oral_asr_engine", "browser")) || "browser").trim();
+    return { provider, geminiModel, geminiVoice, asrEngine };
+  }
+
+  async function synthesizeLocal({ text, lang = "fr-FR", voice = "", model = "", engine = "auto" }) {
+    const res = await fetch("/api/tts/local", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text, lang, voice, model, engine }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data?.error?.message || `TTS local indisponible (HTTP ${res.status})`);
+    }
+    return { audioBase64: data.audioBase64, mimeType: data.mimeType || "audio/wav", engine: data.engine || "local" };
+  }
+
+  async function synthesizeGemini({ text, model = DEFAULT_GEMINI_TTS_MODEL, voiceName = DEFAULT_GEMINI_TTS_VOICE }) {
+    const apiKey = typeof global.EM_GEMINI?.geminiApiKey === "function" ? await global.EM_GEMINI.geminiApiKey() : "";
+    if (!apiKey) throw new Error("Clé API Gemini requise pour Gemini TTS.");
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(buildGeminiTtsPayload({ text, voiceName })),
+    });
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => "");
+      throw new Error(`Gemini TTS HTTP ${res.status} : ${errBody.slice(0, 220)}`);
+    }
+    const data = await res.json();
+    const parts = data.candidates?.[0]?.content?.parts || [];
+    const audioPart = parts.find((p) => p?.inlineData?.data);
+    if (!audioPart) throw new Error("Gemini TTS n'a renvoyé aucun audio.");
+    const mime = String(audioPart.inlineData.mimeType || "audio/pcm;rate=24000");
+    if (/wav|mpeg|mp3|ogg/i.test(mime)) {
+      return { audioBase64: audioPart.inlineData.data, mimeType: mime, engine: "gemini" };
+    }
+    const sampleRate = parseSampleRateFromMime(mime, 24000);
+    return {
+      audioBase64: pcm16Base64ToWavBase64(audioPart.inlineData.data, sampleRate, 1),
+      mimeType: "audio/wav",
+      engine: "gemini",
+    };
+  }
+
+  async function synthesizeGroq({ text, model = DEFAULT_GROQ_TTS_MODEL, voice = DEFAULT_GROQ_TTS_VOICE }) {
+    const apiKey = typeof global.EM_GROQ?.groqApiKey === "function" ? await global.EM_GROQ.groqApiKey() : "";
+    if (!apiKey) throw new Error("Clé API Groq requise pour Groq TTS.");
+    const res = await fetch("/api/groq/tts", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify({ model, voice, input: text, response_format: "wav" }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.audioBase64) {
+      throw new Error(data?.error?.message || `Groq TTS HTTP ${res.status}`);
+    }
+    return { audioBase64: data.audioBase64, mimeType: data.mimeType || "audio/wav", engine: "groq" };
+  }
+
+  function speakBrowser({ text, lang = "fr-FR", voiceName = "", rate = 1, onStart, onEnd, onError }) {
+    if (!hasBrowserTts()) {
+      const err = new Error("Synthèse vocale du navigateur (speechSynthesis) indisponible.");
+      onError?.(err);
+      return Promise.resolve({ ok: false, engine: "browser", error: err });
+    }
+    stopSpeaking();
+    return new Promise((resolve) => {
+      const utter = new global.SpeechSynthesisUtterance(text);
+      utter.lang = lang || "fr-FR";
+      utter.rate = rate;
+      const voices = global.speechSynthesis.getVoices?.() || [];
+      if (voiceName) {
+        const found = voices.find((v) => v.name === voiceName);
+        if (found) utter.voice = found;
+      } else {
+        const matching = listBrowserVoices(lang);
+        if (matching.length) utter.voice = matching[0];
+      }
+      utter.onstart = () => onStart?.();
+      utter.onend = () => { onEnd?.(); resolve({ ok: true, engine: "browser" }); };
+      utter.onerror = (ev) => { onError?.(ev); resolve({ ok: false, engine: "browser", error: ev }); };
+      global.speechSynthesis.speak(utter);
+    });
+  }
+
+  async function speak({
+    text,
+    lang = "fr-FR",
+    provider = null,
+    voice = null,
+    model = null,
+    fallbackToBrowser = true,
+    onStart,
+    onEnd,
+    onError,
+  }) {
+    const cleanText = stripMarkdownForSpeech(text);
+    if (!cleanText) return { ok: false, error: new Error("Rien à lire.") };
+    const cfg = await getTtsSettings();
+    const chosen = provider || cfg.provider || DEFAULT_TTS_PROVIDER;
+    if (chosen === "none") {
+      return { ok: true, engine: "none", skipped: true };
+    }
+
+    if (chosen === "browser") {
+      return speakBrowser({ text: cleanText, lang, voiceName: voice ?? cfg.voice, onStart, onEnd, onError });
+    }
+    try {
+      let audio;
+      if (chosen === "local") {
+        audio = await synthesizeLocal({
+          text: cleanText,
+          lang,
+          voice: voice ?? cfg.voice,
+          model: model ?? cfg.localModel,
+        });
+      } else if (chosen === "gemini") {
+        audio = await synthesizeGemini({
+          text: cleanText,
+          model: model ?? cfg.geminiModel,
+          voiceName: voice || cfg.geminiVoice,
+        });
+      } else if (chosen === "groq") {
+        audio = await synthesizeGroq({
+          text: cleanText,
+          model: model ?? cfg.groqModel,
+          voice: voice || cfg.groqVoice,
+        });
+      } else {
+        return speakBrowser({ text: cleanText, lang, voiceName: voice ?? cfg.voice, onStart, onEnd, onError });
+      }
+      const played = await playBase64Audio(audio.audioBase64, audio.mimeType, { onStart, onEnd, onError });
+      return { ...played, engine: audio.engine };
+    } catch (err) {
+      if (fallbackToBrowser && hasBrowserTts()) {
+        if (typeof global.EM_COMMON?.toast === "function") {
+          global.EM_COMMON.toast(`⚠️ TTS ${chosen} indisponible → repli voix navigateur`, 3500);
+        }
+        return speakBrowser({ text: cleanText, lang, voiceName: "", onStart, onEnd, onError });
+      }
+      onError?.(err);
+      return { ok: false, engine: chosen, error: err };
+    }
+  }
+
+  /**
+   * Session Speech-to-Speech en streaming via Gemini Live WebSocket.
+   */
+  async function openGeminiS2SSession({
+    model = null,
+    voiceName = null,
+    systemInstruction = "",
+    onSetupComplete,
+    onUserTranscript,
+    onAssistantText,
+    onAssistantAudio,
+    onTurnComplete,
+    onError,
+    onClose,
+  } = {}) {
+    const apiKey = typeof global.EM_GEMINI?.geminiApiKey === "function" ? await global.EM_GEMINI.geminiApiKey() : "";
+    if (!apiKey) throw new Error("Clé API Gemini requise pour le Speech-to-Speech Gemini Live.");
+    const cfg = await getS2SSettings();
+    const targetModel = String(model || cfg.geminiModel || DEFAULT_GEMINI_S2S_MODEL).trim();
+    const targetVoice = String(voiceName || cfg.geminiVoice || DEFAULT_GEMINI_S2S_VOICE).trim();
+    const ws = new global.WebSocket(`${GEMINI_WS_ENDPOINT}?key=${encodeURIComponent(apiKey)}`);
+    let ready = false;
+    let closedByClient = false;
+    let msgChain = Promise.resolve();
+
+    const decodeRawMessage = async (raw) => {
+      if (typeof raw === "string") return raw;
+      if (raw && typeof raw.text === "function") return raw.text();
+      if (raw instanceof ArrayBuffer) return new TextDecoder("utf-8").decode(raw);
+      if (ArrayBuffer.isView(raw)) return new TextDecoder("utf-8").decode(raw);
+      return "";
+    };
+
+    ws.onopen = () => {
+      try {
+        ws.send(JSON.stringify(buildGeminiS2SSetupMessage({
+          model: targetModel,
+          voiceName: targetVoice,
+          systemInstruction,
+        })));
+      } catch (err) {
+        onError?.(err);
+      }
+    };
+
+    ws.onmessage = (event) => {
+      msgChain = msgChain.then(async () => {
+        try {
+          const text = await decodeRawMessage(event.data);
+          if (!text) return;
+          const parsed = JSON.parse(text);
+          for (const ev of extractGeminiS2SEvents(parsed)) {
+            if (ev.type === "setupComplete") { ready = true; onSetupComplete?.({ model: targetModel }); }
+            else if (ev.type === "userTranscript") onUserTranscript?.(ev.text);
+            else if (ev.type === "assistantText") onAssistantText?.(ev.text);
+            else if (ev.type === "assistantAudio") onAssistantAudio?.(ev);
+            else if (ev.type === "turnComplete") onTurnComplete?.();
+          }
+        } catch (err) {
+          onError?.(err);
+        }
+      });
+    };
+
+    ws.onerror = (err) => onError?.(err);
+    ws.onclose = (ev) => onClose?.({ code: ev?.code, reason: ev?.reason, closedByClient, wasReady: ready });
+
+    return {
+      isReady: () => ready && ws.readyState === 1,
+      sendPcmBase64(base64, sampleRate = 16000) {
+        if (!ready || ws.readyState !== 1 || !base64) return false;
+        ws.send(JSON.stringify({
+          realtimeInput: { audio: { mimeType: `audio/pcm;rate=${sampleRate}`, data: base64 } },
+        }));
+        return true;
+      },
+      sendText(text) {
+        if (!ready || ws.readyState !== 1 || !text) return false;
+        ws.send(JSON.stringify({
+          clientContent: { turns: [{ role: "user", parts: [{ text: String(text) }] }], turnComplete: true },
+        }));
+        return true;
+      },
+      close() {
+        closedByClient = true;
+        try { ws.close(); } catch (_) { /* ignore */ }
+      },
+    };
+  }
+
+  /**
+   * Pipeline Speech-to-Speech universel : ASR (si audio fourni) → LLM → TTS.
+   */
+  async function runPipelineS2STurn({
+    transcript = "",
+    audioBase64 = "",
+    audioMimeType = "audio/wav",
+    asrEngine = "groq",
+    ttsProvider = null,
+    ttsVoice = null,
+    lang = "fr-FR",
+    systemPrompt = "",
+    messages = null,
+    maxTokens = 600,
+    onStage = null,
+  }) {
+    let userText = String(transcript || "").trim();
+    if (!userText && audioBase64) {
+      onStage?.("asr");
+      const asrRes = await global.EM_AI.transcribeAudioWithFallback({
+        engine: asrEngine,
+        base64: audioBase64,
+        mimeType: audioMimeType,
+        language: lang,
+      });
+      userText = String(asrRes?.text || "").trim();
+      if (!userText) throw new Error("Aucune parole détectée dans l'enregistrement.");
+    }
+    onStage?.("llm", { userText });
+    const llmRes = await global.EM_AI.callAI({
+      system: systemPrompt,
+      messages: messages || [{ role: "user", content: userText }],
+      maxTokens,
+      task: "chat",
+    });
+    const replyText = String(llmRes?.text || "").trim();
+    onStage?.("tts", { userText, replyText, model: llmRes?.model || "", provider: llmRes?.provider || "" });
+    const ttsRes = await speak({ text: replyText, lang, provider: ttsProvider, voice: ttsVoice, fallbackToBrowser: true });
+    return {
+      userText,
+      replyText,
+      provider: llmRes?.provider || "",
+      model: llmRes?.model || "",
+      ttsEngine: ttsRes?.engine || ttsProvider || DEFAULT_TTS_PROVIDER,
+    };
+  }
+
+  global.EM_VOICE = {
+    TTS_PROVIDERS,
+    S2S_PROVIDERS,
+    GEMINI_VOICES,
+    DEFAULT_TTS_PROVIDER,
+    DEFAULT_GEMINI_TTS_MODEL,
+    DEFAULT_GEMINI_TTS_VOICE,
+    DEFAULT_GROQ_TTS_MODEL,
+    DEFAULT_GROQ_TTS_VOICE,
+    DEFAULT_S2S_PROVIDER,
+    DEFAULT_GEMINI_S2S_MODEL,
+    DEFAULT_GEMINI_S2S_VOICE,
+    stripMarkdownForSpeech,
+    pcm16BytesToWavBytes,
+    pcm16Base64ToWavBase64,
+    buildGeminiTtsPayload,
+    buildGeminiS2SSetupMessage,
+    extractGeminiS2SEvents,
+    hasBrowserTts,
+    listBrowserVoices,
+    getVoiceStatus,
+    getTtsSettings,
+    getS2SSettings,
+    synthesizeLocal,
+    synthesizeGemini,
+    synthesizeGroq,
+    playBase64Audio,
+    speak,
+    stopSpeaking,
+    openGeminiS2SSession,
+    runPipelineS2STurn,
+  };
+})(window);

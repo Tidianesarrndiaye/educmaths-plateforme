@@ -27,6 +27,24 @@
   async function getStatus({ semesterId = null, libraryDir = null } = {}) {
     const active = getActiveSemesterParams();
     const sem = semesterId ?? active.semesterId;
+    if (typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.()) {
+      const cfg = await window.EM_CLOUD.detectConfig();
+      const session = window.EM_CLOUD.getSession?.();
+      if (!cfg?.enabled || !session?.access_token) {
+        return { available: false, cloud: true, docCount: 0, chunkCount: 0, embeddedCount: 0 };
+      }
+      const res = await fetch(`${cfg.supabaseUrl}/rest/v1/rpc/get_rag_status`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          apikey: cfg.supabaseAnonKey,
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({ p_semester_id: sem || null }),
+      });
+      if (!res.ok) throw new Error(`Statut RAG cloud indisponible (HTTP ${res.status})`);
+      return res.json();
+    }
     const lib = libraryDir ?? active.libraryDir;
     const params = new URLSearchParams();
     if (sem) params.set("semester", sem);
@@ -37,10 +55,159 @@
     return res.json();
   }
 
+  async function getGraph({ semesterId = null, libraryDir = null, slug = null, maxNodes = 48 } = {}) {
+    const active = getActiveSemesterParams();
+    const sem = semesterId ?? active.semesterId;
+    if (typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.()) {
+      const cfg = await window.EM_CLOUD.detectConfig();
+      const session = window.EM_CLOUD.getSession?.();
+      if (!cfg?.enabled || !session?.access_token) {
+        return { nodes: [], edges: [], cloud: true };
+      }
+      const params = [
+        "select=rel_path,subject_slug,subject_name,doc_kind,title",
+        "chunk_index=eq.0",
+        sem ? `semester_id=eq.${encodeURIComponent(sem)}` : "",
+        slug ? `subject_slug=eq.${encodeURIComponent(slug)}` : "",
+        `limit=${Math.max(12, Math.min(Number(maxNodes) || 48, 80))}`,
+        "order=subject_slug.asc,doc_kind.asc,title.asc",
+      ].filter(Boolean).join("&");
+      const res = await fetch(`${cfg.supabaseUrl}/rest/v1/rag_chunks?${params}`, {
+        headers: {
+          apikey: cfg.supabaseAnonKey,
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        cache: "no-store",
+      });
+      if (!res.ok) throw new Error(`Graphe RAG cloud indisponible (HTTP ${res.status})`);
+      const rows = await res.json();
+      const stageOrder = { cours: 0, resume: 1, complement: 1, note: 2, td: 3, correction: 4 };
+      const nodes = (Array.isArray(rows) ? rows : []).map((r, idx) => ({
+        id: r.rel_path || `node-${idx}`,
+        label: String(r.title || r.rel_path || "Document").slice(0, 48),
+        title: r.title || r.rel_path || "Document",
+        relPath: r.rel_path || "",
+        subjectSlug: r.subject_slug || "",
+        subjectName: r.subject_name || r.subject_slug || "",
+        docKind: r.doc_kind || "cours",
+        orderIndex: idx,
+      }));
+      // Construit les liens de prérequis au sein de chaque matière (cours -> résumé -> TD -> correction)
+      const bySubject = new Map();
+      for (const n of nodes) {
+        if (!bySubject.has(n.subjectSlug)) bySubject.set(n.subjectSlug, []);
+        bySubject.get(n.subjectSlug).push(n);
+      }
+      const edges = [];
+      for (const group of bySubject.values()) {
+        group.sort((a, b) => (stageOrder[a.docKind] ?? 2) - (stageOrder[b.docKind] ?? 2) || a.title.localeCompare(b.title));
+        for (let i = 0; i < group.length - 1; i++) {
+          const src = group[i];
+          const dst = group[i + 1];
+          edges.push({
+            source: src.id,
+            target: dst.id,
+            kind: (stageOrder[src.docKind] ?? 2) < (stageOrder[dst.docKind] ?? 2) ? "prerequisite" : "related",
+            weight: 0.75,
+            reason: `Progression ${src.subjectName}`,
+          });
+        }
+      }
+      return {
+        nodes,
+        edges,
+        basis: "cloud",
+        stats: { docCount: nodes.length, edgeCount: edges.length },
+        cloud: true,
+      };
+    }
+    const lib = libraryDir ?? active.libraryDir;
+    const params = new URLSearchParams();
+    if (sem) params.set("semester", sem);
+    if (lib) params.set("libraryDir", lib);
+    if (slug) params.set("slug", slug);
+    if (maxNodes) params.set("maxNodes", String(maxNodes));
+    const qs = params.toString();
+    const res = await fetch(`/api/rag/graph${qs ? "?" + qs : ""}`, { cache: "no-store" });
+    if (!res.ok) throw new Error(`Graphe RAG indisponible (HTTP ${res.status})`);
+    return res.json();
+  }
+
   async function search({ query, scope = "all", slug = null, slugs = null, relPaths = null, topK = 8, useEmbeddings = true, embeddingProvider = "auto", semesterId = null, libraryDir = null } = {}) {
     const active = getActiveSemesterParams();
     const effSem = semesterId ?? active.semesterId;
     const effLib = libraryDir ?? active.libraryDir;
+    if (typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.()) {
+      const cfg = await window.EM_CLOUD.detectConfig();
+      const session = window.EM_CLOUD.getSession?.();
+      if (!cfg?.enabled || !session?.access_token) {
+        return { query, mode: "bm25", results: [], cloud: true };
+      }
+      const subjectSlug = scope === "subject" && slug ? slug : null;
+      const subjectSlugs = Array.isArray(slugs) && slugs.length ? slugs : null;
+      const cleanRelPaths = Array.isArray(relPaths)
+        ? relPaths.map((p) => String(p || "").trim()).filter(Boolean)
+        : [];
+      const rpcBody = {
+        p_query_text: String(query || ""),
+        p_query_embedding: null,
+        p_semester_id: effSem || null,
+        p_subject_slug: subjectSlug,
+        p_subject_slugs: subjectSlugs,
+        p_rel_paths: cleanRelPaths.length ? cleanRelPaths : null,
+        p_match_count: Number(topK) || 8,
+      };
+      const rpcHeaders = {
+        "Content-Type": "application/json",
+        apikey: cfg.supabaseAnonKey,
+        Authorization: `Bearer ${session.access_token}`,
+      };
+      let res = await fetch(`${cfg.supabaseUrl}/rest/v1/rpc/match_rag_chunks`, {
+        method: "POST",
+        headers: rpcHeaders,
+        body: JSON.stringify(rpcBody),
+      });
+      // Compatibilité ascendante si la migration 0007 (p_rel_paths) n'est pas encore appliquée
+      if (!res.ok && (res.status === 400 || res.status === 404)) {
+        const errTxt = await res.clone().text().catch(() => "");
+        if (/p_rel_paths|match_rag_chunks/i.test(errTxt)) {
+          const legacyBody = { ...rpcBody };
+          delete legacyBody.p_rel_paths;
+          res = await fetch(`${cfg.supabaseUrl}/rest/v1/rpc/match_rag_chunks`, {
+            method: "POST",
+            headers: rpcHeaders,
+            body: JSON.stringify(legacyBody),
+          });
+        }
+      }
+      if (!res.ok) throw new Error(`Recherche RAG cloud impossible (HTTP ${res.status})`);
+      let rows = await res.json();
+      if (cleanRelPaths.length && Array.isArray(rows)) {
+        const wanted = new Set(cleanRelPaths.map((p) => p.toLowerCase()));
+        rows = rows.filter((r) => {
+          const rp = String(r.rel_path || "").toLowerCase();
+          return wanted.has(rp) || [...wanted].some((w) => rp.endsWith("/" + w) || w.endsWith("/" + rp));
+        });
+      }
+      const results = (Array.isArray(rows) ? rows : []).map((r) => ({
+        relPath: r.rel_path || "",
+        subjectSlug: r.subject_slug || "",
+        subjectName: r.subject_name || "",
+        docKind: r.doc_kind || "cours",
+        title: r.title || "",
+        sourceLabel: `${r.title || r.rel_path}${r.page ? ` (p. ${r.page})` : ""}`,
+        page: r.page || null,
+        heading: r.heading || "",
+        text: r.content || "",
+        score: r.score || 0,
+      }));
+      return {
+        query,
+        mode: rows?.[0]?.mode || "bm25",
+        results,
+        cloud: true,
+      };
+    }
     const headers = { "Content-Type": "application/json" };
     if (useEmbeddings && embeddingProvider !== "ollama") {
       const apiKey = await getOptionalGeminiKey();
@@ -68,10 +235,20 @@
     return res.json();
   }
 
-  async function reindex({ force = false, embed = false, background = false, maxChunks = null, embeddingProvider = "gemini", semesterId = null, libraryDir = null } = {}) {
+  async function reindex({ force = false, embed = false, background = false, maxChunks = null, embeddingProvider = "gemini", semesterId = null, libraryDir = null, onProgress = null } = {}) {
     const active = getActiveSemesterParams();
     const effSem = semesterId ?? active.semesterId;
     const effLib = libraryDir ?? active.libraryDir;
+    if (typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.()) {
+      if (!window.EM_CLOUD_FILES?.reindexAllCloudFiles) {
+        throw new Error("Module d’indexation cloud indisponible.");
+      }
+      return window.EM_CLOUD_FILES.reindexAllCloudFiles({
+        semesterId: effSem,
+        force,
+        onProgress,
+      });
+    }
     const headers = { "Content-Type": "application/json" };
     if (embed && embeddingProvider === "gemini") {
       const apiKey = await getOptionalGeminiKey();
@@ -145,6 +322,13 @@
     if (!src || !src.relPath) return null;
     const rel = String(src.relPath);
     if (rel.toLowerCase().endsWith(".pdf")) {
+      if (typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.()) {
+        const name = rel.split("/").pop() || "Document.pdf";
+        const params = new URLSearchParams({ src: rel, kind: "pdf", name });
+        if (src.subjectSlug) params.set("slug", src.subjectSlug);
+        if (src.page) params.set("page", String(src.page));
+        return `lecteur.html?${params.toString()}`;
+      }
       const pageSuffix = src.page ? `#page=${encodeURIComponent(src.page)}` : "";
       return `${encodeURI(rel)}${pageSuffix}`;
     }
@@ -172,7 +356,7 @@
       chip.className = "rag-source-chip";
       if (href) {
         chip.href = href;
-        if (href.toLowerCase().includes(".pdf")) {
+        if (href.toLowerCase().includes(".pdf") || href.startsWith("lecteur.html")) {
           chip.target = "_blank";
           chip.rel = "noopener";
           chip.setAttribute("data-no-spa", "true");
@@ -189,6 +373,7 @@
 
   window.EM_RAG = {
     getStatus,
+    getGraph,
     search,
     reindex,
     buildRagContextBlock,

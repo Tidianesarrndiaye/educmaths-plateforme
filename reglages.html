@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="fr">
 <head>
 <meta charset="UTF-8" />
@@ -16,9 +16,11 @@
     <div class="page-header">
       <div>
         <h1>Réglages</h1>
-        <div class="desc">Fournisseurs IA, modèles, index RAG, semestre et sauvegardes.</div>
+        <div class="desc">Fournisseurs IA, modèles, semestre et sauvegardes.</div>
       </div>
     </div>
+
+    <div id="cloud-account-mount" style="display:none;"></div>
 
     <div class="card" id="settings-card" style="margin-bottom:20px;">
       <form id="settings-form" autocomplete="off" novalidate onsubmit="return false;">
@@ -31,6 +33,7 @@
           <option value="mistral">Mistral</option>
           <option value="nvidia">NVIDIA NIM</option>
           <option value="groq">Groq (GPT-OSS / Qwen / Whisper)</option>
+          <option value="local">Local (Ollama / LM Studio — hors ligne)</option>
         </select>
       </div>
       <div class="field" style="margin-top:8px;">
@@ -220,6 +223,123 @@
         Utilise <code>qwen/qwen3.8-27b</code> pour les photos de TD ; les PDF ne sont pas pris en charge.
       </p>
 
+      <div class="grid cols-2" style="margin-top:14px;" data-provider-fields="local">
+        <div class="field">
+          <label class="field-label" for="s-local-url">URL du serveur local (Ollama / LM Studio)</label>
+          <div style="display:flex; gap:6px;">
+            <input type="text" id="s-local-url" placeholder="http://127.0.0.1:11434/v1" style="flex:1;" />
+            <button type="button" class="btn sm ghost" id="s-local-preset-ollama" title="Ollama par défaut">Ollama</button>
+            <button type="button" class="btn sm ghost" id="s-local-preset-lmstudio" title="LM Studio par défaut">LM Studio</button>
+          </div>
+        </div>
+        <div class="field">
+          <label class="field-label" for="s-local-model">Modèle local</label>
+          <div style="display:flex; gap:6px;">
+            <input type="text" id="s-local-model" list="local-model-options" placeholder="qwen3:8b, gemma4:e4b…" style="flex:1;" />
+            <button type="button" class="btn sm" id="s-local-detect-btn" title="Détecter les modèles locaux installés">↻ Détecter</button>
+          </div>
+          <datalist id="local-model-options">
+            <option value="qwen3:8b">qwen3:8b (texte &amp; maths — recommandé)</option>
+            <option value="gemma4:e4b">gemma4:e4b (multimodal léger)</option>
+            <option value="gemma4:e2b">gemma4:e2b (ultra-léger)</option>
+            <option value="qwen3:14b">qwen3:14b (raisonnement avancé)</option>
+            <option value="gemma4:12b">gemma4:12b (multimodal avancé)</option>
+          </datalist>
+        </div>
+      </div>
+      <div class="field" style="margin-top:6px;" data-provider-fields="local">
+        <label class="ctx-check">
+          <input type="checkbox" id="s-local-enabled" />
+          <span>Autoriser le modèle local en secours automatique (si aucun fournisseur cloud n'est disponible)</span>
+        </label>
+        <p id="s-local-status" style="font-size:11.5px; color:var(--muted); margin-top:4px; line-height:1.45;">
+          🔒 100 % local (strictement restreint à <code>127.0.0.1</code> / <code>localhost</code> / <code>::1</code>). Voir <code>docs/modeles-locaux.md</code>.
+        </p>
+      </div>
+
+      <hr class="sep" />
+      <h3 style="font-size:14px; margin:0 0 6px;">Modèles vocaux : ASR local, Text-to-Speech (TTS) &amp; Speech-to-Speech (S2S)</h3>
+      <p id="voice-status-text" style="font-size:12px; color:var(--muted); margin:0 0 10px;">Détection des moteurs vocaux locaux…</p>
+      <div class="grid cols-2" style="gap:10px;">
+        <div class="field">
+          <label class="field-label" for="s-tts-provider">Synthèse vocale (TTS)</label>
+          <select id="s-tts-provider">
+            <option value="browser">Navigateur (SpeechSynthesis — gratuit, hors ligne)</option>
+            <option value="local">Local serveur (Piper / Windows SAPI / espeak-ng)</option>
+            <option value="gemini">Gemini TTS (API Google)</option>
+            <option value="groq">Groq TTS (Orpheus via serveur local)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label class="field-label" for="s-tts-voice">Voix TTS (navigateur / SAPI / espeak)</label>
+          <div style="display:flex; gap:6px;">
+            <input type="text" id="s-tts-voice" placeholder="Auto selon la langue (ex. Microsoft Hortense)" style="flex:1;" />
+            <button type="button" class="btn sm" id="s-tts-test-btn" title="Tester la synthèse vocale">🔊 Tester</button>
+          </div>
+        </div>
+        <div class="field">
+          <label class="field-label" for="s-local-tts-model">Modèle Piper local (.onnx, optionnel)</label>
+          <input type="text" id="s-local-tts-model" placeholder="Ex. C:\piper\fr_FR-siwis-medium.onnx" />
+        </div>
+        <div class="field">
+          <label class="field-label" for="s-oral-asr-engine">Micro par défaut (interrogation orale)</label>
+          <select id="s-oral-asr-engine">
+            <option value="browser">Navigateur (Web Speech)</option>
+            <option value="local">Whisper local (hors ligne)</option>
+            <option value="groq">Groq Whisper</option>
+            <option value="gemini">Gemini Audio</option>
+            <option value="nvidia">NVIDIA NIM</option>
+          </select>
+        </div>
+        <div class="field">
+          <label class="field-label" for="s-gemini-tts-model">Modèle Gemini TTS</label>
+          <input type="text" id="s-gemini-tts-model" placeholder="gemini-2.5-flash-preview-tts" />
+        </div>
+        <div class="field">
+          <label class="field-label" for="s-gemini-tts-voice">Voix Gemini TTS</label>
+          <input type="text" id="s-gemini-tts-voice" list="gemini-tts-voice-options" placeholder="Kore" />
+          <datalist id="gemini-tts-voice-options">
+            <option value="Kore"></option><option value="Aoede"></option><option value="Puck"></option>
+            <option value="Charon"></option><option value="Fenrir"></option><option value="Leda"></option>
+            <option value="Orus"></option><option value="Zephyr"></option>
+          </datalist>
+        </div>
+        <div class="field">
+          <label class="field-label" for="s-groq-tts-model">Modèle Groq TTS</label>
+          <input type="text" id="s-groq-tts-model" placeholder="canopylabs/orpheus-v1-english" />
+        </div>
+        <div class="field">
+          <label class="field-label" for="s-groq-tts-voice">Voix Groq TTS</label>
+          <input type="text" id="s-groq-tts-voice" placeholder="autumn" />
+        </div>
+        <div class="field">
+          <label class="field-label" for="s-s2s-provider">Mode Speech-to-Speech (S2S)</label>
+          <select id="s-s2s-provider">
+            <option value="pipeline">Pipeline universel (ASR → LLM local/cloud → TTS)</option>
+            <option value="gemini-live">Gemini Live Speech-to-Speech (WebSocket audio)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label class="field-label" for="s-gemini-s2s-model">Modèle Gemini Live S2S</label>
+          <input type="text" id="s-gemini-s2s-model" placeholder="gemini-2.5-flash-native-audio-preview-12-2025" />
+        </div>
+        <div class="field">
+          <label class="field-label" for="s-gemini-s2s-voice">Voix Gemini Live S2S</label>
+          <input type="text" id="s-gemini-s2s-voice" list="gemini-tts-voice-options" placeholder="Aoede" />
+        </div>
+        <div class="field">
+          <label class="field-label" for="s-local-asr-model">Modèle Whisper local (faster-whisper)</label>
+          <input type="text" id="s-local-asr-model" placeholder="base, small, medium, large-v3-turbo" />
+        </div>
+      </div>
+      <div class="field" style="margin-top:4px;">
+        <label class="ctx-check">
+          <input type="checkbox" id="s-local-asr-enabled" />
+          <span>Autoriser Whisper local en secours automatique (si installé sur la machine)</span>
+        </label>
+      </div>
+      <hr class="sep" />
+
       <div class="grid cols-2" style="margin-top:14px;">
         <div class="field">
           <label class="field-label" id="s-semester-start-label">Date de rentrée du semestre actif</label>
@@ -230,7 +350,7 @@
           <input type="number" id="s-td-count" min="1" max="20" />
         </div>
       </div>
-      <p style="font-size:12px; color:var(--muted); line-height:1.5;">
+      <p data-local-only="true" style="font-size:12px; color:var(--muted); line-height:1.5;">
         🔄 <strong>Synchronisation bidirectionnelle :</strong> quand tu cliques sur « Enregistrer les réglages »,
         tes clés API sont enregistrées dans la base locale du navigateur (IndexedDB) <strong>et</strong> dans
         <code>js/config.local.js</code> (ignoré par Git). Si tu modifies <code>js/config.local.js</code> sur disque,
@@ -243,14 +363,14 @@
       </div>
       <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:8px;">
         <button class="btn primary sm" id="save-settings-btn" type="button">Enregistrer les réglages</button>
-        <button class="btn sm" id="reload-all-keys-btn" type="button" title="Relire toutes les clés depuis js/config.local.js">↻ Actualiser depuis config.local.js</button>
+        <button class="btn sm" id="reload-all-keys-btn" data-local-only="true" type="button" title="Relire toutes les clés depuis js/config.local.js">↻ Actualiser depuis config.local.js</button>
       </div>
       </form>
 
       <hr class="sep" />
       <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
         <div>
-          <h3 style="font-size:14px; margin:0;">Semestres &amp; Cycles (EV-09)</h3>
+          <h3 style="font-size:14px; margin:0;">Semestres &amp; Cycles</h3>
           <p style="font-size:12px; color:var(--muted); margin:4px 0 0;">
             Crée, active, modifie ou archive tes semestres et années académiques sans perdre les données précédentes.
           </p>
@@ -262,7 +382,7 @@
       <hr class="sep" />
       <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
         <div>
-          <h3 style="font-size:14px; margin:0;">Profil d’établissement &amp; Niveau (EV-10)</h3>
+          <h3 style="font-size:14px; margin:0;">Profil d’établissement &amp; Niveau</h3>
           <p style="font-size:12px; color:var(--muted); margin:4px 0 0;">
             Adapte les libellés, les filtres d’emploi du temps et le contexte IA à ton établissement, niveau ou filière.
           </p>
@@ -337,13 +457,17 @@
         </label>
       </div>
 
+      <div>
       <hr class="sep" />
       <h3 style="font-size:14px;">Index RAG (recherche dans les cours)</h3>
-      <p style="font-size:12px; color:var(--muted); line-height:1.5;">
+      <p data-local-only="true" style="font-size:12px; color:var(--muted); line-height:1.5;">
         Recherche hybride locale (SQLite FTS5 BM25 + embeddings Ollama local ou Gemini mis en cache dans <code>data/rag_index.sqlite</code>) sur tes PDF, notes et résumés de <code id="rag-library-dir-label">dossier actif</code>. Les extraits déjà vectorisés ne sont jamais recalculés.
       </p>
+      <p data-cloud-only="true" style="display:none; font-size:12px; color:var(--muted); line-height:1.5;">
+        Indexation cloud dans <strong>Supabase</strong> (<code>rag_chunks</code>) directement depuis le navigateur : chaque nouveau fichier <code>.md</code>, <code>.txt</code> ou <code>.pdf</code> ajouté est indexé automatiquement, et le bouton ci-dessous indexe les fichiers manquants sans dupliquer ceux déjà en base.
+      </p>
       <div id="rag-status-text" style="font-size:12px; color:var(--muted); margin-bottom:8px;">Vérification de l’index RAG…</div>
-      <div class="field" style="max-width:340px; margin-bottom:8px;">
+      <div class="field" data-local-only="true" style="max-width:340px; margin-bottom:8px;">
         <label class="field-label" for="rag-embed-provider">Moteur d’embeddings</label>
         <select id="rag-embed-provider">
           <option value="ollama">Ollama local (nomic-embed-text — illimité, hors-ligne)</option>
@@ -351,18 +475,23 @@
         </select>
       </div>
       <div style="display:flex; gap:8px; flex-wrap:wrap;">
-        <button class="btn sm" id="rag-reindex-btn" type="button">↻ Réindexer les fichiers</button>
-        <button class="btn sm" id="rag-embed-btn" type="button">✨ Calculer les embeddings manquants</button>
+        <button class="btn primary sm" id="rag-reindex-btn" type="button">↻ Réindexer les fichiers</button>
+        <button class="btn sm" id="rag-embed-btn" data-local-only="true" type="button">✨ Calculer les embeddings manquants</button>
+      </div>
       </div>
 
       <hr class="sep" />
       <h3 style="font-size:14px;">Sauvegarde de mes données</h3>
-      <p style="font-size:12px; color:var(--muted);">
+      <p data-local-only="true" style="font-size:12px; color:var(--muted);">
         Tes données (progression, résumés, TDs, corrections, résultats de tests, historique de chat) sont stockées
         localement sur ton ordinateur dans <code>data/educmaths.sqlite</code> (via <code>outils/serveur.py</code>) et
         sont donc partagées entre tous les navigateurs de cette machine. Le cache du navigateur (IndexedDB) ne sert que
         de relais hors-ligne. Exporte régulièrement une sauvegarde JSON pour conserver une archive ou transférer tes
         données vers une autre machine ou branche.
+      </p>
+      <p data-cloud-only="true" style="display:none; font-size:12px; color:var(--muted);">
+        Tes données (progression, résumés, TDs, corrections, résultats de tests, historique de chat et réglages) sont
+        synchronisées sur ton compte <strong>Supabase Cloud</strong>. Tu peux exporter une sauvegarde JSON à tout moment.
       </p>
       <div style="display:flex; gap:8px;">
         <button class="btn sm" id="export-data-btn">⬇️ Exporter une sauvegarde</button>
@@ -379,6 +508,8 @@
 <script src="js/data-subjects.js"></script>
 <script src="js/data-library.js"></script>
 <script src="js/data-quizzes.js"></script>
+<script src="js/cloud-adapter.js"></script>
+<script src="js/cloud-files.js"></script>
 <script src="js/db.js"></script>
 <script src="js/workspace-config.js"></script>
 <script src="js/date-utils.js"></script>
@@ -388,7 +519,9 @@
 <script src="js/ai-mistral.js"></script>
 <script src="js/ai-nvidia.js"></script>
 <script src="js/ai-groq.js"></script>
+<script src="js/ai-local.js"></script>
 <script src="js/ai-providers.js"></script>
+<script src="js/voice-engines.js"></script>
 <script src="js/stats.js"></script>
 <script src="vendor/katex/katex.min.js"></script>
 <script src="vendor/katex/auto-render.min.js"></script>
