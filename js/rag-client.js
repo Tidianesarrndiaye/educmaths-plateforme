@@ -27,6 +27,24 @@
   async function getStatus({ semesterId = null, libraryDir = null } = {}) {
     const active = getActiveSemesterParams();
     const sem = semesterId ?? active.semesterId;
+    if (typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.()) {
+      const cfg = await window.EM_CLOUD.detectConfig();
+      const session = window.EM_CLOUD.getSession?.();
+      if (!cfg?.enabled || !session?.access_token) {
+        return { available: false, cloud: true, docCount: 0, chunkCount: 0, embeddedCount: 0 };
+      }
+      const res = await fetch(`${cfg.supabaseUrl}/rest/v1/rpc/get_rag_status`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          apikey: cfg.supabaseAnonKey,
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({ p_semester_id: sem || null }),
+      });
+      if (!res.ok) throw new Error(`Statut RAG cloud indisponible (HTTP ${res.status})`);
+      return res.json();
+    }
     const lib = libraryDir ?? active.libraryDir;
     const params = new URLSearchParams();
     if (sem) params.set("semester", sem);
@@ -56,6 +74,51 @@
     const active = getActiveSemesterParams();
     const effSem = semesterId ?? active.semesterId;
     const effLib = libraryDir ?? active.libraryDir;
+    if (typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.()) {
+      const cfg = await window.EM_CLOUD.detectConfig();
+      const session = window.EM_CLOUD.getSession?.();
+      if (!cfg?.enabled || !session?.access_token) {
+        return { query, mode: "bm25", results: [], cloud: true };
+      }
+      const subjectSlug = scope === "subject" && slug ? slug : null;
+      const subjectSlugs = Array.isArray(slugs) && slugs.length ? slugs : null;
+      const res = await fetch(`${cfg.supabaseUrl}/rest/v1/rpc/match_rag_chunks`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          apikey: cfg.supabaseAnonKey,
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({
+          p_query_text: String(query || ""),
+          p_query_embedding: null,
+          p_semester_id: effSem || null,
+          p_subject_slug: subjectSlug,
+          p_subject_slugs: subjectSlugs,
+          p_match_count: Number(topK) || 8,
+        }),
+      });
+      if (!res.ok) throw new Error(`Recherche RAG cloud impossible (HTTP ${res.status})`);
+      const rows = await res.json();
+      const results = (Array.isArray(rows) ? rows : []).map((r) => ({
+        relPath: r.rel_path || "",
+        subjectSlug: r.subject_slug || "",
+        subjectName: r.subject_name || "",
+        docKind: r.doc_kind || "cours",
+        title: r.title || "",
+        sourceLabel: `${r.title || r.rel_path}${r.page ? ` (p. ${r.page})` : ""}`,
+        page: r.page || null,
+        heading: r.heading || "",
+        text: r.content || "",
+        score: r.score || 0,
+      }));
+      return {
+        query,
+        mode: results.length ? "bm25" : "bm25",
+        results,
+        cloud: true,
+      };
+    }
     const headers = { "Content-Type": "application/json" };
     if (useEmbeddings && embeddingProvider !== "ollama") {
       const apiKey = await getOptionalGeminiKey();
