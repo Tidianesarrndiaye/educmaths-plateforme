@@ -79,12 +79,18 @@
     return "tdItems";
   }
 
+  const NOTE_AUTOSAVE_DELAY_MS = 15000;
+
   let SLUG = "";
   let TYPE = "td";
   let ITEM_ID = "";
   let SUBJECT = null;
   let ITEM = null;
   let NOTE_RECORD = null;
+  let NOTE_EDITOR = null;
+  let NOTE_AUTOSAVE_TIMER = null;
+  let NOTE_DIRTY = false;
+  let LAST_SAVED_NOTE = "";
   let IS_PREVIEW = false;
   let CHAT_HISTORY = [];
   let MOUNT_SEQ = 0;
@@ -325,7 +331,139 @@
     });
   }
 
+  function syncInputFromEditor() {
+    const noteInput = document.getElementById("item-note-input");
+    if (!noteInput || !NOTE_EDITOR) return;
+    const content = NOTE_EDITOR.getContent();
+    if (noteInput.value !== content) noteInput.value = content;
+  }
+
+  function showNotePreview() {
+    const noteInput = document.getElementById("item-note-input");
+    const notePreview = document.getElementById("item-note-preview");
+    const editorSurface = document.getElementById("item-note-editor-surface");
+    const toggleBtn = document.getElementById("item-note-toggle-btn");
+    if (!notePreview) return;
+    syncInputFromEditor();
+    const content = (noteInput?.value || "") || "*Aucune note.*";
+    if (typeof EM_COMMON.renderAiText === "function") {
+      EM_COMMON.renderAiText(notePreview, content);
+    } else {
+      notePreview.innerHTML = EM_COMMON.renderMarkdown(content);
+      if (EM_COMMON.renderMath) EM_COMMON.renderMath(notePreview);
+    }
+    notePreview.style.display = "";
+    if (editorSurface) editorSurface.style.display = "none";
+    if (noteInput && !NOTE_EDITOR) noteInput.hidden = true;
+    if (toggleBtn) toggleBtn.textContent = "✏️ Modifier";
+    IS_PREVIEW = true;
+  }
+
+  function showNoteEdit() {
+    const noteInput = document.getElementById("item-note-input");
+    const notePreview = document.getElementById("item-note-preview");
+    const editorSurface = document.getElementById("item-note-editor-surface");
+    const toggleBtn = document.getElementById("item-note-toggle-btn");
+    if (notePreview) notePreview.style.display = "none";
+    if (NOTE_EDITOR) {
+      if (editorSurface) editorSurface.style.display = "";
+      if (noteInput) {
+        noteInput.hidden = true;
+        noteInput.setAttribute("aria-hidden", "true");
+      }
+    } else if (noteInput) {
+      noteInput.hidden = false;
+      noteInput.removeAttribute("aria-hidden");
+    }
+    if (toggleBtn) toggleBtn.textContent = "👁 Aperçu";
+    IS_PREVIEW = false;
+  }
+
+  function scheduleNoteAutosave() {
+    NOTE_DIRTY = true;
+    clearTimeout(NOTE_AUTOSAVE_TIMER);
+    const status = document.getElementById("item-note-status");
+    if (status) status.textContent = "Modifications non enregistrées (auto-save dans 15 s)…";
+    const targetKey = progressKey(SLUG, TYPE, ITEM_ID);
+    NOTE_AUTOSAVE_TIMER = setTimeout(() => {
+      if (progressKey(SLUG, TYPE, ITEM_ID) !== targetKey) return;
+      saveNoteState().catch((err) => EM_COMMON.toast?.(`⚠️ ${err?.message || "Erreur d'enregistrement."}`));
+    }, NOTE_AUTOSAVE_DELAY_MS);
+  }
+
+  function flushPendingNoteSave() {
+    syncInputFromEditor();
+    const noteInput = document.getElementById("item-note-input");
+    const currentText = noteInput ? noteInput.value : LAST_SAVED_NOTE;
+    if (!NOTE_DIRTY && !NOTE_AUTOSAVE_TIMER && currentText === LAST_SAVED_NOTE) {
+      return Promise.resolve();
+    }
+    clearTimeout(NOTE_AUTOSAVE_TIMER);
+    NOTE_AUTOSAVE_TIMER = null;
+    return saveNoteState().catch(() => {});
+  }
+
+  function onItemPageLeave() {
+    flushPendingNoteSave();
+  }
+
+  function onItemVisibilityChange() {
+    if (document.visibilityState === "hidden") onItemPageLeave();
+  }
+
+  function destroyNoteEditor() {
+    window.removeEventListener("pagehide", onItemPageLeave);
+    window.removeEventListener("beforeunload", onItemPageLeave);
+    document.removeEventListener("visibilitychange", onItemVisibilityChange);
+    clearTimeout(NOTE_AUTOSAVE_TIMER);
+    NOTE_AUTOSAVE_TIMER = null;
+    if (NOTE_EDITOR) {
+      NOTE_EDITOR.destroy?.();
+      NOTE_EDITOR = null;
+    }
+  }
+
+  function initNoteEditor(initialContent, isCloudDb) {
+    destroyNoteEditor();
+    LAST_SAVED_NOTE = initialContent || "";
+    NOTE_DIRTY = false;
+    const editorSurface = document.getElementById("item-note-editor-surface");
+    const noteInput = document.getElementById("item-note-input");
+    if (noteInput) noteInput.value = initialContent || "";
+    if (!editorSurface || typeof window.EnhancedMathEditor !== "function") {
+      if (noteInput) {
+        noteInput.hidden = false;
+        noteInput.removeAttribute("aria-hidden");
+      }
+      showNoteEdit();
+      window.addEventListener("pagehide", onItemPageLeave);
+      window.addEventListener("beforeunload", onItemPageLeave);
+      document.addEventListener("visibilitychange", onItemVisibilityChange);
+      return;
+    }
+    const uploadCourseId = `${TYPE}_${ITEM_ID}`;
+    NOTE_EDITOR = new window.EnhancedMathEditor(editorSurface, {
+      placeholder: "Rédige tes notes, pistes de résolution, questions ou points clés…",
+      initialContent: initialContent || "",
+      onUploadImage: !isCloudDb && typeof window.EM_DB?.uploadCourseNoteImage === "function"
+        ? (file) => window.EM_DB.uploadCourseNoteImage(SLUG, uploadCourseId, file)
+        : null,
+      onChange: (content) => {
+        if (noteInput && noteInput.value === content) return;
+        if (noteInput) noteInput.value = content;
+        scheduleNoteAutosave();
+      },
+    });
+    showNoteEdit();
+    window.addEventListener("pagehide", onItemPageLeave);
+    window.addEventListener("beforeunload", onItemPageLeave);
+    document.addEventListener("visibilitychange", onItemVisibilityChange);
+  }
+
   async function saveNoteState() {
+    clearTimeout(NOTE_AUTOSAVE_TIMER);
+    NOTE_AUTOSAVE_TIMER = null;
+    syncInputFromEditor();
     const key = progressKey(SLUG, TYPE, ITEM_ID);
     const input = document.getElementById("item-note-input");
     const status = document.getElementById("item-note-status");
@@ -341,6 +479,8 @@
     };
     await EM_DB.DB.put("progress", next);
     NOTE_RECORD = next;
+    LAST_SAVED_NOTE = text;
+    NOTE_DIRTY = false;
     if (status) status.textContent = `Enregistré à ${new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })} ✅`;
   }
 
@@ -372,6 +512,7 @@
     const sendBtn = document.getElementById("item-ai-send-btn");
     const input = document.getElementById("item-ai-input");
     const incNotes = document.getElementById("item-ai-include-notes")?.checked;
+    if (incNotes) syncInputFromEditor();
     const notesText = incNotes ? (document.getElementById("item-note-input")?.value || "").trim() : "";
 
     CHAT_HISTORY.push({ role: "user", content: prompt });
@@ -455,26 +596,25 @@
     }
 
     const noteInput = document.getElementById("item-note-input");
-    const notePreview = document.getElementById("item-note-preview");
     const toggleBtn = document.getElementById("item-note-toggle-btn");
     const saveBtn = document.getElementById("item-note-save-btn");
-    if (toggleBtn && noteInput && notePreview) {
+    if (noteInput) {
+      noteInput.oninput = () => scheduleNoteAutosave();
+    }
+    if (toggleBtn) {
       toggleBtn.onclick = () => {
-        IS_PREVIEW = !IS_PREVIEW;
-        if (IS_PREVIEW) {
-          notePreview.innerHTML = EM_COMMON.renderMarkdown(noteInput.value || "*Aucune note.*");
-          if (EM_COMMON.renderMath) EM_COMMON.renderMath(notePreview);
-          notePreview.style.display = "";
-          noteInput.style.display = "none";
-          toggleBtn.textContent = "✏️ Éditer";
-        } else {
-          notePreview.style.display = "none";
-          noteInput.style.display = "";
-          toggleBtn.textContent = "👁 Aperçu";
-        }
+        if (IS_PREVIEW) showNoteEdit();
+        else showNotePreview();
       };
     }
-    if (saveBtn) saveBtn.onclick = () => saveNoteState().then(() => EM_COMMON.toast("Notes enregistrées ✅"));
+    if (saveBtn) {
+      saveBtn.onclick = () => saveNoteState()
+        .then(() => {
+          EM_COMMON.toast("Notes enregistrées ✅");
+          if (!IS_PREVIEW) showNotePreview();
+        })
+        .catch((err) => EM_COMMON.toast(`⚠️ ${err?.message || "Erreur d'enregistrement."}`));
+    }
 
     const sendBtn = document.getElementById("item-ai-send-btn");
     const aiInput = document.getElementById("item-ai-input");
@@ -545,8 +685,10 @@
     }
 
     NOTE_RECORD = await EM_DB.DB.get("progress", progressKey(SLUG, TYPE, ITEM_ID)).catch(() => null);
-    const noteInput = document.getElementById("item-note-input");
-    if (noteInput) noteInput.value = NOTE_RECORD?.notes || "";
+    const cloudCfg = window.EM_CLOUD?.detectConfig ? await window.EM_CLOUD.detectConfig().catch(() => null) : null;
+    const isCloudDb = Boolean(cloudCfg?.enabled || window.EM_CLOUD?.isEnabled?.());
+    if (seq !== MOUNT_SEQ) return;
+    initNoteEditor(NOTE_RECORD?.notes || "", isCloudDb);
     CHAT_HISTORY = Array.isArray(NOTE_RECORD?.itemChat) ? [...NOTE_RECORD.itemChat] : [];
     renderAiMessages();
 
@@ -555,12 +697,19 @@
     await renderFiles(seq);
   }
 
+  async function beforeLeave() {
+    await flushPendingNoteSave();
+    return true;
+  }
+
   function unmount() {
     MOUNT_SEQ++;
+    flushPendingNoteSave();
+    destroyNoteEditor();
   }
 
   if (window.EM_ROUTER) {
-    EM_ROUTER.registerPage("item.html", { mount, unmount });
+    EM_ROUTER.registerPage("item.html", { mount, unmount, beforeLeave });
   } else {
     mount();
   }

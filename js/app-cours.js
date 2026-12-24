@@ -564,11 +564,20 @@ function initResumeTab() {
     }
   };
   const flushPendingSave = async () => {
-    if (!autosaveTimer) return;
+    if (!autosaveTimer && !hasUnsavedInput) return;
     clearTimeout(autosaveTimer);
     autosaveTimer = null;
     await doSaveResume();
   };
+  const onResumePageLeave = () => {
+    flushPendingSave().catch(() => {});
+  };
+  const onResumeVisibilityChange = () => {
+    if (document.visibilityState === "hidden") onResumePageLeave();
+  };
+  window.addEventListener("pagehide", onResumePageLeave);
+  window.addEventListener("beforeunload", onResumePageLeave);
+  document.addEventListener("visibilitychange", onResumeVisibilityChange);
   const RESUME_AUTOSAVE_DELAY_MS = 15000;
   textEl.addEventListener("input", () => {
     hasUnsavedInput = true;
@@ -656,6 +665,9 @@ function initResumeTab() {
 
   document.getElementById("gen-resume-btn").addEventListener("click", triggerGenerateResume);
   const destroy = () => {
+    window.removeEventListener("pagehide", onResumePageLeave);
+    window.removeEventListener("beforeunload", onResumePageLeave);
+    document.removeEventListener("visibilitychange", onResumeVisibilityChange);
     clearTimeout(autosaveTimer);
     autosaveTimer = null;
   };

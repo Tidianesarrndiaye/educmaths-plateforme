@@ -68,6 +68,8 @@ let currentNoteName = null;
 let noteEditor = null;
 let saveCurrentNoteFn = null;
 let clearNoteFormatUndoFn = null;
+let lastSavedNoteText = "";
+let lastSavedNoteTitle = "";
 
 function fmtNoteDate(iso) {
   try { return new Date(iso).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }); }
@@ -100,6 +102,8 @@ function showEmptyNoteState() {
   if (titleInput) titleInput.value = "";
   if (metaEl) metaEl.textContent = "";
   syncNoteEditor("");
+  lastSavedNoteText = "";
+  lastSavedNoteTitle = "";
   if (editor) editor.style.display = "none";
   if (emptyState) emptyState.style.display = "";
   updateTranscriptTargetSelectLabel();
@@ -136,7 +140,10 @@ async function refreshNotesList(selectedName) {
     return notes;
   }
   if (!notes.length) {
-    listEl.innerHTML = `<div class="note-item-empty">Aucune note pour ce cours pour l'instant. Clique sur "＋ Nouvelle note", ou dépose directement un fichier .md dans data/notes/${EM_COMMON.escapeHtml(getSubject().slug)}/${EM_COMMON.escapeHtml(getCourse().id)}/ pour qu'il apparaisse ici.</div>`;
+    const isCloud = Boolean(window.EM_CLOUD?.isEnabled?.());
+    listEl.innerHTML = isCloud
+      ? `<div class="note-item-empty">Aucune note pour ce cours pour l'instant. Clique sur "＋ Nouvelle note" pour commencer (synchronisé avec le cloud).</div>`
+      : `<div class="note-item-empty">Aucune note pour ce cours pour l'instant. Clique sur "＋ Nouvelle note", ou dépose directement un fichier .md dans data/notes/${EM_COMMON.escapeHtml(getSubject().slug)}/${EM_COMMON.escapeHtml(getCourse().id)}/ pour qu'il apparaisse ici.</div>`;
   } else {
     listEl.innerHTML = notes.map((n) => `
       <div class="note-item ${n.name === selectedName ? "active" : ""}" data-note-name="${EM_COMMON.escapeHtml(n.name)}">
@@ -169,9 +176,13 @@ async function openNote(name, seq = getNavigationSeq()) {
     if (seq !== getNavigationSeq() || getSlug() !== targetSlug || getCourseId() !== targetCourseId) return;
     titleInput.value = note.title;
     syncNoteEditor(note.text);
+    lastSavedNoteTitle = note.title || "";
+    lastSavedNoteText = note.text || "";
   } else {
     titleInput.value = "";
     syncNoteEditor("");
+    lastSavedNoteTitle = "";
+    lastSavedNoteText = "";
   }
   metaEl.textContent = "";
   if (textEl.value) showNotePreview(); else showNoteEdit();
@@ -267,29 +278,71 @@ function initContentTab(ctx) {
   document.getElementById("note-title-input")?.addEventListener("input", updateTranscriptTargetSelectLabel);
 
   let autosaveTimer = null;
+  let saveInFlight = null;
   const autosaveMeta = document.getElementById("note-autosave-meta");
+  const syncEditorToHiddenInput = () => {
+    const textEl = document.getElementById("note-text");
+    if (textEl && noteEditor) {
+      const content = noteEditor.getContent();
+      if (textEl.value !== content) textEl.value = content;
+    }
+  };
   const doSaveNote = async () => {
+    if (saveInFlight) {
+      await saveInFlight;
+    }
+    syncEditorToHiddenInput();
     const titleInput = document.getElementById("note-title-input");
     const textEl = document.getElementById("note-text");
-    const targetSlug = getSubject().slug;
-    const targetCourseId = getCourse().id;
+    const targetSlug = getSubject()?.slug;
+    const targetCourseId = getCourse()?.id;
+    if (!targetSlug || !targetCourseId || !titleInput || !textEl) return;
     const targetNoteName = currentNoteName;
-    const title = titleInput.value.trim() || "Note sans titre";
-    const saved = await EM_DB.saveCourseNote(targetSlug, targetCourseId, targetNoteName, title, textEl.value);
-    if (getSlug() !== targetSlug || getCourseId() !== targetCourseId) return;
-    currentNoteName = saved.name;
-    titleInput.value = saved.title;
-    if (autosaveMeta) autosaveMeta.textContent = `Sauvegardé à ${new Date().toLocaleTimeString("fr-FR")}`;
-    updateTranscriptTargetSelectLabel();
-    await refreshNotesList(currentNoteName);
+    const rawTitle = titleInput.value;
+    const title = rawTitle.trim() || "Note sans titre";
+    const text = textEl.value;
+    const promise = EM_DB.saveCourseNote(targetSlug, targetCourseId, targetNoteName, title, text);
+    saveInFlight = promise;
+    try {
+      const saved = await promise;
+      if (getSlug() !== targetSlug || getCourseId() !== targetCourseId) return;
+      currentNoteName = saved.name;
+      titleInput.value = saved.title;
+      lastSavedNoteTitle = saved.title || "";
+      lastSavedNoteText = text;
+      if (autosaveMeta) autosaveMeta.textContent = `Sauvegardé à ${new Date().toLocaleTimeString("fr-FR")}`;
+      updateTranscriptTargetSelectLabel();
+      await refreshNotesList(currentNoteName);
+    } finally {
+      if (saveInFlight === promise) saveInFlight = null;
+    }
   };
   saveCurrentNoteFn = doSaveNote;
   const flushPendingNoteSave = async () => {
-    if (!autosaveTimer) return;
+    syncEditorToHiddenInput();
+    const editorEl = document.getElementById("note-editor");
+    const titleInput = document.getElementById("note-title-input");
+    const textEl = document.getElementById("note-text");
+    const isEditorOpen = Boolean(editorEl && editorEl.style.display !== "none");
+    const isDirty = isEditorOpen && Boolean(
+      autosaveTimer ||
+      (textEl && textEl.value !== lastSavedNoteText) ||
+      (titleInput && titleInput.value !== lastSavedNoteTitle)
+    );
+    if (!isDirty) return;
     clearTimeout(autosaveTimer);
     autosaveTimer = null;
     try { await doSaveNote(); } catch (err) { EM_COMMON.toast(`⚠️ ${err.message}`); }
   };
+  const onPageLeave = () => {
+    flushPendingNoteSave().catch(() => {});
+  };
+  const onVisibilityChange = () => {
+    if (document.visibilityState === "hidden") onPageLeave();
+  };
+  window.addEventListener("pagehide", onPageLeave);
+  window.addEventListener("beforeunload", onPageLeave);
+  document.addEventListener("visibilitychange", onVisibilityChange);
 
   const NOTE_AUTOSAVE_DELAY_MS = 15000;
   document.getElementById("note-text").addEventListener("input", () => {
@@ -489,6 +542,9 @@ function initContentTab(ctx) {
   });
 
   const destroy = () => {
+    window.removeEventListener("pagehide", onPageLeave);
+    window.removeEventListener("beforeunload", onPageLeave);
+    document.removeEventListener("visibilitychange", onVisibilityChange);
     clearTimeout(autosaveTimer);
     autosaveTimer = null;
     clearNoteFormatUndoFn = null;
