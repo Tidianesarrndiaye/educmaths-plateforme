@@ -314,26 +314,46 @@
 
       const courseObj = (subject?.courses || []).find((c) => c.id === courseId) || null;
       const officialFile = courseObj?.libraryFile || null;
+      const officialR2Key = courseObj?.officialR2Key || null;
+      const hasOfficial = Boolean(officialFile || officialR2Key);
+      const officialName = officialR2Key
+        ? officialR2Key.split("/").pop()
+        : (officialFile ? officialFile.split("/").pop() : "");
 
       // En mode cloud, on unifie le bloc "Support officiel" dans cette carte unique
       if (cloud && typeof document !== "undefined") {
         const legacyCard = document.getElementById("library-content-card");
-        if (legacyCard && officialFile) {
+        if (legacyCard && hasOfficial) {
           legacyCard.style.display = "none";
         }
       }
 
-      const officialRowHtml = (cloud && officialFile)
+      const saveCoursePatch = async (patch) => {
+        const freshSubj = await root.EM_DB?.getSubject?.(subjectSlug);
+        if (!freshSubj) return;
+        const target = (freshSubj.courses || []).find((c) => c.id === courseId);
+        if (!target) return;
+        Object.assign(target, patch);
+        for (const [k, v] of Object.entries(patch)) {
+          if (v === undefined) delete target[k];
+        }
+        await root.EM_DB.saveSubject(freshSubj);
+      };
+
+      const officialRowHtml = (cloud && hasOfficial)
         ? `
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 0;border-top:1px solid rgba(148,163,184,0.18);">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 0;border-top:1px solid rgba(148,163,184,0.18);flex-wrap:wrap;">
             <div style="min-width:0;flex:1;">
               <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                <span style="font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(officialFile.split("/").pop())}</span>
+                <span style="font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(officialName)}</span>
                 <span class="chip" style="font-size:10.5px;padding:1px 7px;">Support officiel</span>
               </div>
             </div>
-            <div style="display:flex;gap:6px;flex-shrink:0;">
+            <div style="display:flex;gap:6px;flex-shrink:0;flex-wrap:wrap;">
+              <input type="file" id="em-cloud-replace-official-input" accept=".pdf,.md,.txt,.png,.jpg,.jpeg,.webp,.svg" style="display:none;" />
               <button type="button" class="btn primary sm" data-cf-official-open="1">▶ Lire</button>
+              <button type="button" class="btn sm ghost" data-cf-official-replace="1" title="Remplacer par un autre fichier">↻ Remplacer</button>
+              <button type="button" class="btn sm ghost" data-cf-official-remove="1" title="Retirer du support officiel sans supprimer le cours">✕ Retirer</button>
             </div>
           </div>
         `
@@ -345,13 +365,15 @@
               ? (String(f.rel_path || "").split("/").pop() || "fichier")
               : (f.name || String(f.file || "").split("/").pop() || "fichier");
             const sz = cloud ? f.size_bytes : f.size;
+            const isAlreadyOfficial = cloud && officialR2Key && f.r2_key === officialR2Key;
             return `
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0;border-top:1px solid rgba(148,163,184,0.18);">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0;border-top:1px solid rgba(148,163,184,0.18);flex-wrap:wrap;">
                 <div style="min-width:0;flex:1;">
                   <div style="font-size:13px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(label)}</div>
-                  <div style="font-size:11.5px;color:var(--muted);">${formatBytes(sz)}</div>
+                  <div style="font-size:11.5px;color:var(--muted);">${formatBytes(sz)}${isAlreadyOfficial ? " · Officiel" : ""}</div>
                 </div>
-                <div style="display:flex;gap:6px;flex-shrink:0;">
+                <div style="display:flex;gap:6px;flex-shrink:0;flex-wrap:wrap;">
+                  ${(cloud && !isAlreadyOfficial) ? `<button type="button" class="btn sm ghost" data-cf-make-official="${idx}" title="Définir comme support officiel">⭐ Officiel</button>` : ""}
                   <button type="button" class="btn sm ghost" data-cf-open="${idx}">▶ Lire</button>
                   <button type="button" class="btn sm danger" data-cf-del="${idx}" title="Supprimer">🗑</button>
                 </div>
@@ -387,11 +409,78 @@
       `;
 
       const officialOpenBtn = container.querySelector("[data-cf-official-open]");
-      if (officialOpenBtn && officialFile) {
+      if (officialOpenBtn && hasOfficial) {
         officialOpenBtn.addEventListener("click", () => {
-          root.EM_COMMON?.openLibraryFile?.(officialFile, courseObj?.title, { slug: subjectSlug, courseId });
+          if (officialR2Key) {
+            openCourseFile({ r2_key: officialR2Key, rel_path: officialName, subject_slug: subjectSlug, course_id: courseId });
+          } else {
+            root.EM_COMMON?.openLibraryFile?.(officialFile, courseObj?.title, { slug: subjectSlug, courseId });
+          }
         });
       }
+
+      const replaceBtn = container.querySelector("[data-cf-official-replace]");
+      const replaceInput = container.querySelector("#em-cloud-replace-official-input");
+      if (replaceBtn && replaceInput) {
+        replaceBtn.addEventListener("click", () => replaceInput.click());
+        replaceInput.addEventListener("change", async () => {
+          const file = replaceInput.files?.[0];
+          if (!file) return;
+          replaceBtn.disabled = true;
+          replaceBtn.textContent = "Envoi…";
+          try {
+            const uploaded = await uploadCourseFile({ semesterId, subjectSlug, courseId, file });
+            await saveCoursePatch({
+              officialR2Key: uploaded.r2_key,
+              libraryFile: undefined,
+            });
+            notify("Support officiel remplacé ✅");
+          } catch (err) {
+            notify(`⚠️ ${err?.message || "Échec du remplacement."}`);
+          } finally {
+            replaceInput.value = "";
+            await refresh();
+          }
+        });
+      }
+
+      const removeOfficialBtn = container.querySelector("[data-cf-official-remove]");
+      if (removeOfficialBtn) {
+        removeOfficialBtn.addEventListener("click", async () => {
+          if (!confirm("Retirer ce support officiel du cours ? Le cours, tes notes, résumés et QCM seront conservés.")) return;
+          removeOfficialBtn.disabled = true;
+          try {
+            await saveCoursePatch({
+              libraryFile: undefined,
+              officialR2Key: undefined,
+            });
+            notify("Support officiel retiré (cours conservé) ✅");
+          } catch (err) {
+            notify(`⚠️ ${err?.message || "Impossible de retirer le support officiel."}`);
+          } finally {
+            await refresh();
+          }
+        });
+      }
+
+      container.querySelectorAll("[data-cf-make-official]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const row = files[Number(btn.getAttribute("data-cf-make-official"))];
+          if (!row?.r2_key) return;
+          btn.disabled = true;
+          try {
+            await saveCoursePatch({
+              officialR2Key: row.r2_key,
+              libraryFile: undefined,
+            });
+            notify("Fichier défini comme support officiel ⭐");
+          } catch (err) {
+            notify(`⚠️ ${err?.message || "Impossible de définir ce fichier comme officiel."}`);
+          } finally {
+            await refresh();
+          }
+        });
+      });
 
       const input = container.querySelector("#em-cloud-file-input");
       const uploadBtn = container.querySelector("#em-cloud-upload-btn");
