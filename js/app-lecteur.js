@@ -30,17 +30,6 @@ function encodePathSegments(src) {
 
 function renderViewer(url, kind, name) {
   const box = document.getElementById("viewer-box");
-  const nativeBtn = document.getElementById("native-open-btn");
-  if (nativeBtn && url && kind !== "pdf") {
-    nativeBtn.href = url;
-    nativeBtn.hidden = false;
-  } else if (nativeBtn && kind === "pdf" && !/^https?:\/\//i.test(url)) {
-    nativeBtn.href = url;
-    nativeBtn.hidden = false;
-  } else if (nativeBtn && kind === "pdf") {
-    // Masque l'URL R2 signée tant que le blob local n'est pas prêt.
-    nativeBtn.hidden = true;
-  }
   const safeUrl = EM_COMMON.escapeHtml(url);
   const safeName = EM_COMMON.escapeHtml(name);
   if (kind === "pdf") {
@@ -59,10 +48,6 @@ function renderViewer(url, kind, name) {
             ? blob
             : new Blob([blob], { type: "application/pdf" });
           const blobUrl = URL.createObjectURL(pdfBlob);
-          if (nativeBtn) {
-            nativeBtn.href = blobUrl;
-            nativeBtn.hidden = false;
-          }
           box.innerHTML = `<iframe src="${EM_COMMON.escapeHtml(blobUrl)}" title="${safeName}"></iframe>`;
         })
         .catch((err) => {
