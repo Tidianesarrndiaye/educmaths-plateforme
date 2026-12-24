@@ -314,12 +314,21 @@
     }
   }
 
+  let _coursePanelSeq = 0;
+
   async function renderCourseFilesPanel(container, { subjectSlug, courseId, semesterId }) {
     if (!container) return;
+    const seq = ++_coursePanelSeq;
+    container.dataset.cfSlug = subjectSlug || "";
+    container.dataset.cfCourseId = courseId || "";
+    // Efface immédiatement l'affichage du cours précédent pour éviter tout flash/mélange
+    container.innerHTML = "";
     const cloud = await isCloudMode();
+    if (seq !== _coursePanelSeq) return;
     container.style.display = "";
 
     const refresh = async () => {
+      if (seq !== _coursePanelSeq) return;
       const [files, quota, subject] = await Promise.all([
         cloud
           ? root.EM_CLOUD.listCourseFiles(subjectSlug, courseId).catch(() => [])
@@ -335,6 +344,7 @@
           : null,
         root.EM_DB?.getSubject?.(subjectSlug).catch(() => null),
       ]);
+      if (seq !== _coursePanelSeq) return;
 
       const courseObj = (subject?.courses || []).find((c) => c.id === courseId) || null;
       const officialFile = courseObj?.libraryFile || null;
@@ -546,6 +556,25 @@
     });
   }
 
+  function mountCoursePanel(subjectSlug, courseId) {
+    if (typeof document === "undefined") return;
+    const courseEl = document.getElementById("cloud-course-files-mount");
+    if (!courseEl) return;
+    const params = new URLSearchParams(root.location?.search || "");
+    const slug = subjectSlug || params.get("slug") || params.get("subject") || "";
+    const cid = courseId || params.get("course") || params.get("id") || "";
+    if (!slug || !cid) {
+      courseEl.innerHTML = "";
+      return;
+    }
+    const sem = root.EM_WORKSPACE?.getActiveSemesterSync?.();
+    renderCourseFilesPanel(courseEl, {
+      subjectSlug: slug,
+      courseId: cid,
+      semesterId: sem?.id || "s7-2026-2027",
+    }).catch(() => {});
+  }
+
   function autoMount() {
     if (typeof document === "undefined") return;
     applyCloudVisibility().catch(() => {});
@@ -553,20 +582,7 @@
     if (accountEl) {
       renderAccountCard(accountEl).catch(() => {});
     }
-    const courseEl = document.getElementById("cloud-course-files-mount");
-    if (courseEl) {
-      const params = new URLSearchParams(root.location?.search || "");
-      const subjectSlug = params.get("slug") || params.get("subject") || "";
-      const courseId = params.get("course") || params.get("id") || "";
-      if (subjectSlug && courseId) {
-        const sem = root.EM_WORKSPACE?.getActiveSemesterSync?.();
-        renderCourseFilesPanel(courseEl, {
-          subjectSlug,
-          courseId,
-          semesterId: sem?.id || "s7-2026-2027",
-        }).catch(() => {});
-      }
-    }
+    mountCoursePanel();
   }
 
   if (typeof document !== "undefined") {
@@ -581,6 +597,13 @@
       }
     });
     document.addEventListener("em:pagechange", autoMount);
+    document.addEventListener("em:coursechange", (ev) => {
+      mountCoursePanel(ev?.detail?.slug, ev?.detail?.courseId);
+    });
+    document.addEventListener("em:subjectchange", () => {
+      applyCloudVisibility().catch(() => {});
+    });
+    document.addEventListener("em:semesterchange", autoMount);
   }
 
   root.EM_CLOUD_FILES = {
