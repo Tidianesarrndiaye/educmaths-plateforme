@@ -110,7 +110,15 @@ function renderViewer(url, kind, name) {
     } catch (_) { /* on garde le logo par défaut */ }
   }
 
-  document.getElementById("close-btn").addEventListener("click", () => window.close());
+  document.getElementById("close-btn").addEventListener("click", () => {
+    window.close();
+    setTimeout(() => {
+      if (!window.closed) {
+        if (window.history.length > 1) window.history.back();
+        else window.location.href = "index.html";
+      }
+    }, 120);
+  });
   document.getElementById("fullscreen-btn").addEventListener("click", () => {
     if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
     else document.exitFullscreen();

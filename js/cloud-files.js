@@ -221,6 +221,30 @@
         : [".md", ".txt"].includes(ext)
           ? "text"
           : "other";
+    // Formats natifs (PDF, images, texte) : ouverture directe dans le lecteur du navigateur
+    if (kind === "pdf" || kind === "image" || kind === "text") {
+      const win = root.open("", "_blank");
+      if (win) {
+        try {
+          win.document.title = name;
+          win.document.body.innerHTML = "<p style='font-family:system-ui,sans-serif;padding:24px;color:#334155;'>Chargement du fichier…</p>";
+        } catch (_) { /* ignore */ }
+      }
+      try {
+        const url = await root.EM_CLOUD.getSignedR2Url(fileRow.r2_key, "get");
+        if (win && !win.closed) {
+          win.opener = null;
+          win.location.replace(url);
+        } else {
+          root.location.href = url;
+        }
+      } catch (err) {
+        if (win && !win.closed) win.close();
+        throw err;
+      }
+      return;
+    }
+    // Repli sur lecteur.html uniquement pour les autres formats
     const params = new URLSearchParams({ r2: fileRow.r2_key, kind, name });
     if (fileRow.subject_slug) params.set("slug", fileRow.subject_slug);
     if (fileRow.course_id) params.set("cid", fileRow.course_id);
