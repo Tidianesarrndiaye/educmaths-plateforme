@@ -286,6 +286,116 @@ assert.strictEqual(restored.stores.flashcards[0].id, "fc-1");
     assert.strictEqual(ragParams.get("page"), "7", "Source RAG doit transmettre le numéro de page");
     assert.strictEqual(ragParams.get("slug"), "ro");
 
+    // 3h. Migration 0007 : supprime la signature à 7 args et filtre par p_rel_paths
+    const mig0007 = fs.readFileSync(
+      path.join(__dirname, "..", "supabase", "migrations", "0007_ev11_rag_rel_paths.sql"),
+      "utf8"
+    );
+    assert.ok(mig0007.includes("drop function if exists public.match_rag_chunks(text, vector, text, text, text[], int, int);"));
+    assert.ok(mig0007.includes("p_rel_paths text[] default null"));
+    assert.ok(mig0007.includes("c.rel_path = any(p_rel_paths)"));
+
+    // 3i. EM_RAG.search transmet p_rel_paths à match_rag_chunks en mode cloud
+    let capturedRpcBodies = [];
+    let simulateLegacyRpc = false;
+    winCtx.EM_CLOUD.detectConfig = async () => ({ enabled: true, supabaseUrl: "https://supa.example.com", supabaseAnonKey: "anon", r2Enabled: true });
+    winCtx.EM_CLOUD.getSession = () => ({ access_token: "tok", user: { id: "user-uuid-99" } });
+    winCtx.fetch = async (url, opts) => {
+      const body = JSON.parse(opts.body);
+      capturedRpcBodies.push(body);
+      if (simulateLegacyRpc && Object.prototype.hasOwnProperty.call(body, "p_rel_paths")) {
+        return {
+          ok: false,
+          status: 404,
+          clone() { return { text: async () => "Could not find the function public.match_rag_chunks with p_rel_paths" }; },
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => [
+          { rel_path: "courses/projet/rb/Rapport.pdf", subject_slug: "projet", subject_name: "Projet", doc_kind: "cours", title: "Rapport", page: 2, heading: "", content: "Phase 1 limites", score: 0.9, mode: "bm25" },
+          { rel_path: "courses/projet/autre/Autre.pdf", subject_slug: "projet", subject_name: "Projet", doc_kind: "cours", title: "Autre", page: 1, heading: "", content: "Hors sujet", score: 0.2, mode: "bm25" },
+        ],
+      };
+    };
+    const ragSearchRes = await winCtx.EM_RAG.search({
+      query: "phase 1 limites",
+      scope: "selection",
+      relPaths: ["courses/projet/rb/Rapport.pdf"],
+      topK: 5,
+    });
+    assert.deepStrictEqual(capturedRpcBodies[0].p_rel_paths, ["courses/projet/rb/Rapport.pdf"]);
+    assert.strictEqual(ragSearchRes.results.length, 1, "Filtre client garantit uniquement le rel_path demandé");
+    assert.strictEqual(ragSearchRes.results[0].relPath, "courses/projet/rb/Rapport.pdf");
+
+    // Repli automatique si la migration 0007 n'est pas encore appliquée sur Supabase
+    capturedRpcBodies = [];
+    simulateLegacyRpc = true;
+    const legacyRes = await winCtx.EM_RAG.search({
+      query: "phase 1",
+      scope: "selection",
+      relPaths: ["courses/projet/rb/Rapport.pdf"],
+    });
+    assert.strictEqual(capturedRpcBodies.length, 2, "Doit retenter sans p_rel_paths");
+    assert.strictEqual(Object.prototype.hasOwnProperty.call(capturedRpcBodies[1], "p_rel_paths"), false);
+    assert.strictEqual(legacyRes.results.length, 1);
+
+    // 3j. Découpage Markdown en chunks RAG avec headings conservés
+    const mdSample = "# Introduction\nContexte du projet scientifique.\n\n## Limites\n" + "Analyse detaillee de la phase 1. ".repeat(60);
+    const mdChunks = await winCtx.EM_CLOUD_FILES.buildRagChunksFromText(mdSample, { isMarkdown: true, chunkSize: 500, overlap: 60 });
+    assert.ok(mdChunks.length >= 3, "Doit découper les longs contenus Markdown");
+    assert.strictEqual(mdChunks[0].heading, "Introduction");
+    assert.strictEqual(mdChunks[1].heading, "Limites");
+    assert.strictEqual(mdChunks[0].chunkIndex, 0);
+    assert.ok(mdChunks[0].contentHash.length >= 16);
+
+    // 3k. Extraction de texte PDF non compressé (2 pages) pour l'indexation cloud
+    const minimalPdf =
+      "%PDF-1.4\n" +
+      "1 0 obj\n<< /Length 44 >>\nstream\nBT /F1 12 Tf (Bonjour Phase 1) Tj ET\nendstream\nendobj\n" +
+      "2 0 obj\n<< /Length 46 >>\nstream\nBT /F1 12 Tf (Criteres \\(selection\\)) Tj ET\nendstream\nendobj\n" +
+      "%%EOF";
+    const pdfBytes = Buffer.from(minimalPdf, "latin1");
+    const pdfPages = await winCtx.EM_CLOUD_FILES.extractPdfPagesText(
+      pdfBytes.buffer.slice(pdfBytes.byteOffset, pdfBytes.byteOffset + pdfBytes.byteLength)
+    );
+    assert.strictEqual(pdfPages.length, 2, "Doit extraire les 2 pages du PDF");
+    assert.strictEqual(pdfPages[0].page, 1);
+    assert.ok(pdfPages[0].text.includes("Bonjour Phase 1"));
+    assert.strictEqual(pdfPages[1].page, 2);
+    assert.ok(pdfPages[1].text.includes("Criteres (selection)"));
+
+    // 3l. Réindexation cloud complète depuis le navigateur (EM_CLOUD_FILES.reindexAllCloudFiles)
+    const upsertedBatches = [];
+    winCtx.EM_CLOUD.listLibraryFiles = async () => [
+      { id: 1, semester_id: "s7-2026-2027", subject_slug: "projet", course_id: "rb", rel_path: "courses/projet/rb/notes.md", r2_key: "users/u/s7/courses/projet/rb/notes.md", mime_type: "text/markdown" },
+      { id: 2, semester_id: "s7-2026-2027", subject_slug: "projet", course_id: "rb", rel_path: "courses/projet/rb/deja.md", r2_key: "users/u/s7/courses/projet/rb/deja.md", mime_type: "text/markdown" },
+      { id: 3, semester_id: "s7-2026-2027", subject_slug: "projet", course_id: "rb", rel_path: "courses/projet/rb/img.png", r2_key: "users/u/s7/courses/projet/rb/img.png", mime_type: "image/png" },
+    ];
+    winCtx.EM_CLOUD.listIndexedRagPaths = async () => new Set(["courses/projet/rb/deja.md"]);
+    winCtx.EM_CLOUD.getSignedR2Url = async () => "https://r2.example.com/notes.md";
+    winCtx.EM_CLOUD.upsertRagChunks = async (payload) => {
+      upsertedBatches.push(payload);
+      return payload.chunks.length;
+    };
+    winCtx.fetch = async () => ({
+      ok: true,
+      status: 200,
+      blob: async () => ({
+        size: 64,
+        type: "text/markdown",
+        text: async () => "# Resume\nContenu indexe depuis le navigateur.",
+        arrayBuffer: async () => new ArrayBuffer(0),
+      }),
+    });
+    const reindexOut = await winCtx.EM_CLOUD_FILES.reindexAllCloudFiles({ semesterId: "s7-2026-2027", force: false });
+    assert.strictEqual(reindexOut.sync.indexed, 1, "Seul notes.md devait être indexé");
+    assert.strictEqual(reindexOut.sync.skipped, 1, "deja.md devait être ignoré");
+    assert.strictEqual(reindexOut.sync.failed, 0);
+    assert.strictEqual(upsertedBatches.length, 1);
+    assert.strictEqual(upsertedBatches[0].relPath, "courses/projet/rb/notes.md");
+
     console.log("cloud-adapter.test.js: OK");
   })().catch((err) => {
     console.error(err);

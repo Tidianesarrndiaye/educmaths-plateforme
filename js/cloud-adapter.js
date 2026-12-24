@@ -478,6 +478,85 @@
     return true;
   }
 
+  async function listIndexedRagPaths(semesterId) {
+    const filter = semesterId
+      ? `&semester_id=eq.${encodeURIComponent(semesterId)}`
+      : "";
+    const res = await supabaseFetch(
+      `/rest/v1/rag_chunks?select=rel_path&chunk_index=eq.0${filter}`
+    );
+    if (!res.ok) return new Set();
+    const rows = await res.json();
+    return new Set((Array.isArray(rows) ? rows : []).map((r) => String(r.rel_path || "")).filter(Boolean));
+  }
+
+  async function deleteRagChunksForFile({ semesterId, relPath }) {
+    if (!relPath) return false;
+    const qs = [
+      semesterId ? `semester_id=eq.${encodeURIComponent(semesterId)}` : "",
+      `rel_path=eq.${encodeURIComponent(relPath)}`,
+    ].filter(Boolean).join("&");
+    const res = await supabaseFetch(
+      `/rest/v1/rag_chunks?${qs}`,
+      {
+        method: "DELETE",
+        headers: { Prefer: "return=minimal" },
+      }
+    );
+    return res.ok;
+  }
+
+  async function upsertRagChunks({
+    semesterId,
+    subjectSlug = "",
+    subjectName = "",
+    docKind = "cours",
+    title = "",
+    relPath,
+    chunks = [],
+  }) {
+    const session = await refreshSessionIfNeeded();
+    if (!session?.user?.id || !relPath) return 0;
+    const safeChunks = Array.isArray(chunks) ? chunks.filter((c) => c && String(c.content || "").trim()) : [];
+    // Remplace les anciens extraits de ce fichier pour éviter les chunks orphelins.
+    await deleteRagChunksForFile({ semesterId, relPath });
+    if (!safeChunks.length) return 0;
+
+    const batchSize = 50;
+    for (let i = 0; i < safeChunks.length; i += batchSize) {
+      const batch = safeChunks.slice(i, i + batchSize).map((c, j) => ({
+        user_id: session.user.id,
+        semester_id: semesterId || "s7-2026-2027",
+        rel_path: relPath,
+        subject_slug: subjectSlug || "",
+        subject_name: subjectName || "",
+        doc_kind: docKind || "cours",
+        title: title || relPath.split("/").pop() || "",
+        chunk_index: Number.isFinite(c.chunkIndex) ? c.chunkIndex : i + j,
+        page: c.page != null ? Number(c.page) : null,
+        heading: c.heading || "",
+        content: String(c.content || ""),
+        content_hash: String(c.contentHash || ""),
+      }));
+      const res = await supabaseFetch(
+        "/rest/v1/rag_chunks?on_conflict=user_id,semester_id,rel_path,chunk_index",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Prefer: "resolution=merge-duplicates,return=minimal",
+          },
+          body: JSON.stringify(batch),
+        },
+        session
+      );
+      if (!res.ok) {
+        throw new Error(`Erreur indexation RAG cloud (HTTP ${res.status})`);
+      }
+    }
+    return safeChunks.length;
+  }
+
   async function getMyStorageUsage() {
     const res = await supabaseFetch("/rest/v1/rpc/get_my_storage_usage", {
       method: "POST",
@@ -657,6 +736,9 @@
     listCourseFiles,
     registerLibraryFile,
     deleteLibraryFileRow,
+    listIndexedRagPaths,
+    upsertRagChunks,
+    deleteRagChunksForFile,
     getMyStorageUsage,
     getSignedR2Url,
     recordsRowsToState,

@@ -145,24 +145,50 @@
       }
       const subjectSlug = scope === "subject" && slug ? slug : null;
       const subjectSlugs = Array.isArray(slugs) && slugs.length ? slugs : null;
-      const res = await fetch(`${cfg.supabaseUrl}/rest/v1/rpc/match_rag_chunks`, {
+      const cleanRelPaths = Array.isArray(relPaths)
+        ? relPaths.map((p) => String(p || "").trim()).filter(Boolean)
+        : [];
+      const rpcBody = {
+        p_query_text: String(query || ""),
+        p_query_embedding: null,
+        p_semester_id: effSem || null,
+        p_subject_slug: subjectSlug,
+        p_subject_slugs: subjectSlugs,
+        p_rel_paths: cleanRelPaths.length ? cleanRelPaths : null,
+        p_match_count: Number(topK) || 8,
+      };
+      const rpcHeaders = {
+        "Content-Type": "application/json",
+        apikey: cfg.supabaseAnonKey,
+        Authorization: `Bearer ${session.access_token}`,
+      };
+      let res = await fetch(`${cfg.supabaseUrl}/rest/v1/rpc/match_rag_chunks`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          apikey: cfg.supabaseAnonKey,
-          Authorization: `Bearer ${session.access_token}`,
-        },
-        body: JSON.stringify({
-          p_query_text: String(query || ""),
-          p_query_embedding: null,
-          p_semester_id: effSem || null,
-          p_subject_slug: subjectSlug,
-          p_subject_slugs: subjectSlugs,
-          p_match_count: Number(topK) || 8,
-        }),
+        headers: rpcHeaders,
+        body: JSON.stringify(rpcBody),
       });
+      // Compatibilité ascendante si la migration 0007 (p_rel_paths) n'est pas encore appliquée
+      if (!res.ok && (res.status === 400 || res.status === 404)) {
+        const errTxt = await res.clone().text().catch(() => "");
+        if (/p_rel_paths|match_rag_chunks/i.test(errTxt)) {
+          const legacyBody = { ...rpcBody };
+          delete legacyBody.p_rel_paths;
+          res = await fetch(`${cfg.supabaseUrl}/rest/v1/rpc/match_rag_chunks`, {
+            method: "POST",
+            headers: rpcHeaders,
+            body: JSON.stringify(legacyBody),
+          });
+        }
+      }
       if (!res.ok) throw new Error(`Recherche RAG cloud impossible (HTTP ${res.status})`);
-      const rows = await res.json();
+      let rows = await res.json();
+      if (cleanRelPaths.length && Array.isArray(rows)) {
+        const wanted = new Set(cleanRelPaths.map((p) => p.toLowerCase()));
+        rows = rows.filter((r) => {
+          const rp = String(r.rel_path || "").toLowerCase();
+          return wanted.has(rp) || [...wanted].some((w) => rp.endsWith("/" + w) || w.endsWith("/" + rp));
+        });
+      }
       const results = (Array.isArray(rows) ? rows : []).map((r) => ({
         relPath: r.rel_path || "",
         subjectSlug: r.subject_slug || "",
@@ -177,7 +203,7 @@
       }));
       return {
         query,
-        mode: results.length ? "bm25" : "bm25",
+        mode: rows?.[0]?.mode || "bm25",
         results,
         cloud: true,
       };
@@ -209,10 +235,20 @@
     return res.json();
   }
 
-  async function reindex({ force = false, embed = false, background = false, maxChunks = null, embeddingProvider = "gemini", semesterId = null, libraryDir = null } = {}) {
+  async function reindex({ force = false, embed = false, background = false, maxChunks = null, embeddingProvider = "gemini", semesterId = null, libraryDir = null, onProgress = null } = {}) {
     const active = getActiveSemesterParams();
     const effSem = semesterId ?? active.semesterId;
     const effLib = libraryDir ?? active.libraryDir;
+    if (typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.()) {
+      if (!window.EM_CLOUD_FILES?.reindexAllCloudFiles) {
+        throw new Error("Module d’indexation cloud indisponible.");
+      }
+      return window.EM_CLOUD_FILES.reindexAllCloudFiles({
+        semesterId: effSem,
+        force,
+        onProgress,
+      });
+    }
     const headers = { "Content-Type": "application/json" };
     if (embed && embeddingProvider === "gemini") {
       const apiKey = await getOptionalGeminiKey();

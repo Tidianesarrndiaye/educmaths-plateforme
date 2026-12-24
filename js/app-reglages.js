@@ -511,6 +511,17 @@ async function mount() {
     if (!statusEl || !window.EM_RAG?.getStatus) return;
     try {
       const st = await window.EM_RAG.getStatus();
+      if (st.cloud) {
+        stopRagPolling();
+        const docs = Number(st.docCount ?? st.indexedFiles ?? 0);
+        const chunks = Number(st.chunkCount ?? st.totalChunks ?? 0);
+        const vecs = Number(st.embeddedCount ?? 0);
+        const stateTag = docs > 0 ? "Prêt (Cloud)" : "Non indexé (Cloud)";
+        statusEl.textContent = `${stateTag} — ${docs} fichier(s) · ${chunks} extrait(s) · ${vecs} vecteur(s). L’indexation se fait directement depuis le navigateur (à l’upload ou via Réindexer).`;
+        if (reindexBtn) reindexBtn.disabled = false;
+        if (embedBtn) embedBtn.disabled = true;
+        return;
+      }
       const byModel = st.embeddedByModel || {};
       const ollamaCount = byModel[`ollama:${st.ollamaModel || "nomic-embed-text"}`] || 0;
       const geminiCount = byModel[st.embeddingModel || "gemini-embedding-001"] || 0;
@@ -567,8 +578,20 @@ async function mount() {
     if (ragEmbedBtn) ragEmbedBtn.disabled = true;
     if (statusEl) statusEl.textContent = "Réindexation des fichiers en cours…";
     try {
-      const res = await window.EM_RAG.reindex({ force: false, embed: false });
-      EM_COMMON.toast(`Index RAG mis à jour : ${res.sync?.indexed || 0} fichier(s) indexé(s) ✅`);
+      const res = await window.EM_RAG.reindex({
+        force: false,
+        embed: false,
+        onProgress: ({ done, total, fileName }) => {
+          if (statusEl) {
+            statusEl.textContent = `Indexation cloud : ${done}/${total} — ${fileName || ""}…`;
+          }
+        },
+      });
+      const s = res.sync || {};
+      const detail = s.skipped || s.failed
+        ? `${s.indexed || 0} indexé(s), ${s.skipped || 0} déjà à jour/ignoré(s)${s.failed ? `, ${s.failed} erreur(s)` : ""}`
+        : `${s.indexed || 0} fichier(s) indexé(s)`;
+      EM_COMMON.toast(`Index RAG mis à jour : ${detail} ✅`);
       await refreshRagStatus();
     } catch (err) {
       EM_COMMON.toast(`Échec RAG : ${err.message}`, 5000);
