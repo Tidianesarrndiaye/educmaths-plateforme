@@ -135,35 +135,59 @@ function renderTds() {
     .slice()
     .sort((a, b) => (a.number ?? Infinity) - (b.number ?? Infinity) || (a.label || "TD").localeCompare(b.label || "TD"));
 
+  const customTds = Array.isArray(CURRENT_SUBJECT.tdItems) ? CURRENT_SUBJECT.tdItems : [];
+  const excludedCorr = new Set(CURRENT_SUBJECT.excludedCorrectionFiles || []);
+  const libCorrs = (EM_DB.getSubjectLibrary(CURRENT_SLUG).correctionStatements || [])
+    .filter((c) => !excludedCorr.has(c.file));
+  const generalCorrs = libCorrs.filter((c) => c.number == null);
+
   tabBtn.hidden = false;
-  if (!statements.length) {
-    list.innerHTML = '<div class="empty-state">Aucun TD ou TP pour cette matière. Dépose les documents dans son dossier, puis clique sur « Importer les fichiers ».</div>';
+  if (!statements.length && !customTds.length && !generalCorrs.length) {
+    list.innerHTML = '<div class="empty-state">Aucun TD ou TP pour cette matière. Clique sur « ＋ Ajouter un TD/TP » ci-dessus pour créer ton premier TD/TP avec énoncé, corrigés, notes et IA dédiée.</div>';
     return;
   }
-  tabBtn.hidden = false;
-  list.innerHTML = statements.map((td) => `
+
+  const customHtml = customTds.map((item) => `
     <div class="card doc-row-card" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
-      <div role="button" tabindex="0" class="doc-row-link" data-read-td="${EM_COMMON.escapeHtml(td.file)}" style="flex:1; min-width:0; cursor:pointer;">
-        <div style="font-weight:600; font-size:14px;">${EM_COMMON.escapeHtml(td.title || `${td.label || "TD"}${td.number == null ? "" : " " + td.number}`)}</div>
-        <div style="font-size:12px; color:var(--muted); margin-top:2px;">${EM_COMMON.escapeHtml(td.file.split("/").pop())}</div>
-      </div>
-      <div style="display:flex; gap:8px; align-items:center; flex-shrink:0;">
-        <button class="btn sm ghost" data-read-td="${EM_COMMON.escapeHtml(td.file)}">▶ Lire</button>
-        <button class="btn sm ghost" data-exclude-td="${EM_COMMON.escapeHtml(td.file)}" title="Exclure ce document">🗑</button>
-      </div>
+      <a href="item.html?type=td&slug=${encodeURIComponent(CURRENT_SLUG)}&id=${encodeURIComponent(item.id)}" style="flex:1; min-width:0; text-decoration:none; color:inherit;">
+        <div style="font-weight:600; font-size:14px;">🧮 ${EM_COMMON.escapeHtml(item.title)}</div>
+        <div style="font-size:12px; color:var(--muted); margin-top:2px;">${item.date ? EM_COMMON.fmtDate(item.date) + " · " : ""}Énoncés, corrigés, notes &amp; IA</div>
+      </a>
+      <a class="btn sm ghost" href="item.html?type=td&slug=${encodeURIComponent(CURRENT_SLUG)}&id=${encodeURIComponent(item.id)}">Ouvrir →</a>
     </div>
   `).join("");
-  list.querySelectorAll("[data-read-td]").forEach((el) => {
-    el.addEventListener("click", () => EM_COMMON.openLibraryFile(el.dataset.readTd, undefined, { slug: CURRENT_SLUG }));
-    if (el.getAttribute("role") === "button") {
-      el.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          EM_COMMON.openLibraryFile(el.dataset.readTd, undefined, { slug: CURRENT_SLUG });
-        }
-      });
-    }
-  });
+
+  const libHtml = statements.map((td) => {
+    const tdId = EM_COMMON.slugify(td.title || td.file);
+    const linkedCount = td.number != null ? libCorrs.filter((c) => c.number === td.number).length : 0;
+    const href = `item.html?type=td&slug=${encodeURIComponent(CURRENT_SLUG)}&id=${encodeURIComponent(tdId)}`;
+    return `
+      <div class="card doc-row-card" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
+        <a href="${href}" style="flex:1; min-width:0; text-decoration:none; color:inherit;">
+          <div style="font-weight:600; font-size:14px;">${EM_COMMON.escapeHtml(td.title || `${td.label || "TD"}${td.number == null ? "" : " " + td.number}`)}</div>
+          <div style="font-size:12px; color:var(--muted); margin-top:2px;">${EM_COMMON.escapeHtml(td.file.split("/").pop())}${linkedCount ? ` · ✅ ${linkedCount} corrigé(s)` : ""}</div>
+        </a>
+        <div style="display:flex; gap:8px; align-items:center; flex-shrink:0;">
+          <a class="btn sm primary" href="${href}">Ouvrir</a>
+          <button class="btn sm ghost" data-exclude-td="${EM_COMMON.escapeHtml(td.file)}" title="Exclure ce document">🗑</button>
+        </div>
+      </div>
+    `;
+  }).join("");
+
+  const generalCorrHtml = generalCorrs.length
+    ? `
+      <div class="card doc-row-card" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
+        <a href="item.html?type=td&slug=${encodeURIComponent(CURRENT_SLUG)}&id=corrections-generales" style="flex:1; min-width:0; text-decoration:none; color:inherit;">
+          <div style="font-weight:600; font-size:14px;">✅ Corrections générales</div>
+          <div style="font-size:12px; color:var(--muted); margin-top:2px;">${generalCorrs.length} fichier(s) de correction commun(s)</div>
+        </a>
+        <a class="btn sm ghost" href="item.html?type=td&slug=${encodeURIComponent(CURRENT_SLUG)}&id=corrections-generales">Ouvrir</a>
+      </div>
+    `
+    : "";
+
+  list.innerHTML = customHtml + libHtml + generalCorrHtml;
   list.querySelectorAll("[data-exclude-td]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       if (!confirm("Exclure définitivement ce document de la liste des TD/TP ? Il ne réapparaîtra plus, même après une nouvelle synchronisation du dossier local.")) return;
@@ -182,37 +206,42 @@ function renderComplements() {
     .filter((doc) => !excluded.has(doc.file))
     .slice()
     .sort((a, b) => a.title.localeCompare(b.title));
+  const customComps = Array.isArray(CURRENT_SUBJECT.complementItems) ? CURRENT_SUBJECT.complementItems : [];
 
   tabBtn.hidden = false;
-  if (!docs.length) {
-    list.innerHTML = '<div class="empty-state">Aucun complément pour cette matière. Les documents du sous-dossier « Compléments » apparaîtront ici après l’import.</div>';
+  if (!docs.length && !customComps.length) {
+    list.innerHTML = '<div class="empty-state">Aucun complément pour cette matière. Clique sur « ＋ Ajouter un complément » ci-dessus pour ajouter un livre, une fiche outil ou une ressource.</div>';
     return;
   }
-  tabBtn.hidden = false;
-  const readableKinds = new Set(["pdf", "image", "text"]);
-  list.innerHTML = docs.map((doc) => `
+
+  const customHtml = customComps.map((item) => `
     <div class="card doc-row-card" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
-      <div role="button" tabindex="0" class="doc-row-link" data-read-complement="${EM_COMMON.escapeHtml(doc.file)}" style="flex:1; min-width:0; cursor:pointer;">
-        <div style="font-weight:600; font-size:14px;">${EM_COMMON.escapeHtml(doc.title)}</div>
-        <div style="font-size:12px; color:var(--muted); margin-top:2px;">${EM_COMMON.escapeHtml(doc.file.split("/").pop())}</div>
-      </div>
-      <div style="display:flex; gap:8px; align-items:center; flex-shrink:0;">
-        <button class="btn sm ghost" data-read-complement="${EM_COMMON.escapeHtml(doc.file)}">${readableKinds.has(doc.kind) ? "▶ Lire" : "⬇ Télécharger"}</button>
-        <button class="btn sm ghost" data-exclude-complement="${EM_COMMON.escapeHtml(doc.file)}" title="Exclure ce document">🗑</button>
-      </div>
+      <a href="item.html?type=complement&slug=${encodeURIComponent(CURRENT_SLUG)}&id=${encodeURIComponent(item.id)}" style="flex:1; min-width:0; text-decoration:none; color:inherit;">
+        <div style="font-weight:600; font-size:14px;">📎 ${EM_COMMON.escapeHtml(item.title)}</div>
+        <div style="font-size:12px; color:var(--muted); margin-top:2px;">${item.date ? EM_COMMON.fmtDate(item.date) + " · " : ""}Documents, notes &amp; IA</div>
+      </a>
+      <a class="btn sm ghost" href="item.html?type=complement&slug=${encodeURIComponent(CURRENT_SLUG)}&id=${encodeURIComponent(item.id)}">Ouvrir →</a>
     </div>
   `).join("");
-  list.querySelectorAll("[data-read-complement]").forEach((el) => {
-    el.addEventListener("click", () => EM_COMMON.openLibraryFile(el.dataset.readComplement, undefined, { slug: CURRENT_SLUG }));
-    if (el.getAttribute("role") === "button") {
-      el.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          EM_COMMON.openLibraryFile(el.dataset.readComplement, undefined, { slug: CURRENT_SLUG });
-        }
-      });
-    }
-  });
+
+  const libHtml = docs.map((doc) => {
+    const compId = doc.id || EM_COMMON.slugify(doc.title || doc.file);
+    const href = `item.html?type=complement&slug=${encodeURIComponent(CURRENT_SLUG)}&id=${encodeURIComponent(compId)}`;
+    return `
+      <div class="card doc-row-card" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
+        <a href="${href}" style="flex:1; min-width:0; text-decoration:none; color:inherit;">
+          <div style="font-weight:600; font-size:14px;">${EM_COMMON.escapeHtml(doc.title)}</div>
+          <div style="font-size:12px; color:var(--muted); margin-top:2px;">${EM_COMMON.escapeHtml(doc.file.split("/").pop())}</div>
+        </a>
+        <div style="display:flex; gap:8px; align-items:center; flex-shrink:0;">
+          <a class="btn sm primary" href="${href}">Ouvrir</a>
+          <button class="btn sm ghost" data-exclude-complement="${EM_COMMON.escapeHtml(doc.file)}" title="Exclure ce document">🗑</button>
+        </div>
+      </div>
+    `;
+  }).join("");
+
+  list.innerHTML = customHtml + libHtml;
   list.querySelectorAll("[data-exclude-complement]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       if (!confirm("Exclure définitivement ce document des compléments ? Il ne réapparaîtra plus, même après une nouvelle synchronisation du dossier local.")) return;
@@ -238,215 +267,46 @@ async function renderExams() {
   if (!tabBtn || !list) return;
   tabBtn.hidden = false;
 
-  const isCloud = Boolean(window.EM_CLOUD_FILES?.isCloudMode && (await window.EM_CLOUD_FILES.isCloudMode()));
-  const semId = window.EM_WORKSPACE?.getActiveSemesterSync?.()?.id || "s7-2026-2027";
-  const lib = EM_DB.getSubjectLibrary(CURRENT_SLUG) || {};
-  const libExams = Array.isArray(lib.examStatements) ? lib.examStatements : [];
-  const libExamCorrections = Array.isArray(lib.examCorrections) ? lib.examCorrections : [];
+  const customExams = Array.isArray(CURRENT_SUBJECT.examItems) ? CURRENT_SUBJECT.examItems : [];
+  const libExams = Array.isArray(EM_DB.getSubjectLibrary(CURRENT_SLUG)?.examStatements)
+    ? EM_DB.getSubjectLibrary(CURRENT_SLUG).examStatements
+    : [];
 
-  const [subjectFiles, correctionFiles] = await Promise.all([
-    isCloud
-      ? window.EM_CLOUD.listCourseFiles(CURRENT_SLUG, "__exams__").catch(() => [])
-      : window.EM_CLOUD_FILES?.listLocalCourseFiles?.(CURRENT_SLUG, "__exams__").catch(() => []) || [],
-    isCloud
-      ? window.EM_CLOUD.listCourseFiles(CURRENT_SLUG, "__exam_corrections__").catch(() => [])
-      : window.EM_CLOUD_FILES?.listLocalCourseFiles?.(CURRENT_SLUG, "__exam_corrections__").catch(() => []) || [],
-  ]);
+  if (!customExams.length && !libExams.length) {
+    list.innerHTML = '<div class="empty-state">Aucun examen pour cette matière. Clique sur « ＋ Ajouter un examen » ci-dessus pour créer un examen avec sujets, corrigés, notes et espace IA dédié.</div>';
+    return;
+  }
 
-  const buildSection = (sectionKey, title, subtitle, addLabel, libDocs, uploadedDocs) => {
-    const libHtml = libDocs.map((doc) => `
-      <div class="card doc-row-card" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
-        <div role="button" tabindex="0" class="doc-row-link" data-exam-lib-open="${EM_COMMON.escapeHtml(doc.file)}" style="flex:1; min-width:0; cursor:pointer;">
-          <div style="font-weight:600; font-size:14px;">${EM_COMMON.escapeHtml(doc.title || doc.file.split("/").pop())}</div>
-          <div style="font-size:12px; color:var(--muted); margin-top:2px;">${EM_COMMON.escapeHtml(doc.file.split("/").pop())}</div>
-        </div>
-        <button class="btn sm ghost" data-exam-lib-open="${EM_COMMON.escapeHtml(doc.file)}">▶ Lire</button>
+  const customHtml = customExams.map((item) => `
+    <div class="card doc-row-card" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
+      <a href="item.html?type=exam&slug=${encodeURIComponent(CURRENT_SLUG)}&id=${encodeURIComponent(item.id)}" style="flex:1; min-width:0; text-decoration:none; color:inherit;">
+        <div style="font-weight:600; font-size:14px;">📝 ${EM_COMMON.escapeHtml(item.title)}</div>
+        <div style="font-size:12px; color:var(--muted); margin-top:2px;">${item.date ? EM_COMMON.fmtDate(item.date) + " · " : ""}Sujets, corrigés, notes &amp; IA</div>
+      </a>
+      <a class="btn sm primary" href="item.html?type=exam&slug=${encodeURIComponent(CURRENT_SLUG)}&id=${encodeURIComponent(item.id)}">Ouvrir</a>
+    </div>
+  `).join("");
+
+  const libHtml = libExams.map((doc) => `
+    <div class="card doc-row-card" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
+      <div role="button" tabindex="0" class="doc-row-link" data-exam-lib-open="${EM_COMMON.escapeHtml(doc.file)}" style="flex:1; min-width:0; cursor:pointer;">
+        <div style="font-weight:600; font-size:14px;">📝 ${EM_COMMON.escapeHtml(doc.title || doc.file.split("/").pop())}</div>
+        <div style="font-size:12px; color:var(--muted); margin-top:2px;">${EM_COMMON.escapeHtml(doc.file.split("/").pop())}</div>
       </div>
-    `).join("");
+      <button class="btn sm ghost" data-exam-lib-open="${EM_COMMON.escapeHtml(doc.file)}">▶ Lire</button>
+    </div>
+  `).join("");
 
-    const upHtml = uploadedDocs.map((f, idx) => {
-      const label = isCloud
-        ? (String(f.rel_path || "").split("/").pop() || "fichier")
-        : (f.name || String(f.file || "").split("/").pop() || "fichier");
-      const sz = isCloud ? f.size_bytes : f.size;
-      const szText = window.EM_CLOUD_FILES?.formatBytes ? window.EM_CLOUD_FILES.formatBytes(sz) : "";
-      return `
-        <div class="card doc-row-card" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
-          <div role="button" tabindex="0" class="doc-row-link" data-exam-open="${sectionKey}:${idx}" style="flex:1; min-width:0; cursor:pointer;">
-            <div style="font-weight:600; font-size:14px;">${EM_COMMON.escapeHtml(label)}</div>
-            <div style="font-size:12px; color:var(--muted); margin-top:2px;">${EM_COMMON.escapeHtml(szText)}</div>
-          </div>
-          <div style="display:flex; gap:8px; align-items:center; flex-shrink:0;">
-            <button type="button" class="btn sm ghost" data-exam-open="${sectionKey}:${idx}">▶ Lire</button>
-            <button type="button" class="btn sm ghost" data-exam-del="${sectionKey}:${idx}" title="Supprimer">🗑</button>
-          </div>
-        </div>
-      `;
-    }).join("");
-
-    const empty = !libHtml && !upHtml
-      ? `<div class="empty-state" style="padding:18px;">Aucun fichier dans cette section pour l’instant.</div>`
-      : "";
-
-    return `
-      <div class="card" style="display:flex; flex-direction:column; gap:10px;">
-        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-          <div>
-            <h3 style="font-size:14.5px; margin:0;">${title}</h3>
-            <div style="font-size:12px; color:var(--muted); margin-top:2px;">${subtitle}</div>
-          </div>
-          <div>
-            <input type="file" id="exam-upload-input-${sectionKey}" accept=".pdf,.md,.txt,.png,.jpg,.jpeg,.webp,.svg" multiple style="display:none;" />
-            <button type="button" class="btn primary sm" data-exam-upload="${sectionKey}">${addLabel}</button>
-          </div>
-        </div>
-        ${libHtml}${upHtml}${empty}
-      </div>
-    `;
-  };
-
-  list.innerHTML =
-    buildSection(
-      "subject",
-      "📝 Sujets d’examens",
-      "Annales, partiels, examens finaux et rattrapages.",
-      "⬆ Ajouter un sujet",
-      libExams,
-      subjectFiles
-    ) +
-    buildSection(
-      "correction",
-      "✅ Corrigés d’examens",
-      "Corrections officielles, barèmes et fiches de résolution.",
-      "⬆ Ajouter un corrigé",
-      libExamCorrections,
-      correctionFiles
-    );
-
-  const courseIdFor = (sectionKey) => (sectionKey === "correction" ? "__exam_corrections__" : "__exams__");
-  const filesFor = (sectionKey) => (sectionKey === "correction" ? correctionFiles : subjectFiles);
-
+  list.innerHTML = customHtml + libHtml;
   list.querySelectorAll("[data-exam-lib-open]").forEach((el) => {
     el.addEventListener("click", () => EM_COMMON.openLibraryFile(el.dataset.examLibOpen, undefined, { slug: CURRENT_SLUG }));
-  });
-
-  list.querySelectorAll("[data-exam-upload]").forEach((btn) => {
-    const key = btn.dataset.examUpload;
-    const input = list.querySelector(`#exam-upload-input-${key}`);
-    if (!input) return;
-    btn.addEventListener("click", () => input.click());
-    input.addEventListener("change", async () => {
-      const selected = Array.from(input.files || []);
-      if (!selected.length) return;
-      btn.disabled = true;
-      btn.textContent = "Envoi…";
-      try {
-        for (const f of selected) {
-          await window.EM_CLOUD_FILES.uploadCourseFile({
-            semesterId: semId,
-            subjectSlug: CURRENT_SLUG,
-            courseId: courseIdFor(key),
-            file: f,
-          });
-        }
-        EM_COMMON.toast("Examen ajouté ✅");
-      } catch (err) {
-        EM_COMMON.toast(`⚠️ ${err?.message || "Échec de l’ajout."}`, 5000);
-      } finally {
-        input.value = "";
-        await renderExams();
-      }
-    });
-  });
-
-  list.querySelectorAll("[data-exam-open]").forEach((el) => {
-    el.addEventListener("click", async () => {
-      const [key, idxStr] = el.dataset.examOpen.split(":");
-      const row = filesFor(key)[Number(idxStr)];
-      if (!row) return;
-      try {
-        await window.EM_CLOUD_FILES.openCourseFile(row);
-      } catch (err) {
-        EM_COMMON.toast(`⚠️ ${err?.message || "Ouverture impossible."}`);
-      }
-    });
-  });
-
-  list.querySelectorAll("[data-exam-del]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const [key, idxStr] = btn.dataset.examDel.split(":");
-      const idx = Number(idxStr);
-      const row = filesFor(key)[idx];
-      if (!row) return;
-      if (!confirm("Supprimer ce fichier d’examen ?")) return;
-      btn.disabled = true;
-      try {
-        if (isCloud) {
-          await window.EM_CLOUD_FILES.deleteCourseFile(row);
-        } else {
-          await window.EM_CLOUD_FILES.deleteLocalCourseFile({
-            subjectSlug: CURRENT_SLUG,
-            courseId: courseIdFor(key),
-            index: idx,
-          });
-        }
-        EM_COMMON.toast("Fichier supprimé 🗑");
-      } catch (err) {
-        EM_COMMON.toast(`⚠️ ${err?.message || "Suppression impossible."}`);
-      } finally {
-        await renderExams();
-      }
-    });
   });
 }
 
 function renderTdCorrections() {
-  const tabBtn = document.getElementById("tab-corrections");
-  const list = document.getElementById("corrections-list");
-  const excluded = new Set(CURRENT_SUBJECT.excludedCorrectionFiles || []);
-  // number == null : un seul fichier corrige tous les TD (ex: "Phy Stat correction TDs.pdf"), listé après les corrections numérotées.
-  const corrections = (EM_DB.getSubjectLibrary(CURRENT_SLUG).correctionStatements || [])
-    .filter((correction) => !excluded.has(correction.file))
-    .slice()
-    .sort((a, b) => (a.number ?? Infinity) - (b.number ?? Infinity) || (a.label || "TD").localeCompare(b.label || "TD"));
-
-  tabBtn.hidden = false;
-  if (!corrections.length) {
-    list.innerHTML = '<div class="empty-state">Aucune correction pour cette matière. Les corrigés des TD et TP sont regroupés dans cette section.</div>';
-    return;
-  }
-  tabBtn.hidden = false;
-  list.innerHTML = corrections.map((correction) => `
-    <div class="card doc-row-card" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
-      <div role="button" tabindex="0" class="doc-row-link" data-read-correction="${EM_COMMON.escapeHtml(correction.file)}" style="flex:1; min-width:0; cursor:pointer;">
-        <div style="font-weight:600; font-size:14px;">${correction.number == null ? "Tous les TDs" : `${correction.label || "TD"} ${correction.number}`}</div>
-        <div style="font-size:12px; color:var(--muted); margin-top:2px;">${EM_COMMON.escapeHtml(correction.file.split("/").pop())}</div>
-      </div>
-      <div style="display:flex; gap:8px; align-items:center; flex-shrink:0;">
-        <button class="btn sm ghost" data-read-correction="${EM_COMMON.escapeHtml(correction.file)}">▶ Lire</button>
-        <button class="btn sm ghost" data-exclude-correction="${EM_COMMON.escapeHtml(correction.file)}" title="Exclure ce document">🗑</button>
-      </div>
-    </div>
-  `).join("");
-  list.querySelectorAll("[data-read-correction]").forEach((el) => {
-    el.addEventListener("click", () => EM_COMMON.openLibraryFile(el.dataset.readCorrection, undefined, { slug: CURRENT_SLUG }));
-    if (el.getAttribute("role") === "button") {
-      el.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          EM_COMMON.openLibraryFile(el.dataset.readCorrection, undefined, { slug: CURRENT_SLUG });
-        }
-      });
-    }
-  });
-  list.querySelectorAll("[data-exclude-correction]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      if (!confirm("Exclure définitivement cette correction ? Elle ne réapparaîtra plus, même après une nouvelle synchronisation du dossier local.")) return;
-      await EM_DB.excludeLibraryFile(CURRENT_SLUG, "excludedCorrectionFiles", btn.dataset.excludeCorrection);
-      await refreshAll();
-      EM_COMMON.toast("Document exclu ✅");
-    });
-  });
+  // Les corrections sont désormais regroupées directement dans l'onglet TD/TP
+  // et accessibles à l'intérieur de chaque TD/TP (item.html).
+  return;
 }
 
 async function deleteGenericCourse(c) {
@@ -674,7 +534,94 @@ async function mount({ reloadSidebarSubjects = false } = {}) {
   document.getElementById("remove-doc-exclude-btn").addEventListener("click", () => removeDocConfirmed(true));
   document.getElementById("remove-doc-cancel-btn").addEventListener("click", closeRemoveDocModal);
 
+let _pendingItemType = "td";
+const ITEM_MODAL_META = {
+  td: { modalTitle: "Nouveau TD / TP", fileLabel: "Énoncé (optionnel — PDF, MD, TXT, image)", key: "tdItems", placeholder: "Ex. TD 3 — Méthode du simplexe" },
+  exam: { modalTitle: "Nouvel examen", fileLabel: "Sujet d'examen (optionnel — PDF, MD, TXT, image)", key: "examItems", placeholder: "Ex. Partiel 2025 / Examen final" },
+  complement: { modalTitle: "Nouveau complément", fileLabel: "Document (optionnel — PDF, MD, TXT, image)", key: "complementItems", placeholder: "Ex. Formulaire / Livre de référence" },
+};
+
+function openItemModal(type) {
+  _pendingItemType = ITEM_MODAL_META[type] ? type : "td";
+  const m = ITEM_MODAL_META[_pendingItemType];
+  document.getElementById("item-modal-title").textContent = m.modalTitle;
+  const titleInput = document.getElementById("new-item-title");
+  titleInput.value = "";
+  titleInput.placeholder = m.placeholder;
+  document.getElementById("new-item-date").value = EM_DATE.todayLocalIso();
+  document.getElementById("new-item-file-label").textContent = m.fileLabel;
+  const fileInput = document.getElementById("new-item-file");
+  if (fileInput) {
+    fileInput.value = "";
+    fileInput.onchange = () => {
+      const f = fileInput.files?.[0];
+      if (f && !titleInput.value.trim()) {
+        titleInput.value = f.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim();
+      }
+    };
+  }
+  document.getElementById("item-modal").style.display = "flex";
+  titleInput.focus();
+}
+
+function closeItemModal() {
+  const modal = document.getElementById("item-modal");
+  if (modal) modal.style.display = "none";
+}
+
+async function saveNewItem() {
+  const m = ITEM_MODAL_META[_pendingItemType] || ITEM_MODAL_META.td;
+  const titleInput = document.getElementById("new-item-title");
+  const dateInput = document.getElementById("new-item-date");
+  const fileInput = document.getElementById("new-item-file");
+  const saveBtn = document.getElementById("save-item-btn");
+  const selectedFile = fileInput?.files?.[0] || null;
+  let title = titleInput.value.trim();
+  if (!title && selectedFile) {
+    title = selectedFile.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim();
+  }
+  if (!title) { titleInput.focus(); return; }
+
+  const id = EM_COMMON.slugify(title) + "-" + Date.now().toString(36).slice(-4);
+  const newItem = { id, title, type: _pendingItemType, date: dateInput.value.trim() || null };
+  CURRENT_SUBJECT[m.key] = Array.isArray(CURRENT_SUBJECT[m.key]) ? CURRENT_SUBJECT[m.key] : [];
+  CURRENT_SUBJECT[m.key].push(newItem);
+
+  const orig = saveBtn.textContent;
+  saveBtn.disabled = true;
+  saveBtn.textContent = selectedFile ? "Envoi…" : "Ajout…";
+  try {
+    await EM_DB.saveSubject(CURRENT_SUBJECT);
+    if (selectedFile && window.EM_CLOUD_FILES?.uploadCourseFile) {
+      const semId = window.EM_WORKSPACE?.getActiveSemesterSync?.()?.id || "s7-2026-2027";
+      await window.EM_CLOUD_FILES.uploadCourseFile({
+        semesterId: semId,
+        subjectSlug: CURRENT_SLUG,
+        courseId: `__item_${_pendingItemType}_${id}_primary__`,
+        file: selectedFile,
+      });
+    }
+    closeItemModal();
+    EM_COMMON.toast(selectedFile ? "Élément créé et fichier ajouté ✅" : "Élément ajouté ✅");
+    location.href = `item.html?type=${encodeURIComponent(_pendingItemType)}&slug=${encodeURIComponent(CURRENT_SLUG)}&id=${encodeURIComponent(id)}`;
+  } catch (err) {
+    EM_COMMON.toast(`⚠️ ${err?.message || "Erreur lors de l'ajout."}`, 5000);
+    closeItemModal();
+    await refreshAll();
+  } finally {
+    saveBtn.disabled = false;
+    saveBtn.textContent = orig || "Ajouter";
+    if (fileInput) fileInput.value = "";
+  }
+}
+
   document.getElementById("add-course-btn").addEventListener("click", openCourseModal);
+  document.getElementById("tab-add-course-btn")?.addEventListener("click", openCourseModal);
+  document.getElementById("tab-add-td-btn")?.addEventListener("click", () => openItemModal("td"));
+  document.getElementById("tab-add-exam-btn")?.addEventListener("click", () => openItemModal("exam"));
+  document.getElementById("tab-add-complement-btn")?.addEventListener("click", () => openItemModal("complement"));
+  document.getElementById("cancel-item-btn")?.addEventListener("click", closeItemModal);
+  document.getElementById("save-item-btn")?.addEventListener("click", saveNewItem);
   document.getElementById("cancel-course-btn").addEventListener("click", closeCourseModal);
   document.getElementById("save-course-btn").addEventListener("click", saveNewCourse);
 
