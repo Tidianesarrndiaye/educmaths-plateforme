@@ -6,18 +6,77 @@
 <title>Lecteur — EducMaths</title>
 <link rel="icon" type="image/svg+xml" href="img/logo.svg">
 <link rel="stylesheet" href="css/style.css" />
+<link rel="stylesheet" href="css/context-chat.css" />
+<link rel="stylesheet" href="vendor/katex/katex.min.css" />
 <style>
   html, body { height: 100%; margin: 0; }
-  body { display: flex; flex-direction: column; background: var(--bg); }
+  body { display: flex; flex-direction: column; background: var(--bg); overflow: hidden; }
   .lecteur-bar {
     display: flex; align-items: center; justify-content: space-between; gap: 12px;
     padding: 10px 16px; border-bottom: 1px solid var(--border);
-    background: var(--surface); flex-shrink: 0;
+    background: var(--surface); flex-shrink: 0; z-index: 20;
   }
+  .lecteur-title-group { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
   .lecteur-bar .name { font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .lecteur-actions { display: flex; gap: 8px; flex-shrink: 0; }
-  #viewer-box { flex: 1; min-height: 0; background: var(--surface-2); overflow: auto; }
+  .lecteur-mode-toggle { display: inline-flex; gap: 4px; flex-shrink: 0; }
+  .lecteur-mode-toggle .btn.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+  .lecteur-actions { display: flex; gap: 6px; flex-shrink: 0; align-items: center; }
+  #chat-toggle-btn.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+
+  .lecteur-main {
+    flex: 1; min-height: 0; display: flex; position: relative; overflow: hidden;
+  }
+  #viewer-box {
+    flex: 1; min-width: 0; min-height: 0; background: var(--surface-2); overflow: auto; position: relative;
+  }
   #viewer-box embed, #viewer-box iframe { display: block; width: 100%; height: 100%; border: 0; }
+
+  /* Rendu Markdown & tableaux (CSV/TSV/XLSX) */
+  .reader-md-view {
+    max-width: 880px; margin: 0 auto; padding: 24px 28px 48px; background: var(--surface);
+    min-height: 100%; box-sizing: border-box;
+  }
+  .reader-sheet-bar {
+    display: flex; gap: 6px; padding: 10px 14px; border-bottom: 1px solid var(--border);
+    background: var(--surface); overflow-x: auto; position: sticky; top: 0; z-index: 5;
+  }
+  .reader-sheet-bar .btn.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+  .reader-table-wrap { overflow: auto; padding: 16px; }
+  .reader-table {
+    border-collapse: collapse; font-size: 13px; background: var(--surface);
+    min-width: 100%;
+  }
+  .reader-table th, .reader-table td {
+    border: 1px solid var(--border); padding: 6px 10px; text-align: left; vertical-align: top;
+    white-space: pre-wrap; max-width: 420px; word-break: break-word;
+  }
+  .reader-table thead th { background: var(--surface-2); font-weight: 600; position: sticky; top: 0; }
+  .reader-table .row-num { color: var(--muted); font-variant-numeric: tabular-nums; background: var(--surface-2); width: 1%; white-space: nowrap; user-select: none; }
+
+  /* Rendu texte / code avec numéros de lignes */
+  .reader-lines {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 13px; line-height: 1.55; background: var(--surface); min-height: 100%; padding: 12px 0 48px;
+  }
+  .reader-line {
+    display: flex; align-items: stretch; padding: 0 16px 0 0; scroll-margin-top: 80px;
+    transition: background-color 0.35s ease;
+  }
+  .reader-line.is-highlighted {
+    background: rgba(250, 204, 21, 0.28);
+    box-shadow: inset 3px 0 0 #eab308;
+  }
+  .reader-line-num {
+    width: 56px; flex-shrink: 0; text-align: right; padding: 0 12px 0 8px;
+    color: var(--muted); font-size: 12px; user-select: none; border-right: 1px solid var(--border);
+    font-variant-numeric: tabular-nums; cursor: pointer;
+  }
+  .reader-line-num:hover { color: var(--primary); }
+  .reader-line-text {
+    flex: 1; min-width: 0; padding-left: 14px; white-space: pre-wrap; word-break: break-word;
+  }
+
+  /* Carte mobile PDF */
   .pdf-mobile-wrap {
     min-height: 100%; display: flex; align-items: center; justify-content: center;
     padding: 20px; box-sizing: border-box;
@@ -43,29 +102,132 @@
     background: none; border: 0; color: var(--muted); font-size: 12.5px;
     text-decoration: underline; cursor: pointer; padding: 4px 8px;
   }
+
+  /* Panneau de chat contextuel sur le fichier ouvert */
+  #reader-chat-panel {
+    width: 390px; max-width: 46vw; flex-shrink: 0; display: flex; flex-direction: column;
+    background: var(--surface); border-left: 1px solid var(--border); min-height: 0;
+  }
+  #reader-chat-panel[hidden] { display: none; }
+  .reader-chat-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 10px 14px; border-bottom: 1px solid var(--border); flex-shrink: 0;
+  }
+  .reader-chat-head-title { font-weight: 600; font-size: 13.5px; }
+  .reader-chat-head-sub {
+    font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .reader-chat-prompts {
+    display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 12px;
+    border-bottom: 1px solid var(--border); background: var(--surface-2); flex-shrink: 0;
+  }
+  .reader-prompt-chip {
+    font-size: 11.5px; padding: 4px 9px; border-radius: 999px;
+    border: 1px solid var(--border); background: var(--surface); color: var(--text);
+    cursor: pointer; text-align: left;
+  }
+  .reader-prompt-chip:hover { border-color: var(--primary); color: var(--primary); }
+  #reader-chat-messages {
+    flex: 1; min-height: 0; overflow-y: auto; padding: 12px;
+    display: flex; flex-direction: column; gap: 10px; background: var(--surface-2);
+  }
+  .reader-chat-empty {
+    font-size: 12.5px; color: var(--muted); text-align: center; padding: 20px 12px; line-height: 1.5;
+  }
+  .reader-chat-input-area {
+    display: flex; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--border);
+    background: var(--surface); flex-shrink: 0; align-items: flex-end;
+  }
+  #reader-chat-input {
+    flex: 1; min-height: 38px; max-height: 120px; resize: vertical;
+    padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px;
+    font: inherit; font-size: 13px; background: var(--bg); color: var(--text);
+  }
+  .reader-cite-chip {
+    display: inline-flex; align-items: center; gap: 3px;
+    padding: 1px 6px; margin: 0 1px; border-radius: 999px;
+    border: 1px solid rgba(79, 109, 245, 0.35); background: rgba(79, 109, 245, 0.1);
+    color: var(--primary); font-size: 11.5px; font-weight: 600; cursor: pointer;
+    vertical-align: baseline; line-height: 1.4;
+  }
+  .reader-cite-chip:hover { background: var(--primary); color: #fff; }
+  .reader-chat-status {
+    padding: 4px 12px; font-size: 11px; color: var(--muted); background: var(--surface);
+    border-top: 1px solid var(--border); flex-shrink: 0;
+  }
+
+  @media (max-width: 768px) {
+    #reader-chat-panel {
+      position: absolute; inset: 0; width: 100%; max-width: 100%;
+      z-index: 30; border-left: 0;
+    }
+  }
   @media (max-width: 640px) {
     .lecteur-bar { flex-wrap: wrap; gap: 8px; padding: 8px 12px; }
-    .lecteur-bar .name { flex: 1 1 100%; }
+    .lecteur-title-group { flex: 1 1 100%; }
     .lecteur-actions { width: 100%; justify-content: flex-end; gap: 6px; flex-wrap: wrap; }
+    .reader-md-view { padding: 16px 14px 40px; }
+    .reader-line-num { width: 42px; padding-right: 8px; }
   }
 </style>
 </head>
 <body>
   <div class="lecteur-bar">
-    <div class="name" id="viewer-title">Chargement…</div>
+    <div class="lecteur-title-group">
+      <div class="name" id="viewer-title">Chargement…</div>
+      <div class="lecteur-mode-toggle" id="viewer-mode-toggle" hidden></div>
+    </div>
     <div class="lecteur-actions">
+      <button type="button" class="btn sm ghost" id="chat-toggle-btn" title="Discuter avec l’IA sur ce document">💬 Assistant</button>
       <a class="btn sm ghost" id="blob-open-btn" target="_blank" rel="noopener noreferrer" hidden>↗ Ouvrir</a>
       <a class="btn sm ghost" id="download-btn" hidden>⬇ Télécharger</a>
-      <button class="btn sm" id="fullscreen-btn">⛶ Plein écran</button>
-      <button class="btn sm ghost" id="close-btn">✕ Fermer</button>
+      <button type="button" class="btn sm" id="fullscreen-btn">⛶ Plein écran</button>
+      <button type="button" class="btn sm ghost" id="close-btn">✕ Fermer</button>
     </div>
   </div>
-  <div id="viewer-box"></div>
+
+  <div class="lecteur-main">
+    <div id="viewer-box"></div>
+
+    <aside id="reader-chat-panel" hidden aria-label="Assistant contextuel du document">
+      <div class="reader-chat-head">
+        <div style="min-width:0; flex:1;">
+          <div class="reader-chat-head-title">💬 Assistant du fichier</div>
+          <div class="reader-chat-head-sub" id="reader-chat-context-label">Sujet : ce document</div>
+        </div>
+        <div style="display:flex; gap:4px; flex-shrink:0;">
+          <button type="button" class="btn sm ghost" id="reader-chat-clear-btn" title="Effacer la conversation">🗑</button>
+          <button type="button" class="btn sm ghost" id="reader-chat-close-btn" title="Masquer le panneau">✕</button>
+        </div>
+      </div>
+      <div class="reader-chat-prompts" id="reader-chat-prompts"></div>
+      <div id="reader-chat-messages">
+        <div class="reader-chat-empty">Pose une question sur ce document : l’IA s’appuie sur son contenu (et le RAG quand disponible) et cite les pages ou numéros de ligne cliquables.</div>
+      </div>
+      <div class="reader-chat-status" id="reader-chat-status" hidden></div>
+      <form class="reader-chat-input-area" id="reader-chat-form">
+        <textarea id="reader-chat-input" rows="1" placeholder="Pose une question sur ce fichier…"></textarea>
+        <button type="submit" class="btn primary sm" id="reader-chat-send-btn">Envoyer</button>
+      </form>
+    </aside>
+  </div>
 
 <script src="js/cloud-adapter.js"></script>
 <script src="js/cloud-files.js"></script>
 <script src="js/db.js"></script>
 <script src="js/workspace-config.js"></script>
+<script src="js/config.local.js"></script>
+<script src="js/claude-api.js"></script>
+<script src="js/ai-gemini.js"></script>
+<script src="js/ai-mistral.js"></script>
+<script src="js/ai-nvidia.js"></script>
+<script src="js/ai-groq.js"></script>
+<script src="js/ai-local.js"></script>
+<script src="js/ai-providers.js"></script>
+<script src="js/rag-client.js"></script>
+<script src="js/xlsx-lite.js"></script>
+<script src="vendor/katex/katex.min.js"></script>
+<script src="vendor/katex/auto-render.min.js"></script>
 <script src="js/common.js"></script>
 <script src="js/app-lecteur.js"></script>
 </body>

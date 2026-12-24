@@ -290,6 +290,7 @@
         const name = rel.split("/").pop() || "Document.pdf";
         const params = new URLSearchParams({ src: rel, kind: "pdf", name });
         if (src.subjectSlug) params.set("slug", src.subjectSlug);
+        if (src.page) params.set("page", String(src.page));
         return `lecteur.html?${params.toString()}`;
       }
       const pageSuffix = src.page ? `#page=${encodeURIComponent(src.page)}` : "";

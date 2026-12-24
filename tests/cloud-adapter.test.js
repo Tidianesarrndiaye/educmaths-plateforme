@@ -259,6 +259,20 @@ assert.strictEqual(restored.stores.flashcards[0].id, "fc-1");
     assert.ok(!mdHtml.includes('target="_blank"'), "Les liens Markdown restent sur le même onglet");
     assert.ok(mdHtml.includes('data-no-spa="true"'));
 
+    // 3g. Sources RAG en mode cloud : ouvrent lecteur.html à la page citée
+    const ragCode = fs.readFileSync(path.join(__dirname, "..", "js", "rag-client.js"), "utf8");
+    vm.runInNewContext(ragCode, winCtx, { filename: "rag-client.js" });
+    const ragHref = winCtx.EM_RAG.buildSourceHref({
+      relPath: "RO/Cours1.pdf",
+      subjectSlug: "ro",
+      page: 7,
+    });
+    assert.ok(ragHref.startsWith("lecteur.html?"), "Source RAG cloud doit pointer vers lecteur.html");
+    const ragParams = new URLSearchParams(ragHref.split("?")[1]);
+    assert.strictEqual(ragParams.get("src"), "RO/Cours1.pdf");
+    assert.strictEqual(ragParams.get("page"), "7", "Source RAG doit transmettre le numéro de page");
+    assert.strictEqual(ragParams.get("slug"), "ro");
+
     console.log("cloud-adapter.test.js: OK");
   })().catch((err) => {
     console.error(err);
