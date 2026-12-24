@@ -73,7 +73,12 @@ async function openViewerForAttachment(att) {
     : EM_COMMON.fileKindFromExt(att.name);
   const id = await EM_DB.putViewerTransfer({ name: att.name, mime: att.mime, data: att.data });
   const params = new URLSearchParams({ transferId: id, kind, name: att.name, slug: SLUG, cid: COURSE_ID });
-  window.open(`lecteur.html?${params.toString()}`, "_blank");
+  const readerUrl = `lecteur.html?${params.toString()}`;
+  if (EM_COMMON.openInNewTabOrReader) {
+    EM_COMMON.openInNewTabOrReader(readerUrl, readerUrl);
+  } else {
+    window.open(readerUrl, "_blank");
+  }
 }
 
 async function renderLibraryContent() {
@@ -123,14 +128,29 @@ async function renderLibraryContent() {
   if (COURSE.libraryFile) {
     card.style.display = "block";
     card.style.borderColor = "";
-    if (labelEl) labelEl.textContent = "📚 Contenu officiel (depuis ton dossier local)";
+    if (labelEl) {
+      labelEl.textContent = (typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.())
+        ? "📚 Support officiel (Cloud R2)"
+        : "📚 Contenu officiel (depuis ton dossier local)";
+    }
     const name = COURSE.libraryFile.split("/").pop();
     if (metaEl) metaEl.textContent = name;
     if (readBtn) {
       readBtn.style.display = "";
-      readBtn.onclick = () => {
-        EM_COMMON.openLibraryFile(COURSE.libraryFile, COURSE.title, { slug: SLUG, courseId: COURSE_ID });
-      };
+      const readUrl = EM_COMMON.resolveLibraryOpenUrl
+        ? EM_COMMON.resolveLibraryOpenUrl(COURSE.libraryFile, COURSE.title, { slug: SLUG, courseId: COURSE_ID })
+        : COURSE.libraryFile;
+      if (readBtn.tagName === "A") {
+        readBtn.href = readUrl;
+        readBtn.target = "_blank";
+        readBtn.rel = "noopener noreferrer";
+        readBtn.setAttribute("data-no-spa", "true");
+        readBtn.onclick = null;
+      } else {
+        readBtn.onclick = () => {
+          EM_COMMON.openLibraryFile(COURSE.libraryFile, COURSE.title, { slug: SLUG, courseId: COURSE_ID });
+        };
+      }
     }
     if (dismissBtn) dismissBtn.style.display = "none";
     if (replaceBtn) replaceBtn.textContent = "📎 Remplacer";
@@ -544,11 +564,20 @@ function initResumeTab() {
     }
   };
   const flushPendingSave = async () => {
-    if (!autosaveTimer) return;
+    if (!autosaveTimer && !hasUnsavedInput) return;
     clearTimeout(autosaveTimer);
     autosaveTimer = null;
     await doSaveResume();
   };
+  const onResumePageLeave = () => {
+    flushPendingSave().catch(() => {});
+  };
+  const onResumeVisibilityChange = () => {
+    if (document.visibilityState === "hidden") onResumePageLeave();
+  };
+  window.addEventListener("pagehide", onResumePageLeave);
+  window.addEventListener("beforeunload", onResumePageLeave);
+  document.addEventListener("visibilitychange", onResumeVisibilityChange);
   const RESUME_AUTOSAVE_DELAY_MS = 15000;
   textEl.addEventListener("input", () => {
     hasUnsavedInput = true;
@@ -636,6 +665,9 @@ function initResumeTab() {
 
   document.getElementById("gen-resume-btn").addEventListener("click", triggerGenerateResume);
   const destroy = () => {
+    window.removeEventListener("pagehide", onResumePageLeave);
+    window.removeEventListener("beforeunload", onResumePageLeave);
+    document.removeEventListener("visibilitychange", onResumeVisibilityChange);
     clearTimeout(autosaveTimer);
     autosaveTimer = null;
   };
@@ -663,7 +695,7 @@ function renderTdSlots() {
           ${slot.statementLibraryFile ? `
             <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
               <span class="filename">📄 ${EM_COMMON.escapeHtml(slot.statementLibraryFile.split("/").pop())} (dossier local)</span>
-              <button class="btn sm ghost" data-read-statement="${i}">▶ Lire</button>
+              <a class="btn sm ghost" href="${EM_COMMON.escapeHtml(EM_COMMON.resolveLibraryOpenUrl ? EM_COMMON.resolveLibraryOpenUrl(slot.statementLibraryFile, undefined, { slug: SLUG, courseId: COURSE_ID }) : slot.statementLibraryFile)}" target="_blank" rel="noopener noreferrer" data-no-spa="true">▶ Lire</a>
               <button class="btn sm ghost" data-unlink-statement="${i}" title="Ce n'est pas le bon énoncé ? Le détacher">🗑</button>
             </div>
           ` : `

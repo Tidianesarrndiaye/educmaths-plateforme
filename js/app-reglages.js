@@ -367,7 +367,9 @@ async function saveSettings() {
     if (typeof document !== "undefined") {
       document.dispatchEvent(new CustomEvent("em:apikeyschange"));
     }
-    if (syncRes.ok) {
+    if (syncRes.cloud) {
+      EM_COMMON.toast("Réglages et clés API enregistrés sur ton compte cloud ✅");
+    } else if (syncRes.ok) {
       EM_COMMON.toast("Réglages enregistrés et clés synchronisées avec js/config.local.js ✅");
     } else if (syncRes.offline) {
       EM_COMMON.toast("Réglages enregistrés dans le navigateur (serveur local arrêté : js/config.local.js non mis à jour) ⚠️", 5000);
@@ -508,6 +510,17 @@ async function mount() {
     if (!statusEl || !window.EM_RAG?.getStatus) return;
     try {
       const st = await window.EM_RAG.getStatus();
+      if (st.cloud) {
+        stopRagPolling();
+        const docs = Number(st.docCount ?? st.indexedFiles ?? 0);
+        const chunks = Number(st.chunkCount ?? st.totalChunks ?? 0);
+        const vecs = Number(st.embeddedCount ?? 0);
+        const stateTag = docs > 0 ? "Prêt (Cloud)" : "Non indexé (Cloud)";
+        statusEl.textContent = `${stateTag} — ${docs} fichier(s) · ${chunks} extrait(s) · ${vecs} vecteur(s). L’indexation se fait directement depuis le navigateur (à l’upload ou via Réindexer).`;
+        if (reindexBtn) reindexBtn.disabled = false;
+        if (embedBtn) embedBtn.disabled = true;
+        return;
+      }
       const byModel = st.embeddedByModel || {};
       const ollamaCount = byModel[`ollama:${st.ollamaModel || "nomic-embed-text"}`] || 0;
       const geminiCount = byModel[st.embeddingModel || "gemini-embedding-001"] || 0;
@@ -543,9 +556,11 @@ async function mount() {
           EM_COMMON.toast(`Embeddings ${selected === "ollama" ? "Ollama" : "Gemini"} : ${activeCount} / ${st.totalChunks} vecteur(s) (${embPct} %) ✅`, 4500);
         }
       }
-    } catch (_) {
+    } catch (err) {
       stopRagPolling();
-      statusEl.textContent = "Index RAG indisponible (lance python outils/serveur.py).";
+      statusEl.textContent = (typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.())
+        ? `Index RAG cloud indisponible (${err?.message || "erreur réseau"}).`
+        : "Index RAG indisponible (lance python outils/serveur.py).";
     }
   }
 
@@ -564,8 +579,20 @@ async function mount() {
     if (ragEmbedBtn) ragEmbedBtn.disabled = true;
     if (statusEl) statusEl.textContent = "Réindexation des fichiers en cours…";
     try {
-      const res = await window.EM_RAG.reindex({ force: false, embed: false });
-      EM_COMMON.toast(`Index RAG mis à jour : ${res.sync?.indexed || 0} fichier(s) indexé(s) ✅`);
+      const res = await window.EM_RAG.reindex({
+        force: false,
+        embed: false,
+        onProgress: ({ done, total, fileName }) => {
+          if (statusEl) {
+            statusEl.textContent = `Indexation cloud : ${done}/${total} — ${fileName || ""}…`;
+          }
+        },
+      });
+      const s = res.sync || {};
+      const detail = s.skipped || s.failed
+        ? `${s.indexed || 0} indexé(s), ${s.skipped || 0} déjà à jour/ignoré(s)${s.failed ? `, ${s.failed} erreur(s)` : ""}`
+        : `${s.indexed || 0} fichier(s) indexé(s)`;
+      EM_COMMON.toast(`Index RAG mis à jour : ${detail} ✅`);
       await refreshRagStatus();
     } catch (err) {
       EM_COMMON.toast(`Échec RAG : ${err.message}`, 5000);
@@ -665,6 +692,11 @@ async function mount() {
     const vEl = document.getElementById("voice-status-text");
     if (!vEl || !window.EM_VOICE?.getVoiceStatus) return;
     try {
+      const cfg = window.EM_CLOUD?.detectConfig ? await window.EM_CLOUD.detectConfig() : null;
+      if (cfg?.enabled) {
+        vEl.textContent = "Mode Cloud — synthèse navigateur, Gemini et Groq disponibles (détection locale Ollama/Whisper inactive en ligne).";
+        return;
+      }
       const st = await EM_VOICE.getVoiceStatus();
       const parts = [];
       parts.push(`Ollama : ${st.localAi?.ollama?.available ? `✅ (${(st.localAi.ollama.models || []).length} modèle(s))` : "arrêté"}`);
@@ -815,6 +847,9 @@ async function mount() {
     };
     document.addEventListener("em:semesterchange", workspaceChangeHandler);
     document.addEventListener("em:workspacechange", workspaceChangeHandler);
+  }
+  if (window.EM_CLOUD_FILES?.autoMount) {
+    window.EM_CLOUD_FILES.autoMount();
   }
 }
 

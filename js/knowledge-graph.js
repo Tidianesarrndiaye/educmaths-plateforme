@@ -300,6 +300,57 @@
       nodeGroup.appendChild(g);
     }
     containerSvg.appendChild(nodeGroup);
+    ensureZoomControls(containerSvg, layout);
+  }
+
+  function ensureZoomControls(svg, layout) {
+    if (!svg || !svg.parentElement || typeof document === "undefined") return;
+    const host = svg.parentElement;
+    if (getComputedStyle(host).position === "static") {
+      host.style.position = "relative";
+    }
+    const baseW = Number(layout?.width) || 900;
+    const baseH = Number(layout?.height) || 380;
+    let zoom = Number(svg.dataset.kgZoom || "1") || 1;
+    const applyZoom = (next) => {
+      zoom = Math.max(0.4, Math.min(2.5, Math.round(next * 100) / 100));
+      svg.dataset.kgZoom = String(zoom);
+      svg.style.width = `${Math.round(baseW * zoom)}px`;
+      svg.style.height = `${Math.round(baseH * zoom)}px`;
+      svg.style.maxWidth = "none";
+      const pct = bar.querySelector("[data-kg-zoom-pct]");
+      if (pct) pct.textContent = `${Math.round(zoom * 100)}%`;
+    };
+
+    let bar = host.querySelector(".kg-zoom-controls");
+    if (!bar) {
+      bar = document.createElement("div");
+      bar.className = "kg-zoom-controls";
+      bar.style.cssText = "position:sticky;top:8px;float:right;z-index:5;display:inline-flex;align-items:center;gap:4px;margin:8px 8px 0 0;padding:4px 6px;border-radius:999px;background:rgba(15,23,42,0.82);border:1px solid rgba(148,163,184,0.28);backdrop-filter:blur(6px);";
+      bar.innerHTML = `
+        <button type="button" class="btn sm ghost" data-kg-zoom="out" title="Dézoomer" aria-label="Dézoomer" style="padding:2px 8px;min-height:24px;">−</button>
+        <span data-kg-zoom-pct style="font-size:11.5px;min-width:38px;text-align:center;color:var(--text);">100%</span>
+        <button type="button" class="btn sm ghost" data-kg-zoom="in" title="Zoomer" aria-label="Zoomer" style="padding:2px 8px;min-height:24px;">＋</button>
+        <button type="button" class="btn sm ghost" data-kg-zoom="reset" title="Réinitialiser le zoom" aria-label="Réinitialiser le zoom" style="padding:2px 7px;min-height:24px;">↺</button>
+      `;
+      host.insertBefore(bar, host.firstChild);
+      bar.addEventListener("click", (ev) => {
+        const btn = ev.target.closest("[data-kg-zoom]");
+        if (!btn) return;
+        const action = btn.getAttribute("data-kg-zoom");
+        const cur = Number(svg.dataset.kgZoom || "1") || 1;
+        if (action === "in") applyZoom(cur + 0.2);
+        else if (action === "out") applyZoom(cur - 0.2);
+        else applyZoom(1);
+      });
+      host.addEventListener("wheel", (ev) => {
+        if (!ev.ctrlKey && !ev.metaKey) return;
+        ev.preventDefault();
+        const cur = Number(svg.dataset.kgZoom || "1") || 1;
+        applyZoom(cur + (ev.deltaY < 0 ? 0.15 : -0.15));
+      }, { passive: false });
+    }
+    applyZoom(zoom);
   }
 
   global.EM_GRAPH = {

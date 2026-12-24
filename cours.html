@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="fr">
 <head>
 <meta charset="UTF-8" />
@@ -44,6 +44,7 @@
 
     <!-- CONTENU -->
     <div class="tab-panel active" id="panel-contenu">
+      <div id="cloud-course-files-mount" style="display:none;"></div>
       <div class="card" id="library-content-card" style="display:none; margin-bottom:16px;">
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
           <div>
@@ -54,7 +55,7 @@
             <input type="file" id="library-content-replace-input" accept=".pdf,image/*,.txt,.md" style="display:none;" />
             <button class="btn ghost sm" id="library-content-replace-btn" title="Remplacer par un autre fichier">📎 Remplacer</button>
             <button class="btn ghost sm" id="library-content-dismiss-btn" style="display:none;" title="Garder ce cours sans fichier officiel">Garder sans fichier</button>
-            <button class="btn primary sm" id="library-content-read-btn">▶ Lire</button>
+            <a class="btn primary sm" id="library-content-read-btn" target="_blank" rel="noopener noreferrer" data-no-spa="true">▶ Lire</a>
           </div>
         </div>
       </div>
@@ -176,7 +177,7 @@
         </div>
 
         <div class="course-side-col">
-          <div class="card">
+          <div class="card" data-local-only="true">
             <label class="field-label">Pièces jointes (PDF, images, .txt)</label>
             <input type="file" id="attach-input" multiple />
             <div id="attach-list" style="margin-top:12px;"></div>
@@ -398,6 +399,8 @@
 <script src="js/data-subjects.js"></script>
 <script src="js/data-library.js"></script>
 <script src="js/data-quizzes.js"></script>
+<script src="js/cloud-adapter.js"></script>
+<script src="js/cloud-files.js"></script>
 <script src="js/db.js"></script>
 <script src="js/workspace-config.js"></script>
 <script src="js/date-utils.js"></script>

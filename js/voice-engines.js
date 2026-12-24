@@ -257,6 +257,17 @@
   }
 
   async function getVoiceStatus() {
+    if (typeof window !== "undefined" && window.EM_CLOUD?.detectConfig) {
+      const cfg = await window.EM_CLOUD.detectConfig();
+      if (cfg?.enabled) {
+        return {
+          cloud: true,
+          localAi: { ollama: { available: false, models: [] }, lmStudio: { available: false } },
+          tts: { localAvailable: false, engines: [] },
+          asr: { localAvailable: false, engines: [] },
+        };
+      }
+    }
     const res = await fetch("/api/voice/status", { cache: "no-store" });
     if (!res.ok) throw new Error(`Statut vocal indisponible (HTTP ${res.status})`);
     return res.json();

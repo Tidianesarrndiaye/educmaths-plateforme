@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="fr">
 <head>
 <meta charset="UTF-8" />
@@ -6,34 +6,152 @@
 <title>Lecteur — EducMaths</title>
 <link rel="icon" type="image/svg+xml" href="img/logo.svg">
 <link rel="stylesheet" href="css/style.css" />
+<link rel="stylesheet" href="vendor/katex/katex.min.css" />
 <style>
   html, body { height: 100%; margin: 0; }
-  body { display: flex; flex-direction: column; background: var(--bg); }
+  body { display: flex; flex-direction: column; background: var(--bg); overflow: hidden; }
   .lecteur-bar {
     display: flex; align-items: center; justify-content: space-between; gap: 12px;
     padding: 10px 16px; border-bottom: 1px solid var(--border);
-    background: var(--surface); flex-shrink: 0;
+    background: var(--surface); flex-shrink: 0; z-index: 20;
   }
+  .lecteur-title-group { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
   .lecteur-bar .name { font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .lecteur-actions { display: flex; gap: 8px; flex-shrink: 0; }
-  #viewer-box { flex: 1; min-height: 0; background: var(--surface-2); }
+  .lecteur-mode-toggle { display: inline-flex; gap: 4px; flex-shrink: 0; }
+  .lecteur-mode-toggle .btn.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+  .lecteur-actions { display: flex; gap: 6px; flex-shrink: 0; align-items: center; }
+
+  #viewer-box {
+    flex: 1; min-width: 0; min-height: 0; background: var(--surface-2); overflow: auto; position: relative;
+  }
   #viewer-box embed, #viewer-box iframe { display: block; width: 100%; height: 100%; border: 0; }
+
+  /* Rendu Markdown & tableaux (CSV/TSV/XLSX) */
+  .reader-md-view {
+    max-width: 880px; margin: 0 auto; padding: 24px 28px 96px; background: var(--surface);
+    min-height: 100%; box-sizing: border-box;
+  }
+  .reader-sheet-bar {
+    display: flex; gap: 6px; padding: 10px 14px; border-bottom: 1px solid var(--border);
+    background: var(--surface); overflow-x: auto; position: sticky; top: 0; z-index: 5;
+  }
+  .reader-sheet-bar .btn.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+  .reader-table-wrap { overflow: auto; padding: 16px 16px 96px; }
+  .reader-table {
+    border-collapse: collapse; font-size: 13px; background: var(--surface);
+    min-width: 100%;
+  }
+  .reader-table th, .reader-table td {
+    border: 1px solid var(--border); padding: 6px 10px; text-align: left; vertical-align: top;
+    white-space: pre-wrap; max-width: 420px; word-break: break-word;
+  }
+  .reader-table thead th { background: var(--surface-2); font-weight: 600; position: sticky; top: 0; }
+  .reader-table .row-num { color: var(--muted); font-variant-numeric: tabular-nums; background: var(--surface-2); width: 1%; white-space: nowrap; user-select: none; }
+
+  /* Rendu texte / code avec numéros de lignes */
+  .reader-lines {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 13px; line-height: 1.55; background: var(--surface); min-height: 100%; padding: 12px 0 96px;
+  }
+  .reader-line {
+    display: flex; align-items: stretch; padding: 0 16px 0 0; scroll-margin-top: 80px;
+    transition: background-color 0.35s ease;
+  }
+  .reader-line.is-highlighted {
+    background: rgba(250, 204, 21, 0.28);
+    box-shadow: inset 3px 0 0 #eab308;
+  }
+  .reader-line-num {
+    width: 56px; flex-shrink: 0; text-align: right; padding: 0 12px 0 8px;
+    color: var(--muted); font-size: 12px; user-select: none; border-right: 1px solid var(--border);
+    font-variant-numeric: tabular-nums; cursor: pointer;
+  }
+  .reader-line-num:hover { color: var(--primary); }
+  .reader-line-text {
+    flex: 1; min-width: 0; padding-left: 14px; white-space: pre-wrap; word-break: break-word;
+  }
+
+  /* Carte mobile PDF */
+  .pdf-mobile-wrap {
+    min-height: 100%; display: flex; align-items: center; justify-content: center;
+    padding: 20px 20px 96px; box-sizing: border-box;
+  }
+  .pdf-mobile-card {
+    width: 100%; max-width: 420px; background: var(--surface); border: 1px solid var(--border);
+    border-radius: 14px; padding: 24px 20px; text-align: center; box-sizing: border-box;
+    display: flex; flex-direction: column; align-items: center; gap: 12px;
+  }
+  .pdf-mobile-icon {
+    width: 54px; height: 54px; border-radius: 12px; display: flex; align-items: center; justify-content: center;
+    background: rgba(239, 68, 68, 0.12); color: #dc2626; font-weight: 800; font-size: 14px; letter-spacing: .04em;
+  }
+  .pdf-mobile-title {
+    font-weight: 600; font-size: 15px; line-height: 1.35; word-break: break-word; max-width: 100%;
+  }
+  .pdf-mobile-meta { font-size: 12.5px; color: var(--muted); }
+  .pdf-mobile-actions {
+    display: flex; flex-direction: column; gap: 8px; width: 100%; margin-top: 4px;
+  }
+  .pdf-mobile-actions .btn { width: 100%; justify-content: center; }
+  .pdf-mobile-preview-btn {
+    background: none; border: 0; color: var(--muted); font-size: 12.5px;
+    text-decoration: underline; cursor: pointer; padding: 4px 8px;
+  }
+
+  /* Puces cliquables p. N / L. N injectées dans l'assistant contextuel */
+  .reader-cite-chip {
+    display: inline-flex; align-items: center; gap: 3px;
+    padding: 1px 6px; margin: 0 1px; border-radius: 999px;
+    border: 1px solid rgba(79, 109, 245, 0.35); background: rgba(79, 109, 245, 0.1);
+    color: var(--primary); font-size: 11.5px; font-weight: 600; cursor: pointer;
+    vertical-align: baseline; line-height: 1.4;
+  }
+  .reader-cite-chip:hover { background: var(--primary); color: #fff; }
+
+  @media (max-width: 640px) {
+    .lecteur-bar { flex-wrap: wrap; gap: 8px; padding: 8px 12px; }
+    .lecteur-title-group { flex: 1 1 100%; }
+    .lecteur-actions { width: 100%; justify-content: flex-end; gap: 6px; flex-wrap: wrap; }
+    .reader-md-view { padding: 16px 14px 96px; }
+    .reader-line-num { width: 42px; padding-right: 8px; }
+  }
 </style>
 </head>
 <body>
   <div class="lecteur-bar">
-    <div class="name" id="viewer-title">Chargement…</div>
+    <div class="lecteur-title-group">
+      <div class="name" id="viewer-title">Chargement…</div>
+      <div class="lecteur-mode-toggle" id="viewer-mode-toggle" hidden></div>
+    </div>
     <div class="lecteur-actions">
-      <a class="btn sm ghost" id="native-open-btn" target="_blank" rel="noopener noreferrer" hidden>↗ Ouvrir nativement</a>
-      <button class="btn sm" id="fullscreen-btn">⛶ Plein écran</button>
-      <button class="btn sm ghost" id="close-btn">✕ Fermer</button>
+      <a class="btn sm ghost" id="blob-open-btn" target="_blank" rel="noopener noreferrer" hidden>↗ Ouvrir</a>
+      <a class="btn sm ghost" id="download-btn" hidden>⬇ Télécharger</a>
+      <button type="button" class="btn sm" id="fullscreen-btn">⛶ Plein écran</button>
+      <button type="button" class="btn sm ghost" id="close-btn">✕ Fermer</button>
     </div>
   </div>
+
   <div id="viewer-box"></div>
 
+<script src="js/cloud-adapter.js"></script>
+<script src="js/cloud-files.js"></script>
 <script src="js/db.js"></script>
 <script src="js/workspace-config.js"></script>
+<script src="js/date-utils.js"></script>
+<script src="js/config.local.js"></script>
+<script src="js/claude-api.js"></script>
+<script src="js/ai-gemini.js"></script>
+<script src="js/ai-mistral.js"></script>
+<script src="js/ai-nvidia.js"></script>
+<script src="js/ai-groq.js"></script>
+<script src="js/ai-local.js"></script>
+<script src="js/ai-providers.js"></script>
+<script src="js/rag-client.js"></script>
+<script src="js/xlsx-lite.js"></script>
+<script src="vendor/katex/katex.min.js"></script>
+<script src="vendor/katex/auto-render.min.js"></script>
 <script src="js/common.js"></script>
 <script src="js/app-lecteur.js"></script>
+<script src="js/context-chat.js"></script>
 </body>
 </html>

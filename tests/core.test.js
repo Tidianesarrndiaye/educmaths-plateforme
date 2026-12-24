@@ -328,7 +328,35 @@ assert.equal(dateCtx.EM_DATE.daysUntil('2026-09-02'), expected);
   assert.match(editorSrc, /insertDiagramTemplate/);
   assert.match(editorSrc, /replace\(\/\\\(\/g, "%28"\)/);
 
+  const itemHtmlSrc = fs.readFileSync('item.html', 'utf8');
+  assert.match(itemHtmlSrc, /src="vendor\/codemirror\/codemirror\.bundle\.js"/);
+  assert.match(itemHtmlSrc, /src="js\/editor-enhanced\.js"/);
+  assert.match(itemHtmlSrc, /id="item-note-editor-surface"/);
+  assert.match(itemHtmlSrc, /<textarea id="item-note-input" hidden aria-hidden="true"/);
+
+  const appItemSrc = fs.readFileSync('js/app-item.js', 'utf8');
+  assert.match(appItemSrc, /new window\.EnhancedMathEditor\(/);
+  assert.match(appItemSrc, /EM_COMMON\.renderAiText\(notePreview, content\)/);
+  assert.match(appItemSrc, /syncInputFromEditor\(\)/);
+  assert.match(appItemSrc, /destroyNoteEditor\(\)/);
+  assert.match(appItemSrc, /flushPendingNoteSave\(\)/);
+  assert.match(appItemSrc, /addEventListener\("pagehide", onItemPageLeave\)/);
+  assert.match(appItemSrc, /addEventListener\("visibilitychange", onItemVisibilityChange\)/);
+  assert.match(appItemSrc, /NOTE_AUTOSAVE_DELAY_MS = 15000;/);
+
+  const dbSrc = fs.readFileSync('js/db.js', 'utf8');
+  assert.match(dbSrc, /async function isCloudBackendActive\(\)/);
+  assert.match(dbSrc, /progress\.cloudNotes/);
+  assert.match(dbSrc, /async function saveCourseResume[\s\S]{0,120}isCloudBackendActive/);
+  assert.match(dbSrc, /async function saveCourseNote[\s\S]{0,120}isCloudBackendActive/);
+  assert.match(dbSrc, /async function uploadCourseNoteImage[\s\S]{0,120}isCloudBackendActive/);
+
+  const coursNotesSrc = fs.readFileSync('js/cours-notes.js', 'utf8');
+  assert.match(coursNotesSrc, /addEventListener\("pagehide", onPageLeave\)/);
+  assert.match(coursNotesSrc, /addEventListener\("visibilitychange", onVisibilityChange\)/);
+
   const appCoursSrc = fs.readFileSync('js/app-cours.js', 'utf8');
+  assert.match(appCoursSrc, /addEventListener\("pagehide", onResumePageLeave\)/);
   const formatSrc = fs.readFileSync('js/cours-dictation-format.js', 'utf8');
   const dictationSrc = fs.readFileSync('js/cours-dictation.js', 'utf8');
   assert.match(formatSrc, /findSafeSplitBoundary/);
