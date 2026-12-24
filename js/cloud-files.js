@@ -339,15 +339,12 @@
       const courseObj = (subject?.courses || []).find((c) => c.id === courseId) || null;
       const officialFile = courseObj?.libraryFile || null;
       const officialR2Key = courseObj?.officialR2Key || null;
-      const hasOfficial = Boolean(officialFile || officialR2Key);
-      const officialName = officialR2Key
-        ? officialR2Key.split("/").pop()
-        : (officialFile ? officialFile.split("/").pop() : "");
 
-      // En mode cloud, on unifie le bloc "Support officiel" dans cette carte unique
+      // En mode cloud, tous les fichiers du cours (migrés ou ajoutés) s'affichent
+      // dans une seule liste uniforme, sans distinction "officiel / non officiel".
       if (cloud && typeof document !== "undefined") {
         const legacyCard = document.getElementById("library-content-card");
-        if (legacyCard && hasOfficial) {
+        if (legacyCard && (officialFile || officialR2Key)) {
           legacyCard.style.display = "none";
         }
       }
@@ -364,51 +361,51 @@
         await root.EM_DB.saveSubject(freshSubj);
       };
 
-      const officialRowHtml = (cloud && hasOfficial)
-        ? `
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 0;border-top:1px solid rgba(148,163,184,0.18);flex-wrap:wrap;">
-            <div style="min-width:0;flex:1;">
-              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                <span style="font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(officialName)}</span>
-                <span class="chip" style="font-size:10.5px;padding:1px 7px;">Support officiel</span>
+      // Construit la liste unifiée (évite les doublons si officialR2Key est déjà dans files)
+      const unifiedRows = [];
+      if (cloud && officialFile) {
+        unifiedRows.push({
+          kind: "library",
+          label: officialFile.split("/").pop(),
+          size: null,
+          filePath: officialFile,
+        });
+      }
+      if (cloud && officialR2Key && !files.some((f) => f.r2_key === officialR2Key)) {
+        unifiedRows.push({
+          kind: "official-r2",
+          label: officialR2Key.split("/").pop(),
+          size: null,
+          r2_key: officialR2Key,
+        });
+      }
+      for (let i = 0; i < files.length; i++) {
+        const f = files[i];
+        unifiedRows.push({
+          kind: cloud ? "cloud" : "local",
+          label: cloud
+            ? (String(f.rel_path || "").split("/").pop() || "fichier")
+            : (f.name || String(f.file || "").split("/").pop() || "fichier"),
+          size: cloud ? f.size_bytes : f.size,
+          raw: f,
+          localIndex: i,
+        });
+      }
+
+      const rowsHtml = unifiedRows.length
+        ? unifiedRows.map((row, idx) => `
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0;border-top:1px solid rgba(148,163,184,0.18);flex-wrap:wrap;">
+              <div style="min-width:0;flex:1;">
+                <div style="font-size:13px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(row.label)}</div>
+                ${row.size != null ? `<div style="font-size:11.5px;color:var(--muted);">${formatBytes(row.size)}</div>` : ""}
+              </div>
+              <div style="display:flex;gap:6px;flex-shrink:0;">
+                <button type="button" class="btn sm ghost" data-cf-uni-open="${idx}">▶ Lire</button>
+                <button type="button" class="btn sm danger" data-cf-uni-del="${idx}" title="Retirer ce fichier">🗑</button>
               </div>
             </div>
-            <div style="display:flex;gap:6px;flex-shrink:0;flex-wrap:wrap;">
-              <input type="file" id="em-cloud-replace-official-input" accept=".pdf,.md,.txt,.png,.jpg,.jpeg,.webp,.svg" style="display:none;" />
-              <button type="button" class="btn primary sm" data-cf-official-open="1">▶ Lire</button>
-              <button type="button" class="btn sm ghost" data-cf-official-replace="1" title="Remplacer par un autre fichier">↻ Remplacer</button>
-              <button type="button" class="btn sm ghost" data-cf-official-remove="1" title="Retirer du support officiel sans supprimer le cours">✕ Retirer</button>
-            </div>
-          </div>
-        `
-        : "";
-
-      const rowsHtml = files.length
-        ? files.map((f, idx) => {
-            const label = cloud
-              ? (String(f.rel_path || "").split("/").pop() || "fichier")
-              : (f.name || String(f.file || "").split("/").pop() || "fichier");
-            const sz = cloud ? f.size_bytes : f.size;
-            const isAlreadyOfficial = cloud && officialR2Key && f.r2_key === officialR2Key;
-            return `
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0;border-top:1px solid rgba(148,163,184,0.18);flex-wrap:wrap;">
-                <div style="min-width:0;flex:1;">
-                  <div style="font-size:13px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(label)}</div>
-                  <div style="font-size:11.5px;color:var(--muted);">${formatBytes(sz)}${isAlreadyOfficial ? " · Officiel" : ""}</div>
-                </div>
-                <div style="display:flex;gap:6px;flex-shrink:0;flex-wrap:wrap;">
-                  ${(cloud && !isAlreadyOfficial) ? `<button type="button" class="btn sm ghost" data-cf-make-official="${idx}" title="Définir comme support officiel">⭐ Officiel</button>` : ""}
-                  <button type="button" class="btn sm ghost" data-cf-open="${idx}">▶ Lire</button>
-                  <button type="button" class="btn sm danger" data-cf-del="${idx}" title="Supprimer">🗑</button>
-                </div>
-              </div>
-            `;
-          }).join("")
-        : "";
-
-      const emptyHtml = (!officialRowHtml && !rowsHtml)
-        ? `<div style="font-size:12.5px;color:var(--muted);margin-top:8px;">Aucun fichier associé à ce cours.</div>`
-        : "";
+          `).join("")
+        : `<div style="font-size:12.5px;color:var(--muted);margin-top:8px;">Aucun fichier associé à ce cours.</div>`;
 
       const title = cloud ? "☁️ Fichiers du cours (Cloud R2)" : "📁 Fichiers associés au cours";
       const subtitle = cloud
@@ -428,78 +425,50 @@
             </div>
           </div>
           ${quota ? renderQuotaBarHtml(quota) : ""}
-          <div id="em-cloud-files-list" style="margin-top:8px;">${officialRowHtml}${rowsHtml}${emptyHtml}</div>
+          <div id="em-cloud-files-list" style="margin-top:8px;">${rowsHtml}</div>
         </div>
       `;
 
-      const officialOpenBtn = container.querySelector("[data-cf-official-open]");
-      if (officialOpenBtn && hasOfficial) {
-        officialOpenBtn.addEventListener("click", () => {
-          if (officialR2Key) {
-            openCourseFile({ r2_key: officialR2Key, rel_path: officialName, subject_slug: subjectSlug, course_id: courseId });
-          } else {
-            root.EM_COMMON?.openLibraryFile?.(officialFile, courseObj?.title, { slug: subjectSlug, courseId });
-          }
-        });
-      }
-
-      const replaceBtn = container.querySelector("[data-cf-official-replace]");
-      const replaceInput = container.querySelector("#em-cloud-replace-official-input");
-      if (replaceBtn && replaceInput) {
-        replaceBtn.addEventListener("click", () => replaceInput.click());
-        replaceInput.addEventListener("change", async () => {
-          const file = replaceInput.files?.[0];
-          if (!file) return;
-          replaceBtn.disabled = true;
-          replaceBtn.textContent = "Envoi…";
-          try {
-            const uploaded = await uploadCourseFile({ semesterId, subjectSlug, courseId, file });
-            await saveCoursePatch({
-              officialR2Key: uploaded.r2_key,
-              libraryFile: undefined,
-            });
-            notify("Support officiel remplacé ✅");
-          } catch (err) {
-            notify(`⚠️ ${err?.message || "Échec du remplacement."}`);
-          } finally {
-            replaceInput.value = "";
-            await refresh();
-          }
-        });
-      }
-
-      const removeOfficialBtn = container.querySelector("[data-cf-official-remove]");
-      if (removeOfficialBtn) {
-        removeOfficialBtn.addEventListener("click", async () => {
-          if (!confirm("Retirer ce support officiel du cours ? Le cours, tes notes, résumés et QCM seront conservés.")) return;
-          removeOfficialBtn.disabled = true;
-          try {
-            await saveCoursePatch({
-              libraryFile: undefined,
-              officialR2Key: undefined,
-            });
-            notify("Support officiel retiré (cours conservé) ✅");
-          } catch (err) {
-            notify(`⚠️ ${err?.message || "Impossible de retirer le support officiel."}`);
-          } finally {
-            await refresh();
-          }
-        });
-      }
-
-      container.querySelectorAll("[data-cf-make-official]").forEach((btn) => {
+      container.querySelectorAll("[data-cf-uni-open]").forEach((btn) => {
         btn.addEventListener("click", async () => {
-          const row = files[Number(btn.getAttribute("data-cf-make-official"))];
-          if (!row?.r2_key) return;
+          const row = unifiedRows[Number(btn.getAttribute("data-cf-uni-open"))];
+          if (!row) return;
+          try {
+            if (row.kind === "library") {
+              root.EM_COMMON?.openLibraryFile?.(row.filePath, courseObj?.title, { slug: subjectSlug, courseId });
+            } else if (row.kind === "official-r2") {
+              await openCourseFile({ r2_key: row.r2_key, rel_path: row.label, subject_slug: subjectSlug, course_id: courseId });
+            } else {
+              await openCourseFile(row.raw);
+            }
+          } catch (err) {
+            notify(`⚠️ ${err?.message || "Ouverture impossible."}`);
+          }
+        });
+      });
+
+      container.querySelectorAll("[data-cf-uni-del]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const row = unifiedRows[Number(btn.getAttribute("data-cf-uni-del"))];
+          if (!row) return;
+          if (!confirm(`Retirer « ${row.label} » de ce cours ? Le cours, tes notes, résumés et QCM seront conservés.`)) return;
           btn.disabled = true;
           try {
-            await saveCoursePatch({
-              officialR2Key: row.r2_key,
-              libraryFile: undefined,
-            });
-            notify("Fichier défini comme support officiel ⭐");
+            if (row.kind === "library") {
+              await saveCoursePatch({ libraryFile: undefined });
+            } else if (row.kind === "official-r2") {
+              await saveCoursePatch({ officialR2Key: undefined });
+            } else if (cloud) {
+              if (officialR2Key && row.raw?.r2_key === officialR2Key) {
+                await saveCoursePatch({ officialR2Key: undefined });
+              }
+              await deleteCourseFile(row.raw);
+            } else {
+              await deleteLocalCourseFile({ subjectSlug, courseId, index: row.localIndex });
+            }
+            notify("Fichier retiré 🗑");
           } catch (err) {
-            notify(`⚠️ ${err?.message || "Impossible de définir ce fichier comme officiel."}`);
+            notify(`⚠️ ${err?.message || "Suppression impossible."}`);
           } finally {
             await refresh();
           }
