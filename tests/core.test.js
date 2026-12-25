@@ -323,6 +323,11 @@ assert.equal(dateCtx.EM_DATE.daysUntil('2026-09-02'), expected);
   assert.match(coursSrc, /id="transcript-include-diagrams"/);
   assert.match(coursSrc, /src="js\/diagram-renderer\.js"/);
 
+  const lecteurSrc = fs.readFileSync('lecteur.html', 'utf8');
+  assert.match(lecteurSrc, /src="js\/diagram-renderer\.js"[\s\S]*src="js\/common\.js"/);
+  const appLecteurSrc = fs.readFileSync('js/app-lecteur.js', 'utf8');
+  assert.match(appLecteurSrc, /closest\("code, pre, \.katex, \.em-diagram, button, a, \.rag-sources"\)/);
+
   const editorSrc = fs.readFileSync('js/editor-enhanced.js', 'utf8');
   assert.match(editorSrc, /data-cmd="diagram"/);
   assert.match(editorSrc, /insertDiagramTemplate/);
