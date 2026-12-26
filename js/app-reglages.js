@@ -273,6 +273,10 @@ async function loadSettings() {
     setV("s-tts-provider", ttsCfg.provider);
     setV("s-tts-voice", ttsCfg.voice);
     setV("s-local-tts-model", ttsCfg.localModel);
+    setV("s-local-tts-http-url", ttsCfg.localHttpUrl);
+    setV("s-local-tts-http-model", ttsCfg.localHttpModel);
+    setV("s-local-tts-http-voice", ttsCfg.localHttpVoice);
+    setV("s-local-tts-http-token", ttsCfg.localHttpToken);
     setV("s-gemini-tts-model", ttsCfg.geminiModel);
     setV("s-gemini-tts-voice", ttsCfg.geminiVoice);
     setV("s-groq-tts-model", ttsCfg.groqModel);
@@ -375,6 +379,10 @@ async function saveSettings() {
       setOpt("tts_provider", "s-tts-provider", EM_VOICE.DEFAULT_TTS_PROVIDER);
       setOpt("tts_voice", "s-tts-voice", "");
       setOpt("local_tts_model", "s-local-tts-model", "");
+      setOpt("local_tts_http_url", "s-local-tts-http-url", EM_VOICE.DEFAULT_LOCAL_TTS_HTTP_URL);
+      setOpt("local_tts_http_model", "s-local-tts-http-model", EM_VOICE.DEFAULT_LOCAL_TTS_HTTP_MODEL);
+      setOpt("local_tts_http_voice", "s-local-tts-http-voice", "");
+      setOpt("local_tts_http_token", "s-local-tts-http-token", "");
       setOpt("gemini_tts_model", "s-gemini-tts-model", EM_VOICE.DEFAULT_GEMINI_TTS_MODEL);
       setOpt("gemini_tts_voice", "s-gemini-tts-voice", EM_VOICE.DEFAULT_GEMINI_TTS_VOICE);
       setOpt("groq_tts_model", "s-groq-tts-model", EM_VOICE.DEFAULT_GROQ_TTS_MODEL);
@@ -753,6 +761,23 @@ async function mount() {
     if (!window.EM_VOICE) return;
     const provider = document.getElementById("s-tts-provider")?.value || "browser";
     const voice = document.getElementById("s-tts-voice")?.value.trim() || "";
+    const testText = "Bonjour ! La synthèse vocale d'EducMaths fonctionne correctement.";
+    if (provider === "local-openai") {
+      try {
+        const audio = await EM_VOICE.synthesizeLocalOpenAiHttp({
+          text: testText,
+          baseUrl: document.getElementById("s-local-tts-http-url")?.value.trim() || EM_VOICE.DEFAULT_LOCAL_TTS_HTTP_URL,
+          model: document.getElementById("s-local-tts-http-model")?.value.trim() || EM_VOICE.DEFAULT_LOCAL_TTS_HTTP_MODEL,
+          voice: document.getElementById("s-local-tts-http-voice")?.value.trim() || voice,
+          token: document.getElementById("s-local-tts-http-token")?.value.trim() || "",
+        });
+        const played = await EM_VOICE.playBase64Audio(audio.audioBase64, audio.mimeType);
+        if (!played?.ok) EM_COMMON.toast(`⚠️ Lecture audio échouée : ${played?.error?.message || "erreur"}`, 5000);
+      } catch (err) {
+        EM_COMMON.toast(`⚠️ Test voix échoué : ${err?.message || "Mimvox/HTTP local indisponible"}`, 5000);
+      }
+      return;
+    }
     const model = provider === "local"
       ? (document.getElementById("s-local-tts-model")?.value.trim() || "")
       : provider === "gemini"
@@ -761,7 +786,7 @@ async function mount() {
           ? (document.getElementById("s-groq-tts-model")?.value.trim() || EM_VOICE.DEFAULT_GROQ_TTS_MODEL)
           : "";
     const res = await EM_VOICE.speak({
-      text: "Bonjour ! La synthèse vocale d'EducMaths fonctionne correctement.",
+      text: testText,
       lang: "fr-FR",
       provider,
       voice: voice || (provider === "gemini" ? document.getElementById("s-gemini-tts-voice")?.value.trim() : provider === "groq" ? document.getElementById("s-groq-tts-voice")?.value.trim() : ""),
@@ -784,6 +809,7 @@ async function mount() {
       parts.push(`Ollama : ${st.localAi?.ollama?.available ? `✅ (${(st.localAi.ollama.models || []).length} modèle(s))` : "arrêté"}`);
       parts.push(`LM Studio : ${st.localAi?.lmStudio?.available ? "✅" : "arrêté"}`);
       parts.push(`TTS local : ${st.tts?.localAvailable ? `✅ (${st.tts.engines.join(", ")})` : "navigateur seul"}`);
+      parts.push(`Mimvox/HTTP : ${st.tts?.httpLocal?.available ? "✅" : "arrêté"}`);
       parts.push(`ASR local : ${st.asr?.localAvailable ? `✅ (${st.asr.engines.join(", ")})` : "non installé"}`);
       vEl.textContent = parts.join(" · ");
     } catch (_) {

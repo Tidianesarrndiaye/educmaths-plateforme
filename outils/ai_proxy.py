@@ -30,6 +30,9 @@ GROQ_TTS_TIMEOUT_SEC = 60
 NVIDIA_RIVA_URI = "grpc.nvcf.nvidia.com:443"
 DEFAULT_OLLAMA_BASE_URL = "http://127.0.0.1:11434/v1"
 DEFAULT_LMSTUDIO_BASE_URL = "http://127.0.0.1:1234/v1"
+DEFAULT_LOCAL_TTS_HTTP_BASE_URL = "http://127.0.0.1:8765/v1"
+DEFAULT_LOCAL_TTS_HTTP_MODEL = "mimvox"
+LOCAL_TTS_HTTP_TIMEOUT_SEC = 60
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 _GROQ_AUDIO_FORMATS = {
@@ -483,6 +486,7 @@ def get_voice_status():
     """Détecte sans erreur les moteurs locaux IA, TTS et ASR disponibles sur la machine."""
     ollama_models = _probe_ollama_tags()
     lmstudio_models = _probe_local_openai_models(DEFAULT_LMSTUDIO_BASE_URL)
+    tts_http_models = _probe_local_openai_models(DEFAULT_LOCAL_TTS_HTTP_BASE_URL, timeout=0.6)
     piper_bin = shutil.which("piper")
     espeak_bin = shutil.which("espeak-ng") or shutil.which("espeak")
     has_sapi = sys.platform == "win32" and (shutil.which("powershell") is not None)
@@ -491,6 +495,8 @@ def get_voice_status():
     has_piper_py = _has_python_module("piper")
 
     local_tts_engines = []
+    if tts_http_models is not None:
+        local_tts_engines.append("openai-http")
     if piper_bin or has_piper_py:
         local_tts_engines.append("piper")
     if has_sapi:
@@ -524,6 +530,11 @@ def get_voice_status():
             "piperInstalled": bool(piper_bin or has_piper_py),
             "sapiAvailable": has_sapi,
             "espeakInstalled": bool(espeak_bin),
+            "httpLocal": {
+                "available": tts_http_models is not None,
+                "baseUrl": DEFAULT_LOCAL_TTS_HTTP_BASE_URL,
+                "models": tts_http_models or [],
+            },
         },
         "asr": {
             "localAvailable": len(local_asr_engines) > 0,
@@ -637,8 +648,47 @@ def _synthesize_with_espeak(text, lang="fr-FR", voice_name=""):
     return proc.stdout, "audio/wav", "espeak"
 
 
+def _synthesize_with_openai_http(text, base_url="", model="", voice_name="", auth_header="", response_format="wav", timeout=LOCAL_TTS_HTTP_TIMEOUT_SEC):
+    """Synthèse vocale HTTP locale compatible OpenAI (ex. Mimvox sur 127.0.0.1:8765/v1/audio/speech).
+    Strictement restreinte au loopback via validate_loopback_base_url (protection anti-SSRF)."""
+    clean_base = validate_loopback_base_url(base_url or DEFAULT_LOCAL_TTS_HTTP_BASE_URL)
+    clean_model = str(model or DEFAULT_LOCAL_TTS_HTTP_MODEL).strip() or DEFAULT_LOCAL_TTS_HTTP_MODEL
+    resp_fmt = str(response_format or "wav").strip().lower()
+    if resp_fmt not in ("wav", "mp3", "opus", "flac"):
+        resp_fmt = "wav"
+    payload = {
+        "model": clean_model,
+        "input": text[:4000],
+        "response_format": resp_fmt,
+    }
+    clean_voice = str(voice_name or "").strip()
+    if clean_voice:
+        payload["voice"] = clean_voice
+
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "*/*",
+        "User-Agent": "EducMaths/1.0",
+    }
+    if auth_header:
+        headers["Authorization"] = auth_header
+
+    req = urllib.request.Request(
+        f"{clean_base}/audio/speech",
+        data=json.dumps(payload).encode("utf-8"),
+        method="POST",
+        headers=headers,
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        audio_bytes = resp.read()
+        ctype = (resp.headers.get("Content-Type") or "").split(";", 1)[0].strip()
+    if not audio_bytes or len(audio_bytes) < 44:
+        raise RuntimeError("Réponse audio vide ou invalide du serveur TTS HTTP local.")
+    return audio_bytes, ctype or f"audio/{resp_fmt}", "openai-http"
+
+
 def handle_local_tts_proxy(handler, logger):
-    """Synthétise un texte en audio WAV hors ligne via Piper, Windows SAPI ou espeak-ng."""
+    """Synthétise un texte en audio hors ligne via Mimvox/HTTP OpenAI local, Piper, Windows SAPI ou espeak-ng."""
     try:
         body = handler._read_json_body()
         text = str(body.get("text") or "").strip()
@@ -647,9 +697,57 @@ def handle_local_tts_proxy(handler, logger):
         lang = str(body.get("lang") or "fr-FR").strip()
         voice = str(body.get("voice") or "").strip()
         model_path = str(body.get("model") or "").strip()
+        base_url = str(body.get("baseUrl") or "").strip()
+        response_format = str(body.get("responseFormat") or body.get("response_format") or "wav").strip().lower()
         engine = str(body.get("engine") or "auto").strip().lower()
+        if engine == "mimvox":
+            engine = "openai-http"
+        if engine == "openai-http":
+            # Validation stricte anti-SSRF avant tout appel réseau
+            base_url = validate_loopback_base_url(base_url or DEFAULT_LOCAL_TTS_HTTP_BASE_URL)
     except Exception as exc:
         handler._send_json(400, {"error": {"message": f"Requête TTS locale invalide : {exc}"}})
+        return
+
+    auth_header = (handler.headers.get("Authorization") or "").strip()
+    if engine == "openai-http":
+        try:
+            audio_bytes, mime_type, used_engine = _synthesize_with_openai_http(
+                text,
+                base_url=base_url,
+                model=model_path or DEFAULT_LOCAL_TTS_HTTP_MODEL,
+                voice_name=voice,
+                auth_header=auth_header,
+                response_format=response_format,
+            )
+        except urllib.error.HTTPError as exc:
+            status = exc.code
+            raw_err = exc.read().decode("utf-8", errors="replace")[:300]
+            if status in (401, 403):
+                msg = "Authentification refusée par le serveur TTS local (vérifie le token API Mimvox)."
+            elif status == 404:
+                msg = f"Endpoint /audio/speech introuvable sur {base_url}."
+            else:
+                msg = f"Serveur TTS HTTP local HTTP {status} : {raw_err}"
+            handler._send_json(status if 400 <= status < 600 else 502, {"error": {"message": msg}})
+            return
+        except Exception as exc:
+            logger.warning(f"{handler.address_string()} - [handle_local_tts_proxy] TTS HTTP local inaccessible ({base_url}) : {exc}")
+            handler._send_json(502, {
+                "error": {
+                    "message": (
+                        f"Serveur TTS HTTP local injoignable sur {base_url} "
+                        "(active Settings → API dans Mimvox, voir docs/modeles-locaux.md)."
+                    )
+                }
+            })
+            return
+        handler._send_json(200, {
+            "ok": True,
+            "engine": used_engine,
+            "mimeType": mime_type,
+            "audioBase64": base64.b64encode(audio_bytes).decode("ascii"),
+        })
         return
 
     order = ["piper", "sapi", "espeak"] if engine == "auto" else [engine]
