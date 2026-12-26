@@ -11,6 +11,8 @@
 
 (function (global) {
   const DEFAULT_TTS_PROVIDER = "browser";
+  const DEFAULT_LOCAL_TTS_HTTP_URL = "http://127.0.0.1:8765/v1";
+  const DEFAULT_LOCAL_TTS_HTTP_MODEL = "mimvox";
   const DEFAULT_GEMINI_TTS_MODEL = "gemini-2.5-flash-preview-tts";
   const DEFAULT_GEMINI_TTS_VOICE = "Kore";
   const DEFAULT_GROQ_TTS_MODEL = "canopylabs/orpheus-v1-english";
@@ -23,6 +25,7 @@
   const TTS_PROVIDERS = [
     { id: "browser", label: "Navigateur (SpeechSynthesis — gratuit, hors ligne)" },
     { id: "local", label: "Local serveur (Piper / Windows SAPI / espeak-ng)" },
+    { id: "local-openai", label: "HTTP local OpenAI — Mimvox / Kokoro (127.0.0.1)" },
     { id: "gemini", label: "Gemini TTS (API Google)" },
     { id: "groq", label: "Groq TTS (Orpheus via serveur local)" },
   ];
@@ -277,11 +280,27 @@
     const provider = (await EM_DB.getSetting("tts_provider", DEFAULT_TTS_PROVIDER)) || DEFAULT_TTS_PROVIDER;
     const voice = String((await EM_DB.getSetting("tts_voice", "")) || "").trim();
     const localModel = String((await EM_DB.getSetting("local_tts_model", "")) || "").trim();
+    const localHttpUrl = String((await EM_DB.getSetting("local_tts_http_url", DEFAULT_LOCAL_TTS_HTTP_URL)) || DEFAULT_LOCAL_TTS_HTTP_URL).trim();
+    const localHttpModel = String((await EM_DB.getSetting("local_tts_http_model", DEFAULT_LOCAL_TTS_HTTP_MODEL)) || DEFAULT_LOCAL_TTS_HTTP_MODEL).trim();
+    const localHttpVoice = String((await EM_DB.getSetting("local_tts_http_voice", "")) || "").trim();
+    const localHttpToken = String((await EM_DB.getSetting("local_tts_http_token", "")) || "").trim();
     const geminiModel = String((await EM_DB.getSetting("gemini_tts_model", DEFAULT_GEMINI_TTS_MODEL)) || DEFAULT_GEMINI_TTS_MODEL).trim();
     const geminiVoice = String((await EM_DB.getSetting("gemini_tts_voice", DEFAULT_GEMINI_TTS_VOICE)) || DEFAULT_GEMINI_TTS_VOICE).trim();
     const groqModel = String((await EM_DB.getSetting("groq_tts_model", DEFAULT_GROQ_TTS_MODEL)) || DEFAULT_GROQ_TTS_MODEL).trim();
     const groqVoice = String((await EM_DB.getSetting("groq_tts_voice", DEFAULT_GROQ_TTS_VOICE)) || DEFAULT_GROQ_TTS_VOICE).trim();
-    return { provider, voice, localModel, geminiModel, geminiVoice, groqModel, groqVoice };
+    return {
+      provider,
+      voice,
+      localModel,
+      localHttpUrl,
+      localHttpModel,
+      localHttpVoice,
+      localHttpToken,
+      geminiModel,
+      geminiVoice,
+      groqModel,
+      groqVoice,
+    };
   }
 
   async function getS2SSettings() {
@@ -303,6 +322,35 @@
       throw new Error(data?.error?.message || `TTS local indisponible (HTTP ${res.status})`);
     }
     return { audioBase64: data.audioBase64, mimeType: data.mimeType || "audio/wav", engine: data.engine || "local" };
+  }
+
+  async function synthesizeLocalOpenAiHttp({
+    text,
+    baseUrl = DEFAULT_LOCAL_TTS_HTTP_URL,
+    model = DEFAULT_LOCAL_TTS_HTTP_MODEL,
+    voice = "",
+    token = "",
+  }) {
+    const headers = { "content-type": "application/json" };
+    if (token && String(token).trim()) {
+      headers.authorization = `Bearer ${String(token).trim()}`;
+    }
+    const res = await fetch("/api/tts/local", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        engine: "openai-http",
+        baseUrl: String(baseUrl || DEFAULT_LOCAL_TTS_HTTP_URL).trim(),
+        model: String(model || DEFAULT_LOCAL_TTS_HTTP_MODEL).trim(),
+        voice: String(voice || "").trim(),
+        text,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.audioBase64) {
+      throw new Error(data?.error?.message || `TTS HTTP local indisponible (HTTP ${res.status})`);
+    }
+    return { audioBase64: data.audioBase64, mimeType: data.mimeType || "audio/wav", engine: data.engine || "openai-http" };
   }
 
   async function synthesizeGemini({ text, model = DEFAULT_GEMINI_TTS_MODEL, voiceName = DEFAULT_GEMINI_TTS_VOICE }) {
@@ -405,6 +453,14 @@
           lang,
           voice: voice ?? cfg.voice,
           model: model ?? cfg.localModel,
+        });
+      } else if (chosen === "local-openai") {
+        audio = await synthesizeLocalOpenAiHttp({
+          text: cleanText,
+          baseUrl: cfg.localHttpUrl,
+          model: model || cfg.localHttpModel,
+          voice: voice || cfg.localHttpVoice || cfg.voice,
+          token: cfg.localHttpToken,
         });
       } else if (chosen === "gemini") {
         audio = await synthesizeGemini({
@@ -577,6 +633,8 @@
     S2S_PROVIDERS,
     GEMINI_VOICES,
     DEFAULT_TTS_PROVIDER,
+    DEFAULT_LOCAL_TTS_HTTP_URL,
+    DEFAULT_LOCAL_TTS_HTTP_MODEL,
     DEFAULT_GEMINI_TTS_MODEL,
     DEFAULT_GEMINI_TTS_VOICE,
     DEFAULT_GROQ_TTS_MODEL,
@@ -596,6 +654,7 @@
     getTtsSettings,
     getS2SSettings,
     synthesizeLocal,
+    synthesizeLocalOpenAiHttp,
     synthesizeGemini,
     synthesizeGroq,
     playBase64Audio,

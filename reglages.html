@@ -266,6 +266,7 @@
           <select id="s-tts-provider">
             <option value="browser">Navigateur (SpeechSynthesis — gratuit, hors ligne)</option>
             <option value="local">Local serveur (Piper / Windows SAPI / espeak-ng)</option>
+            <option value="local-openai">HTTP local OpenAI — Mimvox / Kokoro (127.0.0.1)</option>
             <option value="gemini">Gemini TTS (API Google)</option>
             <option value="groq">Groq TTS (Orpheus via serveur local)</option>
           </select>
@@ -280,6 +281,22 @@
         <div class="field">
           <label class="field-label" for="s-local-tts-model">Modèle Piper local (.onnx, optionnel)</label>
           <input type="text" id="s-local-tts-model" placeholder="Ex. C:\piper\fr_FR-siwis-medium.onnx" />
+        </div>
+        <div class="field">
+          <label class="field-label" for="s-local-tts-http-url">URL TTS HTTP local (Mimvox / Kokoro)</label>
+          <input type="text" id="s-local-tts-http-url" placeholder="http://127.0.0.1:8765/v1" />
+        </div>
+        <div class="field">
+          <label class="field-label" for="s-local-tts-http-model">Modèle TTS HTTP local</label>
+          <input type="text" id="s-local-tts-http-model" placeholder="mimvox" />
+        </div>
+        <div class="field">
+          <label class="field-label" for="s-local-tts-http-voice">Voix TTS HTTP local (ex. nom cloné)</label>
+          <input type="text" id="s-local-tts-http-voice" placeholder="Ex. My voice" />
+        </div>
+        <div class="field">
+          <label class="field-label" for="s-local-tts-http-token">Token API TTS HTTP local (optionnel)</label>
+          <input type="password" id="s-local-tts-http-token" placeholder="Laisse vide si désactivé dans Mimvox" autocomplete="off" />
         </div>
         <div class="field">
           <label class="field-label" for="s-oral-asr-engine">Micro par défaut (interrogation orale)</label>

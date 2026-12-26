@@ -196,6 +196,9 @@ async function run() {
   assert.equal(noTts.ok, false);
   const skipped = await voiceCtx.speak({ text: 'Test', provider: 'none' });
   assert.equal(skipped.skipped, true);
+  assert.ok(voiceCtx.TTS_PROVIDERS.some((p) => p.id === 'local-openai'));
+  assert.equal(voiceCtx.DEFAULT_LOCAL_TTS_HTTP_URL, 'http://127.0.0.1:8765/v1');
+  assert.equal(voiceCtx.DEFAULT_LOCAL_TTS_HTTP_MODEL, 'mimvox');
 
   // Parseurs interrogation orale (js/cours-oral.js)
   const oral = loadScript('js/cours-oral.js').window.EM_COURS_ORAL;

@@ -129,6 +129,20 @@ Dans **Réglages → Modèles vocaux**, choisis :
   1. **Piper** (ex. binaire `piper` sur le `PATH` + chemin d’un modèle `.onnx` renseigné dans *Modèle Piper local*).
   2. **Windows SAPI (`System.Speech.Synthesis`)** : disponible nativement sous Windows, aucune installation supplémentaire.
   3. **espeak-ng / espeak** (si installé sur le `PATH`).
+- **HTTP local compatible OpenAI — Mimvox / Kokoro (`local-openai`)** :
+  - Relaie `POST /api/tts/local` (`engine: "openai-http"`) vers `<URL>/audio/speech` — **strictement limité à `127.0.0.1`, `localhost` et `::1`** (protection anti-SSRF dans `outils/ai_proxy.py`).
+  - Configuration par défaut compatible **Mimvox** : URL `http://127.0.0.1:8765/v1`, modèle `mimvox`, voix optionnelle (ex. nom de ta voix clonée), et token API optionnel (transmis en `Authorization: Bearer …` si activé dans Mimvox → **Settings → API**).
+  - **Vérifier** :
+    ```powershell
+    Test-Path "$env:LOCALAPPDATA\Programs\Mimvox\mimvox.exe"
+    Invoke-RestMethod http://127.0.0.1:8765/v1/models
+    ```
+  - **Désactiver** : repasser *Synthèse vocale (TTS)* sur `Navigateur` (ou couper l’API dans **Mimvox → Settings → API**).
+  - **Désinstaller Mimvox (si besoin)** :
+    ```powershell
+    & "$env:LOCALAPPDATA\Programs\Mimvox\unins000.exe"
+    ```
+  - **Réactiver / réinstaller** : réinstaller `mimvox_<version>_x64-setup.exe` depuis les releases GitHub `tarpetos/mimvox`, réactiver l’API dans Mimvox et sélectionner `HTTP local OpenAI — Mimvox / Kokoro (127.0.0.1)` dans **Réglages**.
 - **Gemini TTS** (`gemini-2.5-flash-preview-tts`) : utilise ta clé API Gemini existante (retour PCM 24 kHz converti automatiquement en WAV).
 - **Groq TTS** (`canopylabs/orpheus-v1-english` via `POST /api/groq/tts`) : utilise ta clé API Groq existante.
 

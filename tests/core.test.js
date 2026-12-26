@@ -437,7 +437,7 @@ assert.equal(dateCtx.EM_DATE.daysUntil('2026-09-02'), expected);
   const formSlice = reglagesSrc.slice(formStart, formEnd);
   const pwdOutside = (reglagesSrc.match(/type="password"/g) || []).length - (formSlice.match(/type="password"/g) || []).length;
   assert.equal(pwdOutside, 0, 'all password inputs in reglages.html must be inside settings-form');
-  assert.equal((formSlice.match(/type="password"/g) || []).length, 5);
+  assert.equal((formSlice.match(/type="password"/g) || []).length, 6);
   assert.match(formSlice, /id="save-settings-btn" type="button"/);
 }
 
