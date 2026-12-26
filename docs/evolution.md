@@ -18,6 +18,7 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
 | `P1` | Prioritaire (impact fort sur le quotidien ou suite logique immédiate) |
 | `P2` | Utile (confort, révision ou productivité) |
 | `P3` | Exploration (confort avancé ou amélioration progressive) |
+| `Personnalisation` | Idées à forte valeur ajoutée / spécifiques à un déploiement établissement ou commercial (activables selon l’installation, non prioritaires pour le cœur produit) |
 
 ---
 
@@ -53,6 +54,9 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
 | `EV-24` | Diagrammes UML (`mermaid`) dans le lecteur, les notes et les retours/mises en forme IA ([étude détaillée](diagrammes-uml-graphiques.md)) | `Livré` | `P2` | `js/diagram-renderer.js`, `js/common.js`, `js/editor-enhanced.js`, `css/markdown.css`, `css/pages.css`, `js/export-doc.js`, `js/app-cours.js`, `vendor/mermaid/` |
 | `EV-25` | Mode dossier local dans le navigateur (sans compte, `showDirectoryPicker`) & mode hybride Cloud + Local | `À l'étude` | `P3` | `js/db.js`, `js/cloud-adapter.js`, `js/cloud-files.js` |
 | `EV-26` | Application bureau installable (Tauri) autour du frontend HTML/JS/CSS existant | `À l'étude` | `P3` | Packaging desktop (`src-tauri/`), accès disque natif, multi-OS |
+| `EV-27` | RAG v2 : dédoublonnage/fusion des extraits, diversité MMR, chunking parent-enfant et reranking | `À l'étude` | `P1` | `outils/rag_index.py`, `js/rag-client.js`, `js/app-assistant.js`, `js/context-chat.js` |
+| `EV-28` | Optimisation stockage Cloud (`halfvec`, images notes R2), purge RAG des semestres archivés & archive `.zip` de semestre réimportable | `Livré` | `P2` | `supabase/migrations/`, `js/db.js`, `js/cloud-files.js`, `js/semester-archive.js`, `js/app-reglages.js` |
+| `EV-29` | Déploiement école : bibliothèque commune de promo (admin + RAG partagé) & connecteurs de stockage établissement (ex. OneDrive / Microsoft 365) | `À l'étude` | `Personnalisation` | `supabase/migrations/`, `js/cloud-adapter.js`, `js/cloud-files.js`, `api/` |
 
 > [!NOTE]
 > `EV-15` à `EV-20` forment une **boucle d'apprentissage actif** complémentaire de `EV-03` (priorisation) et `EV-13` (RAG) : mesurer (`EV-19`), diagnostiquer (`EV-16`), ancrer (`EV-15`), réciter (`EV-17`) et guider (`EV-20`). `EV-21` prolonge les pistes locales `EV-07` et `EV-14`.
@@ -287,6 +291,31 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
 - **Phase ultérieure (en attente)** : Graphiques quantitatifs Chart.js (` ```chart `), traceur mathématique (` ```plot `), rendu `.md` dans `lecteur.html` et correction IA sur erreur de syntaxe.
 - **Critères de validation** : Fonctionnement 100 % hors ligne sans CDN, saisie manuelle + aperçu fonctionnels, repli lisible sur erreur Mermaid, impression PDF/mode clair/sombre validés, aucune régression sécurité XSS ni sur les pages sans diagramme.
 
+### `EV-27` — RAG v2 : dédoublonnage/fusion des extraits, diversité MMR, chunking parent-enfant et reranking
+- **Statut** : `À l'étude` · **Priorité** : `P1`
+- **Contexte / besoin** : Dans le moteur RAG actuel (`EV-13`, `outils/rag_index.py` et `js/rag-client.js`), plusieurs sources identiques peuvent apparaître dans une même réponse (ex. deux badges `[1]` et `[5]` pointant tous deux vers `TD3_Elements de correction (p. 1)`). Cela provient de trois limites :
+  1. `extract_pdf_chunks` découpe chaque page PDF en chunks de `1000` caractères (`CHUNK_OVERLAP_CHARS = 150`) partageant le même `page` et le même `sourceLabel` (`Matière — Titre (p. N)`).
+  2. `search_rag` applique un plafond par document (`max_per_doc = 4` en mono-matière) sans dédoublonnage par `(rel_path, page)`, sans fusion des chunks adjacents et sans pénalité de redondance entre extraits similaires.
+  3. `renderSourcesElement` affiche un badge par chunk récupéré sans regroupement par source ni filtrage des passages faiblement pertinents en fin de `top_k`.
+- **Objectif** : Éliminer les sources répétées, augmenter la diversité et la précision des passages transmis au LLM (équilibrer cours, TD et corrections), et éviter de couper les énoncés ou démonstrations en deux.
+- **Pistes techniques** :
+  - **Lot 1 — Dédoublonnage, fusion & diversité (prioritaire, 100 % local)** :
+    - Fusionner les chunks d’une même `(rel_path, page)` ou les `chunk_index` adjacents (en retirant le chevauchement de 150 caractères) avant la sélection `top_k` dans `outils/rag_index.py`.
+    - Sélectionner les passages via **MMR** (*Maximal Marginal Relevance*) en réutilisant les vecteurs normalisés déjà en cache SQLite (`embeddings`), avec repli lexical en mode BM25 pur.
+    - Introduire un **seuil de pertinence relatif** au meilleur score pour ne pas forcer le remplissage de `top_k = 8` avec des passages hors sujet.
+    - Nettoyer `_FR_STOPWORDS` (retirer les termes métier scientifiques comme `formule`, `definition`, `valeur`, `force`) et pondérer `doc_kind` selon l’intention (`cours`/`resume` pour les notions, `td`/`correction` pour les exercices).
+    - Côté UI (`js/rag-client.js`), garantir une correspondance 1-to-1 propre entre `[Source N]` dans le prompt et les badges affichés (ou regrouper par document/pages).
+  - **Lot 2 — Chunking *Small-to-Big* (Parent-Child) & titres PDF** :
+    - Indexer des chunks plus fins (~400–600 car.) pour la précision de recherche tout en renvoyant au LLM la section/page parente (ou fenêtre `chunk_index ± 1`) dédoublonnée.
+    - Extraire les titres de sections et numéros d’exercices des PDF au lieu du libellé générique `Page N`.
+  - **Lot 3 — Réécriture multi-tours & Reranking** :
+    - Reformuler automatiquement la requête RAG à partir des derniers échanges dans `js/app-assistant.js` et `js/context-chat.js` pour les questions de suivi (*« et pour la question 3 ? »*).
+    - Ajouter un **reranker** optionnel (cross-encoder local via Ollama/ONNX, ex. `bge-reranker-v2-m3`) sur les 20–25 meilleurs candidats hybrides pour retenir le top 5 final.
+- **Critères de validation** :
+  - Aucun doublon `(rel_path, page)` dans `search_rag` ni dans les badges `renderSourcesElement`.
+  - Tests unitaires Python (`tests/test_rag_index.py`) couvrant la fusion de chunks d’une même page, la diversité MMR, le seuil adaptatif et le nettoyage des stopwords.
+  - Tests JS (`tests/assistant-rag.test.js`) sur l’alignement `[Source N]` / badges UI, et petit jeu d’évaluation local (15–20 questions réelles de cours) mesurant Recall@K et taux de doublons avant/après.
+
 ---
 
 ### `EV-25` — Mode dossier local dans le navigateur (sans compte) & mode hybride Cloud + Local
@@ -307,6 +336,27 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
   - Intégration **Tauri** (~5–10 Mo) autour des pages statiques actuelles, en remplaçant progressivement les appels à `outils/serveur.py` par des commandes natives Rust pour la lecture/écriture de fichiers.
   - Option future : embarquer un moteur de recherche local (SQLite FTS5) et garder la compatibilité avec le format de sauvegarde JSON / Cloud `EV-11`.
 - **Critères de validation** : Installation autonome sans Python sur Windows/macOS/Linux, ouverture native des dossiers locaux et synchronisation optionnelle avec un compte Cloud.
+
+### `EV-28` — Optimisation stockage Cloud (`halfvec`, images notes R2), purge RAG & archive `.zip` de semestre
+- **Statut** : `Livré` · **Priorité** : `P2`
+- **Contexte / besoin** : Sur le plan gratuit Supabase (500 Mo Postgres partagés entre tous les utilisateurs), les notes/résumés JSON pèsent très peu (~1–2 Mo/étudiant/semestre), tandis que les deux vrais facteurs de saturation sont les vecteurs `rag_chunks` (`vector(768)` + index HNSW) et les images intégrées en base64 dans `progress.cloudNotes`.
+- **Objectif** : Tenir confortablement une vingtaine d’utilisateurs (et plus) sur le socle cloud gratuit, et faciliter le passage d’un semestre à l’autre (ou le partage vers la promotion suivante) via une archive `.zip` organisée et réimportable.
+- **Pistes techniques** :
+  - **Images de notes vers R2** : remplacer l’encodage `data:` base64 de `EM_DB.uploadCourseNoteImage` en mode cloud par un upload direct vers Cloudflare R2 (`courses/<slug>/<course_id>/assets/...`).
+  - **Compression RAG `halfvec(768)`** : migrer `rag_chunks.embedding` de `vector(768)` (FP32) vers `halfvec(768)` (FP16, `pgvector >= 0.7`), divisant par ~2 la taille des vecteurs et de l’index HNSW sans perte perceptible de qualité de recherche.
+  - **Purge RAG des semestres archivés** : à l’archivage d’un semestre, proposer de supprimer ses lignes `rag_chunks` dans Postgres tout en conservant les fichiers dans R2 et l’export `.zip`.
+  - **Archive `.zip` de semestre organisée & réimportable** : exporter `<Semestre>/<Matière>/{cours/<Cours>/, td-tp/<TD>/, examens/<Examen>/, complements/<Complément>/}` (supports R2/locaux + notes `.md` + résumés `.md` + métadonnées JSON) et permettre son réimport direct dans le cloud pour les promotions suivantes.
+- **Critères de validation** : Aucune image base64 dans `app_records` en mode cloud, division par ~2 de la taille de `rag_chunks` vérifiée en SQL, et export/réimport `.zip` sans perte.
+
+### `EV-29` — Déploiement école : bibliothèque commune de promo (admin + RAG partagé) & stockage établissement (OneDrive / Microsoft 365)
+- **Statut** : `À l'étude` · **Priorité** : `Personnalisation`
+- **Contexte / besoin** : Pour un déploiement multi-utilisateurs au sein d’une école ou en offre commerciale (à la manière d’une plateforme pédagogique type Edunao), tous les étudiants d’une même promotion suivent en grande partie les mêmes cours officiels. Dupliquer ces mêmes supports et leur index RAG dans un cloud commun n’a pas de sens, et de nombreuses écoles fournissent déjà des espaces de stockage importants à leurs élèves (ex. Microsoft 365 / OneDrive ~100 Go par étudiant).
+- **Objectif** : Rendre configurable, selon l’installation, la séparation entre un **socle commun de promo** (publié par un administrateur) et l’**espace personnel** de chaque étudiant, avec possibilité d’utiliser le stockage déjà fourni par l’établissement.
+- **Pistes techniques** :
+  - **Bibliothèque commune de promo (option configurable)** : espace administrateur permettant de publier les matières, supports officiels et leurs `rag_chunks` partagés (lecture seule pour tous les inscrits de la promo), chaque étudiant conservant la liberté d’ajouter, masquer ou personnaliser ses propres cours, notes et fichiers par-dessus.
+  - **Connecteurs de stockage établissement** : étudier l’intégration OAuth/API **OneDrive / Microsoft Graph** (ou Google Drive) en alternative à Cloudflare R2 pour déléguer les fichiers personnels et supports lourds au quota déjà payé par l’école.
+  - **Configuration par déploiement** : piloter l’activation (solo vs promo partagée, R2 vs OneDrive) via configuration d’instance sans alourdir la version personnelle de base.
+- **Critères de validation** : Isolation stricte entre données communes (lecture seule étudiant) et données personnelles (RLS), zéro duplication inutile de supports/vecteurs communs en mode promo, et compatibilité totale avec le mode individuel existant.
 
 ---
 

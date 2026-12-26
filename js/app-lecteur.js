@@ -661,7 +661,7 @@ function linkifyCitationsInElement(container) {
     acceptNode(node) {
       const parent = node.parentElement;
       if (!parent) return NodeFilter.FILTER_REJECT;
-      if (parent.closest("code, pre, .katex, button, a, .rag-sources")) return NodeFilter.FILTER_REJECT;
+      if (parent.closest("code, pre, .katex, .em-diagram, button, a, .rag-sources")) return NodeFilter.FILTER_REJECT;
       return NodeFilter.FILTER_ACCEPT;
     },
   });

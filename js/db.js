@@ -1544,18 +1544,16 @@ async function deleteCourseNote(slug, courseId, name) {
 }
 async function uploadCourseNoteImage(slug, courseId, file) {
   if (await isCloudBackendActive()) {
-    const maxBytes = 2 * 1024 * 1024;
-    if ((file?.size || 0) > maxBytes) {
-      throw new Error("En mode cloud, les images intégrées aux notes sont limitées à 2 Mo.");
+    if (typeof window !== "undefined" && typeof window.EM_CLOUD_FILES?.uploadNoteImage === "function") {
+      const semId = getActiveSemesterId() || DEFAULT_SEMESTER_ID;
+      return window.EM_CLOUD_FILES.uploadNoteImage({
+        semesterId: semId,
+        subjectSlug: slug,
+        courseId,
+        file,
+      });
     }
-    const mime = file?.type || "image/png";
-    const dataBase64 = await fileToBase64(file);
-    return {
-      ok: true,
-      url: `data:${mime};base64,${dataBase64}`,
-      name: file?.name || "image.png",
-      size: file?.size || 0,
-    };
+    throw new Error("Stockage Cloudflare R2 requis pour ajouter des images dans les notes cloud.");
   }
   const dataBase64 = await fileToBase64(file);
   const res = await fetchLocalServer("/api/notes/upload-image", {

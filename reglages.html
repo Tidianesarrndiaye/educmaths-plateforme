@@ -375,7 +375,13 @@
             Crée, active, modifie ou archive tes semestres et années académiques sans perdre les données précédentes.
           </p>
         </div>
-        <button class="btn sm primary" id="ws-new-semester-btn" type="button">＋ Nouveau semestre / cycle</button>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <label class="btn sm" style="cursor:pointer;" title="Importer une archive de semestre (.zip) organisée et la charger dans l’espace actif">
+            📦 Importer archive .zip
+            <input type="file" id="ws-import-archive-input" accept=".zip" style="display:none;" />
+          </label>
+          <button class="btn sm primary" id="ws-new-semester-btn" type="button">＋ Nouveau semestre / cycle</button>
+        </div>
       </div>
       <div id="ws-semesters-list" class="workspace-list"></div>
 
@@ -477,6 +483,7 @@
       <div style="display:flex; gap:8px; flex-wrap:wrap;">
         <button class="btn primary sm" id="rag-reindex-btn" type="button">↻ Réindexer les fichiers</button>
         <button class="btn sm" id="rag-embed-btn" data-local-only="true" type="button">✨ Calculer les embeddings manquants</button>
+        <button class="btn sm" id="cloud-migrate-note-images-btn" data-cloud-only="true" style="display:none;" type="button" title="Déplacer les anciennes images base64 des notes vers Cloudflare R2 (r2://)">🖼 Migrer images notes → R2</button>
       </div>
       </div>
 
@@ -529,6 +536,7 @@
 <script src="js/common.js"></script>
 <script src="js/router.js"></script>
 <script src="js/global-search.js"></script>
+<script src="js/semester-archive.js"></script>
 <script src="js/rag-client.js"></script>
 <script src="js/context-chat.js"></script>
 <script src="js/app-reglages.js"></script>
