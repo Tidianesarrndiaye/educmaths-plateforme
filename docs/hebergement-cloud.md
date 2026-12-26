@@ -122,25 +122,60 @@ Remove-Item .env.cloud.local -ErrorAction SilentlyContinue
 ## 6. Vérifier, désactiver ou réactiver le mode cloud
 
 ### Vérifier
+
 ```powershell
-# Vérifier le résumé des fichiers à migrer
+# 1. Local → Cloud (simulation : résumé des fichiers à migrer)
 python outils/migrer_vers_cloud.py --source-dir C:\Users\tidia\Desktop\2A\educmathsplateforme-main
 
-# Vérifier les tests cloud (JS + Python)
+# 2. Cloud → Local (simulation : voir aussi la section 5 pour les options --apply / --mode replace)
+python outils/importer_depuis_cloud.py --target-dir C:\Users\tidia\Desktop\2A\educmathsplateforme-main --zip C:\chemin\vers\educmaths-archive-s7-2026-2027.zip --semester-id s7-2026-2027
+# Variante hors-ligne (archive .zip seule) :
+python outils/importer_depuis_cloud.py --target-dir C:\Users\tidia\Desktop\2A\educmathsplateforme-main --zip C:\chemin\vers\educmaths-archive-s7-2026-2027.zip
+
+# 3. État réel du déploiement Vercel (doit renvoyer enabled: true ou false)
+Invoke-RestMethod "https://<ton-domaine-production>.vercel.app/api/public-config" | ConvertTo-Json
+
+# 4. Tests automatisés cloud (JS + Python)
 node tests/cloud-adapter.test.js
 python -m unittest tests/test_migrer_vers_cloud.py tests/test_importer_depuis_cloud.py
 ```
 
 ### Désactiver temporairement l’accès cloud
-- Dans **Vercel**, passer `EDUC_MATHS_CLOUD_MODE=false` (ou supprimer les variables `SUPABASE_*` / `R2_*`) et redéployer.
-- Ou dans **Supabase**, retirer l’email de `public.allowed_users` :
-  ```sql
-  delete from public.allowed_users where lower(email) = 'ton.email@exemple.com';
-  ```
+
+Trois niveaux possibles selon le comportement souhaité :
+
+1. **Désactiver le mode cloud côté Vercel (`EDUC_MATHS_CLOUD_MODE=false`)** :
+   - Passer `EDUC_MATHS_CLOUD_MODE=false` (accepte aussi `0`, `off` ou `no`) dans **Vercel → Project Settings → Environment Variables**, puis **redéployer** (un changement de variable ne s’applique jamais rétroactivement à un déploiement déjà créé, et une ancienne URL de preview conserve ses anciennes variables).
+   - **Comportement attendu** : `/api/public-config` renvoie `enabled: false` et `r2Enabled: false` (même si `SUPABASE_*` et `R2_*` sont encore définies), et `/api/r2-presign` renvoie HTTP `503`. Le site Vercel reste accessible comme frontend statique **sans connexion cloud** (plus d’écran de connexion Supabase, plus d’accès aux fichiers R2, aucune synchro vers Supabase) et se replie uniquement sur **IndexedDB local du navigateur** (il ne se connecte jamais au serveur Python `127.0.0.1` de ton PC).
+2. **Couper l’accès aux données immédiatement, sans redéployer (côté Supabase)** — *recommandé pour un blocage instantané et réversible* :
+   ```sql
+   update public.allowed_users
+   set is_active = false
+   where lower(email) = 'ton.email@exemple.com';
+   ```
+   (Pour supprimer définitivement la ligne : `delete from public.allowed_users where lower(email) = 'ton.email@exemple.com';`.)
+   Attention : la session JWT existante peut rester en cache côté client jusqu’à expiration/revalidation, mais les appels RLS (`app_records`, `library_files`) et `/api/r2-presign` sont immédiatement refusés.
+3. **Empêcher totalement l’affichage du site Vercel** :
+   - Activer **Vercel Authentication / Deployment Protection** ou mettre le projet en **Pause** dans **Vercel → Project Settings**.
+
+> [!NOTE]
+> La version locale (`http://127.0.0.1:8743` / `8744` + SQLite) n’est jamais affectée par ces réglages : le mode cloud y est automatiquement inactif.
 
 ### Réactiver
-- Remettre `EDUC_MATHS_CLOUD_MODE=true` dans Vercel et/ou réinsérer l’email dans `public.allowed_users` :
+
+- **Vercel** : remettre `EDUC_MATHS_CLOUD_MODE=true` dans **Environment Variables** puis **redéployer** (et lever la pause / protection éventuelle).
+- **Supabase** : réactiver le compte :
   ```sql
-  insert into public.allowed_users (email, role, note)
-  values ('ton.email@exemple.com', 'owner', 'Compte propriétaire');
+  update public.allowed_users
+  set is_active = true
+  where lower(email) = 'ton.email@exemple.com';
+  ```
+  (Ou le réinsérer s’il avait été supprimé :)
+  ```sql
+  insert into public.allowed_users (email, role, note, is_active)
+  values ('ton.email@exemple.com', 'owner', 'Compte propriétaire', true);
+  ```
+- **Vérifier après réactivation** :
+  ```powershell
+  Invoke-RestMethod "https://<ton-domaine-production>.vercel.app/api/public-config" | ConvertTo-Json
   ```

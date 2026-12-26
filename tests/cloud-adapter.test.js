@@ -63,6 +63,64 @@ const delUrl = r2Presign.buildPresignedR2Url({
 });
 assert.ok(delUrl.includes("X-Amz-Signature="), "URL signée DELETE valide");
 
+// 1c. Test du kill-switch EDUC_MATHS_CLOUD_MODE (api/public-config.js et api/r2-presign.js)
+const publicConfig = require("../api/public-config");
+{
+  const savedEnv = { ...process.env };
+  function callHandler(handler, req) {
+    let statusCode = 200;
+    let payload = null;
+    const res = {
+      status(code) { statusCode = code; return this; },
+      json(body) { payload = body; return this; },
+    };
+    const maybePromise = handler(req, res);
+    return Promise.resolve(maybePromise).then(() => ({ statusCode, payload }));
+  }
+
+  process.env.SUPABASE_URL = "https://supa.example.com/";
+  process.env.SUPABASE_ANON_KEY = "anon-key";
+  process.env.R2_ACCOUNT_ID = "acc123";
+  process.env.R2_ACCESS_KEY_ID = "key";
+  process.env.R2_SECRET_ACCESS_KEY = "secret";
+  process.env.R2_BUCKET_NAME = "bucket";
+
+  (async () => {
+    try {
+      for (const offValue of ["false", "FALSE", "0", "off", "no"]) {
+        process.env.EDUC_MATHS_CLOUD_MODE = offValue;
+        const cfgOff = await callHandler(publicConfig, { method: "GET" });
+        assert.strictEqual(cfgOff.statusCode, 200);
+        assert.strictEqual(cfgOff.payload.enabled, false, `EDUC_MATHS_CLOUD_MODE=${offValue} doit désactiver le mode cloud même si SUPABASE_* est défini`);
+        assert.strictEqual(cfgOff.payload.supabaseUrl, "", "Ne doit pas exposer supabaseUrl quand désactivé");
+        assert.strictEqual(cfgOff.payload.supabaseAnonKey, "", "Ne doit pas exposer supabaseAnonKey quand désactivé");
+        assert.strictEqual(cfgOff.payload.r2Enabled, false, "r2Enabled doit être false quand le mode cloud est désactivé");
+
+        const presignOff = await callHandler(r2Presign, { method: "POST", headers: {}, body: { key: "users/u/a.pdf", operation: "get" } });
+        assert.strictEqual(presignOff.statusCode, 503, `r2-presign doit refuser avec 503 quand EDUC_MATHS_CLOUD_MODE=${offValue}`);
+      }
+
+      process.env.EDUC_MATHS_CLOUD_MODE = "true";
+      const cfgOn = await callHandler(publicConfig, { method: "GET" });
+      assert.strictEqual(cfgOn.payload.enabled, true, "EDUC_MATHS_CLOUD_MODE=true doit activer le mode cloud");
+      assert.strictEqual(cfgOn.payload.supabaseUrl, "https://supa.example.com");
+      assert.strictEqual(cfgOn.payload.r2Enabled, true);
+
+      delete process.env.EDUC_MATHS_CLOUD_MODE;
+      const cfgDefault = await callHandler(publicConfig, { method: "GET" });
+      assert.strictEqual(cfgDefault.payload.enabled, true, "Sans EDUC_MATHS_CLOUD_MODE, SUPABASE_* présent conserve l'activation par défaut");
+    } finally {
+      for (const key of Object.keys(process.env)) {
+        if (!(key in savedEnv)) delete process.env[key];
+      }
+      Object.assign(process.env, savedEnv);
+    }
+  })().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}
+
 // 2. Test du mapping stores <-> app_records dans js/cloud-adapter.js
 const adapterPath = path.join(__dirname, "..", "js", "cloud-adapter.js");
 const code = fs.readFileSync(adapterPath, "utf8");

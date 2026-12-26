@@ -1,6 +1,8 @@
 // EducMaths EV-11 — Expose uniquement la configuration publique (zéro secret).
 // Permet de garder le frontend statique sans étape de build.
 
+const { isCloudModeDisabled } = require("./_auth");
+
 const DEFAULT_QUOTA_BYTES = 500 * 1024 * 1024; // 500 Mo par utilisateur
 const MAX_FILE_BYTES = 50 * 1024 * 1024;       // 50 Mo par fichier
 
@@ -12,10 +14,15 @@ module.exports = function handler(req, res) {
 
   const supabaseUrl = (process.env.SUPABASE_URL || "").replace(/\/+$/, "");
   const supabaseAnonKey = process.env.SUPABASE_ANON_KEY || "";
-  const cloudMode = String(process.env.EDUC_MATHS_CLOUD_MODE || "").toLowerCase();
-  const enabled = cloudMode === "1" || cloudMode === "true" || Boolean(supabaseUrl && supabaseAnonKey);
+  const disabled = isCloudModeDisabled(process.env);
+  const cloudMode = String(process.env.EDUC_MATHS_CLOUD_MODE || "").trim().toLowerCase();
+  const enabled = !disabled && (
+    cloudMode === "1" ||
+    cloudMode === "true" ||
+    Boolean(supabaseUrl && supabaseAnonKey)
+  );
 
-  const r2Enabled = Boolean(
+  const r2Enabled = enabled && Boolean(
     process.env.R2_ACCOUNT_ID &&
     process.env.R2_ACCESS_KEY_ID &&
     process.env.R2_SECRET_ACCESS_KEY &&

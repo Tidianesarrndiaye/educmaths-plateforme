@@ -1,7 +1,16 @@
 // EducMaths EV-11 — Vérification JWT Supabase + liste blanche côté Vercel.
 // Aucune dépendance npm externe : uniquement fetch standard.
 
+function isCloudModeDisabled(env = process.env) {
+  const raw = String(env?.EDUC_MATHS_CLOUD_MODE ?? "").trim().toLowerCase();
+  return raw === "false" || raw === "0" || raw === "off" || raw === "no";
+}
+
 async function verifySupabaseUser(req) {
+  if (isCloudModeDisabled(process.env)) {
+    return { ok: false, status: 503, error: "Mode cloud désactivé sur le serveur." };
+  }
+
   const supabaseUrl = (process.env.SUPABASE_URL || "").replace(/\/+$/, "");
   const supabaseAnonKey = process.env.SUPABASE_ANON_KEY || "";
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
@@ -61,4 +70,4 @@ async function verifySupabaseUser(req) {
   return { ok: true, user, accessToken };
 }
 
-module.exports = { verifySupabaseUser };
+module.exports = { verifySupabaseUser, isCloudModeDisabled };

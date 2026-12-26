@@ -5,7 +5,7 @@
 // par utilisateur (500 Mo par défaut) dans Supabase.
 
 const crypto = require("crypto");
-const { verifySupabaseUser } = require("./_auth");
+const { verifySupabaseUser, isCloudModeDisabled } = require("./_auth");
 
 const DEFAULT_QUOTA_BYTES = 500 * 1024 * 1024; // 500 Mo
 const MAX_FILE_BYTES = 50 * 1024 * 1024;       // 50 Mo
@@ -176,6 +176,11 @@ function buildPresignedR2Url({
 async function handler(req, res) {
   if (req.method !== "POST") {
     res.status(405).json({ error: "Méthode non autorisée" });
+    return;
+  }
+
+  if (isCloudModeDisabled(process.env)) {
+    res.status(503).json({ error: "Mode cloud désactivé sur le serveur." });
     return;
   }
 
