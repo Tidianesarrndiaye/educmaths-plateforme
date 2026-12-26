@@ -1,6 +1,6 @@
 # Hébergement Cloud — EV-11 (Vercel + Supabase + Cloudflare R2)
 
-Ce guide décrit le déploiement de la branche `feat/ev-11-hebergeable` en conservant la version locale (`127.0.0.1` + SQLite) 100 % intacte.
+Ce guide décrit le déploiement de la branche `main` en conservant la version locale (`127.0.0.1` + SQLite) 100 % intacte.
 
 ## Architecture
 
