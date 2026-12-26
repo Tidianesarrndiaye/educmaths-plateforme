@@ -70,7 +70,56 @@ Variables d’environnement à ajouter dans **Vercel → Project Settings → En
 
 ---
 
-## 5. Vérifier, désactiver ou réactiver le mode cloud
+## 5. Importer du Cloud vers le Local (fin de mois / fin de semestre)
+
+Le script `outils/importer_depuis_cloud.py` permet de travailler exclusivement sur le cloud, puis de rapatrier en local :
+- les 10 stores SQLite (`subjects`, `progress`, `tds`, `tests`, `attempts`, `chat`, `settings`, `schedule`, `viewer_transfer`, `flashcards`) avec leurs associations matière ↔ cours ↔ fichiers ;
+- les résumés (`resumes/<Cours>.md`) et notes cloud (`notes/<Cours> — <Titre>.md`) ;
+- les images de notes (`notes/assets/…`, avec réécriture automatique des liens `r2://…` vers les fichiers locaux) ;
+- les fichiers de cours depuis une **archive `.zip`** (exportée dans l’appli via *Réglages → Semestres → « 📦 .zip »* ou téléchargée depuis R2) ou **directement depuis Cloudflare R2** ;
+- la sauvegarde `data/chat_backups/context_sessions.json`.
+
+> Aucun script local → cloud n’est déclenché. Par défaut, le script tourne en **simulation (`--dry-run`)** et crée une sauvegarde automatique `data/backups/avant-import-cloud-*.sqlite` avant toute écriture avec `--apply`.
+
+### Préparer la configuration locale (optionnel si tu utilises `--zip` hors-ligne)
+```powershell
+Copy-Item .env.cloud.local.example .env.cloud.local
+```
+Renseigne `SUPABASE_URL` et `SUPABASE_SERVICE_ROLE_KEY` (et `R2_*` uniquement si tu veux télécharger directement sans `.zip`). Le fichier `.env.cloud.local` est ignoré par Git.
+
+### Vérifier (simulation, sans rien modifier)
+```powershell
+# Avec Supabase + archive .zip exportée depuis l'appli (recommandé)
+python outils/importer_depuis_cloud.py --target-dir C:\Users\tidia\Desktop\2A\educmathsplateforme-main --zip C:\chemin\vers\educmaths-archive-s7-2026-2027.zip --semester-id s7-2026-2027
+
+# Hors-ligne depuis l'archive .zip seule (archive-manifest.json)
+python outils/importer_depuis_cloud.py --target-dir C:\Users\tidia\Desktop\2A\educmathsplateforme-main --zip C:\chemin\vers\educmaths-archive-s7-2026-2027.zip
+```
+
+### Appliquer l’import en local
+```powershell
+# Fusion (cloud-wins : le cloud met à jour, les entrées uniquement locales sont conservées)
+python outils/importer_depuis_cloud.py --target-dir C:\Users\tidia\Desktop\2A\educmathsplateforme-main --zip C:\chemin\vers\educmaths-archive-s7-2026-2027.zip --semester-id s7-2026-2027 --apply
+
+# Option : téléchargement direct depuis R2 (sans --zip, nécessite boto3 et R2_* dans .env.cloud.local)
+python outils/importer_depuis_cloud.py --target-dir C:\Users\tidia\Desktop\2A\educmathsplateforme-main --semester-id s7-2026-2027 --apply
+
+# Option : nouveau semestre vierge (ex. S8) en miroir exact du cloud + réindexation RAG locale
+python outils/importer_depuis_cloud.py --target-dir C:\Users\tidia\Desktop\2A\educmathsplateforme-main --zip C:\chemin\vers\educmaths-archive-s8.zip --semester-id s8-2027-2028 --mode replace --reindex-rag --apply
+```
+
+### Restaurer / annuler le dernier import ou désactiver la config cloud
+```powershell
+# Restaurer la sauvegarde SQLite automatique (remplacer <horodatage> par le fichier créé)
+Copy-Item C:\Users\tidia\Desktop\2A\educmathsplateforme-main\data\backups\avant-import-cloud-<horodatage>.sqlite C:\Users\tidia\Desktop\2A\educmathsplateforme-main\data\educmaths.sqlite -Force
+
+# Supprimer les identifiants locaux cloud
+Remove-Item .env.cloud.local -ErrorAction SilentlyContinue
+```
+
+---
+
+## 6. Vérifier, désactiver ou réactiver le mode cloud
 
 ### Vérifier
 ```powershell
@@ -79,7 +128,7 @@ python outils/migrer_vers_cloud.py --source-dir C:\Users\tidia\Desktop\2A\educma
 
 # Vérifier les tests cloud (JS + Python)
 node tests/cloud-adapter.test.js
-python -m unittest tests/test_migrer_vers_cloud.py
+python -m unittest tests/test_migrer_vers_cloud.py tests/test_importer_depuis_cloud.py
 ```
 
 ### Désactiver temporairement l’accès cloud
