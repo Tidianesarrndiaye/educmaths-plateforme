@@ -48,6 +48,77 @@ class TestMigrerVersCloud(unittest.TestCase):
                 ],
             )
 
+    def test_sync_notes_and_resumes_merges_without_overwriting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            notes_dir = os.path.join(tmp, "théorie de l’information", "notes")
+            resumes_dir = os.path.join(tmp, "théorie de l’information", "resumes")
+            os.makedirs(notes_dir, exist_ok=True)
+            os.makedirs(resumes_dir, exist_ok=True)
+
+            with open(os.path.join(notes_dir, "CM1 et 2 — note 1.md"), "w", encoding="utf-8") as f:
+                f.write("# Note 1\nContenu entropie")
+            with open(os.path.join(notes_dir, "CM1 et 2 — note existante.md"), "w", encoding="utf-8") as f:
+                f.write("ancienne version locale")
+            with open(os.path.join(notes_dir, "Orpheline — note.md"), "w", encoding="utf-8") as f:
+                f.write("sans cours")
+            with open(os.path.join(resumes_dir, "CM1 et 2.md"), "w", encoding="utf-8") as f:
+                f.write("# Résumé CM1 et 2")
+            with open(os.path.join(resumes_dir, "CM 3 et 4.md"), "w", encoding="utf-8") as f:
+                f.write("ancien résumé local")
+
+            state = {
+                "subjects": [
+                    {
+                        "slug": "theorie-info",
+                        "sourceFolder": "théorie de l’information",
+                        "courses": [
+                            {"id": "cm1-2", "title": "CM1 et 2"},
+                            {"id": "cm3-4", "title": "CM 3 et 4"},
+                        ],
+                    }
+                ],
+                "progress": [
+                    {
+                        "key": "theorie-info::cm1-2",
+                        "slug": "theorie-info",
+                        "courseId": "cm1-2",
+                        "resume": {"text": "", "generatedAt": None},
+                        "cloudNotes": [
+                            {
+                                "name": "note-cloud-123.md",
+                                "title": "note existante",
+                                "text": "version cloud plus récente",
+                                "updatedAt": "2026-12-26T10:00:00Z",
+                            }
+                        ],
+                    },
+                    {
+                        "key": "theorie-info::cm3-4",
+                        "slug": "theorie-info",
+                        "courseId": "cm3-4",
+                        "resume": {"text": "résumé cloud conservé", "generatedAt": "2026-12-25T10:00:00Z"},
+                        "cloudNotes": [],
+                    },
+                ],
+            }
+
+            stats = mig.sync_notes_and_resumes_into_state(tmp, state)
+
+            self.assertEqual(stats["notes_added"], 1)
+            self.assertEqual(stats["notes_skipped_existing"], 1)
+            self.assertEqual(stats["notes_unmatched"], ["théorie de l’information/notes/Orpheline — note.md"])
+            self.assertEqual(stats["resumes_added"], 1)
+            self.assertEqual(stats["resumes_skipped_existing"], 1)
+
+            prog = {p["key"]: p for p in state["progress"]}
+            notes = prog["theorie-info::cm1-2"]["cloudNotes"]
+            self.assertEqual(len(notes), 2)
+            self.assertEqual(notes[0]["text"], "version cloud plus récente")
+            self.assertEqual(notes[1]["title"], "note 1")
+            self.assertEqual(notes[1]["text"], "# Note 1\nContenu entropie")
+            self.assertEqual(prog["theorie-info::cm1-2"]["resume"]["text"], "# Résumé CM1 et 2")
+            self.assertEqual(prog["theorie-info::cm3-4"]["resume"]["text"], "résumé cloud conservé")
+
 
 if __name__ == "__main__":
     unittest.main()
