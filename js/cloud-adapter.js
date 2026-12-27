@@ -464,6 +464,30 @@
     return Array.isArray(rows) ? rows[0] : rows;
   }
 
+  async function updateLibraryFileMetadata({ r2Key, mimeType, sizeBytes }) {
+    const session = await refreshSessionIfNeeded();
+    if (!session?.user?.id || !r2Key) return null;
+    const patch = { size_bytes: Number(sizeBytes) || 0 };
+    if (mimeType) patch.mime_type = mimeType;
+    const res = await supabaseFetch(
+      `/rest/v1/library_files?r2_key=eq.${encodeURIComponent(String(r2Key))}`,
+      {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Prefer: "return=representation",
+        },
+        body: JSON.stringify(patch),
+      },
+      session
+    );
+    if (!res.ok) {
+      throw new Error(`Erreur mise à jour métadonnées fichier (HTTP ${res.status})`);
+    }
+    const rows = await res.json();
+    return Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
+  }
+
   async function deleteLibraryFileRow(fileId) {
     const res = await supabaseFetch(
       `/rest/v1/library_files?id=eq.${encodeURIComponent(String(fileId))}`,
@@ -536,11 +560,15 @@
     await deleteRagChunksForFile({ semesterId, relPath });
     if (!safeChunks.length) return 0;
 
+    const effSem = semesterId || "s7-2026-2027";
     const batchSize = 50;
+    const pendingEmbeddings = [];
     for (let i = 0; i < safeChunks.length; i += batchSize) {
-      const batch = safeChunks.slice(i, i + batchSize).map((c, j) => ({
+      const slice = safeChunks.slice(i, i + batchSize);
+      const anyEmb = slice.some((c) => Array.isArray(c.embedding) && c.embedding.length === 768 && c.embeddingModel);
+      const batch = slice.map((c, j) => ({
         user_id: session.user.id,
-        semester_id: semesterId || "s7-2026-2027",
+        semester_id: effSem,
         rel_path: relPath,
         subject_slug: subjectSlug || "",
         subject_name: subjectName || "",
@@ -553,7 +581,68 @@
         content_hash: String(c.contentHash || ""),
       }));
       const res = await supabaseFetch(
-        "/rest/v1/rag_chunks?on_conflict=user_id,semester_id,rel_path,chunk_index",
+        `/rest/v1/rag_chunks?on_conflict=user_id,semester_id,rel_path,chunk_index${anyEmb ? "&select=id,chunk_index,content_hash" : ""}`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Prefer: anyEmb ? "resolution=merge-duplicates,return=representation" : "resolution=merge-duplicates,return=minimal",
+          },
+          body: JSON.stringify(batch),
+        },
+        session
+      );
+      if (!res.ok) {
+        throw new Error(`Erreur indexation RAG cloud (HTTP ${res.status})`);
+      }
+      if (anyEmb) {
+        const insertedRows = await res.json().catch(() => []);
+        const idByIndex = new Map(
+          (Array.isArray(insertedRows) ? insertedRows : []).map((r) => [Number(r.chunk_index), r])
+        );
+        for (let j = 0; j < slice.length; j++) {
+          const c = slice[j];
+          if (!Array.isArray(c.embedding) || c.embedding.length !== 768 || !c.embeddingModel) continue;
+          const idx = Number.isFinite(c.chunkIndex) ? c.chunkIndex : i + j;
+          const match = idByIndex.get(idx);
+          if (match?.id) {
+            pendingEmbeddings.push({
+              chunk_id: match.id,
+              user_id: session.user.id,
+              semester_id: effSem,
+              content_hash: String(match.content_hash || c.contentHash || ""),
+              model: String(c.embeddingModel),
+              dim: 768,
+              embedding: c.embedding,
+            });
+          }
+        }
+      }
+    }
+    if (pendingEmbeddings.length) {
+      await upsertRagEmbeddings(pendingEmbeddings, session);
+    }
+    return safeChunks.length;
+  }
+
+  async function upsertRagEmbeddings(rows, explicitSession = null) {
+    const list = Array.isArray(rows) ? rows.filter((r) => r?.chunk_id && Array.isArray(r.embedding) && r.embedding.length === 768 && r.model) : [];
+    if (!list.length) return 0;
+    const session = explicitSession || await refreshSessionIfNeeded();
+    if (!session?.user?.id) throw new Error("Session cloud requise.");
+    const batchSize = 50;
+    for (let i = 0; i < list.length; i += batchSize) {
+      const batch = list.slice(i, i + batchSize).map((r) => ({
+        chunk_id: r.chunk_id,
+        user_id: r.user_id || session.user.id,
+        semester_id: r.semester_id || "s7-2026-2027",
+        content_hash: String(r.content_hash || ""),
+        model: String(r.model),
+        dim: Number(r.dim) || 768,
+        embedding: r.embedding,
+      }));
+      const res = await supabaseFetch(
+        "/rest/v1/rag_embeddings?on_conflict=chunk_id,model",
         {
           method: "POST",
           headers: {
@@ -564,11 +653,162 @@
         },
         session
       );
+      if (res.status === 404) {
+        // Compatibilité ascendante si la migration 0010 (rag_embeddings) n'est pas encore appliquée
+        for (const row of batch) {
+          await supabaseFetch(
+            `/rest/v1/rag_chunks?id=eq.${encodeURIComponent(String(row.chunk_id))}`,
+            {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json", Prefer: "return=minimal" },
+              body: JSON.stringify({ embedding: row.embedding, embedding_model: row.model }),
+            },
+            session
+          );
+        }
+        continue;
+      }
       if (!res.ok) {
-        throw new Error(`Erreur indexation RAG cloud (HTTP ${res.status})`);
+        throw new Error(`Erreur écriture rag_embeddings (HTTP ${res.status})`);
       }
     }
-    return safeChunks.length;
+    return list.length;
+  }
+
+  function parseContentRangeTotal(res) {
+    const cr = res?.headers?.get?.("content-range") || "";
+    const m = String(cr).match(/\/(\d+)$/);
+    return m ? Number(m[1]) : null;
+  }
+
+  async function getRagEmbeddingModelStats(semesterId, model = "gemini-embedding-001") {
+    const semFilter = semesterId
+      ? `&semester_id=eq.${encodeURIComponent(semesterId)}`
+      : "";
+    const encModel = encodeURIComponent(model);
+    // Privilégie la table séparée public.rag_embeddings (migration 0010)
+    const [totalChunksRes, targetEmbRes, otherEmbRes] = await Promise.all([
+      supabaseFetch(
+        `/rest/v1/rag_chunks?select=id${semFilter}&limit=1`,
+        { headers: { Prefer: "count=exact" }, cache: "no-store" }
+      ),
+      supabaseFetch(
+        `/rest/v1/rag_embeddings?select=id&model=eq.${encModel}${semFilter}&limit=1`,
+        { headers: { Prefer: "count=exact" }, cache: "no-store" }
+      ),
+      supabaseFetch(
+        `/rest/v1/rag_embeddings?select=id&model=neq.${encModel}${semFilter}&limit=1`,
+        { headers: { Prefer: "count=exact" }, cache: "no-store" }
+      ),
+    ]);
+    if (targetEmbRes.status !== 404 && otherEmbRes.status !== 404) {
+      const targetRows = targetEmbRes.ok ? await targetEmbRes.json().catch(() => []) : [];
+      const otherRows = otherEmbRes.ok ? await otherEmbRes.json().catch(() => []) : [];
+      const totalRows = totalChunksRes.ok ? await totalChunksRes.json().catch(() => []) : [];
+      const totalChunks = parseContentRangeTotal(totalChunksRes) ?? (Array.isArray(totalRows) ? totalRows.length : 0);
+      const geminiCount = parseContentRangeTotal(targetEmbRes) ?? (Array.isArray(targetRows) ? targetRows.length : 0);
+      const otherCount = parseContentRangeTotal(otherEmbRes) ?? (Array.isArray(otherRows) ? otherRows.length : 0);
+      return {
+        model,
+        separateEmbeddings: true,
+        totalChunks,
+        geminiCount,
+        otherCount,
+        pendingCount: Math.max(0, totalChunks - geminiCount),
+        hasTargetModel: geminiCount > 0 || (Array.isArray(targetRows) && targetRows.length > 0),
+        hasOtherModel: otherCount > 0 || (Array.isArray(otherRows) && otherRows.length > 0),
+      };
+    }
+
+    // Repli si la migration 0010 n'est pas encore appliquée
+    const [targetRes, otherRes, missingRes] = await Promise.all([
+      supabaseFetch(
+        `/rest/v1/rag_chunks?select=id&embedding=not.is.null&embedding_model=eq.${encModel}${semFilter}&limit=1`,
+        { headers: { Prefer: "count=exact" }, cache: "no-store" }
+      ),
+      supabaseFetch(
+        `/rest/v1/rag_chunks?select=id&embedding=not.is.null&or=(embedding_model.is.null,embedding_model.neq.${encModel})${semFilter}&limit=1`,
+        { headers: { Prefer: "count=exact" }, cache: "no-store" }
+      ),
+      supabaseFetch(
+        `/rest/v1/rag_chunks?select=id&or=(embedding.is.null,embedding_model.is.null,embedding_model.neq.${encModel})${semFilter}&limit=1`,
+        { headers: { Prefer: "count=exact" }, cache: "no-store" }
+      ),
+    ]);
+    const targetRows = targetRes.ok ? await targetRes.json().catch(() => []) : [];
+    const otherRows = otherRes.ok ? await otherRes.json().catch(() => []) : [];
+    const missingRows = missingRes.ok ? await missingRes.json().catch(() => []) : [];
+    const geminiCount = parseContentRangeTotal(targetRes) ?? (Array.isArray(targetRows) ? targetRows.length : 0);
+    const otherCount = parseContentRangeTotal(otherRes) ?? (Array.isArray(otherRows) ? otherRows.length : 0);
+    const pendingCount = parseContentRangeTotal(missingRes) ?? (Array.isArray(missingRows) ? missingRows.length : 0);
+    return {
+      model,
+      separateEmbeddings: false,
+      geminiCount,
+      otherCount,
+      pendingCount,
+      hasTargetModel: geminiCount > 0 || (Array.isArray(targetRows) && targetRows.length > 0),
+      hasOtherModel: otherCount > 0 || (Array.isArray(otherRows) && otherRows.length > 0),
+    };
+  }
+
+  async function listRagChunksMissingEmbedding({
+    semesterId,
+    model = "gemini-embedding-001",
+    afterId = 0,
+    limit = 50,
+  } = {}) {
+    const safeLimit = Math.max(1, Math.min(Number(limit) || 50, 200));
+    const rpcRes = await supabaseFetch("/rest/v1/rpc/list_rag_chunks_missing_embedding", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        p_semester_id: semesterId || null,
+        p_model: String(model || "gemini-embedding-001"),
+        p_after_id: Number(afterId) || 0,
+        p_limit: safeLimit,
+      }),
+      cache: "no-store",
+    });
+    if (rpcRes.ok) {
+      const rows = await rpcRes.json();
+      return Array.isArray(rows) ? rows : [];
+    }
+    // Repli si la migration 0010 n'est pas encore appliquée
+    const encModel = encodeURIComponent(model);
+    const qs = [
+      "select=id,content_hash,title,subject_name,heading,content",
+      semesterId ? `semester_id=eq.${encodeURIComponent(semesterId)}` : "",
+      `or=(embedding.is.null,embedding_model.is.null,embedding_model.neq.${encModel})`,
+      afterId > 0 ? `id=gt.${Number(afterId)}` : "",
+      "order=id.asc",
+      `limit=${safeLimit}`,
+    ].filter(Boolean).join("&");
+    const res = await supabaseFetch(`/rest/v1/rag_chunks?${qs}`, { cache: "no-store" });
+    if (!res.ok) {
+      throw new Error(`Lecture des extraits à vectoriser impossible (HTTP ${res.status})`);
+    }
+    const rows = await res.json();
+    return Array.isArray(rows) ? rows : [];
+  }
+
+  async function updateRagChunkEmbedding({
+    id,
+    contentHash = "",
+    semesterId = "s7-2026-2027",
+    embedding,
+    embeddingModel = "gemini-embedding-001",
+  }) {
+    if (!id || !Array.isArray(embedding) || embedding.length !== 768) return false;
+    await upsertRagEmbeddings([{
+      chunk_id: id,
+      semester_id: semesterId || "s7-2026-2027",
+      content_hash: String(contentHash || ""),
+      model: String(embeddingModel),
+      dim: 768,
+      embedding,
+    }]);
+    return true;
   }
 
   async function getMyStorageUsage() {
@@ -749,9 +989,14 @@
     listLibraryFiles,
     listCourseFiles,
     registerLibraryFile,
+    updateLibraryFileMetadata,
     deleteLibraryFileRow,
     listIndexedRagPaths,
     upsertRagChunks,
+    upsertRagEmbeddings,
+    getRagEmbeddingModelStats,
+    listRagChunksMissingEmbedding,
+    updateRagChunkEmbedding,
     deleteRagChunksForFile,
     purgeRagChunksForSemester,
     getMyStorageUsage,

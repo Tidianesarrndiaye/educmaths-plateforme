@@ -1317,7 +1317,9 @@ function libraryViewerHref(url, fallbackKind = "image", label = "") {
     : ["md", "txt"].includes(ext) ? "text"
     : fallbackKind;
   const cloudActive = typeof window !== "undefined" && Boolean(window.EM_CLOUD?.isEnabled?.());
-  if (!cloudActive && isBrowserNativeKind(kind)) {
+  // Les PDF s'ouvrent dans lecteur.html par défaut pour garder la barre d'actions
+  // (remplacement de la source, plein écran, chat contextuel) toujours accessible.
+  if (!cloudActive && kind !== "pdf" && isBrowserNativeKind(kind)) {
     return encodeLibraryPath(decoded);
   }
   const name = label || decoded.split("/").pop() || "Document";
@@ -1738,7 +1740,7 @@ function resolveLibraryOpenUrl(filePath, title, ctx) {
       courseId: ctx && ctx.courseId ? ctx.courseId : "",
     });
   }
-  if (isBrowserNativeKind(kind)) {
+  if (kind !== "pdf" && isBrowserNativeKind(kind)) {
     return encodeLibraryPath(filePath);
   }
   const params = new URLSearchParams({ src: filePath, kind, name });
@@ -1766,7 +1768,7 @@ function openLibraryFile(filePath, title, ctx) {
   if (ctx && ctx.slug) params.set("slug", ctx.slug);
   if (ctx && ctx.slug && ctx.courseId) params.set("cid", ctx.courseId);
   const readerUrl = `lecteur.html?${params.toString()}`;
-  if (isBrowserNativeKind(kind)) {
+  if (kind !== "pdf" && isBrowserNativeKind(kind)) {
     openInNewTabOrReader(encodeLibraryPath(filePath), readerUrl);
     return;
   }

@@ -25,6 +25,8 @@ const READER_DOC = {
   subtype: "other",
   ext: "",
   relPath: "",
+  r2Key: "",
+  canReplaceSource: false,
   slug: "",
   courseId: "",
   semId: "",
@@ -446,8 +448,24 @@ function renderViewer(url, kind, name, { initialBlob = null, initialMime = "" } 
   setModeToggle([], "", () => {});
 
   if (subtype === "pdf") {
-    box.innerHTML = `<div style="padding:40px; text-align:center; color:var(--muted);">Chargement de « ${safeName} »…</div>`;
     const inlineSupported = canRenderInlinePdf();
+    if (initialBlob) {
+      const pdfBlob = initialBlob.type && /pdf/i.test(initialBlob.type)
+        ? initialBlob
+        : new Blob([initialBlob], { type: "application/pdf" });
+      const blobUrl = trackBlobUrl(URL.createObjectURL(pdfBlob));
+      READER_DOC.blob = pdfBlob;
+      READER_DOC.blobUrl = blobUrl;
+      READER_DOC.mimeType = "application/pdf";
+      setHeaderFileActions(blobUrl, name, { allowOpen: true, kind: "pdf" });
+      if (inlineSupported) {
+        mountInlinePdf(box, blobUrl, safeName, true, READER_DOC.initialPage);
+      } else {
+        mountMobilePdfCard(box, blobUrl, name, { sizeBytes: pdfBlob.size, useIframe: true });
+      }
+      return;
+    }
+    box.innerHTML = `<div style="padding:40px; text-align:center; color:var(--muted);">Chargement de « ${safeName} »…</div>`;
     if (remote) {
       fetch(url)
         .then(async (res) => {
@@ -754,6 +772,194 @@ window.EM_READER_CONTEXT = {
   jumpToLine,
 };
 
+/* ---------- Remplacement de la source + réindexation ---------- */
+
+let _pendingReplaceFile = null;
+
+function _extEquiv(ext) {
+  const e = String(ext || "").toLowerCase();
+  return e === ".jpg" ? ".jpeg" : e;
+}
+
+function enableReplaceSourceButton() {
+  const btn = document.getElementById("replace-source-btn");
+  const input = document.getElementById("replace-source-input");
+  const ext = getExt(READER_DOC.relPath || READER_DOC.name);
+  READER_DOC.canReplaceSource = Boolean(READER_DOC.relPath || READER_DOC.r2Key);
+  if (!btn || !READER_DOC.canReplaceSource) return;
+  btn.hidden = false;
+  if (input && ext) input.setAttribute("accept", `.${ext}`);
+}
+
+function validatePendingReplaceFile(file) {
+  if (!file) return "Aucun fichier sélectionné.";
+  if (file.size === 0) return "Le fichier sélectionné est vide.";
+  if (file.size > 50 * 1024 * 1024) return "Le fichier dépasse la taille maximale autorisée (50 Mo).";
+  const targetExt = getExt(READER_DOC.relPath || READER_DOC.name);
+  const newExt = getExt(file.name);
+  if (targetExt && newExt && _extEquiv(`.${newExt}`) !== _extEquiv(`.${targetExt}`)) {
+    return `Extension incompatible : ce document est un fichier .${targetExt}, pas .${newExt}.`;
+  }
+  return "";
+}
+
+function openReplaceSourceModal(file) {
+  if (!READER_DOC.canReplaceSource || !file) return;
+  _pendingReplaceFile = file;
+  const modal = document.getElementById("replace-source-modal");
+  const srcEl = document.getElementById("replace-meta-source");
+  const fileEl = document.getElementById("replace-meta-file");
+  const sizeEl = document.getElementById("replace-meta-size");
+  const errEl = document.getElementById("replace-modal-error");
+  const confirmBtn = document.getElementById("replace-confirm-btn");
+  if (!modal || !srcEl || !fileEl || !sizeEl || !errEl || !confirmBtn) return;
+
+  srcEl.textContent = READER_DOC.relPath || READER_DOC.r2Key || READER_DOC.name;
+  fileEl.textContent = file.name || "Fichier sélectionné";
+  const oldSize = READER_DOC.blob?.size || 0;
+  const newSizeText = formatFileSize(file.size) || `${file.size} o`;
+  sizeEl.textContent = oldSize > 0
+    ? `${formatFileSize(oldSize)} → ${newSizeText}`
+    : newSizeText;
+
+  const validationError = validatePendingReplaceFile(file);
+  if (validationError) {
+    errEl.textContent = validationError;
+    errEl.hidden = false;
+    confirmBtn.disabled = true;
+  } else {
+    errEl.textContent = "";
+    errEl.hidden = true;
+    confirmBtn.disabled = false;
+  }
+  confirmBtn.textContent = "Remplacer et réindexer";
+  modal.hidden = false;
+}
+
+function closeReplaceSourceModal() {
+  _pendingReplaceFile = null;
+  const modal = document.getElementById("replace-source-modal");
+  const confirmBtn = document.getElementById("replace-confirm-btn");
+  if (modal) modal.hidden = true;
+  if (confirmBtn) {
+    confirmBtn.disabled = false;
+    confirmBtn.textContent = "Remplacer et réindexer";
+  }
+}
+
+async function confirmReplaceSource() {
+  const file = _pendingReplaceFile;
+  if (!file || !READER_DOC.canReplaceSource) return;
+  const errEl = document.getElementById("replace-modal-error");
+  const confirmBtn = document.getElementById("replace-confirm-btn");
+  if (confirmBtn) {
+    confirmBtn.disabled = true;
+    confirmBtn.textContent = "Remplacement…";
+  }
+  if (errEl) {
+    errEl.hidden = true;
+    errEl.textContent = "";
+  }
+  try {
+    const res = await window.EM_DB.replaceSourceFile({
+      relPath: READER_DOC.relPath,
+      r2Key: READER_DOC.r2Key,
+      semesterId: READER_DOC.semId,
+      slug: READER_DOC.slug,
+      courseId: READER_DOC.courseId,
+      file,
+      oldSizeBytes: READER_DOC.blob?.size || 0,
+    });
+
+    closeReplaceSourceModal();
+
+    // Affiche immédiatement le fichier fraîchement enregistré (zéro problème de cache / signature R2)
+    const freshBlobUrl = trackBlobUrl(URL.createObjectURL(file));
+    renderViewer(freshBlobUrl, READER_DOC.kind, READER_DOC.name, {
+      initialBlob: file,
+      initialMime: file.type || READER_DOC.mimeType,
+    });
+
+    const rag = res?.rag;
+    if (rag?.error) {
+      EM_COMMON.toast(`Source remplacée ⚠️ (erreur RAG : ${rag.error})`, 5000);
+    } else if (rag?.indexed) {
+      const embNote = rag.embeddingStarted ? ", vectorisation en cours" : "";
+      EM_COMMON.toast(`Source remplacée et réindexée ✅ (${rag.chunkCount} extrait${rag.chunkCount > 1 ? "s" : ""}${embNote})`, 4500);
+    } else {
+      EM_COMMON.toast("Source remplacée ✅");
+    }
+  } catch (err) {
+    if (errEl) {
+      errEl.textContent = err?.message || "Échec du remplacement de la source.";
+      errEl.hidden = false;
+    }
+    if (confirmBtn) {
+      confirmBtn.disabled = false;
+      confirmBtn.textContent = "Remplacer et réindexer";
+    }
+  }
+}
+
+function initReplaceSourceUi() {
+  const btn = document.getElementById("replace-source-btn");
+  const input = document.getElementById("replace-source-input");
+  const cancelBtn = document.getElementById("replace-cancel-btn");
+  const confirmBtn = document.getElementById("replace-confirm-btn");
+  const modal = document.getElementById("replace-source-modal");
+  const dropzone = document.getElementById("reader-dropzone");
+
+  if (btn && input) {
+    btn.addEventListener("click", () => {
+      if (!READER_DOC.canReplaceSource) return;
+      input.click();
+    });
+    input.addEventListener("change", () => {
+      const file = input.files?.[0];
+      input.value = "";
+      if (file) openReplaceSourceModal(file);
+    });
+  }
+  if (cancelBtn) cancelBtn.addEventListener("click", closeReplaceSourceModal);
+  if (confirmBtn) confirmBtn.addEventListener("click", confirmReplaceSource);
+  if (modal) {
+    modal.addEventListener("click", (ev) => {
+      if (ev.target === modal) closeReplaceSourceModal();
+    });
+  }
+  window.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && modal && !modal.hidden) closeReplaceSourceModal();
+  });
+
+  // Glisser-déposer d'un fichier modifié sur le lecteur (barre supérieure, marges, contenu hors iframe PDF)
+  let dragDepth = 0;
+  const hasFiles = (ev) => Array.from(ev?.dataTransfer?.types || []).includes("Files");
+  window.addEventListener("dragenter", (ev) => {
+    if (!READER_DOC.canReplaceSource || !hasFiles(ev)) return;
+    ev.preventDefault();
+    dragDepth += 1;
+    if (dropzone) dropzone.hidden = false;
+  });
+  window.addEventListener("dragover", (ev) => {
+    if (!READER_DOC.canReplaceSource || !hasFiles(ev)) return;
+    ev.preventDefault();
+    if (ev.dataTransfer) ev.dataTransfer.dropEffect = "copy";
+  });
+  window.addEventListener("dragleave", (ev) => {
+    if (!READER_DOC.canReplaceSource || !hasFiles(ev)) return;
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0 && dropzone) dropzone.hidden = true;
+  });
+  window.addEventListener("drop", (ev) => {
+    if (!READER_DOC.canReplaceSource || !hasFiles(ev)) return;
+    ev.preventDefault();
+    dragDepth = 0;
+    if (dropzone) dropzone.hidden = true;
+    const file = ev.dataTransfer?.files?.[0];
+    if (file) openReplaceSourceModal(file);
+  });
+}
+
 /* ---------- Initialisation ---------- */
 
 function parseInitialTarget() {
@@ -810,9 +1016,11 @@ function parseInitialTarget() {
     if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
     else document.exitFullscreen();
   });
+  initReplaceSourceUi();
 
   const r2Key = qsl("r2");
   if (r2Key) {
+    READER_DOC.r2Key = r2Key;
     READER_DOC.relPath = r2Key;
     try {
       const cfg = await window.EM_CLOUD?.detectConfig?.();
@@ -830,6 +1038,7 @@ function parseInitialTarget() {
         READER_DOC.semId = m[1];
         READER_DOC.relPath = m[2];
       }
+      enableReplaceSourceButton();
       const signedUrl = await window.EM_CLOUD.getSignedR2Url(r2Key, "get");
       renderViewer(signedUrl, kind, name);
     } catch (err) {
@@ -866,6 +1075,8 @@ function parseInitialTarget() {
         READER_DOC.semId = semId;
         READER_DOC.relPath = rel;
         const key = `users/${session.user.id}/${semId}/${rel}`;
+        READER_DOC.r2Key = key;
+        enableReplaceSourceButton();
         const signedUrl = await window.EM_CLOUD.getSignedR2Url(key, "get");
         renderViewer(signedUrl, kind, name);
         return;
@@ -874,6 +1085,7 @@ function parseInitialTarget() {
       showError(err?.message || "Impossible de charger le fichier depuis Cloudflare R2.");
       return;
     }
+    enableReplaceSourceButton();
     renderViewer(encodePathSegments(src), kind, name);
     return;
   }

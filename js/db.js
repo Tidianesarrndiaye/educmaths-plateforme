@@ -1517,6 +1517,20 @@ async function saveCourseNote(slug, courseId, name, title, text) {
     else notes.push(nextEntry);
     progress.cloudNotes = notes;
     await saveProgress(progress);
+    if (typeof window !== "undefined" && typeof window.EM_CLOUD_FILES?.indexCloudNote === "function") {
+      try {
+        await window.EM_CLOUD_FILES.indexCloudNote({
+          semesterId: getActiveSemesterId() || DEFAULT_SEMESTER_ID,
+          subjectSlug: slug,
+          courseId,
+          noteName,
+          title: cleanTitle,
+          text: nextEntry.text,
+        });
+      } catch (ragErr) {
+        console.warn("EducMaths RAG cloud : indexation de la note ignorée :", ragErr?.message || ragErr);
+      }
+    }
     return nextEntry;
   }
   const res = await fetchLocalServer("/api/notes/save", {
@@ -1533,6 +1547,18 @@ async function deleteCourseNote(slug, courseId, name) {
     const notes = Array.isArray(progress?.cloudNotes) ? progress.cloudNotes : [];
     progress.cloudNotes = notes.filter((n) => n.name !== name);
     await saveProgress(progress);
+    if (typeof window !== "undefined" && typeof window.EM_CLOUD_FILES?.deleteCloudNoteFromRag === "function") {
+      try {
+        await window.EM_CLOUD_FILES.deleteCloudNoteFromRag({
+          semesterId: getActiveSemesterId() || DEFAULT_SEMESTER_ID,
+          subjectSlug: slug,
+          courseId,
+          noteName: name,
+        });
+      } catch (ragErr) {
+        console.warn("EducMaths RAG cloud : suppression RAG de la note ignorée :", ragErr?.message || ragErr);
+      }
+    }
     return { ok: true };
   }
   const res = await fetchLocalServer("/api/notes/delete", {
@@ -1582,6 +1608,18 @@ async function readCourseResume(slug, courseId) {
 }
 async function saveCourseResume(slug, courseId, text) {
   if (await isCloudBackendActive()) {
+    if (typeof window !== "undefined" && typeof window.EM_CLOUD_FILES?.indexCloudResume === "function") {
+      try {
+        await window.EM_CLOUD_FILES.indexCloudResume({
+          semesterId: getActiveSemesterId() || DEFAULT_SEMESTER_ID,
+          subjectSlug: slug,
+          courseId,
+          text: String(text ?? ""),
+        });
+      } catch (ragErr) {
+        console.warn("EducMaths RAG cloud : indexation du résumé ignorée :", ragErr?.message || ragErr);
+      }
+    }
     return { ok: true, cloud: true };
   }
   const res = await fetchLocalServer("/api/resumes/save", {
@@ -1613,6 +1651,50 @@ async function uploadAttachment(slug, courseId, file) {
   return res.json();
 }
 
+async function replaceSourceFile({
+  relPath,
+  file,
+  r2Key = "",
+  semesterId = "",
+  slug = "",
+  courseId = "",
+  oldSizeBytes = 0,
+} = {}) {
+  if (!file) throw new Error("Aucun fichier sélectionné.");
+  if (await isCloudBackendActive()) {
+    if (typeof window !== "undefined" && typeof window.EM_CLOUD_FILES?.replaceSourceFile === "function") {
+      return window.EM_CLOUD_FILES.replaceSourceFile({
+        r2Key,
+        relPath,
+        semesterId: semesterId || getActiveSemesterId() || DEFAULT_SEMESTER_ID,
+        subjectSlug: slug,
+        courseId,
+        file,
+        oldSizeBytes,
+      });
+    }
+    throw new Error("Module cloud indisponible pour remplacer ce fichier.");
+  }
+  if (!relPath) throw new Error("Chemin source manquant.");
+  const dataBase64 = await fileToBase64(file);
+  const res = await fetchLocalServer("/api/files/replace-source", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      relPath,
+      filename: file.name || "",
+      mime: file.type || "application/octet-stream",
+      dataBase64,
+    }),
+  });
+  let payload = null;
+  try { payload = await res.json(); } catch (_) { payload = null; }
+  if (!res.ok || !payload?.ok) {
+    throw new Error(payload?.error || `Échec du remplacement de la source (HTTP ${res.status}).`);
+  }
+  return payload;
+}
+
 window.EM_DB = {
   DB, getAllSubjects, getSubject, saveSubject,
   getProgress, saveProgress, getAllProgressForSubject, progressKey,
@@ -1627,6 +1709,7 @@ window.EM_DB = {
   listCourseNotes, readCourseNote, saveCourseNote, deleteCourseNote, uploadCourseNoteImage,
   readCourseResume, saveCourseResume,
   uploadAttachment,
+  replaceSourceFile,
   getActiveSemesterId, getActiveLibraryDir, resetSemesterCaches, getDeletedSubjectSlugs, subjectBelongsToSemester,
   getServerStatus, reportServerStatus, checkServerConnection,
 };

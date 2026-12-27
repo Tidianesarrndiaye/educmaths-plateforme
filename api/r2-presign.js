@@ -85,6 +85,28 @@ function checkQuotaAllowed({ usedBytes, incomingBytes, quotaBytes = DEFAULT_QUOT
   };
 }
 
+async function fetchExistingR2FileSize(key, accessToken) {
+  const supabaseUrl = (process.env.SUPABASE_URL || "").replace(/\/+$/, "");
+  const supabaseAnonKey = process.env.SUPABASE_ANON_KEY || "";
+  if (!supabaseUrl || !supabaseAnonKey || !key) return 0;
+  try {
+    const res = await fetch(
+      `${supabaseUrl}/rest/v1/library_files?r2_key=eq.${encodeURIComponent(key)}&select=size_bytes&limit=1`,
+      {
+        headers: {
+          apikey: supabaseAnonKey,
+          Authorization: `Bearer ${accessToken}`,
+        },
+      }
+    );
+    if (!res.ok) return 0;
+    const rows = await res.json();
+    return Array.isArray(rows) && rows[0] ? Math.max(0, Number(rows[0].size_bytes) || 0) : 0;
+  } catch (_) {
+    return 0;
+  }
+}
+
 async function fetchUserStorageUsage(user, accessToken) {
   const supabaseUrl = (process.env.SUPABASE_URL || "").replace(/\/+$/, "");
   const supabaseAnonKey = process.env.SUPABASE_ANON_KEY || "";
@@ -232,9 +254,12 @@ async function handler(req, res) {
       res.status(400).json({ error: `Extension non autorisée (${ext || "aucune"}). Formats acceptés : PDF, MD, TXT, PNG, JPG, WEBP, SVG.` });
       return;
     }
-    const usage = await fetchUserStorageUsage(auth.user, auth.accessToken);
+    const [usage, existingSize] = await Promise.all([
+      fetchUserStorageUsage(auth.user, auth.accessToken),
+      fetchExistingR2FileSize(key, auth.accessToken),
+    ]);
     const check = checkQuotaAllowed({
-      usedBytes: usage.usedBytes,
+      usedBytes: Math.max(0, usage.usedBytes - existingSize),
       incomingBytes: body?.sizeBytes,
       quotaBytes: usage.quotaBytes,
     });
