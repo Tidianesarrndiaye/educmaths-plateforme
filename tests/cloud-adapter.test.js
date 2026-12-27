@@ -536,15 +536,22 @@ assert.strictEqual(restored.stores.flashcards[0].id, "fc-1");
     assert.strictEqual(Buffer.from(extracted.get("S7-2026-2027/archive-manifest.json")).toString("utf8"), '{"ok":true}');
     assert.strictEqual(Buffer.from(extracted.get("S7-2026-2027/ACSP/cours/Cours 1/notes/Résumé éàü.md")).toString("utf8"), "# Bonjour $\\alpha$");
 
-    // 5. EV-29 : Indexation auto des notes/résumés cloud + recherche hybride Gemini + garde-fou modèle
-    const mig0009 = fs.readFileSync(
-      path.join(__dirname, "..", "supabase", "migrations", "0009_ev29_rag_embedding_model_filter.sql"),
+    // 5. EV-29/EV-30 : Indexation auto des notes/résumés cloud + recherche hybride Gemini + garde-fou modèle
+    const mig0010Filter = fs.readFileSync(
+      path.join(__dirname, "..", "supabase", "migrations", "0010_ev30_rag_embeddings_table.sql"),
       "utf8"
     );
-    assert.match(mig0009, /p_embedding_model text default null/i);
-    assert.match(mig0009, /f\.embedding_model = p_embedding_model/i);
-    assert.match(mig0009, /geminiEmbeddedCount/);
-    assert.match(mig0009, /otherEmbeddedCount/);
+    assert.match(mig0010Filter, /p_embedding_model text default null/i);
+    assert.match(mig0010Filter, /e\.model = coalesce\(nullif\(btrim\(p_embedding_model\), ''\), 'gemini-embedding-001'\)/i);
+    assert.match(mig0010Filter, /geminiEmbeddedCount/);
+    assert.match(mig0010Filter, /otherEmbeddedCount/);
+    const mig0011 = fs.readFileSync(
+      path.join(__dirname, "..", "supabase", "migrations", "0011_ev30_drop_legacy_rag_columns.sql"),
+      "utf8"
+    );
+    assert.match(mig0011, /drop index if exists public\.idx_rag_chunks_embedding_hnsw/i);
+    assert.match(mig0011, /drop column if exists embedding;/i);
+    assert.match(mig0011, /drop column if exists embedding_model;/i);
 
     assert.match(dbSrc, /indexCloudNote/);
     assert.match(dbSrc, /deleteCloudNoteFromRag/);
