@@ -1613,6 +1613,50 @@ async function uploadAttachment(slug, courseId, file) {
   return res.json();
 }
 
+async function replaceSourceFile({
+  relPath,
+  file,
+  r2Key = "",
+  semesterId = "",
+  slug = "",
+  courseId = "",
+  oldSizeBytes = 0,
+} = {}) {
+  if (!file) throw new Error("Aucun fichier sélectionné.");
+  if (await isCloudBackendActive()) {
+    if (typeof window !== "undefined" && typeof window.EM_CLOUD_FILES?.replaceSourceFile === "function") {
+      return window.EM_CLOUD_FILES.replaceSourceFile({
+        r2Key,
+        relPath,
+        semesterId: semesterId || getActiveSemesterId() || DEFAULT_SEMESTER_ID,
+        subjectSlug: slug,
+        courseId,
+        file,
+        oldSizeBytes,
+      });
+    }
+    throw new Error("Module cloud indisponible pour remplacer ce fichier.");
+  }
+  if (!relPath) throw new Error("Chemin source manquant.");
+  const dataBase64 = await fileToBase64(file);
+  const res = await fetchLocalServer("/api/files/replace-source", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      relPath,
+      filename: file.name || "",
+      mime: file.type || "application/octet-stream",
+      dataBase64,
+    }),
+  });
+  let payload = null;
+  try { payload = await res.json(); } catch (_) { payload = null; }
+  if (!res.ok || !payload?.ok) {
+    throw new Error(payload?.error || `Échec du remplacement de la source (HTTP ${res.status}).`);
+  }
+  return payload;
+}
+
 window.EM_DB = {
   DB, getAllSubjects, getSubject, saveSubject,
   getProgress, saveProgress, getAllProgressForSubject, progressKey,
@@ -1627,6 +1671,7 @@ window.EM_DB = {
   listCourseNotes, readCourseNote, saveCourseNote, deleteCourseNote, uploadCourseNoteImage,
   readCourseResume, saveCourseResume,
   uploadAttachment,
+  replaceSourceFile,
   getActiveSemesterId, getActiveLibraryDir, resetSemesterCaches, getDeletedSubjectSlugs, subjectBelongsToSemester,
   getServerStatus, reportServerStatus, checkServerConnection,
 };

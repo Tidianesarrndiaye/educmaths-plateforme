@@ -417,7 +417,7 @@ def _delete_document_fts(conn, doc_id):
         )
 
 
-def _upsert_document_chunks(conn, item, mtime, size, chunks):
+def _upsert_document_chunks(conn, item, mtime, size, chunks, stats_out=None):
     now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
     existing = conn.execute("SELECT id FROM documents WHERE rel_path = ?", (item["rel_path"],)).fetchone()
     # Préserve les embeddings déjà calculés pour des content_hash identiques
@@ -446,6 +446,7 @@ def _upsert_document_chunks(conn, item, mtime, size, chunks):
         )
         doc_id = cur.lastrowid
 
+    preserved_count = 0
     for idx, ch in enumerate(chunks):
         content = ch["content"]
         heading = ch.get("heading") or ""
@@ -466,6 +467,12 @@ def _upsert_document_chunks(conn, item, mtime, size, chunks):
                 "INSERT INTO embeddings(chunk_id, content_hash, model, dim, vector) VALUES (?, ?, ?, ?, ?)",
                 (chunk_id, ch_hash, model, dim, vec_blob),
             )
+            preserved_count += 1
+
+    if isinstance(stats_out, dict):
+        stats_out["chunkCount"] = len(chunks)
+        stats_out["preservedEmbeddings"] = preserved_count
+        stats_out["newChunks"] = max(0, len(chunks) - preserved_count)
 
 
 def _extract_item_chunks(item):
@@ -551,7 +558,7 @@ def sync_rag_index(repo_root, db_path, force=False, log=None, library_dir=None, 
         _indexing_state["indexing"] = False
 
 
-def index_single_file(repo_root, db_path, full_path):
+def index_single_file(repo_root, db_path, full_path, stats_out=None):
     """Réindexe un seul fichier (ex. après sauvegarde d'une note ou d'un résumé)."""
     if not os.path.isfile(full_path):
         return remove_single_file(repo_root, db_path, full_path)
@@ -587,7 +594,7 @@ def index_single_file(repo_root, db_path, full_path):
     with _db_lock:
         conn = _open_db(db_path)
         try:
-            _upsert_document_chunks(conn, item, float(stat.st_mtime), int(stat.st_size), chunks)
+            _upsert_document_chunks(conn, item, float(stat.st_mtime), int(stat.st_size), chunks, stats_out=stats_out)
             _set_meta(conn, "last_indexed_at", datetime.datetime.now(datetime.timezone.utc).isoformat())
             conn.commit()
         finally:

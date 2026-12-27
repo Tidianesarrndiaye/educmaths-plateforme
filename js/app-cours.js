@@ -99,6 +99,32 @@ async function renderLibraryContent() {
       replaceInput.value = "";
       if (!file) return;
       try {
+        if (typeof EM_DB.replaceSourceFile === "function" && COURSE.libraryFile && !COURSE.missingLibraryFile) {
+          const fileExt = file.name && file.name.includes(".") ? file.name.slice(file.name.lastIndexOf(".")).toLowerCase() : "";
+          const srcExt = COURSE.libraryFile.includes(".") ? COURSE.libraryFile.slice(COURSE.libraryFile.lastIndexOf(".")).toLowerCase() : "";
+          const equiv = (e) => (e === ".jpg" ? ".jpeg" : e);
+          if (!srcExt || !fileExt || equiv(fileExt) === equiv(srcExt)) {
+            const confirmed = confirm(
+              `Remplacer le fichier source « ${COURSE.libraryFile} » par « ${file.name} » ?\n\n` +
+              `Le fichier d’origine sera remplacé de façon atomique (sans copie .bak) puis réindexé automatiquement dans le RAG et la recherche.`
+            );
+            if (!confirmed) return;
+            const res = await EM_DB.replaceSourceFile({
+              relPath: COURSE.libraryFile,
+              file,
+              slug: SLUG,
+              courseId: COURSE_ID,
+            });
+            await renderLibraryContent();
+            const ragNote = res?.rag?.indexed
+              ? ` (${res.rag.chunkCount} extrait${res.rag.chunkCount > 1 ? "s" : ""}${res.rag.embeddingStarted ? ", vectorisation en cours" : ""})`
+              : res?.rag?.error
+                ? ` (erreur RAG : ${res.rag.error})`
+                : "";
+            EM_COMMON.toast(`Source remplacée et réindexée ✅${ragNote}`);
+            return;
+          }
+        }
         if (typeof EM_DB.uploadAttachment !== "function") {
           EM_COMMON.toast("⚠️ Serveur local requis pour enregistrer le fichier de remplacement.");
           return;

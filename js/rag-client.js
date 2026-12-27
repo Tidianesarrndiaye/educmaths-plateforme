@@ -322,15 +322,11 @@
     if (!src || !src.relPath) return null;
     const rel = String(src.relPath);
     if (rel.toLowerCase().endsWith(".pdf")) {
-      if (typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.()) {
-        const name = rel.split("/").pop() || "Document.pdf";
-        const params = new URLSearchParams({ src: rel, kind: "pdf", name });
-        if (src.subjectSlug) params.set("slug", src.subjectSlug);
-        if (src.page) params.set("page", String(src.page));
-        return `lecteur.html?${params.toString()}`;
-      }
-      const pageSuffix = src.page ? `#page=${encodeURIComponent(src.page)}` : "";
-      return `${encodeURI(rel)}${pageSuffix}`;
+      const name = rel.split("/").pop() || "Document.pdf";
+      const params = new URLSearchParams({ src: rel, kind: "pdf", name });
+      if (src.subjectSlug) params.set("slug", src.subjectSlug);
+      if (src.page) params.set("page", String(src.page));
+      return `lecteur.html?${params.toString()}`;
     }
     if (src.subjectSlug) {
       return `matiere.html?slug=${encodeURIComponent(src.subjectSlug)}`;

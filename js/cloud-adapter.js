@@ -464,6 +464,30 @@
     return Array.isArray(rows) ? rows[0] : rows;
   }
 
+  async function updateLibraryFileMetadata({ r2Key, mimeType, sizeBytes }) {
+    const session = await refreshSessionIfNeeded();
+    if (!session?.user?.id || !r2Key) return null;
+    const patch = { size_bytes: Number(sizeBytes) || 0 };
+    if (mimeType) patch.mime_type = mimeType;
+    const res = await supabaseFetch(
+      `/rest/v1/library_files?r2_key=eq.${encodeURIComponent(String(r2Key))}`,
+      {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Prefer: "return=representation",
+        },
+        body: JSON.stringify(patch),
+      },
+      session
+    );
+    if (!res.ok) {
+      throw new Error(`Erreur mise à jour métadonnées fichier (HTTP ${res.status})`);
+    }
+    const rows = await res.json();
+    return Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
+  }
+
   async function deleteLibraryFileRow(fileId) {
     const res = await supabaseFetch(
       `/rest/v1/library_files?id=eq.${encodeURIComponent(String(fileId))}`,
@@ -749,6 +773,7 @@
     listLibraryFiles,
     listCourseFiles,
     registerLibraryFile,
+    updateLibraryFileMetadata,
     deleteLibraryFileRow,
     listIndexedRagPaths,
     upsertRagChunks,

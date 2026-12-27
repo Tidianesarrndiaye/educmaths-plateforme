@@ -108,6 +108,48 @@
   }
   .reader-cite-chip:hover { background: var(--primary); color: #fff; }
 
+  /* Modale de confirmation de remplacement de source */
+  .replace-modal-backdrop {
+    position: fixed; inset: 0; z-index: 1000;
+    background: rgba(15, 23, 42, 0.55); backdrop-filter: blur(2px);
+    display: flex; align-items: center; justify-content: center; padding: 16px;
+  }
+  .replace-modal-backdrop[hidden] { display: none; }
+  .replace-modal-card {
+    width: 100%; max-width: 480px; background: var(--surface); border: 1px solid var(--border);
+    border-radius: 14px; padding: 20px; box-shadow: 0 20px 50px rgba(0, 0, 0, 0.28);
+    display: flex; flex-direction: column; gap: 14px; box-sizing: border-box;
+  }
+  .replace-modal-title { font-size: 16px; font-weight: 700; margin: 0; }
+  .replace-modal-desc { font-size: 13px; color: var(--muted); line-height: 1.45; margin: 0; }
+  .replace-modal-meta {
+    background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px;
+    padding: 10px 12px; font-size: 12.5px; display: flex; flex-direction: column; gap: 6px;
+  }
+  .replace-modal-row { display: flex; justify-content: space-between; gap: 10px; }
+  .replace-modal-row .k { color: var(--muted); flex-shrink: 0; }
+  .replace-modal-row .v { font-weight: 600; text-align: right; word-break: break-all; }
+  .replace-modal-error {
+    color: #dc2626; background: rgba(239, 68, 68, 0.08); border: 1px solid rgba(239, 68, 68, 0.25);
+    border-radius: 8px; padding: 8px 10px; font-size: 12.5px;
+  }
+  .replace-modal-error[hidden] { display: none; }
+  .replace-modal-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+
+  /* Surcouche de glisser-déposer pour remplacer la source */
+  .reader-dropzone {
+    position: fixed; inset: 0; z-index: 950;
+    background: rgba(79, 109, 245, 0.14); border: 3px dashed var(--primary);
+    display: flex; align-items: center; justify-content: center; pointer-events: none;
+    box-sizing: border-box;
+  }
+  .reader-dropzone[hidden] { display: none; }
+  .reader-dropzone-card {
+    background: var(--surface); border: 1px solid var(--primary); border-radius: 14px;
+    padding: 18px 26px; font-size: 15px; font-weight: 600; color: var(--text);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.2); text-align: center;
+  }
+
   @media (max-width: 640px) {
     .lecteur-bar { flex-wrap: wrap; gap: 8px; padding: 8px 12px; }
     .lecteur-title-group { flex: 1 1 100%; }
@@ -124,6 +166,8 @@
       <div class="lecteur-mode-toggle" id="viewer-mode-toggle" hidden></div>
     </div>
     <div class="lecteur-actions">
+      <input type="file" id="replace-source-input" hidden />
+      <button type="button" class="btn sm ghost" id="replace-source-btn" title="Remplacer le fichier source par une version modifiée/surlignée et réindexer" hidden>🔄 Remplacer la source</button>
       <a class="btn sm ghost" id="blob-open-btn" target="_blank" rel="noopener noreferrer" hidden>↗ Ouvrir</a>
       <a class="btn sm ghost" id="download-btn" hidden>⬇ Télécharger</a>
       <button type="button" class="btn sm" id="fullscreen-btn">⛶ Plein écran</button>
@@ -132,6 +176,29 @@
   </div>
 
   <div id="viewer-box"></div>
+
+  <div class="reader-dropzone" id="reader-dropzone" hidden>
+    <div class="reader-dropzone-card">🔄 Dépose le fichier modifié pour remplacer la source et réindexer</div>
+  </div>
+
+  <div class="replace-modal-backdrop" id="replace-source-modal" role="dialog" aria-modal="true" aria-labelledby="replace-modal-title" hidden>
+    <div class="replace-modal-card">
+      <h2 class="replace-modal-title" id="replace-modal-title">Remplacer le fichier source</h2>
+      <p class="replace-modal-desc">
+        Le fichier d’origine sera remplacé de façon atomique (sans copie <code>.bak</code>) puis réindexé automatiquement dans le RAG et la recherche.
+      </p>
+      <div class="replace-modal-meta">
+        <div class="replace-modal-row"><span class="k">Source</span><span class="v" id="replace-meta-source">—</span></div>
+        <div class="replace-modal-row"><span class="k">Nouveau fichier</span><span class="v" id="replace-meta-file">—</span></div>
+        <div class="replace-modal-row"><span class="k">Taille</span><span class="v" id="replace-meta-size">—</span></div>
+      </div>
+      <div class="replace-modal-error" id="replace-modal-error" hidden></div>
+      <div class="replace-modal-actions">
+        <button type="button" class="btn ghost sm" id="replace-cancel-btn">Annuler</button>
+        <button type="button" class="btn primary sm" id="replace-confirm-btn">Remplacer et réindexer</button>
+      </div>
+    </div>
+  </div>
 
 <script src="js/cloud-adapter.js"></script>
 <script src="js/cloud-files.js"></script>

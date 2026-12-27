@@ -536,6 +536,113 @@ assert.strictEqual(restored.stores.flashcards[0].id, "fc-1");
     assert.strictEqual(Buffer.from(extracted.get("S7-2026-2027/archive-manifest.json")).toString("utf8"), '{"ok":true}');
     assert.strictEqual(Buffer.from(extracted.get("S7-2026-2027/ACSP/cours/Cours 1/notes/Résumé éàü.md")).toString("utf8"), "# Bonjour $\\alpha$");
 
+    // 5i. replaceSourceFile en mode cloud : réutilise r2Key, préserve subject_slug/course_id/category et réindexe RAG
+    {
+      const putCalls = [];
+      let patchedMeta = null;
+      let registerCalls = 0;
+      let upsertedRag = null;
+      winCtx.EM_CLOUD.getSession = () => ({ access_token: "tok", user: { id: "user-uuid-99" } });
+      winCtx.EM_CLOUD.getMyStorageUsage = async () => ({
+        used_bytes: 490 * 1024 * 1024,
+        quota_bytes: 500 * 1024 * 1024,
+        file_count: 10,
+      });
+      winCtx.EM_CLOUD.getSignedR2Url = async (key, op, extra) => {
+        putCalls.push({ key, op, extra });
+        return `https://r2.example/${key}`;
+      };
+      winCtx.EM_CLOUD.updateLibraryFileMetadata = async (args) => {
+        patchedMeta = args;
+        return {
+          id: "row-1",
+          r2_key: args.r2Key,
+          subject_slug: "edp",
+          course_id: "cm1",
+          category: "attachment",
+          size_bytes: args.sizeBytes,
+        };
+      };
+      winCtx.EM_CLOUD.registerLibraryFile = async () => { registerCalls++; return null; };
+      winCtx.EM_CLOUD.upsertRagChunks = async (args) => { upsertedRag = args; return args.chunks.length; };
+      winCtx.fetch = async (url, opts) => {
+        if (opts?.method === "PUT") return { ok: true, status: 200 };
+        return { ok: true, status: 200, json: async () => ({}) };
+      };
+      const fakePdfBytes = Buffer.from("%PDF-1.4\n1 0 obj\n<< /Length 42 >>\nstream\nBT /F1 12 Tf (Surligne Cloud) Tj ET\nendstream\nendobj\n%%EOF", "latin1");
+      const fakeFile = {
+        name: "Cours1_surligne.pdf",
+        type: "application/pdf",
+        size: 12 * 1024 * 1024,
+        arrayBuffer: async () => fakePdfBytes.buffer.slice(fakePdfBytes.byteOffset, fakePdfBytes.byteOffset + fakePdfBytes.byteLength),
+      };
+      const r2Key = "users/user-uuid-99/s7-2026-2027/EDP/Cours/Cours1.pdf";
+      const replOut = await winCtx.EM_CLOUD_FILES.replaceSourceFile({
+        r2Key,
+        relPath: "EDP/Cours/Cours1.pdf",
+        semesterId: "s7-2026-2027",
+        file: fakeFile,
+        oldSizeBytes: 11 * 1024 * 1024,
+      });
+      assert.strictEqual(replOut.ok, true);
+      assert.strictEqual(putCalls.length, 1);
+      assert.strictEqual(putCalls[0].key, r2Key);
+      assert.strictEqual(putCalls[0].op, "put");
+      assert.strictEqual(patchedMeta.r2Key, r2Key);
+      assert.strictEqual(registerCalls, 0, "Ne doit pas écraser subject_slug/course_id/category via upsert si la ligne existe");
+      assert.strictEqual(upsertedRag.subjectSlug, "edp", "Doit réindexer avec le subject_slug préservé");
+      assert.strictEqual(upsertedRag.relPath, "EDP/Cours/Cours1.pdf");
+      assert.strictEqual(replOut.rag.indexed, true);
+    }
+
+    // 5j. api/r2-presign.js : soustrait la taille existante lors du remplacement d'une clé R2 près du quota
+    {
+      const savedEnv = { ...process.env };
+      const savedFetch = global.fetch;
+      try {
+        process.env.EDUC_MATHS_CLOUD_MODE = "true";
+        process.env.R2_ACCOUNT_ID = "acc123";
+        process.env.R2_ACCESS_KEY_ID = "key123";
+        process.env.R2_SECRET_ACCESS_KEY = "sec123";
+        process.env.R2_BUCKET_NAME = "bucket123";
+        process.env.SUPABASE_URL = "https://supa.example";
+        process.env.SUPABASE_ANON_KEY = "anon123";
+        global.fetch = async (url) => {
+          const u = String(url);
+          if (u.includes("/auth/v1/user")) {
+            return { ok: true, status: 200, json: async () => ({ id: "user-1", email: "ok@example.com" }) };
+          }
+          if (u.includes("/rest/v1/rpc/get_my_storage_usage")) {
+            return { ok: true, status: 200, json: async () => ({ used_bytes: 490 * 1024 * 1024, quota_bytes: 500 * 1024 * 1024 }) };
+          }
+          if (u.includes("/rest/v1/library_files?r2_key=")) {
+            return { ok: true, status: 200, json: async () => [{ size_bytes: 40 * 1024 * 1024 }] };
+          }
+          return { ok: false, status: 404, json: async () => ({}) };
+        };
+        const r2Handler = require("../api/r2-presign.js");
+        let statusCode = 0;
+        let jsonBody = null;
+        const fakeRes = {
+          status(c) { statusCode = c; return this; },
+          json(b) { jsonBody = b; return this; },
+        };
+        await r2Handler({
+          method: "POST",
+          headers: { authorization: "Bearer valid-jwt" },
+          body: { key: "users/user-1/s7-2026-2027/EDP/Cours1.pdf", operation: "put", sizeBytes: 42 * 1024 * 1024 },
+        }, fakeRes);
+        assert.strictEqual(statusCode, 200, "Remplacement 40 Mo -> 42 Mo doit passer avec 10 Mo restants");
+        assert.strictEqual(jsonBody.method, "PUT");
+      } finally {
+        global.fetch = savedFetch;
+        for (const k of Object.keys(process.env)) {
+          if (!(k in savedEnv)) delete process.env[k];
+        }
+        Object.assign(process.env, savedEnv);
+      }
+    }
+
     console.log("cloud-adapter.test.js: OK");
   })().catch((err) => {
     console.error(err);

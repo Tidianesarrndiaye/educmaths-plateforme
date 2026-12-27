@@ -673,6 +673,135 @@
     return row && typeof row === "object" ? { ...row, indexedChunks } : row;
   }
 
+  async function replaceSourceFile({
+    r2Key = "",
+    relPath = "",
+    semesterId = "",
+    subjectSlug = "",
+    courseId = "",
+    file,
+    oldSizeBytes = 0,
+    category = "library",
+  }) {
+    if (!(await isCloudMode())) {
+      throw new Error("Remplacement cloud indisponible hors mode cloud.");
+    }
+    const session = root.EM_CLOUD.getSession();
+    if (!session?.user?.id) throw new Error("Session cloud requise.");
+    if (!file) throw new Error("Aucun fichier sélectionné.");
+
+    const targetPath = String(relPath || r2Key || "").trim();
+    const targetExt = getFileExt(targetPath);
+    const newExt = getFileExt(file.name);
+    const equiv = (e) => (e === ".jpg" ? ".jpeg" : e);
+    if (targetExt && newExt && equiv(newExt) !== equiv(targetExt)) {
+      throw new Error(`Extension incompatible : attendu « ${targetExt} », reçu « ${newExt} ».`);
+    }
+    if (!ALLOWED_EXTS.includes(targetExt || newExt)) {
+      throw new Error(`Format non supporté (${newExt || targetExt || "inconnu"}).`);
+    }
+    if (file.size === 0) {
+      throw new Error("Le fichier de remplacement est vide.");
+    }
+    if (file.size > MAX_FILE_BYTES) {
+      throw new Error("Fichier trop volumineux (max 50 Mo par fichier).");
+    }
+
+    const safeSem = safeSegment(semesterId || root.EM_WORKSPACE?.getActiveSemesterSync?.()?.id || "s7-2026-2027", "s7-2026-2027");
+    let effRel = String(relPath || "").replace(/^\/+/, "").replace(/\\/g, "/");
+    let effR2Key = String(r2Key || "").trim();
+    if (effR2Key) {
+      const m = effR2Key.match(/^users\/[^/]+\/([^/]+)\/(.+)$/);
+      if (m && !effRel) effRel = m[2];
+    } else if (effRel) {
+      effR2Key = `users/${session.user.id}/${safeSem}/${effRel}`;
+    }
+    if (!effR2Key || !effRel) {
+      throw new Error("Emplacement source cloud introuvable.");
+    }
+
+    const delta = Math.max(0, file.size - Math.max(0, Number(oldSizeBytes) || 0));
+    if (delta > 0) {
+      const quota = await getQuota();
+      if (delta > quota.remainingBytes) {
+        throw new Error(
+          `Espace insuffisant (${formatBytes(quota.remainingBytes)} restants sur ${formatBytes(quota.quotaBytes)}).`
+        );
+      }
+    }
+
+    const mimeType = file.type || (targetExt === ".pdf" ? "application/pdf" : "application/octet-stream");
+    const putUrl = await root.EM_CLOUD.getSignedR2Url(effR2Key, "put", {
+      sizeBytes: file.size,
+      mimeType,
+    });
+    const putRes = await fetch(putUrl, {
+      method: "PUT",
+      headers: { "Content-Type": mimeType },
+      body: file,
+    });
+    if (!putRes.ok) {
+      throw new Error(`Upload R2 refusé (HTTP ${putRes.status}).`);
+    }
+    _signedGetCache.delete(effR2Key);
+
+    let row = null;
+    if (typeof root.EM_CLOUD?.updateLibraryFileMetadata === "function") {
+      row = await root.EM_CLOUD.updateLibraryFileMetadata({
+        r2Key: effR2Key,
+        mimeType,
+        sizeBytes: file.size,
+      });
+    }
+    if (!row) {
+      row = await root.EM_CLOUD.registerLibraryFile({
+        semesterId: safeSem,
+        subjectSlug: subjectSlug || null,
+        courseId: courseId || null,
+        relPath: effRel,
+        r2Key: effR2Key,
+        mimeType,
+        sizeBytes: file.size,
+        category,
+      });
+    }
+
+    const effSubjectSlug = row?.subject_slug || subjectSlug || "";
+    const effCourseId = row?.course_id || courseId || "";
+    let indexedChunks = 0;
+    let ragError = null;
+    const isIndexable = [".md", ".txt", ".pdf"].includes(targetExt || newExt);
+    if (isIndexable) {
+      try {
+        indexedChunks = await indexUploadedFileIntoRag({
+          semesterId: safeSem,
+          subjectSlug: effSubjectSlug,
+          courseId: effCourseId,
+          relPath: effRel,
+          file,
+        });
+      } catch (ragErr) {
+        ragError = ragErr?.message || String(ragErr);
+        console.warn("EducMaths RAG réindexation cloud ignorée :", ragError);
+      }
+    }
+
+    return {
+      ok: true,
+      file: effRel,
+      r2Key: effR2Key,
+      size: file.size,
+      oldSize: Number(oldSizeBytes) || 0,
+      row,
+      rag: {
+        supported: isIndexable,
+        indexed: isIndexable && !ragError && indexedChunks > 0,
+        chunkCount: indexedChunks,
+        ...(ragError ? { error: ragError } : {}),
+      },
+    };
+  }
+
   /* ---------- Images de notes directement sur R2 (EV-28 : zéro base64 en Postgres) ---------- */
   const IMAGE_EXTS = [".png", ".jpg", ".jpeg", ".webp", ".svg"];
   const _signedGetCache = new Map(); // r2Key -> { url, expiresAt }
@@ -1294,6 +1423,7 @@
     deleteLocalCourseFile,
     openLocalCourseFile,
     uploadCourseFile,
+    replaceSourceFile,
     uploadNoteImage,
     resolveSignedR2GetUrl,
     hydrateR2Images,
