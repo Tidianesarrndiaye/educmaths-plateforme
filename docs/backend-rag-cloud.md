@@ -57,15 +57,13 @@ Règles d’architecture obligatoires :
 - **Notes cloud (`app_records` → `progress.cloudNotes`)** : `notes/<slug>/<courseId>/<noteName>` (`doc_kind: "note"`).
 - **Résumés cloud (`app_records` → `progress.resume.text`)** : `resumes/<slug>/<courseId>/resume.md` (`doc_kind: "resume"`).
 
-### Nettoyage de stockage optionnel (quota 500 Mo Postgres)
+### Nettoyage de stockage effectué (`0011_ev30_drop_legacy_rag_columns.sql`)
 
-Les colonnes historiques `rag_chunks.embedding` / `rag_chunks.embedding_model` et l’index `idx_rag_chunks_embedding_hnsw` sont encore conservés après la migration `0010` par sécurité (~`34 MB` dupliqués). Une fois la plateforme cloud validée, une migration dédiée pourra les supprimer :
+Les anciennes colonnes dupliquées `rag_chunks.embedding` / `rag_chunks.embedding_model` et l’index `idx_rag_chunks_embedding_hnsw` ont été supprimés et suivis d’un `VACUUM FULL public.rag_chunks;` après vérification (`0` vecteur manquant dans `public.rag_embeddings`).
 
-```sql
-drop index if exists public.idx_rag_chunks_embedding_hnsw;
-alter table public.rag_chunks drop column if exists embedding;
-alter table public.rag_chunks drop column if exists embedding_model;
-```
+- `public.rag_chunks` : **`54 MB` → `24 MB`** (`-30 MB`, dont `6,3 MB` d’index).
+- `public.rag_embeddings` : **`34 MB`** (`8 459` vecteurs `halfvec(768)` + index HNSW).
+- Base totale `educmaths-cloud` : **`71 MB`** / 500 Mo.
 
 ---
 
