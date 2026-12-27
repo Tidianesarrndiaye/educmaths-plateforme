@@ -335,7 +335,10 @@
             <div style="font-weight:600; font-size:14px;">${EM_COMMON.escapeHtml(doc.title || doc.file.split("/").pop())}</div>
             <div style="font-size:12px; color:var(--muted); margin-top:2px;">${EM_COMMON.escapeHtml(doc.file.split("/").pop())} · Support officiel</div>
           </a>
-          <a class="btn primary sm" href="${safeHref}" target="_blank" rel="noopener noreferrer" data-no-spa="true">▶ Lire</a>
+          <div style="display:flex; gap:6px; flex-shrink:0; align-items:center;">
+            <a class="btn primary sm" href="${safeHref}" target="_blank" rel="noopener noreferrer" data-no-spa="true">▶ Lire</a>
+            <button type="button" class="btn sm ghost" data-lib-replace="${EM_COMMON.escapeHtml(doc.file)}" data-lib-label="${EM_COMMON.escapeHtml(doc.title || doc.file.split("/").pop())}" title="Remplacer ce fichier source et réindexer" aria-label="Remplacer">🔄</button>
+          </div>
         </div>
       `;
       }).join("");
@@ -362,8 +365,9 @@
               <div style="font-weight:600; font-size:14px;">${EM_COMMON.escapeHtml(label)}</div>
               <div style="font-size:12px; color:var(--muted); margin-top:2px;">${EM_COMMON.escapeHtml(szText)}</div>
             ${titleClose}
-            <div style="display:flex; gap:6px; flex-shrink:0;">
+            <div style="display:flex; gap:6px; flex-shrink:0; align-items:center;">
               ${readControl}
+              <button type="button" class="btn sm ghost" data-up-replace="${bucket}:${idx}" title="Remplacer ce fichier et réindexer" aria-label="Remplacer">🔄</button>
               <button type="button" class="btn sm danger" data-up-del="${bucket}:${idx}" title="Supprimer">🗑</button>
             </div>
           </div>
@@ -401,6 +405,52 @@
 
     mountEl.querySelectorAll("[data-lib-open]").forEach((el) => {
       el.addEventListener("click", () => EM_COMMON.openLibraryFile(el.dataset.libOpen, undefined, { slug: SLUG }));
+    });
+
+    mountEl.querySelectorAll("[data-lib-replace]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        window.EM_CLOUD_FILES?.promptReplaceSourceFile?.({
+          relPath: btn.dataset.libReplace,
+          semesterId: semId,
+          subjectSlug: SLUG,
+          label: btn.dataset.libLabel || btn.dataset.libReplace,
+          buttonEl: btn,
+          onDone: () => renderFiles(seq),
+        });
+      });
+    });
+
+    mountEl.querySelectorAll("[data-up-replace]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const [bucket, idxStr] = btn.dataset.upReplace.split(":");
+        const idx = Number(idxStr);
+        const row = getBucketArr(bucket)[idx];
+        if (!row) return;
+        const cid = courseIdForBucket(bucket);
+        if (isCloud) {
+          window.EM_CLOUD_FILES?.promptReplaceSourceFile?.({
+            r2Key: row.r2_key || "",
+            relPath: row.rel_path || "",
+            semesterId: row.semester_id || semId,
+            subjectSlug: row.subject_slug || SLUG,
+            courseId: row.course_id || cid,
+            label: String(row.rel_path || "").split("/").pop() || "fichier",
+            oldSizeBytes: row.size_bytes || 0,
+            buttonEl: btn,
+            onDone: () => renderFiles(seq),
+          });
+        } else if (row.file) {
+          window.EM_CLOUD_FILES?.promptReplaceSourceFile?.({
+            relPath: row.file,
+            subjectSlug: SLUG,
+            courseId: cid,
+            label: row.name || String(row.file).split("/").pop() || "fichier",
+            oldSizeBytes: row.size || 0,
+            buttonEl: btn,
+            onDone: () => renderFiles(seq),
+          });
+        }
+      });
     });
 
     mountEl.querySelectorAll("[data-up-trigger]").forEach((btn) => {

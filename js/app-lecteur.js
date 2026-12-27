@@ -40,6 +40,7 @@ const READER_DOC = {
   initialPage: null,
   initialLine: null,
   viewMode: "preview", // "preview" | "source"
+  pdfMode: "annotate", // "annotate" | "native"
   activeSheetIndex: 0,
 };
 
@@ -189,6 +190,11 @@ function jumpToPage(page) {
   if (!Number.isFinite(n) || n < 1) return;
   const box = document.getElementById("viewer-box");
   if (!box || READER_DOC.subtype !== "pdf") return;
+  const activeAnnot = window.EM_PDF_ANNOTATOR?.getActiveInstance?.();
+  if (READER_DOC.pdfMode === "annotate" && activeAnnot) {
+    activeAnnot.jumpToPage(n);
+    return;
+  }
   const targetUrl = READER_DOC.blobUrl || READER_DOC.sourceUrl;
   if (!targetUrl) return;
   const useIframe = Boolean(READER_DOC.blobUrl && isRemoteHttpUrl(READER_DOC.sourceUrl));
@@ -427,7 +433,88 @@ function renderXlsxViewer(box, sheets) {
   });
 }
 
+async function renderCurrentPdfMode(box, name, safeName) {
+  const activeAnnot = window.EM_PDF_ANNOTATOR?.getActiveInstance?.();
+  if (activeAnnot) {
+    activeAnnot.destroy();
+  }
+  const inlineSupported = canRenderInlinePdf();
+  const hasAnnotator = Boolean(window.EM_PDF_ANNOTATOR?.mount);
+
+  const modes = hasAnnotator
+    ? [{ id: "annotate", label: "Annoter" }, { id: "native", label: "Natif" }]
+    : [];
+  setModeToggle(modes, READER_DOC.pdfMode, (nextMode) => {
+    if (nextMode === READER_DOC.pdfMode) return;
+    const inst = window.EM_PDF_ANNOTATOR?.getActiveInstance?.();
+    if (inst && inst.getDirtyCount() > 0) {
+      if (!confirm("Tu as des surlignages non enregistrés. Changer de mode sans enregistrer ?")) return;
+    }
+    READER_DOC.pdfMode = nextMode;
+    renderCurrentPdfMode(box, name, safeName);
+  });
+
+  if (READER_DOC.pdfMode === "annotate" && hasAnnotator && READER_DOC.blob) {
+    try {
+      const buf = await READER_DOC.blob.arrayBuffer();
+      await window.EM_PDF_ANNOTATOR.mount(box, {
+        bytes: buf,
+        fileName: downloadFilenameFor(name, "pdf"),
+        initialPage: READER_DOC.initialPage,
+        canSave: READER_DOC.canReplaceSource,
+        onSave: async (file) => {
+          const res = await window.EM_DB.replaceSourceFile({
+            relPath: READER_DOC.relPath,
+            r2Key: READER_DOC.r2Key,
+            semesterId: READER_DOC.semId,
+            slug: READER_DOC.slug,
+            courseId: READER_DOC.courseId,
+            file,
+            oldSizeBytes: READER_DOC.blob?.size || 0,
+          });
+          const freshBlobUrl = trackBlobUrl(URL.createObjectURL(file));
+          READER_DOC.blob = file;
+          READER_DOC.blobUrl = freshBlobUrl;
+          READER_DOC.mimeType = "application/pdf";
+          setHeaderFileActions(freshBlobUrl, name, { allowOpen: true, kind: "pdf" });
+
+          const rag = res?.rag;
+          if (rag?.error) {
+            EM_COMMON.toast(`Surlignages enregistrés ⚠️ (erreur RAG : ${rag.error})`, 5000);
+          } else if (rag?.indexed) {
+            const embNote = rag.embeddingStarted ? ", vectorisation en cours" : "";
+            EM_COMMON.toast(`Surlignages enregistrés et réindexés ✅ (${rag.chunkCount} extrait${rag.chunkCount > 1 ? "s" : ""}${embNote})`, 4500);
+          } else {
+            EM_COMMON.toast("Surlignages enregistrés dans la source ✅");
+          }
+        },
+      });
+      return;
+    } catch (err) {
+      console.warn("Repli lecteur PDF natif :", err);
+      EM_COMMON.toast("⚠️ Mode Annoter indisponible pour ce PDF, bascule en lecteur natif.");
+      READER_DOC.pdfMode = "native";
+      setModeToggle(modes, "native", (nextMode) => {
+        if (nextMode === READER_DOC.pdfMode) return;
+        READER_DOC.pdfMode = nextMode;
+        renderCurrentPdfMode(box, name, safeName);
+      });
+    }
+  }
+
+  const targetUrl = READER_DOC.blobUrl || READER_DOC.sourceUrl;
+  const useIframe = Boolean(READER_DOC.blobUrl && isRemoteHttpUrl(READER_DOC.sourceUrl));
+  if (inlineSupported) {
+    mountInlinePdf(box, targetUrl, safeName, useIframe, READER_DOC.initialPage);
+  } else {
+    mountMobilePdfCard(box, targetUrl, name, { sizeBytes: READER_DOC.blob?.size || 0, useIframe });
+  }
+}
+
 function renderViewer(url, kind, name, { initialBlob = null, initialMime = "" } = {}) {
+  const prevAnnot = window.EM_PDF_ANNOTATOR?.getActiveInstance?.();
+  if (prevAnnot) prevAnnot.destroy();
+
   const box = document.getElementById("viewer-box");
   const safeUrl = EM_COMMON.escapeHtml(url);
   const safeName = EM_COMMON.escapeHtml(name);
@@ -458,60 +545,36 @@ function renderViewer(url, kind, name, { initialBlob = null, initialMime = "" } 
       READER_DOC.blobUrl = blobUrl;
       READER_DOC.mimeType = "application/pdf";
       setHeaderFileActions(blobUrl, name, { allowOpen: true, kind: "pdf" });
-      if (inlineSupported) {
-        mountInlinePdf(box, blobUrl, safeName, true, READER_DOC.initialPage);
-      } else {
-        mountMobilePdfCard(box, blobUrl, name, { sizeBytes: pdfBlob.size, useIframe: true });
-      }
+      renderCurrentPdfMode(box, name, safeName);
       return;
     }
     box.innerHTML = `<div style="padding:40px; text-align:center; color:var(--muted);">Chargement de « ${safeName} »…</div>`;
-    if (remote) {
-      fetch(url)
-        .then(async (res) => {
-          if (!res.ok) {
-            const detail = await res.text().catch(() => "");
-            throw new Error(`HTTP ${res.status}${detail ? " — " + detail.slice(0, 180) : ""}`);
-          }
-          const blob = await res.blob();
-          const pdfBlob = blob.type && /pdf/i.test(blob.type)
-            ? blob
-            : new Blob([blob], { type: "application/pdf" });
-          const blobUrl = trackBlobUrl(URL.createObjectURL(pdfBlob));
-          READER_DOC.blob = pdfBlob;
-          READER_DOC.blobUrl = blobUrl;
-          READER_DOC.mimeType = "application/pdf";
-          setHeaderFileActions(blobUrl, name, { allowOpen: true, kind: "pdf" });
-          if (inlineSupported) {
-            mountInlinePdf(box, blobUrl, safeName, true, READER_DOC.initialPage);
-          } else {
-            mountMobilePdfCard(box, blobUrl, name, { sizeBytes: pdfBlob.size, useIframe: true });
-          }
-        })
-        .catch((err) => {
-          if (/^HTTP \d+/i.test(String(err?.message || ""))) {
-            showError(`Impossible de charger « ${name} » (${err.message}).`);
-          } else {
-            mountInlinePdf(box, url, safeName, false, READER_DOC.initialPage);
-          }
-        });
-    } else {
-      READER_DOC.blobUrl = url;
-      READER_DOC.mimeType = "application/pdf";
-      setHeaderFileActions(url, name, { allowOpen: true, kind: "pdf" });
-      if (inlineSupported) {
-        mountInlinePdf(box, url, safeName, false, READER_DOC.initialPage);
-      } else {
-        mountMobilePdfCard(box, url, name, { useIframe: false });
-      }
-      if (!READER_DOC.blob) {
-        fetch(url).then((r) => (r.ok ? r.blob() : null)).then((b) => {
-          if (b) {
-            READER_DOC.blob = b.type && /pdf/i.test(b.type) ? b : new Blob([b], { type: "application/pdf" });
-          }
-        }).catch(() => {});
-      }
-    }
+    fetch(url)
+      .then(async (res) => {
+        if (!res.ok) {
+          const detail = await res.text().catch(() => "");
+          throw new Error(`HTTP ${res.status}${detail ? " — " + detail.slice(0, 180) : ""}`);
+        }
+        const blob = await res.blob();
+        const pdfBlob = blob.type && /pdf/i.test(blob.type)
+          ? blob
+          : new Blob([blob], { type: "application/pdf" });
+        const blobUrl = trackBlobUrl(URL.createObjectURL(pdfBlob));
+        READER_DOC.blob = pdfBlob;
+        READER_DOC.blobUrl = blobUrl;
+        READER_DOC.mimeType = "application/pdf";
+        setHeaderFileActions(blobUrl, name, { allowOpen: true, kind: "pdf" });
+        renderCurrentPdfMode(box, name, safeName);
+      })
+      .catch((err) => {
+        if (/^HTTP \d+/i.test(String(err?.message || ""))) {
+          showError(`Impossible de charger « ${name} » (${err.message}).`);
+        } else if (inlineSupported) {
+          mountInlinePdf(box, url, safeName, false, READER_DOC.initialPage);
+        } else {
+          mountMobilePdfCard(box, url, name, { useIframe: false });
+        }
+      });
     return;
   }
 

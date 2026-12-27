@@ -330,6 +330,33 @@ assert.strictEqual(restored.stores.flashcards[0].id, "fc-1");
     assert.ok(!mdHtml.includes('target="_blank"'), "Les liens Markdown restent sur le même onglet");
     assert.ok(mdHtml.includes('data-no-spa="true"'));
 
+    // 3f-bis. Images locales encodées (%20, accents) en mode cloud : hydratées via data-r2-key sans src local cassé
+    const localImgHtml = winCtx.EM_COMMON.renderMarkdown(
+      "![356502](S7-2026-2027/Ing%C3%A9nieurie%20Syst%C3%A8me/notes/assets/356502.png)"
+    );
+    assert.ok(
+      localImgHtml.includes('data-r2-key="users/user-uuid-99/s7-2026-2027/Ingénieurie Système/notes/assets/356502.png"'),
+      "Une image locale de la bibliothèque doit devenir data-r2-key en mode cloud"
+    );
+    assert.ok(!localImgHtml.includes('src="S7-2026-2027/'), "Pas de src local relatif cassé en mode cloud");
+    assert.ok(
+      localImgHtml.includes("lecteur.html?src=Ing%C3%A9nieurie+Syst%C3%A8me%2Fnotes%2Fassets%2F356502.png"),
+      "Le lien de l'image locale doit ouvrir lecteur.html avec le chemin R2 relatif"
+    );
+
+    // 3f-bis2. Image standalone r2:// : aussi rendue dans <details> avec data-r2-key
+    const r2StandaloneHtml = winCtx.EM_COMMON.renderMarkdown(
+      "![Schema](r2://users/user-uuid-99/s7-2026-2027/courses/projet/rb/fig.png)"
+    );
+    assert.ok(r2StandaloneHtml.includes("md-collapsible-image"));
+    assert.ok(r2StandaloneHtml.includes('data-r2-key="users/user-uuid-99/s7-2026-2027/courses/projet/rb/fig.png"'));
+
+    // 3f-ter. Liens r2:// dans le Markdown en mode cloud
+    const r2LinkHtml = winCtx.EM_COMMON.renderMarkdown(
+      "[Fiche](r2://users/user-uuid-99/s7-2026-2027/courses/projet/rb/TD1.pdf)"
+    );
+    assert.ok(r2LinkHtml.includes('href="lecteur.html?src=courses%2Fprojet%2Frb%2FTD1.pdf&amp;kind=pdf&amp;name=Fiche"'));
+
     // 3g. Sources RAG en mode cloud : ouvrent lecteur.html à la page citée
     const ragCode = fs.readFileSync(path.join(__dirname, "..", "js", "rag-client.js"), "utf8");
     vm.runInNewContext(ragCode, winCtx, { filename: "rag-client.js" });

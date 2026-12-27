@@ -1326,6 +1326,39 @@ function libraryViewerHref(url, fallbackKind = "image", label = "") {
   return `lecteur.html?src=${encodeURIComponent(decoded)}&kind=${encodeURIComponent(kind)}&name=${encodeURIComponent(name)}`;
 }
 
+function renderMarkdownImageHtml(safeAlt, safeUrl, rawUrl = safeUrl) {
+  if (isSafeLibraryPath(rawUrl)) {
+    let decoded = rawUrl;
+    try { decoded = decodeURI(rawUrl); } catch (_) {}
+    const r2Key = typeof resolveCloudR2Key === "function" ? resolveCloudR2Key(decoded) : null;
+    if (r2Key) {
+      const plainAlt = String(safeAlt || "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"');
+      const viewerHref = typeof buildReaderUrlForR2Key === "function"
+        ? buildReaderUrlForR2Key(r2Key, { kind: "image", name: plainAlt || r2Key.split("/").pop() || "Image" })
+        : libraryViewerHref(safeUrl, "image", safeAlt);
+      return `<a class="md-image-link" href="${escapeHtml(viewerHref)}" data-no-spa="true" title="Ouvrir l’image dans le lecteur">` +
+        `<img class="md-inline-img" data-r2-key="${escapeHtml(r2Key)}" alt="${safeAlt}" loading="lazy" /></a>`;
+    }
+    const viewerHref = libraryViewerHref(safeUrl, "image", safeAlt);
+    return `<a class="md-image-link" href="${viewerHref}" data-no-spa="true" title="Ouvrir l’image dans le lecteur">` +
+      `<img class="md-inline-img" src="${safeUrl}" alt="${safeAlt}" loading="lazy" /></a>`;
+  }
+  if (/^r2:\/\/(users\/[^()\s]+)$/i.test(rawUrl)) {
+    const r2Key = rawUrl.slice(5);
+    const plainAlt = String(safeAlt || "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"');
+    const viewerHref = typeof buildReaderUrlForR2Key === "function"
+      ? buildReaderUrlForR2Key(r2Key, { kind: "image", name: plainAlt || r2Key.split("/").pop() || "Image" })
+      : "#";
+    return `<a class="md-image-link" href="${escapeHtml(viewerHref)}" data-no-spa="true" title="Ouvrir l’image dans le lecteur">` +
+      `<img class="md-inline-img" data-r2-key="${escapeHtml(r2Key)}" alt="${safeAlt}" loading="lazy" /></a>`;
+  }
+  if (/^https?:\/\//i.test(rawUrl)) {
+    return `<a class="md-image-link" href="${safeUrl}" target="_blank" rel="noopener noreferrer">` +
+      `<img class="md-inline-img" src="${safeUrl}" alt="${safeAlt}" loading="lazy" /></a>`;
+  }
+  return null;
+}
+
 function inlineMd(text) {
   // Segments protégés (maths, code) remplacés par un repère le temps des conversions.
   const kept = [];
@@ -1337,35 +1370,25 @@ function inlineMd(text) {
     .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
     .replace(MD_ITALIC_RE, "<em>$1</em>")
     .replace(/!\[([^\]]*)\]\(((?:[^()\s]|\([^()\s]*\))+)\)/g, (match, alt, url) => {
-      if (isSafeLibraryPath(url)) {
-        const viewerHref = libraryViewerHref(url, "image", alt);
-        return keep(
-          `<a class="md-image-link" href="${viewerHref}" data-no-spa="true" title="Ouvrir l’image dans le lecteur">` +
-          `<img class="md-inline-img" src="${url}" alt="${alt}" loading="lazy" /></a>`
-        );
-      }
-      if (/^r2:\/\/(users\/[^()\s]+)$/i.test(url)) {
-        const r2Key = url.slice(5);
-        const viewerHref = typeof buildReaderUrlForR2Key === "function"
-          ? buildReaderUrlForR2Key(r2Key, { kind: "image", name: alt || r2Key.split("/").pop() || "Image" })
-          : "#";
-        return keep(
-          `<a class="md-image-link" href="${escapeHtml(viewerHref)}" target="_blank" rel="noopener noreferrer" data-no-spa="true" title="Ouvrir l’image dans le lecteur">` +
-          `<img class="md-inline-img" data-r2-key="${escapeHtml(r2Key)}" alt="${alt}" loading="lazy" /></a>`
-        );
-      }
-      if (/^https?:\/\//i.test(url)) {
-        return keep(
-          `<a class="md-image-link" href="${url}" target="_blank" rel="noopener noreferrer">` +
-          `<img class="md-inline-img" src="${url}" alt="${alt}" loading="lazy" /></a>`
-        );
-      }
-      return match;
+      const rendered = renderMarkdownImageHtml(alt, url, url);
+      return rendered ? keep(rendered) : match;
     })
     .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (match, label, url) => {
       if (isSafeLibraryPath(url)) {
         const viewerHref = libraryViewerHref(url, "other", label);
         return keep(`<a href="${viewerHref}" data-no-spa="true">${label}</a>`);
+      }
+      if (/^r2:\/\/(users\/[^)\s]+)$/i.test(url)) {
+        const r2Key = url.slice(5);
+        const ext = (r2Key.split(".").pop() || "").toLowerCase();
+        const kind = ext === "pdf" ? "pdf"
+          : ["png", "jpg", "jpeg", "gif", "webp", "svg"].includes(ext) ? "image"
+          : ["md", "txt"].includes(ext) ? "text"
+          : "other";
+        const viewerHref = typeof buildReaderUrlForR2Key === "function"
+          ? buildReaderUrlForR2Key(r2Key, { kind, name: label || r2Key.split("/").pop() || "Document" })
+          : "#";
+        return keep(`<a href="${escapeHtml(viewerHref)}" target="_blank" rel="noopener noreferrer" data-no-spa="true">${label}</a>`);
       }
       if (!/^(?:https?:\/\/|mailto:)/i.test(url)) return match;
       return `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`;
@@ -1530,17 +1553,11 @@ function renderMarkdown(raw) {
       const imgUrl = standaloneImg[2];
       const safeAlt = escapeHtml(imgAlt);
       const safeUrl = escapeHtml(imgUrl);
-      const safeLib = isSafeLibraryPath(imgUrl);
-      const safeHttp = /^https?:\/\//i.test(imgUrl);
-      if (safeLib || safeHttp) {
+      const linkHtml = renderMarkdownImageHtml(safeAlt, safeUrl, imgUrl);
+      if (linkHtml) {
         closeList();
         closeQuote();
         const label = imgAlt.trim() ? `Image · ${safeAlt}` : "Image";
-        const linkHtml = safeLib
-          ? `<a class="md-image-link" href="${libraryViewerHref(safeUrl, "image", safeAlt)}" data-no-spa="true" title="Ouvrir l’image dans le lecteur">` +
-            `<img class="md-inline-img" src="${safeUrl}" alt="${safeAlt}" loading="lazy" /></a>`
-          : `<a class="md-image-link" href="${safeUrl}" target="_blank" rel="noopener noreferrer">` +
-            `<img class="md-inline-img" src="${safeUrl}" alt="${safeAlt}" loading="lazy" /></a>`;
         html += `<details class="md-collapsible md-collapsible-image" open>` +
           `<summary class="md-collapsible-head"><span class="md-collapsible-badge">${label}</span></summary>` +
           `<div class="md-collapsible-body">${linkHtml}</div></details>`;

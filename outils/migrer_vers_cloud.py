@@ -25,10 +25,14 @@ import hashlib
 import json
 import mimetypes
 import os
+import re
 import sqlite3
 import sys
+import unicodedata
 import urllib.error
 import urllib.request
+
+FORBIDDEN_NOTE_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
 ALLOWED_EXTENSIONS = {".pdf", ".md", ".png", ".jpg", ".jpeg", ".webp", ".svg"}
 DEFAULT_MAX_FILE_BYTES = 50 * 1024 * 1024  # 50 Mo
@@ -150,7 +154,200 @@ def supabase_upsert(supabase_url, service_key, table, on_conflict, rows, chunk_s
             raise RuntimeError(f"Supabase {table} HTTP {err.code}: {body}") from err
 
 
-def print_summary(included, excluded, state):
+def _norm_nfc(text):
+    return unicodedata.normalize("NFC", str(text or "")).strip()
+
+
+def _slugify_note_title(title):
+    cleaned = FORBIDDEN_NOTE_CHARS.sub(" ", str(title or "")).strip()
+    cleaned = re.sub(r"\s+", " ", cleaned)
+    return cleaned.strip(" .") or "Note sans titre"
+
+
+def _iso_mtime(path):
+    return datetime.datetime.fromtimestamp(
+        os.path.getmtime(path), tz=datetime.timezone.utc
+    ).isoformat()
+
+
+def _empty_progress(slug, course_id):
+    return {
+        "key": f"{slug}::{course_id}",
+        "slug": slug,
+        "courseId": course_id,
+        "completed": False,
+        "completedAt": None,
+        "content": {"text": "", "updatedAt": None},
+        "resume": {"text": "", "generatedAt": None},
+        "cloudNotes": [],
+    }
+
+
+def _resolve_course_for_prefix(folder, prefix, subjects, folder_to_subjects):
+    """Retourne (slug, course_id) pour un préfixe de note ou un nom de résumé."""
+    norm_prefix = _norm_nfc(prefix)
+    if not norm_prefix:
+        return None
+    candidate_slugs = list(folder_to_subjects.get(folder, []))
+    for slug in sorted(subjects.keys()):
+        if slug not in candidate_slugs:
+            candidate_slugs.append(slug)
+
+    for matcher in (
+        lambda ct, cid: _norm_nfc(ct) == norm_prefix,
+        lambda ct, cid: _norm_nfc(ct).lower() == norm_prefix.lower(),
+        lambda ct, cid: _norm_nfc(cid) == norm_prefix,
+    ):
+        for slug in candidate_slugs:
+            subj = subjects.get(slug) or {}
+            # En cas de doublon de cours dans une même matière, le premier (ou l'id le plus court)
+            # sert de cible canonique stable.
+            matches = [
+                c for c in (subj.get("courses") or [])
+                if isinstance(c, dict) and c.get("id")
+                and matcher(_slugify_note_title(c.get("title") or c.get("id")), c.get("id"))
+            ]
+            if matches:
+                matches.sort(key=lambda c: len(str(c.get("id"))))
+                return slug, str(matches[0]["id"])
+    return None
+
+
+def sync_notes_and_resumes_into_state(library_dir, state):
+    """
+    Rattache les fichiers <matière>/notes/*.md dans progress.cloudNotes et
+    <matière>/resumes/*.md dans progress.resume (uniquement si absent), sans
+    jamais écraser une note ou un résumé déjà présent.
+    """
+    stats = {
+        "notes_added": 0,
+        "notes_skipped_existing": 0,
+        "notes_unmatched": [],
+        "resumes_added": 0,
+        "resumes_skipped_existing": 0,
+        "resumes_unmatched": [],
+    }
+    if not os.path.isdir(library_dir):
+        return stats
+
+    subjects = {
+        str(s["slug"]): s for s in (state.get("subjects") or [])
+        if isinstance(s, dict) and s.get("slug")
+    }
+    folder_to_subjects = {}
+    for slug, subj in subjects.items():
+        folders = set()
+        if subj.get("sourceFolder"):
+            folders.add(_norm_nfc(subj["sourceFolder"]))
+        for f in subj.get("sourceFolders") or []:
+            if f:
+                folders.add(_norm_nfc(f))
+        for f in subj.get("libraryAliases") or []:
+            if f:
+                folders.add(_norm_nfc(f))
+        for f in folders:
+            folder_to_subjects.setdefault(f, []).append(slug)
+
+    progress_list = state.setdefault("progress", [])
+    progress_by_key = {
+        str(p["key"]): p for p in progress_list
+        if isinstance(p, dict) and p.get("key")
+    }
+
+    def get_or_create_progress(slug, course_id):
+        key = f"{slug}::{course_id}"
+        rec = progress_by_key.get(key)
+        if rec is None:
+            rec = _empty_progress(slug, course_id)
+            progress_list.append(rec)
+            progress_by_key[key] = rec
+        return rec
+
+    for folder_name in sorted(os.listdir(library_dir)):
+        folder_path = os.path.join(library_dir, folder_name)
+        if not os.path.isdir(folder_path):
+            continue
+        norm_folder = _norm_nfc(folder_name)
+
+        # 1. Notes de cours : <matière>/notes/<Cours> — <Titre>.md
+        notes_dir = os.path.join(folder_path, "notes")
+        if os.path.isdir(notes_dir):
+            for fname in sorted(os.listdir(notes_dir)):
+                if not fname.lower().endswith(".md"):
+                    continue
+                fpath = os.path.join(notes_dir, fname)
+                if not os.path.isfile(fpath):
+                    continue
+                if " — " not in fname:
+                    stats["notes_unmatched"].append(f"{folder_name}/notes/{fname}")
+                    continue
+                course_prefix, rest = fname.split(" — ", 1)
+                note_title = rest[:-3].strip() or "Note sans titre"
+                resolved = _resolve_course_for_prefix(norm_folder, course_prefix, subjects, folder_to_subjects)
+                if not resolved:
+                    stats["notes_unmatched"].append(f"{folder_name}/notes/{fname}")
+                    continue
+                slug, course_id = resolved
+                rec = get_or_create_progress(slug, course_id)
+                cloud_notes = rec.get("cloudNotes")
+                if not isinstance(cloud_notes, list):
+                    cloud_notes = []
+                    rec["cloudNotes"] = cloud_notes
+                norm_name = _norm_nfc(fname)
+                norm_title = _norm_nfc(note_title).lower()
+                if any(
+                    _norm_nfc(n.get("name")) == norm_name
+                    or _norm_nfc(n.get("title")).lower() == norm_title
+                    for n in cloud_notes if isinstance(n, dict)
+                ):
+                    stats["notes_skipped_existing"] += 1
+                    continue
+                with open(fpath, "r", encoding="utf-8", errors="replace") as f:
+                    text = f.read()
+                cloud_notes.append({
+                    "name": fname,
+                    "title": note_title,
+                    "text": text,
+                    "updatedAt": _iso_mtime(fpath),
+                })
+                stats["notes_added"] += 1
+
+        # 2. Résumés : <matière>/resumes/<Cours>.md (complète uniquement si vide)
+        resumes_dir = os.path.join(folder_path, "resumes")
+        if os.path.isdir(resumes_dir):
+            for fname in sorted(os.listdir(resumes_dir)):
+                if not fname.lower().endswith(".md"):
+                    continue
+                fpath = os.path.join(resumes_dir, fname)
+                if not os.path.isfile(fpath):
+                    continue
+                stem = fname[:-3]
+                resolved = _resolve_course_for_prefix(norm_folder, stem, subjects, folder_to_subjects)
+                if not resolved:
+                    stats["resumes_unmatched"].append(f"{folder_name}/resumes/{fname}")
+                    continue
+                slug, course_id = resolved
+                rec = get_or_create_progress(slug, course_id)
+                resume_obj = rec.get("resume")
+                if not isinstance(resume_obj, dict):
+                    resume_obj = {"text": "", "generatedAt": None}
+                    rec["resume"] = resume_obj
+                if str(resume_obj.get("text") or "").strip():
+                    stats["resumes_skipped_existing"] += 1
+                    continue
+                with open(fpath, "r", encoding="utf-8", errors="replace") as f:
+                    text = f.read()
+                if not text.strip():
+                    stats["resumes_skipped_existing"] += 1
+                    continue
+                resume_obj["text"] = text
+                resume_obj["generatedAt"] = _iso_mtime(fpath)
+                stats["resumes_added"] += 1
+
+    return stats
+
+
+def print_summary(included, excluded, state, notes_stats=None):
     inc_bytes = sum(x["size"] for x in included)
     exc_bytes = sum(x["size"] for x in excluded)
     print("=== Résumé migration EducMaths Cloud (EV-11) ===")
@@ -178,6 +375,18 @@ def print_summary(included, excluded, state):
         cnt = len(state.get(store, []))
         if cnt:
             print(f"  * {store:<16} {cnt:>4}")
+
+    if notes_stats:
+        print(
+            f"Notes cloud   : +{notes_stats['notes_added']} ajoutée(s), "
+            f"{notes_stats['notes_skipped_existing']} déjà présente(s), "
+            f"{len(notes_stats['notes_unmatched'])} non associée(s)"
+        )
+        print(
+            f"Résumés cloud : +{notes_stats['resumes_added']} complété(s), "
+            f"{notes_stats['resumes_skipped_existing']} déjà présent(s), "
+            f"{len(notes_stats['resumes_unmatched'])} non associé(s)"
+        )
 
 
 def run_apply(included, state, semester_id):
@@ -284,7 +493,16 @@ def main():
 
     included, excluded = scan_library_files(library_dir)
     state = load_sqlite_state(sqlite_path)
-    print_summary(included, excluded, state)
+    notes_stats = sync_notes_and_resumes_into_state(library_dir, state)
+    print_summary(included, excluded, state, notes_stats=notes_stats)
+    if notes_stats["notes_unmatched"]:
+        print("Notes non associées :")
+        for p in notes_stats["notes_unmatched"]:
+            print(f"  ! {p}")
+    if notes_stats["resumes_unmatched"]:
+        print("Résumés non associés :")
+        for p in notes_stats["resumes_unmatched"]:
+            print(f"  ! {p}")
 
     if not args.apply:
         print("\nMode simulation (--dry-run) : aucune donnée envoyée. Ajoute --apply pour migrer.")
