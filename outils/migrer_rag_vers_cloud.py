@@ -103,8 +103,71 @@ def load_rag_chunks(sqlite_path, default_semester_id="s7-2026-2027"):
     return items, embedded_count
 
 
-def upsert_batch(supabase_url, service_key, rows):
-    url = f"{supabase_url.rstrip('/')}/rest/v1/rag_chunks?on_conflict=user_id,semester_id,rel_path,chunk_index"
+def upsert_batch(supabase_url, service_key, rows, separate_embeddings=True):
+    chunk_rows = []
+    emb_by_key = {}
+    for row in rows:
+        vec = row.get("embedding")
+        model = row.get("embedding_model")
+        clean_row = dict(row)
+        if separate_embeddings:
+            clean_row.pop("embedding", None)
+            clean_row.pop("embedding_model", None)
+            if vec is not None and model:
+                key = (clean_row.get("semester_id"), clean_row.get("rel_path"), int(clean_row.get("chunk_index") or 0))
+                emb_by_key[key] = {
+                    "user_id": clean_row.get("user_id"),
+                    "semester_id": clean_row.get("semester_id"),
+                    "content_hash": clean_row.get("content_hash") or "",
+                    "model": str(model),
+                    "dim": len(vec),
+                    "embedding": vec,
+                }
+        chunk_rows.append(clean_row)
+
+    prefer = "resolution=merge-duplicates,return=representation" if (separate_embeddings and emb_by_key) else "resolution=merge-duplicates,return=minimal"
+    select_qs = "&select=id,semester_id,rel_path,chunk_index,content_hash" if (separate_embeddings and emb_by_key) else ""
+    url = f"{supabase_url.rstrip('/')}/rest/v1/rag_chunks?on_conflict=user_id,semester_id,rel_path,chunk_index{select_qs}"
+    headers = {
+        "Content-Type": "application/json",
+        "apikey": service_key,
+        "Prefer": prefer,
+    }
+    if service_key.startswith("eyJ"):
+        headers["Authorization"] = f"Bearer {service_key}"
+    data = json.dumps(chunk_rows, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(url, data=data, method="POST", headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            if resp.status >= 300:
+                raise RuntimeError(f"Supabase rag_chunks HTTP {resp.status}")
+            raw_body = resp.read().decode("utf-8", errors="replace") if (separate_embeddings and emb_by_key) else ""
+    except urllib.error.HTTPError as err:
+        body = err.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"Supabase rag_chunks HTTP {err.code}: {body}") from err
+
+    if separate_embeddings and emb_by_key:
+        inserted = json.loads(raw_body) if raw_body else []
+        emb_rows = []
+        for ins in inserted:
+            key = (ins.get("semester_id"), ins.get("rel_path"), int(ins.get("chunk_index") or 0))
+            emb = emb_by_key.get(key)
+            if emb and ins.get("id"):
+                emb_rows.append({
+                    "chunk_id": ins["id"],
+                    "user_id": emb["user_id"],
+                    "semester_id": emb["semester_id"],
+                    "content_hash": ins.get("content_hash") or emb["content_hash"],
+                    "model": emb["model"],
+                    "dim": emb["dim"],
+                    "embedding": emb["embedding"],
+                })
+        if emb_rows:
+            upsert_embeddings_batch(supabase_url, service_key, emb_rows)
+
+
+def upsert_embeddings_batch(supabase_url, service_key, emb_rows):
+    url = f"{supabase_url.rstrip('/')}/rest/v1/rag_embeddings?on_conflict=chunk_id,model"
     headers = {
         "Content-Type": "application/json",
         "apikey": service_key,
@@ -112,15 +175,18 @@ def upsert_batch(supabase_url, service_key, rows):
     }
     if service_key.startswith("eyJ"):
         headers["Authorization"] = f"Bearer {service_key}"
-    data = json.dumps(rows, ensure_ascii=False).encode("utf-8")
+    data = json.dumps(emb_rows, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(url, data=data, method="POST", headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=120) as resp:
             if resp.status >= 300:
-                raise RuntimeError(f"Supabase rag_chunks HTTP {resp.status}")
+                raise RuntimeError(f"Supabase rag_embeddings HTTP {resp.status}")
     except urllib.error.HTTPError as err:
         body = err.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"Supabase rag_chunks HTTP {err.code}: {body}") from err
+        raise RuntimeError(
+            f"Supabase rag_embeddings HTTP {err.code}: {body} "
+            "(Applique supabase/migrations/0010_ev30_rag_embeddings_table.sql ou passe --legacy-columns)"
+        ) from err
 
 
 def main():
@@ -132,6 +198,11 @@ def main():
     )
     parser.add_argument("--semester-id", default="s7-2026-2027", help="Semestre par défaut si vide.")
     parser.add_argument("--batch-size", type=int, default=50, help="Nombre de chunks par requête.")
+    parser.add_argument(
+        "--legacy-columns",
+        action="store_true",
+        help="Écrit encore dans les anciennes colonnes rag_chunks.embedding (avant la migration 0010).",
+    )
     parser.add_argument("--apply", action="store_true", help="Envoie réellement vers Supabase.")
     args = parser.parse_args()
 
@@ -164,7 +235,7 @@ def main():
             row = dict(item)
             row["user_id"] = user_id
             chunk.append(row)
-        upsert_batch(supabase_url, service_key, chunk)
+        upsert_batch(supabase_url, service_key, chunk, separate_embeddings=not args.legacy_columns)
         print(f"  Envoyé {min(start + batch_size, total)} / {total} chunks…")
 
     print("Migration RAG cloud terminée ✅")

@@ -464,6 +464,328 @@
     return pages;
   }
 
+  function buildNoteRelPath(subjectSlug, courseId, noteName) {
+    const safeSub = safeSegment(subjectSlug || "general", "general");
+    const safeCourse = safeSegment(courseId || "commun", "commun");
+    const safeNote = safeSegment(noteName || "note.md", "note.md");
+    return `notes/${safeSub}/${safeCourse}/${safeNote}`;
+  }
+
+  function buildResumeRelPath(subjectSlug, courseId) {
+    const safeSub = safeSegment(subjectSlug || "general", "general");
+    const safeCourse = safeSegment(courseId || "commun", "commun");
+    return `resumes/${safeSub}/${safeCourse}/resume.md`;
+  }
+
+  async function maybeAttachGeminiEmbeddings(chunks, { title = "", subjectName = "", apiKey = null } = {}) {
+    if (!Array.isArray(chunks) || !chunks.length) return chunks;
+    if (!root.EM_RAG?.embedGeminiDocuments) return chunks;
+    let key = String(apiKey || "").trim();
+    if (!key) {
+      try {
+        if (root.EM_GEMINI && typeof root.EM_GEMINI.geminiApiKey === "function") {
+          key = String((await root.EM_GEMINI.geminiApiKey()) || "").trim();
+        }
+      } catch (_) { /* optionnel */ }
+    }
+    if (!key) return chunks;
+    const model = root.EM_RAG.GEMINI_EMBEDDING_MODEL || "gemini-embedding-001";
+    try {
+      const inputs = chunks.map((c) => {
+        const header = subjectName && title ? `${subjectName} — ${title}` : (title || subjectName || "");
+        return [header, c.heading || "", c.content || ""].filter(Boolean).join("\n").trim();
+      });
+      const vectors = await root.EM_RAG.embedGeminiDocuments(inputs, key, { waitForMinute: false });
+      return chunks.map((c, idx) => (
+        Array.isArray(vectors[idx]) && vectors[idx].length === 768
+          ? { ...c, embedding: vectors[idx], embeddingModel: model }
+          : c
+      ));
+    } catch (err) {
+      console.warn("EducMaths RAG cloud : embeddings Gemini ignorés à l’indexation :", err?.message || err);
+      return chunks;
+    }
+  }
+
+  async function indexCloudNote({
+    semesterId = null,
+    subjectSlug = "",
+    courseId = "",
+    noteName = "",
+    title = "",
+    text = "",
+    skipEmbeddings = false,
+  } = {}) {
+    if (!root.EM_CLOUD?.upsertRagChunks || !noteName) return 0;
+    const sem = semesterId || root.EM_WORKSPACE?.getActiveSemesterSync?.()?.id || "s7-2026-2027";
+    const relPath = buildNoteRelPath(subjectSlug, courseId, noteName);
+    const cleanText = String(text || "").trim();
+    const cleanTitle = String(title || "").trim() || noteName.replace(/\.md$/i, "") || "Note";
+    if (!cleanText) {
+      await root.EM_CLOUD.deleteRagChunksForFile?.({ semesterId: sem, relPath });
+      root.EM_RAG?.invalidateCloudEmbeddingStats?.(sem);
+      return 0;
+    }
+    let chunks = await buildRagChunksFromText(cleanText, { isMarkdown: true, page: null });
+    if (!chunks.length) {
+      await root.EM_CLOUD.deleteRagChunksForFile?.({ semesterId: sem, relPath });
+      root.EM_RAG?.invalidateCloudEmbeddingStats?.(sem);
+      return 0;
+    }
+    let subjectName = "";
+    try {
+      const subj = subjectSlug && root.EM_DB?.getSubject ? await root.EM_DB.getSubject(subjectSlug) : null;
+      subjectName = subj?.name || "";
+    } catch (_) { /* optionnel */ }
+    if (!skipEmbeddings) {
+      chunks = await maybeAttachGeminiEmbeddings(chunks, { title: cleanTitle, subjectName });
+    }
+    const count = await root.EM_CLOUD.upsertRagChunks({
+      semesterId: sem,
+      subjectSlug: subjectSlug || "",
+      subjectName,
+      docKind: "note",
+      title: cleanTitle,
+      relPath,
+      chunks,
+    });
+    root.EM_RAG?.invalidateCloudEmbeddingStats?.(sem);
+    return count;
+  }
+
+  async function deleteCloudNoteFromRag({ semesterId = null, subjectSlug = "", courseId = "", noteName = "" } = {}) {
+    if (!root.EM_CLOUD?.deleteRagChunksForFile || !noteName) return false;
+    const sem = semesterId || root.EM_WORKSPACE?.getActiveSemesterSync?.()?.id || "s7-2026-2027";
+    const relPath = buildNoteRelPath(subjectSlug, courseId, noteName);
+    const ok = await root.EM_CLOUD.deleteRagChunksForFile({ semesterId: sem, relPath });
+    root.EM_RAG?.invalidateCloudEmbeddingStats?.(sem);
+    return ok;
+  }
+
+  async function indexCloudResume({
+    semesterId = null,
+    subjectSlug = "",
+    courseId = "",
+    courseTitle = "",
+    text = "",
+    skipEmbeddings = false,
+  } = {}) {
+    if (!root.EM_CLOUD?.upsertRagChunks || !courseId) return 0;
+    const sem = semesterId || root.EM_WORKSPACE?.getActiveSemesterSync?.()?.id || "s7-2026-2027";
+    const relPath = buildResumeRelPath(subjectSlug, courseId);
+    const cleanText = String(text || "").trim();
+    if (!cleanText) {
+      await root.EM_CLOUD.deleteRagChunksForFile?.({ semesterId: sem, relPath });
+      root.EM_RAG?.invalidateCloudEmbeddingStats?.(sem);
+      return 0;
+    }
+    let chunks = await buildRagChunksFromText(cleanText, { isMarkdown: true, page: null });
+    if (!chunks.length) {
+      await root.EM_CLOUD.deleteRagChunksForFile?.({ semesterId: sem, relPath });
+      root.EM_RAG?.invalidateCloudEmbeddingStats?.(sem);
+      return 0;
+    }
+    let subjectName = "";
+    let effCourseTitle = String(courseTitle || "").trim();
+    try {
+      const subj = subjectSlug && root.EM_DB?.getSubject ? await root.EM_DB.getSubject(subjectSlug) : null;
+      subjectName = subj?.name || "";
+      if (!effCourseTitle && subj?.courses) {
+        effCourseTitle = subj.courses.find((c) => c.id === courseId)?.title || "";
+      }
+    } catch (_) { /* optionnel */ }
+    const title = effCourseTitle ? `Résumé — ${effCourseTitle}` : "Résumé";
+    if (!skipEmbeddings) {
+      chunks = await maybeAttachGeminiEmbeddings(chunks, { title, subjectName });
+    }
+    const count = await root.EM_CLOUD.upsertRagChunks({
+      semesterId: sem,
+      subjectSlug: subjectSlug || "",
+      subjectName,
+      docKind: "resume",
+      title,
+      relPath,
+      chunks,
+    });
+    root.EM_RAG?.invalidateCloudEmbeddingStats?.(sem);
+    return count;
+  }
+
+  async function computeMissingCloudEmbeddings({
+    semesterId = null,
+    apiKey = null,
+    maxChunks = null,
+    onProgress = null,
+  } = {}) {
+    if (!(await isCloudMode()) && !root.EM_CLOUD?.isEnabled?.()) {
+      throw new Error("Vectorisation cloud réservée au mode cloud.");
+    }
+    if (!root.EM_CLOUD?.listRagChunksMissingEmbedding || !root.EM_CLOUD?.updateRagChunkEmbedding) {
+      throw new Error("Adaptateur cloud incomplet pour la vectorisation RAG.");
+    }
+    if (!root.EM_RAG?.embedGeminiDocuments) {
+      throw new Error("Module d’embeddings Gemini indisponible.");
+    }
+    const sem = semesterId || root.EM_WORKSPACE?.getActiveSemesterSync?.()?.id || "s7-2026-2027";
+    const model = root.EM_RAG.GEMINI_EMBEDDING_MODEL || "gemini-embedding-001";
+    let key = String(apiKey || "").trim();
+    if (!key && root.EM_GEMINI?.geminiApiKey) {
+      key = String((await root.EM_GEMINI.geminiApiKey()) || "").trim();
+    }
+    if (!key) {
+      throw new Error("Configure d’abord une clé API Gemini dans les Réglages pour vectoriser sur le cloud.");
+    }
+
+    let quotaStatus = null;
+    if (typeof root.EM_RAG.syncQuotaFromSettings === "function") {
+      quotaStatus = await root.EM_RAG.syncQuotaFromSettings();
+    } else if (typeof root.EM_RAG.getGeminiEmbedQuotaStatus === "function") {
+      quotaStatus = root.EM_RAG.getGeminiEmbedQuotaStatus();
+    }
+
+    const initialStats = root.EM_CLOUD.getRagEmbeddingModelStats
+      ? await root.EM_CLOUD.getRagEmbeddingModelStats(sem, model).catch(() => null)
+      : null;
+    const dailyCap = quotaStatus ? quotaStatus.dailyRemaining : Infinity;
+    const rawTarget = maxChunks !== null && maxChunks !== undefined
+      ? Math.min(Number(maxChunks), initialStats?.pendingCount || Number(maxChunks))
+      : (initialStats?.pendingCount || 0);
+    const totalEstimate = Number.isFinite(dailyCap) ? Math.min(rawTarget, dailyCap) : rawTarget;
+
+    let computed = 0;
+    let failed = 0;
+    let afterId = 0;
+    let errorMsg = null;
+    let stoppedByQuota = false;
+    let quotaReason = null;
+    const PAGE_SIZE = 25;
+    const PATCH_CONCURRENCY = 5;
+
+    if (quotaStatus && quotaStatus.dailyRemaining <= 0) {
+      return {
+        cloud: true,
+        model,
+        computed: 0,
+        failed: 0,
+        remaining: initialStats?.pendingCount ?? 0,
+        stoppedByQuota: true,
+        quotaReason: "daily",
+        quota: quotaStatus,
+        error: `Limite quotidienne Gemini atteinte (${quotaStatus.used}/${quotaStatus.dailyLimit} embeddings aujourd’hui). Reprends demain ou via le backend.`,
+      };
+    }
+
+    while (true) {
+      if (maxChunks !== null && maxChunks !== undefined && computed >= Number(maxChunks)) break;
+      const curQuota = root.EM_RAG.getGeminiEmbedQuotaStatus ? root.EM_RAG.getGeminiEmbedQuotaStatus() : null;
+      if (curQuota && curQuota.dailyRemaining <= 0) {
+        stoppedByQuota = true;
+        quotaReason = "daily";
+        errorMsg = `Limite quotidienne Gemini atteinte (${curQuota.used}/${curQuota.dailyLimit} embeddings aujourd’hui). Reprends demain ou via le backend.`;
+        break;
+      }
+      let limit = PAGE_SIZE;
+      if (maxChunks !== null && maxChunks !== undefined) {
+        limit = Math.min(limit, Math.max(1, Number(maxChunks) - computed));
+      }
+      if (curQuota) {
+        limit = Math.min(limit, curQuota.dailyRemaining);
+      }
+      const rows = await root.EM_CLOUD.listRagChunksMissingEmbedding({
+        semesterId: sem,
+        model,
+        afterId,
+        limit,
+      });
+      if (!rows.length) break;
+      afterId = Number(rows[rows.length - 1]?.id) || afterId;
+
+      const texts = rows.map((r) => {
+        const header = r.subject_name && r.title ? `${r.subject_name} — ${r.title}` : (r.title || r.subject_name || "");
+        return [header, r.heading || "", r.content || ""].filter(Boolean).join("\n").trim();
+      });
+
+      let vectors;
+      try {
+        vectors = await root.EM_RAG.embedGeminiDocuments(texts, key, {
+          waitForMinute: true,
+          onWait: ({ waitMs, minuteUsed, minuteLimit, dailyUsed, dailyLimit }) => {
+            if (typeof onProgress === "function") {
+              onProgress({
+                phase: "wait",
+                waitMs,
+                minuteUsed,
+                minuteLimit,
+                dailyUsed,
+                dailyLimit,
+                done: computed + failed,
+                total: totalEstimate || computed + failed,
+                computed,
+                failed,
+                model,
+              });
+            }
+          },
+        });
+      } catch (err) {
+        errorMsg = err?.message || String(err);
+        if (err?.status === 429 || err?.code === "GEMINI_DAILY_QUOTA" || err?.code === "GEMINI_RATE_LIMIT") {
+          stoppedByQuota = true;
+          quotaReason = err?.code === "GEMINI_DAILY_QUOTA" ? "daily" : "rate_limit";
+        }
+        break;
+      }
+
+      for (let i = 0; i < rows.length; i += PATCH_CONCURRENCY) {
+        const slice = rows.slice(i, i + PATCH_CONCURRENCY);
+        const results = await Promise.allSettled(
+          slice.map((row, j) => root.EM_CLOUD.updateRagChunkEmbedding({
+            id: row.id,
+            contentHash: row.content_hash || "",
+            semesterId: sem,
+            embedding: vectors[i + j],
+            embeddingModel: model,
+          }))
+        );
+        for (const r of results) {
+          if (r.status === "fulfilled" && r.value) computed++;
+          else failed++;
+        }
+        const postQuota = root.EM_RAG.getGeminiEmbedQuotaStatus ? root.EM_RAG.getGeminiEmbedQuotaStatus() : null;
+        if (typeof onProgress === "function") {
+          onProgress({
+            phase: "progress",
+            done: computed + failed,
+            total: totalEstimate || computed + failed,
+            computed,
+            failed,
+            dailyUsed: postQuota?.used,
+            dailyLimit: postQuota?.dailyLimit,
+            model,
+          });
+        }
+      }
+    }
+
+    root.EM_RAG?.invalidateCloudEmbeddingStats?.(sem);
+    const finalStats = root.EM_CLOUD.getRagEmbeddingModelStats
+      ? await root.EM_CLOUD.getRagEmbeddingModelStats(sem, model).catch(() => null)
+      : null;
+    const finalQuota = root.EM_RAG.getGeminiEmbedQuotaStatus ? root.EM_RAG.getGeminiEmbedQuotaStatus() : null;
+
+    return {
+      cloud: true,
+      model,
+      computed,
+      failed,
+      remaining: finalStats?.pendingCount ?? 0,
+      stoppedByQuota,
+      quotaReason,
+      quota: finalQuota,
+      ...(errorMsg ? { error: errorMsg } : {}),
+    };
+  }
+
   async function indexUploadedFileIntoRag({ semesterId, subjectSlug, courseId, relPath, file }) {
     if (!root.EM_CLOUD?.upsertRagChunks || !file) return 0;
     const ext = getFileExt(file.name);
@@ -499,7 +821,8 @@
     } catch (_) { /* optionnel */ }
 
     const title = String(file.name || relPath.split("/").pop() || "").replace(/\.[^.]+$/, "") || file.name;
-    return root.EM_CLOUD.upsertRagChunks({
+    chunks = await maybeAttachGeminiEmbeddings(chunks, { title, subjectName });
+    const count = await root.EM_CLOUD.upsertRagChunks({
       semesterId,
       subjectSlug: subjectSlug || "",
       subjectName,
@@ -508,6 +831,8 @@
       relPath,
       chunks,
     });
+    root.EM_RAG?.invalidateCloudEmbeddingStats?.(semesterId);
+    return count;
   }
 
   async function reindexAllCloudFiles({ semesterId = null, force = false, onProgress = null } = {}) {
@@ -543,6 +868,8 @@
     let indexed = 0;
     let skipped = 0;
     let failed = 0;
+    let notesIndexed = 0;
+    let resumesIndexed = 0;
     let totalChunks = 0;
     const total = indexable.length;
 
@@ -594,9 +921,90 @@
       }
     }
 
+    // Indexe aussi les notes cloud (progress.cloudNotes) et résumés (progress.resume.text)
+    if (root.EM_DB?.DB?.getAll) {
+      try {
+        const [allProgress, semSubjects] = await Promise.all([
+          root.EM_DB.DB.getAll("progress").catch(() => []),
+          root.EM_DB.getAllSubjects?.().catch(() => []) || Promise.resolve([]),
+        ]);
+        const subjectMap = new Map(
+          (Array.isArray(semSubjects) ? semSubjects : [])
+            .filter((s) => s?.slug)
+            .map((s) => [s.slug, s])
+        );
+        for (const rec of Array.isArray(allProgress) ? allProgress : []) {
+          const slug = rec?.slug || "";
+          const courseId = rec?.courseId || "";
+          if (!slug || !courseId) continue;
+          if (subjectMap.size > 0 && !subjectMap.has(slug)) continue;
+          const subj = subjectMap.get(slug);
+          const courseTitle = subj?.courses?.find((c) => c.id === courseId)?.title || "";
+
+          if (Array.isArray(rec?.cloudNotes)) {
+            for (const note of rec.cloudNotes) {
+              if (!note?.name || !String(note.text || "").trim()) continue;
+              const noteRel = buildNoteRelPath(slug, courseId, note.name);
+              if (!force && (existingPaths.has(noteRel) || existingNormalized.has(normalizeRel(noteRel)))) {
+                skipped++;
+                continue;
+              }
+              try {
+                const count = await indexCloudNote({
+                  semesterId: sem,
+                  subjectSlug: slug,
+                  courseId,
+                  noteName: note.name,
+                  title: note.title || "",
+                  text: note.text,
+                });
+                if (count > 0) {
+                  notesIndexed++;
+                  indexed++;
+                  totalChunks += count;
+                }
+              } catch (err) {
+                failed++;
+                console.warn(`EducMaths RAG cloud : échec note ${noteRel}`, err?.message || err);
+              }
+            }
+          }
+
+          const resumeText = typeof rec?.resume?.text === "string" ? rec.resume.text.trim() : "";
+          if (resumeText) {
+            const resRel = buildResumeRelPath(slug, courseId);
+            if (!force && (existingPaths.has(resRel) || existingNormalized.has(normalizeRel(resRel)))) {
+              skipped++;
+            } else {
+              try {
+                const count = await indexCloudResume({
+                  semesterId: sem,
+                  subjectSlug: slug,
+                  courseId,
+                  courseTitle,
+                  text: resumeText,
+                });
+                if (count > 0) {
+                  resumesIndexed++;
+                  indexed++;
+                  totalChunks += count;
+                }
+              } catch (err) {
+                failed++;
+                console.warn(`EducMaths RAG cloud : échec résumé ${resRel}`, err?.message || err);
+              }
+            }
+          }
+        }
+      } catch (err) {
+        console.warn("EducMaths RAG cloud : scan notes/résumés ignoré :", err?.message || err);
+      }
+    }
+
+    root.EM_RAG?.invalidateCloudEmbeddingStats?.(sem);
     return {
       cloud: true,
-      sync: { indexed, skipped, failed, totalChunks, totalFiles: total },
+      sync: { indexed, skipped, failed, notesIndexed, resumesIndexed, totalChunks, totalFiles: total },
     };
   }
 
@@ -1433,6 +1841,12 @@
     deleteCourseFile,
     buildRagChunksFromText,
     extractPdfPagesText,
+    buildNoteRelPath,
+    buildResumeRelPath,
+    indexCloudNote,
+    deleteCloudNoteFromRag,
+    indexCloudResume,
+    computeMissingCloudEmbeddings,
     indexUploadedFileIntoRag,
     reindexAllCloudFiles,
     renderAccountCard,

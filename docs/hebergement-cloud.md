@@ -11,6 +11,8 @@ Ce guide décrit le déploiement de la branche `main` en conservant la version l
 | **Stockage de cours** | **Cloudflare R2** | PDF, Markdown, images (aucun `.pptx`, `.csv`, `.xlsx`, `.zip`, `.pbix`) | **10 Go + egress 0 \$** |
 
 > Le mode cloud est **automatiquement inactif** sur `localhost` / `127.0.0.1`.
+>
+> Pour la réindexation complète et la vectorisation multi-modèles (`public.rag_embeddings`, limites Gemini `100/min` & `1 000/jour`, futur backend Render Free), voir [Backend RAG Cloud](backend-rag-cloud.md).
 
 ---
 

@@ -536,6 +536,217 @@ assert.strictEqual(restored.stores.flashcards[0].id, "fc-1");
     assert.strictEqual(Buffer.from(extracted.get("S7-2026-2027/archive-manifest.json")).toString("utf8"), '{"ok":true}');
     assert.strictEqual(Buffer.from(extracted.get("S7-2026-2027/ACSP/cours/Cours 1/notes/Résumé éàü.md")).toString("utf8"), "# Bonjour $\\alpha$");
 
+    // 5. EV-29 : Indexation auto des notes/résumés cloud + recherche hybride Gemini + garde-fou modèle
+    const mig0009 = fs.readFileSync(
+      path.join(__dirname, "..", "supabase", "migrations", "0009_ev29_rag_embedding_model_filter.sql"),
+      "utf8"
+    );
+    assert.match(mig0009, /p_embedding_model text default null/i);
+    assert.match(mig0009, /f\.embedding_model = p_embedding_model/i);
+    assert.match(mig0009, /geminiEmbeddedCount/);
+    assert.match(mig0009, /otherEmbeddedCount/);
+
+    assert.match(dbSrc, /indexCloudNote/);
+    assert.match(dbSrc, /deleteCloudNoteFromRag/);
+    assert.match(dbSrc, /indexCloudResume/);
+
+    // 5a. Liens directs buildSourceHref pour les notes et résumés cloud
+    assert.strictEqual(
+      winCtx.EM_RAG.buildSourceHref({ relPath: "notes/ro/cm1/note-123.md", subjectSlug: "ro", docKind: "note" }),
+      "cours.html?slug=ro&id=cm1&tab=contenu&note=note-123.md"
+    );
+    assert.strictEqual(
+      winCtx.EM_RAG.buildSourceHref({ relPath: "resumes/ro/cm1/resume.md", subjectSlug: "ro", docKind: "resume" }),
+      "cours.html?slug=ro&id=cm1&tab=resume"
+    );
+
+    // 5b. Normalisation L2 et arrondi à 6 décimales des vecteurs 768 dims
+    const rawVec = new Array(768).fill(0);
+    rawVec[0] = 3;
+    rawVec[1] = 4;
+    const normVec = winCtx.EM_RAG.normalizeAndRoundVector(rawVec);
+    assert.strictEqual(normVec.length, 768);
+    assert.strictEqual(normVec[0], 0.6);
+    assert.strictEqual(normVec[1], 0.8);
+    assert.strictEqual(winCtx.EM_RAG.normalizeAndRoundVector([1, 2, 3]), null, "Dimension != 768 refusée");
+
+    // 5c. indexCloudNote & indexCloudResume (avec embedding Gemini auto) + suppression sur texte vide
+    const unitVec = new Array(768).fill(0);
+    unitVec[0] = 1;
+    const ragOps = [];
+    const deletedOps = [];
+    winCtx.EM_GEMINI = { geminiApiKey: async () => "AIza-cloud-test" };
+    winCtx.EM_DB = {
+      getSubject: async () => ({ slug: "ro", name: "Recherche Opérationnelle", courses: [{ id: "cm1", title: "Simplexe" }] }),
+      getAllSubjects: async () => [{ slug: "ro", name: "Recherche Opérationnelle", courses: [{ id: "cm1", title: "Simplexe" }] }],
+      DB: {
+        getAll: async () => [
+          {
+            slug: "ro",
+            courseId: "cm1",
+            cloudNotes: [{ name: "note-a.md", title: "Pivot", text: "# Pivot\nRègle de Bland." }],
+            resume: { text: "# Synthèse\nThéorème fondamental du simplexe." },
+          },
+        ],
+      },
+    };
+    winCtx.EM_CLOUD.upsertRagChunks = async (payload) => { ragOps.push(payload); return payload.chunks.length; };
+    winCtx.EM_CLOUD.deleteRagChunksForFile = async (payload) => { deletedOps.push(payload); return true; };
+    winCtx.fetch = async (url, opts) => {
+      if (String(url).includes(":batchEmbedContents")) {
+        const body = JSON.parse(opts.body);
+        assert.strictEqual(body.requests[0].outputDimensionality, 768);
+        assert.strictEqual(body.requests[0].taskType, "RETRIEVAL_DOCUMENT");
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ embeddings: body.requests.map(() => ({ values: unitVec })) }),
+        };
+      }
+      throw new Error(`Unexpected fetch URL: ${url}`);
+    };
+
+    const noteCount = await winCtx.EM_CLOUD_FILES.indexCloudNote({
+      semesterId: "s7-2026-2027",
+      subjectSlug: "ro",
+      courseId: "cm1",
+      noteName: "note-123.md",
+      title: "Algorithme du simplexe",
+      text: "# Dualité\nThéorème faible et fort de la dualité.",
+    });
+    assert.strictEqual(noteCount, 1);
+    assert.strictEqual(ragOps[0].relPath, "notes/ro/cm1/note-123.md");
+    assert.strictEqual(ragOps[0].docKind, "note");
+    assert.strictEqual(ragOps[0].chunks[0].heading, "Dualité");
+    assert.strictEqual(ragOps[0].chunks[0].embeddingModel, "gemini-embedding-001");
+    assert.strictEqual(ragOps[0].chunks[0].embedding.length, 768);
+
+    await winCtx.EM_CLOUD_FILES.indexCloudNote({
+      semesterId: "s7-2026-2027",
+      subjectSlug: "ro",
+      courseId: "cm1",
+      noteName: "note-123.md",
+      title: "Vide",
+      text: "   ",
+    });
+    assert.strictEqual(deletedOps.length, 1);
+    assert.strictEqual(deletedOps[0].relPath, "notes/ro/cm1/note-123.md");
+
+    await winCtx.EM_CLOUD_FILES.deleteCloudNoteFromRag({
+      semesterId: "s7-2026-2027",
+      subjectSlug: "ro",
+      courseId: "cm1",
+      noteName: "note-123.md",
+    });
+    assert.strictEqual(deletedOps.length, 2);
+
+    const resumeCount = await winCtx.EM_CLOUD_FILES.indexCloudResume({
+      semesterId: "s7-2026-2027",
+      subjectSlug: "ro",
+      courseId: "cm1",
+      text: "# Résumé\nConditions KKT.",
+    });
+    assert.strictEqual(resumeCount, 1);
+    assert.strictEqual(ragOps[1].relPath, "resumes/ro/cm1/resume.md");
+    assert.strictEqual(ragOps[1].docKind, "resume");
+    assert.strictEqual(ragOps[1].title, "Résumé — Simplexe");
+    assert.strictEqual(ragOps[1].chunks[0].embeddingModel, "gemini-embedding-001");
+
+    // 5d. reindexAllCloudFiles inclut désormais les notes cloud et résumés manquants
+    ragOps.length = 0;
+    winCtx.EM_CLOUD.listLibraryFiles = async () => [];
+    winCtx.EM_CLOUD.listIndexedRagPaths = async () => new Set();
+    const fullReindex = await winCtx.EM_CLOUD_FILES.reindexAllCloudFiles({ semesterId: "s7-2026-2027", force: false });
+    assert.strictEqual(fullReindex.sync.notesIndexed, 1);
+    assert.strictEqual(fullReindex.sync.resumesIndexed, 1);
+    assert.strictEqual(fullReindex.sync.indexed, 2);
+    assert.strictEqual(ragOps[0].relPath, "notes/ro/cm1/note-a.md");
+    assert.strictEqual(ragOps[1].relPath, "resumes/ro/cm1/resume.md");
+
+    // 5e. Recherche hybride cloud : pure Gemini -> p_query_embedding envoyé sans filtre modèle
+    let searchBodies = [];
+    winCtx.EM_RAG.invalidateCloudEmbeddingStats();
+    winCtx.EM_CLOUD.getRagEmbeddingModelStats = async () => ({
+      model: "gemini-embedding-001", geminiCount: 10, otherCount: 0, pendingCount: 0, hasTargetModel: true, hasOtherModel: false,
+    });
+    winCtx.fetch = async (url, opts) => {
+      if (String(url).includes(":embedContent")) {
+        const body = JSON.parse(opts.body);
+        assert.strictEqual(body.taskType, "RETRIEVAL_QUERY");
+        return { ok: true, status: 200, json: async () => ({ embedding: { values: unitVec } }) };
+      }
+      searchBodies.push(JSON.parse(opts.body));
+      return {
+        ok: true,
+        status: 200,
+        json: async () => [{ rel_path: "notes/ro/cm1/note-a.md", subject_slug: "ro", subject_name: "RO", doc_kind: "note", title: "Pivot", page: null, heading: "Pivot", content: "Règle de Bland", score: 0.03, mode: "hybrid" }],
+      };
+    };
+    const hybridRes = await winCtx.EM_RAG.search({ query: "règle de Bland", scope: "subject", slug: "ro" });
+    assert.strictEqual(hybridRes.mode, "hybrid");
+    assert.strictEqual(searchBodies[0].p_query_embedding.length, 768);
+    assert.strictEqual(searchBodies[0].p_embedding_model, undefined);
+
+    // 5f. Garde-fou : vecteurs Ollama seuls -> jamais de p_query_embedding Gemini envoyé
+    searchBodies = [];
+    winCtx.EM_RAG.invalidateCloudEmbeddingStats();
+    winCtx.EM_CLOUD.getRagEmbeddingModelStats = async () => ({
+      model: "gemini-embedding-001", geminiCount: 0, otherCount: 7280, pendingCount: 7280, hasTargetModel: false, hasOtherModel: true,
+    });
+    await winCtx.EM_RAG.search({ query: "règle de Bland", scope: "subject", slug: "ro" });
+    assert.strictEqual(searchBodies[0].p_query_embedding, null, "Ne doit jamais comparer Gemini vs Ollama");
+
+    // 5g. Vecteurs mixtes : envoie p_embedding_model, et replie en BM25 si migration 0009 absente
+    searchBodies = [];
+    winCtx.EM_RAG.invalidateCloudEmbeddingStats();
+    winCtx.EM_CLOUD.getRagEmbeddingModelStats = async () => ({
+      model: "gemini-embedding-001", geminiCount: 2, otherCount: 7280, pendingCount: 7280, hasTargetModel: true, hasOtherModel: true,
+    });
+    winCtx.fetch = async (url, opts) => {
+      if (String(url).includes(":embedContent")) {
+        return { ok: true, status: 200, json: async () => ({ embedding: { values: unitVec } }) };
+      }
+      const b = JSON.parse(opts.body);
+      searchBodies.push(b);
+      if (b.p_embedding_model) {
+        return { ok: false, status: 404, clone() { return { text: async () => "p_embedding_model not found" }; } };
+      }
+      return { ok: true, status: 200, json: async () => [] };
+    };
+    const safeFallback = await winCtx.EM_RAG.search({ query: "règle de Bland", scope: "subject", slug: "ro" });
+    assert.strictEqual(searchBodies.length, 2);
+    assert.strictEqual(searchBodies[0].p_embedding_model, "gemini-embedding-001");
+    assert.strictEqual(searchBodies[1].p_query_embedding, null, "Doit replier en BM25 si migration 0009 absente");
+    assert.strictEqual(safeFallback.mode, "bm25");
+
+    // 5h. computeMissingCloudEmbeddings met à jour les chunks manquants par lots
+    const patched = [];
+    let listCalls = 0;
+    winCtx.EM_CLOUD.getRagEmbeddingModelStats = async () => ({
+      model: "gemini-embedding-001", geminiCount: 0, otherCount: 0, pendingCount: 2, hasTargetModel: false, hasOtherModel: false,
+    });
+    winCtx.EM_CLOUD.listRagChunksMissingEmbedding = async () => {
+      listCalls++;
+      if (listCalls === 1) {
+        return [
+          { id: 10, title: "CM1", subject_name: "RO", heading: "Intro", content: "Texte 1" },
+          { id: 11, title: "CM1", subject_name: "RO", heading: "Suite", content: "Texte 2" },
+        ];
+      }
+      return [];
+    };
+    winCtx.EM_CLOUD.updateRagChunkEmbedding = async (row) => { patched.push(row); return true; };
+    winCtx.fetch = async (url, opts) => {
+      const body = JSON.parse(opts.body);
+      return { ok: true, status: 200, json: async () => ({ embeddings: body.requests.map(() => ({ values: unitVec })) }) };
+    };
+    const vecOut = await winCtx.EM_CLOUD_FILES.computeMissingCloudEmbeddings({ semesterId: "s7-2026-2027", apiKey: "AIza-cloud-test" });
+    assert.strictEqual(vecOut.computed, 2);
+    assert.strictEqual(vecOut.failed, 0);
+    assert.strictEqual(patched.length, 2);
+    assert.strictEqual(patched[0].embeddingModel, "gemini-embedding-001");
+    assert.strictEqual(patched[0].embedding.length, 768);
+
     // 5i. replaceSourceFile en mode cloud : réutilise r2Key, préserve subject_slug/course_id/category et réindexe RAG
     {
       const putCalls = [];
@@ -642,6 +853,89 @@ assert.strictEqual(restored.stores.flashcards[0].id, "fc-1");
         Object.assign(process.env, savedEnv);
       }
     }
+
+    // 6. EV-30 : Table séparée public.rag_embeddings + limiteur Gemini (100/min, 1000/jour)
+    const mig0010 = fs.readFileSync(
+      path.join(__dirname, "..", "supabase", "migrations", "0010_ev30_rag_embeddings_table.sql"),
+      "utf8"
+    );
+    assert.match(mig0010, /create table if not exists public\.rag_embeddings/i);
+    assert.match(mig0010, /unique\s*\(chunk_id,\s*model\)/i);
+    assert.match(mig0010, /on delete cascade/i);
+    assert.match(mig0010, /create or replace function public\.list_rag_chunks_missing_embedding/i);
+    assert.match(mig0010, /join public\.rag_embeddings e/i);
+    assert.match(mig0010, /'separateEmbeddings',\s*true/i);
+    assert.match(mig0010, /on conflict \(chunk_id, model\) do nothing/i);
+
+    assert.strictEqual(winCtx.EM_RAG.GEMINI_EMBED_RPM_LIMIT, 100);
+    assert.strictEqual(winCtx.EM_RAG.GEMINI_EMBED_RPD_LIMIT, 1000);
+
+    // 6a. Test de la fenêtre glissante 100/min (attente automatique + rejet immédiat si waitForMinute=false)
+    winCtx.EM_RAG.resetGeminiEmbedQuotaForTests();
+    let fakeNow = Date.UTC(2026, 11, 27, 15, 0, 0);
+    const waited = [];
+    const fakeSleep = async (ms) => { waited.push(ms); fakeNow += ms; };
+    await winCtx.EM_RAG.reserveGeminiEmbedQuota(80, { nowFn: () => fakeNow, sleepFn: fakeSleep });
+    await winCtx.EM_RAG.reserveGeminiEmbedQuota(20, { nowFn: () => fakeNow, sleepFn: fakeSleep });
+    assert.strictEqual(waited.length, 0, "100/min exact doit passer sans pause");
+
+    let minuteBlocked = false;
+    try {
+      await winCtx.EM_RAG.reserveGeminiEmbedQuota(1, { waitForMinute: false, nowFn: () => fakeNow });
+    } catch (err) {
+      minuteBlocked = err.code === "GEMINI_MINUTE_QUOTA" && err.status === 429;
+    }
+    assert.strictEqual(minuteBlocked, true, "Le 101e embedding dans la minute doit être refusé en mode non-bloquant");
+
+    await winCtx.EM_RAG.reserveGeminiEmbedQuota(25, {
+      waitForMinute: true,
+      nowFn: () => fakeNow,
+      sleepFn: fakeSleep,
+      onWait: (w) => { assert.ok(w.waitMs >= 500); },
+    });
+    assert.strictEqual(waited.length, 1, "Le mode batch doit patienter le temps nécessaire pour respecter 100/min");
+
+    // 6b. Test de la limite quotidienne 1000/jour + réinitialisation le lendemain UTC
+    let remainingBudget = 1000 - 125;
+    while (remainingBudget > 0) {
+      const step = Math.min(100, remainingBudget);
+      fakeNow += 61000;
+      await winCtx.EM_RAG.reserveGeminiEmbedQuota(step, { nowFn: () => fakeNow, sleepFn: fakeSleep });
+      remainingBudget -= step;
+    }
+    assert.strictEqual(winCtx.EM_RAG.getGeminiEmbedQuotaStatus(fakeNow).dailyRemaining, 0);
+
+    let dailyBlocked = false;
+    try {
+      await winCtx.EM_RAG.reserveGeminiEmbedQuota(1, { waitForMinute: true, nowFn: () => fakeNow, sleepFn: fakeSleep });
+    } catch (err) {
+      dailyBlocked = err.code === "GEMINI_DAILY_QUOTA" && err.status === 429;
+    }
+    assert.strictEqual(dailyBlocked, true, "Le 1001e embedding du jour doit être bloqué proprement");
+
+    // 6c. computeMissingCloudEmbeddings s'arrête sans appel réseau quand le quota jour est épuisé
+    let fetchCallsWhenExhausted = 0;
+    winCtx.fetch = async () => { fetchCallsWhenExhausted++; return { ok: true, status: 200, json: async () => ({}) }; };
+    const origNow = Date.now;
+    Date.now = () => fakeNow;
+    try {
+      const exhaustedRes = await winCtx.EM_CLOUD_FILES.computeMissingCloudEmbeddings({
+        semesterId: "s7-2026-2027",
+        apiKey: "AIza-cloud-test",
+      });
+      assert.strictEqual(exhaustedRes.stoppedByQuota, true);
+      assert.strictEqual(exhaustedRes.quotaReason, "daily");
+      assert.strictEqual(exhaustedRes.computed, 0);
+      assert.strictEqual(fetchCallsWhenExhausted, 0, "Aucun appel réseau ne doit partir quand le quota jour est épuisé");
+    } finally {
+      Date.now = origNow;
+    }
+
+    // Lendemain UTC -> quota remis à 0
+    const nextDay = fakeNow + 24 * 60 * 60 * 1000;
+    assert.strictEqual(winCtx.EM_RAG.getGeminiEmbedQuotaStatus(nextDay).used, 0);
+    assert.strictEqual(winCtx.EM_RAG.getGeminiEmbedQuotaStatus(nextDay).dailyRemaining, 1000);
+    winCtx.EM_RAG.resetGeminiEmbedQuotaForTests();
 
     console.log("cloud-adapter.test.js: OK");
   })().catch((err) => {

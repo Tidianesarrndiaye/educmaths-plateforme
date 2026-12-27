@@ -560,10 +560,32 @@ async function mount() {
         const docs = Number(st.docCount ?? st.indexedFiles ?? 0);
         const chunks = Number(st.chunkCount ?? st.totalChunks ?? 0);
         const vecs = Number(st.embeddedCount ?? 0);
+        const geminiVecs = Number(st.geminiEmbeddedCount ?? 0);
+        const otherVecs = Number(st.otherEmbeddedCount ?? 0);
+        const byModel = st.embeddedByModel && typeof st.embeddedByModel === "object" ? st.embeddedByModel : null;
+        const quota = st.geminiQuota || null;
         const stateTag = docs > 0 ? "Prêt (Cloud)" : "Non indexé (Cloud)";
-        statusEl.textContent = `${stateTag} — ${docs} fichier(s) · ${chunks} extrait(s) · ${vecs} vecteur(s). L’indexation se fait directement depuis le navigateur (à l’upload ou via Réindexer).`;
+        const embPct = chunks ? Math.round((geminiVecs / chunks) * 100) : 0;
+        let vecDetail = "";
+        if (byModel && Object.keys(byModel).length > 0) {
+          vecDetail = Object.entries(byModel)
+            .map(([m, c]) => `${m}: ${c}`)
+            .join(" · ");
+        } else if (otherVecs > 0) {
+          vecDetail = `${geminiVecs} Gemini (${embPct} %) · ${otherVecs} autre modèle (séparable avec la migration 0010)`;
+        } else {
+          vecDetail = `${geminiVecs || vecs} vecteur(s) Gemini (${chunks ? Math.round(((geminiVecs || vecs) / chunks) * 100) : 0} %)`;
+        }
+        const sepTag = st.separateEmbeddings ? " · table rag_embeddings séparée" : "";
+        const quotaTag = quota ? ` · Quota Gemini jour : ${quota.used}/${quota.dailyLimit} (100/min)` : "";
+        statusEl.textContent = `${stateTag} — ${docs} document(s) · ${chunks} extrait(s) · ${vecDetail}${sepTag}${quotaTag}.`;
         if (reindexBtn) reindexBtn.disabled = false;
-        if (embedBtn) embedBtn.disabled = true;
+        if (embedBtn) {
+          embedBtn.disabled = Boolean(quota && quota.dailyRemaining <= 0);
+          embedBtn.textContent = (quota && quota.dailyRemaining <= 0)
+            ? "⏳ Quota Gemini atteint (1000/j)"
+            : (otherVecs > 0 ? "✨ Vectoriser avec Gemini (séparé)" : "✨ Calculer les embeddings Gemini manquants");
+        }
         return;
       }
       const byModel = st.embeddedByModel || {};
@@ -679,10 +701,12 @@ async function mount() {
         },
       });
       const s = res.sync || {};
-      const detail = s.skipped || s.failed
-        ? `${s.indexed || 0} indexé(s), ${s.skipped || 0} déjà à jour/ignoré(s)${s.failed ? `, ${s.failed} erreur(s)` : ""}`
-        : `${s.indexed || 0} fichier(s) indexé(s)`;
-      EM_COMMON.toast(`Index RAG mis à jour : ${detail} ✅`);
+      const parts = [`${s.indexed || 0} indexé(s)`];
+      if (s.notesIndexed) parts.push(`${s.notesIndexed} note(s)`);
+      if (s.resumesIndexed) parts.push(`${s.resumesIndexed} résumé(s)`);
+      if (s.skipped) parts.push(`${s.skipped} déjà à jour/ignoré(s)`);
+      if (s.failed) parts.push(`${s.failed} erreur(s)`);
+      EM_COMMON.toast(`Index RAG mis à jour : ${parts.join(", ")} ✅`);
       await refreshRagStatus();
     } catch (err) {
       EM_COMMON.toast(`Échec RAG : ${err.message}`, 5000);
@@ -694,6 +718,43 @@ async function mount() {
   });
   ragEmbedBtn?.addEventListener("click", async () => {
     const statusEl = document.getElementById("rag-status-text");
+    const isCloud = Boolean(typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.());
+    if (isCloud) {
+      ragEmbedBtn.disabled = true;
+      ragEmbedBtn.textContent = "⏳ Vectorisation Gemini…";
+      if (ragReindexBtn) ragReindexBtn.disabled = true;
+      if (statusEl) statusEl.textContent = "Vectorisation cloud Gemini en cours depuis le navigateur…";
+      try {
+        const res = await window.EM_RAG.reindex({
+          force: false,
+          embed: true,
+          embeddingProvider: "gemini",
+          onProgress: (info) => {
+            if (!statusEl || !info) return;
+            if (info.phase === "wait") {
+              const secs = Math.max(1, Math.ceil((Number(info.waitMs) || 1000) / 1000));
+              statusEl.textContent = `Pause limite Gemini (${info.minuteUsed}/${info.minuteLimit}/min) : reprise dans ~${secs} s (${info.computed} calculé(s), jour ${info.dailyUsed}/${info.dailyLimit})…`;
+              return;
+            }
+            const qTxt = info.dailyLimit ? ` · jour ${info.dailyUsed}/${info.dailyLimit}` : "";
+            statusEl.textContent = `Vectorisation Gemini cloud : ${info.done}/${info.total} (${info.computed} calculé(s)${info.failed ? `, ${info.failed} erreur(s)` : ""}${qTxt})…`;
+          },
+        });
+        const msg = res.stoppedByQuota
+          ? `${res.error || "Limite Gemini atteinte."} Progression sauvegardée : ${res.computed || 0} extrait(s) vectorisé(s), ${res.remaining || 0} restant(s).`
+          : res.error
+            ? `Vectorisation interrompue (${res.error}) : ${res.computed || 0} extrait(s) vectorisé(s), ${res.remaining || 0} restant(s). Tu peux relancer pour reprendre.`
+            : `Embeddings Gemini cloud : ${res.computed || 0} extrait(s) vectorisé(s), ${res.remaining || 0} restant(s) ✅`;
+        EM_COMMON.toast(msg, (res.error || res.stoppedByQuota) ? 6500 : 4500);
+      } catch (err) {
+        EM_COMMON.toast(`Échec embeddings Gemini : ${err.message}`, 5000);
+      } finally {
+        if (ragReindexBtn) ragReindexBtn.disabled = false;
+        ragEmbedBtn.disabled = false;
+        await refreshRagStatus();
+      }
+      return;
+    }
     const provider = document.getElementById("rag-embed-provider")?.value || "ollama";
     ragEmbedBtn.disabled = true;
     ragEmbedBtn.textContent = "⏳ Démarrage…";

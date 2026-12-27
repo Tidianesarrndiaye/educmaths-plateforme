@@ -10,6 +10,7 @@ Pour lancer le serveur et créer ta première note, commence par le [démarrage 
 | Choisir une clé, poser une question ou retrouver une discussion | [Assistant IA et sessions](assistant-ia.md) |
 | Installer et utiliser des modèles IA locaux gratuitement | [Modèles locaux : Ollama et LM Studio](modeles-locaux.md) |
 | Importer le classeur de l’école et planifier sa semaine | [Emploi du temps](planning-edt.md) |
+| Configurer le cloud (Vercel, Supabase, R2) et le RAG cloud | [Hébergement cloud](hebergement-cloud.md) · [Backend RAG cloud](backend-rag-cloud.md) |
 | Sauvegarder le projet, le restaurer ou diagnostiquer le serveur | [Données et maintenance](maintenance.md) |
 | Consulter l’historique des améliorations, contextes et solutions | [Registre des améliorations](registre-ameliorations.md) |
 | Voir les prochaines évolutions prévues et pistes à l’étude | [Évolutions futures](evolution.md) |

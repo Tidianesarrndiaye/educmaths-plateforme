@@ -1517,6 +1517,20 @@ async function saveCourseNote(slug, courseId, name, title, text) {
     else notes.push(nextEntry);
     progress.cloudNotes = notes;
     await saveProgress(progress);
+    if (typeof window !== "undefined" && typeof window.EM_CLOUD_FILES?.indexCloudNote === "function") {
+      try {
+        await window.EM_CLOUD_FILES.indexCloudNote({
+          semesterId: getActiveSemesterId() || DEFAULT_SEMESTER_ID,
+          subjectSlug: slug,
+          courseId,
+          noteName,
+          title: cleanTitle,
+          text: nextEntry.text,
+        });
+      } catch (ragErr) {
+        console.warn("EducMaths RAG cloud : indexation de la note ignorée :", ragErr?.message || ragErr);
+      }
+    }
     return nextEntry;
   }
   const res = await fetchLocalServer("/api/notes/save", {
@@ -1533,6 +1547,18 @@ async function deleteCourseNote(slug, courseId, name) {
     const notes = Array.isArray(progress?.cloudNotes) ? progress.cloudNotes : [];
     progress.cloudNotes = notes.filter((n) => n.name !== name);
     await saveProgress(progress);
+    if (typeof window !== "undefined" && typeof window.EM_CLOUD_FILES?.deleteCloudNoteFromRag === "function") {
+      try {
+        await window.EM_CLOUD_FILES.deleteCloudNoteFromRag({
+          semesterId: getActiveSemesterId() || DEFAULT_SEMESTER_ID,
+          subjectSlug: slug,
+          courseId,
+          noteName: name,
+        });
+      } catch (ragErr) {
+        console.warn("EducMaths RAG cloud : suppression RAG de la note ignorée :", ragErr?.message || ragErr);
+      }
+    }
     return { ok: true };
   }
   const res = await fetchLocalServer("/api/notes/delete", {
@@ -1582,6 +1608,18 @@ async function readCourseResume(slug, courseId) {
 }
 async function saveCourseResume(slug, courseId, text) {
   if (await isCloudBackendActive()) {
+    if (typeof window !== "undefined" && typeof window.EM_CLOUD_FILES?.indexCloudResume === "function") {
+      try {
+        await window.EM_CLOUD_FILES.indexCloudResume({
+          semesterId: getActiveSemesterId() || DEFAULT_SEMESTER_ID,
+          subjectSlug: slug,
+          courseId,
+          text: String(text ?? ""),
+        });
+      } catch (ragErr) {
+        console.warn("EducMaths RAG cloud : indexation du résumé ignorée :", ragErr?.message || ragErr);
+      }
+    }
     return { ok: true, cloud: true };
   }
   const res = await fetchLocalServer("/api/resumes/save", {
