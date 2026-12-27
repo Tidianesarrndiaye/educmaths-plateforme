@@ -92,8 +92,150 @@
   let NOTE_DIRTY = false;
   let LAST_SAVED_NOTE = "";
   let IS_PREVIEW = false;
-  let CHAT_HISTORY = [];
+  let ITEM_SESSION = null;
+  let ITEM_SESSIONS_UI = null;
+  let ITEM_CLEARED_DISPLAY = new Set();
   let MOUNT_SEQ = 0;
+
+  function itemContextKey() {
+    return `item::${SLUG}::${TYPE}::${ITEM_ID}`;
+  }
+
+  function itemContextLabel() {
+    return `${SUBJECT?.shortName || SUBJECT?.name || SLUG} · ${ITEM?.title || ITEM_ID}`;
+  }
+
+  function hasSessionManager() {
+    return Boolean(window.EM_CONTEXT_CHAT?.loadAllSessions && window.EM_CONTEXT_CHAT?.createSessionForContext);
+  }
+
+  function normalizeLegacyMsg(msg) {
+    const raw = typeof msg?.text === "string"
+      ? msg.text
+      : (typeof msg?.content === "string" ? msg.content : String(msg?.content?.text ?? ""));
+    return {
+      role: msg?.role === "user" ? "user" : "assistant",
+      text: raw,
+      timestamp: msg?.timestamp || Date.now(),
+    };
+  }
+
+  async function loadItemSessions() {
+    const key = itemContextKey();
+    if (!hasSessionManager()) {
+      const legacy = Array.isArray(NOTE_RECORD?.itemChat) ? NOTE_RECORD.itemChat.map(normalizeLegacyMsg) : [];
+      ITEM_SESSION = {
+        id: `local_${key}`,
+        title: ITEM?.title || itemContextLabel(),
+        contextKey: key,
+        contextLabel: itemContextLabel(),
+        status: "active",
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        messages: legacy,
+      };
+      return;
+    }
+    await window.EM_CONTEXT_CHAT.loadAllSessions();
+    const existingForCtx = window.EM_CONTEXT_CHAT.getSessionsForContext(key);
+    const legacy = Array.isArray(NOTE_RECORD?.itemChat) ? NOTE_RECORD.itemChat : [];
+    if (!existingForCtx.length && legacy.length && !NOTE_RECORD?.itemChatMigrated) {
+      const migrated = {
+        id: `cs_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        title: window.EM_CONTEXT_CHAT.autoTitleFromText(
+          (legacy.find((m) => m.role === "user")?.text || legacy.find((m) => m.role === "user")?.content || ""),
+          itemContextLabel()
+        ),
+        contextKey: key,
+        contextLabel: itemContextLabel(),
+        status: "active",
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        messages: legacy.map(normalizeLegacyMsg),
+      };
+      await window.EM_CONTEXT_CHAT.upsertSession(migrated);
+      NOTE_RECORD = {
+        ...(NOTE_RECORD || {}),
+        key: progressKey(SLUG, TYPE, ITEM_ID),
+        slug: SLUG,
+        courseId: `${TYPE}::${ITEM_ID}`,
+        notes: NOTE_RECORD?.notes || "",
+        itemChatMigrated: true,
+        updatedAt: new Date().toISOString(),
+      };
+      await EM_DB.DB.put("progress", NOTE_RECORD).catch(() => {});
+    }
+    ITEM_SESSION = window.EM_CONTEXT_CHAT.getActiveSession(key);
+  }
+
+  function updateItemSessionUI() {
+    const isClosed = Boolean(ITEM_SESSION && ITEM_SESSION.status === "closed");
+    const closedNotice = document.getElementById("item-ai-closed-notice");
+    const composerRow = document.getElementById("item-ai-composer-row");
+    const clearBtn = document.getElementById("item-ai-clear-btn");
+    if (closedNotice) closedNotice.hidden = !isClosed;
+    if (composerRow) composerRow.style.display = isClosed ? "none" : "flex";
+    if (clearBtn) {
+      const hasMsgs = Boolean(ITEM_SESSION?.messages?.length);
+      clearBtn.hidden = !hasMsgs;
+      const isCleared = Boolean(ITEM_SESSION && ITEM_CLEARED_DISPLAY.has(ITEM_SESSION.id));
+      clearBtn.textContent = isCleared ? "↺ Réafficher la discussion" : "Effacer l’affichage";
+    }
+    ITEM_SESSIONS_UI?.update();
+  }
+
+  function mountItemSessionsUI() {
+    const mountEl = document.getElementById("item-ai-sessions-mount");
+    if (!mountEl || !window.EM_CONTEXT_CHAT?.createInlineSessionsUI) return;
+    ITEM_SESSIONS_UI?.destroy?.();
+    ITEM_SESSIONS_UI = window.EM_CONTEXT_CHAT.createInlineSessionsUI({
+      container: mountEl,
+      contextKey: itemContextKey(),
+      contextLabel: itemContextLabel(),
+      defaultFilter: "current",
+      getCurrentSession: () => ITEM_SESSION,
+      isViewCleared: (id) => ITEM_CLEARED_DISPLAY.has(id),
+      onSelectSession: (session) => {
+        ITEM_SESSION = session;
+        updateItemSessionUI();
+        renderAiMessages();
+      },
+      onNewSession: async () => {
+        if (!hasSessionManager()) return;
+        ITEM_SESSION = await window.EM_CONTEXT_CHAT.createSessionForContext({
+          contextKey: itemContextKey(),
+          contextLabel: itemContextLabel(),
+          closePrevious: true,
+        });
+        ITEM_CLEARED_DISPLAY.delete(ITEM_SESSION.id);
+        updateItemSessionUI();
+        renderAiMessages();
+        document.getElementById("item-ai-input")?.focus();
+      },
+      onCloseSession: async (id) => {
+        if (!hasSessionManager()) return;
+        await window.EM_CONTEXT_CHAT.closeSession(id);
+        updateItemSessionUI();
+      },
+      onDeleteSession: async (id) => {
+        if (!hasSessionManager()) return;
+        await window.EM_CONTEXT_CHAT.deleteSessionById(id);
+        ITEM_CLEARED_DISPLAY.delete(id);
+        if (ITEM_SESSION?.id === id) {
+          ITEM_SESSION = window.EM_CONTEXT_CHAT.getActiveSession(itemContextKey());
+        }
+        updateItemSessionUI();
+        renderAiMessages();
+      },
+      onToggleClearView: () => {
+        if (!ITEM_SESSION) return;
+        if (ITEM_CLEARED_DISPLAY.has(ITEM_SESSION.id)) ITEM_CLEARED_DISPLAY.delete(ITEM_SESSION.id);
+        else ITEM_CLEARED_DISPLAY.add(ITEM_SESSION.id);
+        updateItemSessionUI();
+        renderAiMessages();
+      },
+    });
+  }
 
   function meta() {
     return TYPE_META[TYPE] || TYPE_META.td;
@@ -474,7 +616,6 @@
       slug: SLUG,
       courseId: `${TYPE}::${ITEM_ID}`,
       notes: text,
-      itemChat: CHAT_HISTORY,
       updatedAt: new Date().toISOString(),
     };
     await EM_DB.DB.put("progress", next);
@@ -487,36 +628,139 @@
   function renderAiMessages() {
     const box = document.getElementById("item-ai-messages");
     if (!box) return;
-    if (!CHAT_HISTORY.length) {
-      box.innerHTML = `<div style="font-size:12.5px; color:var(--muted); padding:10px 0;">Démarre une conversation dédiée à ce ${EM_COMMON.escapeHtml(meta().label.toLowerCase())} ou utilise un raccourci ci-dessus.</div>`;
-      return;
-    }
-    box.innerHTML = CHAT_HISTORY.map((msg) => {
-      const isUser = msg.role === "user";
-      const html = isUser
-        ? EM_COMMON.escapeHtml(msg.content).replace(/\n/g, "<br>")
-        : (EM_COMMON.renderAiText ? EM_COMMON.renderAiText(msg.content) : EM_COMMON.escapeHtml(msg.content));
-      return `
-        <div style="align-self:${isUser ? "flex-end" : "flex-start"}; max-width:92%; padding:10px 14px; border-radius:12px; background:${isUser ? "var(--primary)" : "var(--surface-2)"}; color:${isUser ? "#fff" : "var(--text)"}; font-size:13.5px; line-height:1.5;">
-          <div class="markdown-body" style="color:inherit;">${html}</div>
+    if (ITEM_SESSION && ITEM_CLEARED_DISPLAY.has(ITEM_SESSION.id)) {
+      const msgCount = ITEM_SESSION.messages?.length || 0;
+      box.innerHTML = `
+        <div class="context-chat-cleared-banner">
+          <div class="context-chat-cleared-icon">🧹</div>
+          <div class="context-chat-cleared-title">Affichage effacé</div>
+          <div class="context-chat-cleared-text">
+            La discussion a été effacée de l’écran.<br>
+            L’historique complet (${msgCount} message${msgCount > 1 ? "s" : ""}) reste conservé dans la session.
+          </div>
+          <button type="button" class="context-chat-btn-restore" id="item-ai-btn-restore">↺ Réafficher la discussion</button>
         </div>
       `;
-    }).join("");
-    if (EM_COMMON.renderMath) EM_COMMON.renderMath(box);
+      box.querySelector("#item-ai-btn-restore")?.addEventListener("click", () => {
+        ITEM_CLEARED_DISPLAY.delete(ITEM_SESSION.id);
+        updateItemSessionUI();
+        renderAiMessages();
+      });
+      return;
+    }
+    const msgs = Array.isArray(ITEM_SESSION?.messages) ? ITEM_SESSION.messages : [];
+    if (!msgs.length) {
+      box.innerHTML = `<div style="font-size:12.5px; color:var(--muted); padding:10px 0;">${ITEM_SESSION?.status === "closed"
+        ? "Cette session est terminée et ne contient aucun message."
+        : `Démarre une conversation dédiée à ce ${EM_COMMON.escapeHtml(meta().label.toLowerCase())} ou utilise un raccourci ci-dessus.`}</div>`;
+      return;
+    }
+    box.innerHTML = "";
+    msgs.forEach((msg) => {
+      const isUser = msg.role === "user";
+      const bubble = document.createElement("div");
+      bubble.className = `item-ai-msg-bubble ${isUser ? "is-user" : "is-assistant"}`;
+      bubble.style.cssText = `align-self:${isUser ? "flex-end" : "flex-start"}; max-width:92%; padding:10px 14px; border-radius:12px; background:${isUser ? "var(--primary)" : "var(--surface-2)"}; color:${isUser ? "#fff" : "var(--text)"}; font-size:13.5px; line-height:1.5;`;
+      const body = document.createElement("div");
+      body.className = "markdown-body";
+      body.style.color = "inherit";
+      const content = typeof msg.text === "string"
+        ? msg.text
+        : (typeof msg.content === "string" ? msg.content : String(msg.content?.text ?? ""));
+      if (isUser) {
+        body.innerHTML = EM_COMMON.escapeHtml(content).replace(/\n/g, "<br>");
+      } else if (typeof EM_COMMON.renderAiText === "function") {
+        EM_COMMON.renderAiText(body, content);
+      } else {
+        body.innerHTML = typeof EM_COMMON.renderMarkdown === "function"
+          ? EM_COMMON.renderMarkdown(content)
+          : EM_COMMON.escapeHtml(content);
+        if (typeof EM_COMMON.renderMath === "function") EM_COMMON.renderMath(body);
+      }
+      bubble.appendChild(body);
+      if (!isUser) {
+        const copyBtn = document.createElement("button");
+        copyBtn.type = "button";
+        copyBtn.className = "msg-copy-btn";
+        copyBtn.title = "Copier la réponse";
+        copyBtn.setAttribute("aria-label", "Copier la réponse");
+        copyBtn.textContent = "📋";
+        copyBtn.addEventListener("click", async () => {
+          try {
+            await navigator.clipboard.writeText(content);
+            copyBtn.textContent = "✅";
+            setTimeout(() => { copyBtn.textContent = "📋"; }, 1200);
+          } catch (_) {
+            EM_COMMON.toast("Impossible de copier ⚠️");
+          }
+        });
+        bubble.appendChild(copyBtn);
+        const metaLabel = msg.modelLabel || [msg.providerLabel, msg.model].filter(Boolean).join(" · ");
+        if (metaLabel) {
+          const metaEl = document.createElement("div");
+          metaEl.className = "context-chat-message-meta";
+          metaEl.textContent = msg.fallbackFrom ? `Modèle : ${metaLabel} (bascule auto)` : `Modèle : ${metaLabel}`;
+          bubble.appendChild(metaEl);
+        }
+      }
+      box.appendChild(bubble);
+    });
     box.scrollTop = box.scrollHeight;
   }
 
-  async function sendAiMessage(text) {
+  async function sendAiMessage(text, { allowStartFromClosed = false } = {}) {
     const prompt = String(text || "").trim();
     if (!prompt) return;
+    if (ITEM_SESSION && ITEM_SESSION.status === "closed") {
+      if (!allowStartFromClosed) {
+        EM_COMMON.toast?.("🔒 Cette session est clôturée. Démarre une nouvelle session pour poser une question.");
+        return;
+      }
+      if (hasSessionManager()) {
+        ITEM_SESSION = await window.EM_CONTEXT_CHAT.createSessionForContext({
+          contextKey: itemContextKey(),
+          contextLabel: itemContextLabel(),
+          closePrevious: true,
+        });
+      }
+    }
+    if (!ITEM_SESSION) {
+      if (hasSessionManager()) {
+        ITEM_SESSION = await window.EM_CONTEXT_CHAT.createSessionForContext({
+          contextKey: itemContextKey(),
+          contextLabel: itemContextLabel(),
+          closePrevious: false,
+        });
+      } else {
+        ITEM_SESSION = {
+          id: `local_${itemContextKey()}`,
+          title: itemContextLabel(),
+          contextKey: itemContextKey(),
+          contextLabel: itemContextLabel(),
+          status: "active",
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+          messages: [],
+        };
+      }
+    }
+
     const sendBtn = document.getElementById("item-ai-send-btn");
     const input = document.getElementById("item-ai-input");
     const incNotes = document.getElementById("item-ai-include-notes")?.checked;
     if (incNotes) syncInputFromEditor();
     const notesText = incNotes ? (document.getElementById("item-note-input")?.value || "").trim() : "";
 
-    CHAT_HISTORY.push({ role: "user", content: prompt });
+    if (!ITEM_SESSION.messages.length || ITEM_SESSION.title === itemContextLabel() || ITEM_SESSION.title === "Nouvelle discussion") {
+      ITEM_SESSION.title = window.EM_CONTEXT_CHAT?.autoTitleFromText
+        ? window.EM_CONTEXT_CHAT.autoTitleFromText(prompt, itemContextLabel())
+        : (prompt.length > 40 ? prompt.slice(0, 38) + "…" : prompt);
+    }
+    ITEM_CLEARED_DISPLAY.delete(ITEM_SESSION.id);
+    ITEM_SESSION.messages.push({ role: "user", text: prompt, timestamp: Date.now() });
+    ITEM_SESSION.updatedAt = Date.now();
     if (input) input.value = "";
+    updateItemSessionUI();
     renderAiMessages();
     if (sendBtn) {
       sendBtn.disabled = true;
@@ -531,16 +775,45 @@
         EM_COMMON.LATEX_INSTRUCTION || "",
       ].filter(Boolean).join("\n");
 
+      const messagesForApi = ITEM_SESSION.messages.slice(-12).map((m) => ({
+        role: m.role === "user" ? "user" : "assistant",
+        content: typeof m.text === "string" ? m.text : String(m.content || ""),
+      }));
       const reply = await window.EM_AI.callAI({
         system,
-        messages: CHAT_HISTORY.slice(-12),
+        messages: messagesForApi,
         task: "chat",
       });
-      CHAT_HISTORY.push({ role: "assistant", content: String(reply || "").trim() || "(Réponse vide)" });
+      const rawText = typeof reply === "string" ? reply : (reply?.text ?? "");
+      const formattedText = reply?.truncated
+        ? `${rawText}\n\n> La réponse a atteint la limite de sortie. Demande à l'assistant de continuer.`
+        : rawText;
+      const modelLabel = [reply?.providerLabel, reply?.model].filter(Boolean).join(" · ") || reply?.model || reply?.providerLabel || "";
+      const assistantEntry = {
+        role: "assistant",
+        text: String(formattedText || "").trim() || "(Réponse vide)",
+        timestamp: Date.now(),
+      };
+      if (modelLabel) {
+        assistantEntry.model = reply?.model || "";
+        assistantEntry.providerLabel = reply?.providerLabel || "";
+        assistantEntry.modelLabel = modelLabel;
+        if (reply?.fallbackFrom) assistantEntry.fallbackFrom = reply.fallbackFrom;
+      }
+      ITEM_SESSION.messages.push(assistantEntry);
+      ITEM_SESSION.updatedAt = Date.now();
+      if (hasSessionManager()) await window.EM_CONTEXT_CHAT.saveAllSessions();
+      updateItemSessionUI();
       renderAiMessages();
-      await saveNoteState();
     } catch (err) {
-      CHAT_HISTORY.push({ role: "assistant", content: `⚠️ ${err?.message || "Erreur lors de l'appel IA."}` });
+      ITEM_SESSION.messages.push({
+        role: "assistant",
+        text: `⚠️ ${err?.message || "Erreur lors de l'appel IA."}`,
+        timestamp: Date.now(),
+      });
+      ITEM_SESSION.updatedAt = Date.now();
+      if (hasSessionManager()) await window.EM_CONTEXT_CHAT.saveAllSessions();
+      updateItemSessionUI();
       renderAiMessages();
     } finally {
       if (sendBtn) {
@@ -619,6 +892,7 @@
     const sendBtn = document.getElementById("item-ai-send-btn");
     const aiInput = document.getElementById("item-ai-input");
     const clearBtn = document.getElementById("item-ai-clear-btn");
+    const newFromClosedBtn = document.getElementById("item-ai-new-from-closed");
     if (sendBtn && aiInput) {
       sendBtn.onclick = () => sendAiMessage(aiInput.value);
       aiInput.onkeydown = (e) => {
@@ -629,10 +903,26 @@
       };
     }
     if (clearBtn) {
-      clearBtn.onclick = async () => {
-        CHAT_HISTORY = [];
+      clearBtn.onclick = () => {
+        if (!ITEM_SESSION) return;
+        if (ITEM_CLEARED_DISPLAY.has(ITEM_SESSION.id)) ITEM_CLEARED_DISPLAY.delete(ITEM_SESSION.id);
+        else ITEM_CLEARED_DISPLAY.add(ITEM_SESSION.id);
+        updateItemSessionUI();
         renderAiMessages();
-        await saveNoteState();
+      };
+    }
+    if (newFromClosedBtn) {
+      newFromClosedBtn.onclick = async () => {
+        if (!hasSessionManager()) return;
+        ITEM_SESSION = await window.EM_CONTEXT_CHAT.createSessionForContext({
+          contextKey: itemContextKey(),
+          contextLabel: itemContextLabel(),
+          closePrevious: true,
+        });
+        ITEM_CLEARED_DISPLAY.delete(ITEM_SESSION.id);
+        updateItemSessionUI();
+        renderAiMessages();
+        document.getElementById("item-ai-input")?.focus();
       };
     }
   }
@@ -680,14 +970,18 @@
         .map((q) => `<button type="button" class="btn sm ghost" data-qp="${EM_COMMON.escapeHtml(q)}">${EM_COMMON.escapeHtml(q)}</button>`)
         .join("");
       qpBox.querySelectorAll("[data-qp]").forEach((btn) => {
-        btn.addEventListener("click", () => sendAiMessage(btn.dataset.qp));
+        btn.addEventListener("click", () => sendAiMessage(btn.dataset.qp, { allowStartFromClosed: true }));
       });
     }
 
     NOTE_RECORD = await EM_DB.DB.get("progress", progressKey(SLUG, TYPE, ITEM_ID)).catch(() => null);
     if (seq !== MOUNT_SEQ) return;
     initNoteEditor(NOTE_RECORD?.notes || "");
-    CHAT_HISTORY = Array.isArray(NOTE_RECORD?.itemChat) ? [...NOTE_RECORD.itemChat] : [];
+    ITEM_CLEARED_DISPLAY.clear();
+    await loadItemSessions();
+    if (seq !== MOUNT_SEQ) return;
+    mountItemSessionsUI();
+    updateItemSessionUI();
     renderAiMessages();
 
     EM_COMMON.initTabs();
@@ -704,6 +998,10 @@
     MOUNT_SEQ++;
     flushPendingNoteSave();
     destroyNoteEditor();
+    ITEM_SESSIONS_UI?.destroy?.();
+    ITEM_SESSIONS_UI = null;
+    ITEM_SESSION = null;
+    ITEM_CLEARED_DISPLAY.clear();
   }
 
   if (window.EM_ROUTER) {

@@ -27,7 +27,14 @@
 
     <div class="two-col assistant-layout">
       <div class="chat-col">
+        <div id="assistant-sessions-mount"></div>
         <div class="chat-window" id="chat-window"></div>
+        <div id="assistant-closed-notice" class="context-chat-closed-notice" style="margin:0 0 10px;" hidden>
+          <div class="context-chat-closed-notice-text">
+            🔒 <strong>Session terminée</strong> : Cette discussion est en consultation seule.
+          </div>
+          <button type="button" class="context-chat-btn-resume" id="assistant-new-from-closed">+ Nouvelle discussion</button>
+        </div>
         <div class="ai-suggestions" id="ai-suggestions">
           <div class="ai-suggestions-head">
             <button type="button" class="ai-suggestions-toggle" id="ai-suggestions-toggle" aria-expanded="false" aria-controls="ai-suggestion-list" title="Déplier les suggestions">▸ Suggestions</button>
@@ -82,15 +89,16 @@
             <div class="ctx-tree-hint" id="ctx-tree-hint" hidden></div>
           </div>
           <div class="field ctx-course-field">
-            <label class="field-label" for="ctx-rag-scope">Recherche RAG (cours, TD, notes)</label>
+            <label class="field-label" for="ctx-rag-scope">Mode de contexte (RAG / pièces jointes)</label>
             <select id="ctx-rag-scope">
-              <option value="none">Direct (supports cochés)</option>
+              <option value="auto" selected>✨ Auto (RAG multi · PJ 1 fichier)</option>
+              <option value="none">📎 Direct (pièces jointes)</option>
               <option value="subject">📚 RAG sur la sélection cochée</option>
               <option value="all" id="ctx-rag-all-opt">🌐 RAG tout le semestre actif</option>
             </select>
           </div>
           <hr class="sep" />
-          <button class="btn sm block danger" id="clear-chat-btn">Effacer l'historique</button>
+          <button class="btn sm block danger" id="clear-chat-btn">Supprimer la session active</button>
         </div>
       </div>
     </div>

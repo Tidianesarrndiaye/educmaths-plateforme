@@ -213,6 +213,7 @@ async function run() {
     assert.match(asstHtml, /id="ctx-tree-search"/);
     assert.match(asstHtml, /id="ctx-tree-toggle-all"/);
     assert.match(asstHtml, /id="ctx-tree-clear"/);
+    assert.match(asstHtml, /<option value="auto" selected>/);
     assert.match(asstHtml, /class="two-col assistant-layout"/);
     assert.match(asstHtml, /<script src="js\/context-chat\.js"><\/script>\s*<script src="js\/app-assistant\.js"><\/script>/);
 
@@ -222,6 +223,95 @@ async function run() {
     assert.match(appAsstSrc, /data-ctx-course-key/);
     assert.match(appAsstSrc, /cb\.indeterminate = !isWhole && checkedCount > 0/);
     assert.match(appAsstSrc, /ragParams\.scope = "selection"/);
+    assert.match(appAsstSrc, /resolveEffectiveCtxMode\(sel, ragScope\)/);
+
+    // Vérifie le comportement réel du switch intelligent RAG / pièces jointes
+    const switchFnMatch = appAsstSrc.match(/function resolveEffectiveCtxMode\(summary, selectedMode = "auto"\)\s*\{[\s\S]*?\n\}/);
+    assert.ok(switchFnMatch, 'resolveEffectiveCtxMode doit exister dans js/app-assistant.js');
+    const switchSandbox = {};
+    vm.runInNewContext(`${switchFnMatch[0]}; this.resolveEffectiveCtxMode = resolveEffectiveCtxMode;`, switchSandbox);
+    const resolve = switchSandbox.resolveEffectiveCtxMode;
+
+    // 0 sélection en auto -> none
+    assert.equal(resolve({ hasSelection: false, allSelectedCourses: [], wholeSubjects: [], ragSlugs: [], ragRelPaths: [] }, 'auto').mode, 'none');
+    // 1 seul fichier (cours individuel avec PDF) -> direct (pièce jointe)
+    const onePdf = {
+      hasSelection: true,
+      wholeSubjects: [],
+      ragSlugs: [],
+      ragRelPaths: ['S7-2026-2027/ACSP/cm1.pdf'],
+      allSelectedCourses: [{ course: { id: 'cm1', libraryFile: 'S7-2026-2027/ACSP/cm1.pdf' } }],
+    };
+    assert.deepEqual(resolve(onePdf, 'auto').mode, 'direct');
+    // 1 matière entière ne contenant qu'1 seul cours (ex. Anglais) -> direct (pièce jointe)
+    const oneCourseSubject = {
+      hasSelection: true,
+      wholeSubjects: [{ slug: 'anglais', courses: [{ id: 'c1', libraryFile: 'S7-2026-2027/Anglais/c1.pdf' }] }],
+      ragSlugs: ['anglais'],
+      ragRelPaths: [],
+      allSelectedCourses: [{ course: { id: 'c1', libraryFile: 'S7-2026-2027/Anglais/c1.pdf' } }],
+    };
+    assert.equal(resolve(oneCourseSubject, 'auto').mode, 'direct');
+    // 1 matière entière large (ex. ACSP avec 6 supports) -> RAG automatique sur la sélection
+    const acspCourses = Array.from({ length: 6 }, (_, i) => ({ id: `c${i}`, libraryFile: `S7-2026-2027/ACSP/c${i}.pdf` }));
+    const acspSubject = {
+      hasSelection: true,
+      wholeSubjects: [{ slug: 'acsp', courses: acspCourses }],
+      ragSlugs: ['acsp'],
+      ragRelPaths: [],
+      allSelectedCourses: acspCourses.map((course) => ({ course })),
+    };
+    const acspAuto = resolve(acspSubject, 'auto');
+    assert.equal(acspAuto.mode, 'rag');
+    assert.equal(acspAuto.ragScope, 'selection');
+    assert.equal(acspAuto.isAuto, true);
+    // 1 matière entière sans liste de cours -> RAG sur la sélection
+    assert.equal(resolve({
+      hasSelection: true,
+      wholeSubjects: [{ slug: 'divers', courses: [] }],
+      ragSlugs: ['divers'],
+      ragRelPaths: [],
+      allSelectedCourses: [],
+    }, 'auto').mode, 'rag');
+    // 2 cours individuels avec PDF -> RAG automatique
+    const twoPdfs = {
+      hasSelection: true,
+      wholeSubjects: [],
+      ragSlugs: [],
+      ragRelPaths: ['a.pdf', 'b.pdf'],
+      allSelectedCourses: [
+        { course: { id: 'a', libraryFile: 'a.pdf' } },
+        { course: { id: 'b', libraryFile: 'b.pdf' } },
+      ],
+    };
+    assert.equal(resolve(twoPdfs, 'auto').mode, 'rag');
+    // 1 PDF + 1 cours notes uniquement -> direct (1 seul fichier)
+    const onePdfPlusNote = {
+      hasSelection: true,
+      wholeSubjects: [],
+      ragSlugs: [],
+      ragRelPaths: ['a.pdf'],
+      allSelectedCourses: [
+        { course: { id: 'a', libraryFile: 'a.pdf' } },
+        { course: { id: 'b' } },
+      ],
+    };
+    assert.equal(resolve(onePdfPlusNote, 'auto').mode, 'direct');
+    // 2 cours notes uniquement (aucun PDF) -> direct
+    const twoNotesOnly = {
+      hasSelection: true,
+      wholeSubjects: [],
+      ragSlugs: [],
+      ragRelPaths: [],
+      allSelectedCourses: [{ course: { id: 'a' } }, { course: { id: 'b' } }],
+    };
+    assert.equal(resolve(twoNotesOnly, 'auto').mode, 'direct');
+    // Surcharges manuelles respectées
+    assert.equal(resolve(acspSubject, 'none').mode, 'direct');
+    assert.equal(resolve(onePdf, 'subject').mode, 'rag');
+    assert.equal(resolve(onePdf, 'subject').ragScope, 'selection');
+    assert.equal(resolve({ hasSelection: false, allSelectedCourses: [], wholeSubjects: [], ragSlugs: [], ragRelPaths: [] }, 'subject').ragScope, 'all');
+    assert.equal(resolve(onePdf, 'all').ragScope, 'all');
 
     // Vérifie que EM_RAG.search transmet bien slugs et relPaths pour une sélection mixte
     let capturedBody = null;
@@ -256,6 +346,89 @@ async function run() {
     assert.match(editorSrc, /uploadAndInsertImage\(view, file\)/);
   }
 
+  // Persistance par sessions partagée (context-chat.js, app-item.js, app-assistant.js)
+  {
+    const settingsStore = new Map();
+    const localStore = new Map();
+    let simulateQuotaOnce = false;
+    const sharedWin = loadScript('js/context-chat.js', {
+      EM_DB: {
+        getSetting: async (k, fallback) => (settingsStore.has(k) ? settingsStore.get(k) : fallback),
+        setSetting: async (k, v) => { settingsStore.set(k, v); },
+      },
+      localStorage: {
+        getItem: (k) => (localStore.has(k) ? localStore.get(k) : null),
+        setItem: (k, v) => {
+          if (simulateQuotaOnce) {
+            simulateQuotaOnce = false;
+            throw new Error('QuotaExceededError');
+          }
+          localStore.set(k, String(v));
+        },
+        removeItem: (k) => { localStore.delete(k); },
+      },
+      fetch: async () => ({ ok: false, json: async () => ({}) }),
+    }).window;
+
+    const cc = sharedWin.EM_CONTEXT_CHAT;
+    assert.equal(typeof cc.createSessionForContext, 'function');
+    assert.equal(typeof cc.createInlineSessionsUI, 'function');
+    assert.equal(cc.autoTitleFromText('   Comment   résoudre l’exercice 1 ?  '), 'Comment résoudre l’exercice 1 ?');
+    assert.match(cc.autoTitleFromText('A'.repeat(60)), /…$/);
+
+    await cc.loadAllSessions();
+    const s1 = await cc.createSessionForContext({ contextKey: 'item::edp::td::td1', contextLabel: 'EDP · TD1' });
+    s1.messages.push({ role: 'user', text: 'Exo 1', timestamp: Date.now() });
+    await cc.upsertSession(s1);
+
+    // Créer une nouvelle session pour le même contexte clôture la précédente si elle contient des messages
+    const s2 = await cc.createSessionForContext({ contextKey: 'item::edp::td::td1', contextLabel: 'EDP · TD1', closePrevious: true });
+    assert.equal(cc.getSessionById(s1.id).status, 'closed');
+    assert.equal(cc.getActiveSession('item::edp::td::td1').id, s2.id);
+
+    // Les sessions d'un autre contexte (assistant général) coexistent dans le même store
+    const g1 = await cc.createSessionForContext({ contextKey: 'assistant::general', contextLabel: 'Assistant IA général' });
+    g1.messages.push({ role: 'user', text: 'Image test', timestamp: Date.now(), attachments: [{ name: 'a.png', mime: 'image/png', data: 'BASE64_HUGE' }] });
+    simulateQuotaOnce = true;
+    await cc.upsertSession(g1);
+    assert.equal(cc.getSessionsForContext('item::edp::td::td1').length, 2);
+    assert.equal(cc.getSessionsForContext('assistant::general').length, 1);
+    const savedBackup = JSON.parse(localStore.get('em_context_chat_sessions_backup'));
+    const backupGen = savedBackup.sessions.find((s) => s.id === g1.id);
+    assert.equal(backupGen.messages[0].attachments[0].name, 'a.png');
+    assert.equal(backupGen.messages[0].attachments[0].data, undefined, 'localStorage fallback must strip heavy base64 data');
+
+    // Clôture et suppression
+    await cc.closeSession(g1.id);
+    assert.equal(cc.getSessionById(g1.id).status, 'closed');
+    assert.equal(cc.getActiveSession('assistant::general'), null);
+    await cc.deleteSessionById(s2.id);
+    assert.equal(cc.getSessionById(s2.id), null);
+    assert.equal(settingsStore.get('context_chat_sessions').length, 2);
+
+    // Contrats HTML / JS pour item.html et assistant.html + non-régression du bug undefined / [object Object]
+    const itemHtml = fs.readFileSync('item.html', 'utf8');
+    assert.match(itemHtml, /id="item-ai-sessions-mount"/);
+    assert.match(itemHtml, /id="item-ai-closed-notice"/);
+    assert.match(itemHtml, /<script src="js\/context-chat\.js"><\/script>\s*<script src="js\/app-item\.js"><\/script>/);
+
+    const appItemSrc = fs.readFileSync('js/app-item.js', 'utf8');
+    assert.match(appItemSrc, /EM_COMMON\.renderAiText\(body, content\)/);
+    assert.doesNotMatch(appItemSrc, /EM_COMMON\.renderAiText\(msg\.content\)/);
+    assert.match(appItemSrc, /typeof reply === "string" \? reply : \(reply\?\.text \?\? ""\)/);
+    assert.match(appItemSrc, /itemChatMigrated/);
+    assert.match(appItemSrc, /createInlineSessionsUI/);
+
+    const asstHtml = fs.readFileSync('assistant.html', 'utf8');
+    assert.match(asstHtml, /id="assistant-sessions-mount"/);
+    assert.match(asstHtml, /id="assistant-closed-notice"/);
+
+    const appAsstSrc = fs.readFileSync('js/app-assistant.js', 'utf8');
+    assert.match(appAsstSrc, /ASSISTANT_CONTEXT_KEY = "assistant::general"/);
+    assert.match(appAsstSrc, /assistant_chat_migrated_v1/);
+    assert.match(appAsstSrc, /createInlineSessionsUI/);
+    assert.match(appAsstSrc, /clear-chat-btn/);
+  }
 
 }
 
