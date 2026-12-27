@@ -72,9 +72,16 @@
           <h3 id="item-ai-title" style="margin:0; font-size:15px;">🤖 Assistant IA dédié</h3>
           <div id="item-ai-subtitle" style="font-size:12px; color:var(--muted); margin-top:3px;"></div>
         </div>
+        <div id="item-ai-sessions-mount"></div>
         <div id="item-ai-quick-prompts" style="display:flex; gap:6px; flex-wrap:wrap;"></div>
         <div id="item-ai-messages" style="display:flex; flex-direction:column; gap:10px; max-height:420px; overflow:auto; padding:6px 0;"></div>
-        <div style="display:flex; gap:8px; align-items:flex-end;">
+        <div id="item-ai-closed-notice" class="context-chat-closed-notice" style="margin:0;" hidden>
+          <div class="context-chat-closed-notice-text">
+            🔒 <strong>Session terminée</strong> : Cette discussion est en consultation seule.
+          </div>
+          <button type="button" class="context-chat-btn-resume" id="item-ai-new-from-closed">+ Nouvelle discussion</button>
+        </div>
+        <div id="item-ai-composer-row" style="display:flex; gap:8px; align-items:flex-end;">
           <textarea id="item-ai-input" rows="2" style="flex:1; resize:vertical;" placeholder="Pose une question sur ce document, un exercice ou une correction…"></textarea>
           <button type="button" class="btn primary sm" id="item-ai-send-btn">Envoyer →</button>
         </div>
@@ -83,7 +90,7 @@
             <input type="checkbox" id="item-ai-include-notes" checked />
             <span>Inclure mes notes dans le contexte IA</span>
           </label>
-          <button type="button" class="btn sm ghost" id="item-ai-clear-btn">Effacer la discussion</button>
+          <button type="button" class="btn sm ghost" id="item-ai-clear-btn" title="Effacer l’affichage (conserve l’historique dans la session)">Effacer l’affichage</button>
         </div>
       </div>
     </div>
@@ -117,8 +124,8 @@
 <script src="js/global-search.js"></script>
 <script src="vendor/codemirror/codemirror.bundle.js"></script>
 <script src="js/editor-enhanced.js"></script>
-<script src="js/app-item.js"></script>
 <script src="js/rag-client.js"></script>
 <script src="js/context-chat.js"></script>
+<script src="js/app-item.js"></script>
 </body>
 </html>
