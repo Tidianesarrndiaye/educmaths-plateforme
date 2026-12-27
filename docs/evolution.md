@@ -57,7 +57,7 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
 | `EV-27` | RAG v2 : dédoublonnage/fusion des extraits, diversité MMR, chunking parent-enfant et reranking | `À l'étude` | `P1` | `outils/rag_index.py`, `js/rag-client.js`, `js/app-assistant.js`, `js/context-chat.js` |
 | `EV-28` | Optimisation stockage Cloud (`halfvec`, images notes R2), purge RAG des semestres archivés & archive `.zip` de semestre réimportable | `Livré` | `P2` | `supabase/migrations/`, `js/db.js`, `js/cloud-files.js`, `js/semester-archive.js`, `js/app-reglages.js` |
 | `EV-29` | Déploiement école : bibliothèque commune de promo (admin + RAG partagé) & connecteurs de stockage établissement (ex. OneDrive / Microsoft 365) | `À l'étude` | `Personnalisation` | `supabase/migrations/`, `js/cloud-adapter.js`, `js/cloud-files.js`, `api/` |
-| `EV-31` | Remplacement atomique des sources & surlignage PDF intégré (`lecteur.html`) | `En cours (Phase 1 livrée)` | `P2` | `lecteur.html`, `js/app-lecteur.js`, `js/app-cours.js`, `js/db.js`, `js/cloud-files.js`, `api/r2-presign.js`, `outils/serveur.py`, `outils/rag_index.py`, `vendor/` |
+| `EV-31` | Remplacement atomique des sources & surlignage PDF intégré (`lecteur.html`, mobile-first) | `Livré` | `P2` | `lecteur.html`, `js/pdf-annotator.js`, `js/app-lecteur.js`, `js/app-cours.js`, `js/app-item.js`, `js/app-matiere.js`, `js/db.js`, `js/cloud-files.js`, `api/r2-presign.js`, `outils/serveur.py`, `outils/rag_index.py`, `vendor/pdfjs/`, `vendor/pdf-lib/` |
 
 > [!NOTE]
 > `EV-15` à `EV-20` forment une **boucle d'apprentissage actif** complémentaire de `EV-03` (priorisation) et `EV-13` (RAG) : mesurer (`EV-19`), diagnostiquer (`EV-16`), ancrer (`EV-15`), réciter (`EV-17`) et guider (`EV-20`). `EV-21` prolonge les pistes locales `EV-07` et `EV-14`.
@@ -360,21 +360,20 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
 - **Critères de validation** : Isolation stricte entre données communes (lecture seule étudiant) et données personnelles (RLS), zéro duplication inutile de supports/vecteurs communs en mode promo, et compatibilité totale avec le mode individuel existant.
 
 ### `EV-31` — Remplacement atomique des sources & surlignage PDF intégré (`lecteur.html`)
-- **Statut** : `En cours (Phase 1 livrée · Phase 2 à l'étude)` · **Priorité** : `P2`
+- **Statut** : `Livré` (Phases 1 & 2) · **Priorité** : `P2`
 - **Contexte / besoin** : Lors de la lecture d’un PDF dans le navigateur (Edge/Chrome), l’utilisateur surligne des passages dans la visionneuse native puis veut enregistrer le document modifié directement à la place du fichier source sans créer de doublon dans `Téléchargements/` ni désynchroniser le RAG ou la recherche globale.
 - **Contrainte technique** : Le lecteur PDF natif de Chrome/Edge tourne dans un processus sandboxé (`chrome-extension://…`). Le JavaScript de `lecteur.html` ne peut pas intercepter ses surlignages ni court-circuiter son dialogue *Enregistrer sous…*.
 - **Phase 1 — Livrée** :
   - **Local** : endpoint `POST /api/files/replace-source` dans `outils/serveur.py` (validation stricte du chemin, extension et en-tête `%PDF-`, écriture atomique sans `.bak`, invalidation du cache de recherche, réindexation RAG incrémentale avec préservation des embeddings inchangés et relance Ollama si nouveaux extraits).
   - **Cloud** : `EM_CLOUD_FILES.replaceSourceFile()` + `EM_CLOUD.updateLibraryFileMetadata()` (`PATCH` sur `size_bytes`/`mime_type` sans écraser `subject_slug`/`course_id`/`category`), réindexation RAG Supabase et correction du calcul de quota dans `api/r2-presign.js` (soustraction de l’ancienne taille de la clé `r2_key`).
   - **UI** : ouverture des PDF dans `lecteur.html` par défaut (`js/common.js`, `js/rag-client.js`, `outils/search_index.py`), bouton **« 🔄 Remplacer la source »**, glisser-déposer, modale de confirmation avec comparaison des tailles, rechargement instantané via blob mémoire, et remplacement sur place depuis `js/app-cours.js`.
-- **Phase 2 — À l’étude (non implémentée pour le moment)** :
-  - **Option A — Surlignage PDF intégré dans `lecteur.html` (flux `Ctrl+S` en 1 clic)** :
-    - Embarquer localement `pdf.js` (rendu canvas + couche texte sélectionnable) et `pdf-lib` (écriture d’annotations PDF standard `/Highlight` directement dans le binaire) sous `vendor/` — **zéro CDN**.
-    - Palette de surlignage (vert, jaune, bleu, rose), gomme/suppression d’annotations et raccourci **`Ctrl+S` / bouton « 💾 Enregistrer dans la source »** appelant directement `EM_DB.replaceSourceFile()` (local **et** cloud R2).
-    - Compatibilité garantie avec Edge, Chrome, Acrobat et Preview (vraies annotations PDF natives, pas un calque JSON séparé).
-  - **Option B — Complément pour le lecteur natif Edge/Chrome (mode local)** :
-    - Bouton **« 📋 Copier le chemin source »** dans `lecteur.html` pour enregistrer plus vite par-dessus la source dans *Enregistrer sous…*.
-    - Détecteur léger côté `outils/serveur.py` (surveillance `mtime`/`size` des fichiers de la bibliothèque active) déclenchant automatiquement `invalidate_search_cache()` et la réindexation RAG lorsqu’un fichier source est écrasé depuis une appli externe.
+- **Phase 2 — Livrée (surlignage intégré & mobile-first)** :
+  - `pdf.js` (`pdfjs-dist@3.11.174`) et `pdf-lib` (`1.17.1`) vendorisés localement sous `vendor/pdfjs/` et `vendor/pdf-lib/` (**zéro CDN**).
+  - Nouveau module `js/pdf-annotator.js` : rendu canvas HiDPI (DPR plafonné à 2) + couche texte sélectionnable, rendu paresseux (`IntersectionObserver`), fit-width auto mobile/desktop, 4 couleurs (jaune, vert, bleu, rose), surlignage texte ET **outil Zone** (souris/tactile pour PDF scannés et équations), gomme (y compris annotations existantes) et annulation (`Ctrl+Z`).
+  - Bouton **« 💾 Enregistrer »** (avec compteur d’annotations non sauvegardées) et raccourci **`Ctrl+S`** écrivant de vraies annotations PDF `/Highlight` (avec flux d’apparence `/AP` compatible Chrome/Edge/Acrobat/iOS Preview) directement dans la source (local **et** Cloud R2) via `EM_DB.replaceSourceFile()` + réindexation automatique.
+  - Bascule **`Annoter` / `Natif`** dans `lecteur.html`, barre tactile défilable horizontalement et barre de surlignage ancrée en bas sur mobile (`<= 640 px`, `env(safe-area-inset-bottom)`).
+  - Bouton **« 🔄 » Remplacer** dupliqué sur chaque ligne de fichier de la plateforme (`js/cloud-files.js` `renderCourseFilesPanel`, `js/app-item.js`, `js/app-matiere.js`) via l’helper partagé `EM_CLOUD_FILES.promptReplaceSourceFile()`.
+- **Option complémentaire (non requise)** : surveillance disque côté `outils/serveur.py` (`mtime`/`size`) si l’utilisateur préfère parfois annoter dans une application PDF externe.
 - **Critères de validation (Phase 2)** : Surlignage + `Ctrl+S` sans boîte de dialogue ni fichier `.bak`, annotations relisibles dans Chrome/Edge/Acrobat, réindexation RAG + recherche confirmée, zéro dépendance CDN, et fonctionnement validé en local et en cloud R2.
 
 ---

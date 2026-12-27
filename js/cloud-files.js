@@ -1210,6 +1210,95 @@
     };
   }
 
+  function promptReplaceSourceFile({
+    relPath = "",
+    r2Key = "",
+    semesterId = "",
+    subjectSlug = "",
+    courseId = "",
+    label = "",
+    oldSizeBytes = 0,
+    onDone = null,
+    buttonEl = null,
+  } = {}) {
+    if (typeof document === "undefined") return;
+    const targetName = String(label || relPath || r2Key || "").trim();
+    const ext = getFileExt(targetName || relPath || r2Key);
+    const input = document.createElement("input");
+    input.type = "file";
+    input.style.display = "none";
+    if (ext) input.accept = ext;
+    document.body.appendChild(input);
+
+    const cleanup = () => {
+      try { input.remove(); } catch (_) { /* ignore */ }
+    };
+
+    input.addEventListener("change", async () => {
+      const file = input.files?.[0];
+      cleanup();
+      if (!file) return;
+      const newExt = getFileExt(file.name);
+      const equiv = (e) => (e === ".jpg" ? ".jpeg" : e);
+      if (ext && newExt && equiv(newExt) !== equiv(ext)) {
+        notify(`⚠️ Extension incompatible : attendu ${ext}, reçu ${newExt}.`);
+        return;
+      }
+      if (file.size === 0) {
+        notify("⚠️ Le fichier sélectionné est vide.");
+        return;
+      }
+      if (file.size > MAX_FILE_BYTES) {
+        notify("⚠️ Fichier trop volumineux (max 50 Mo).");
+        return;
+      }
+      const sizeInfo = oldSizeBytes > 0
+        ? `\nTaille : ${formatBytes(oldSizeBytes)} → ${formatBytes(file.size)}`
+        : `\nTaille : ${formatBytes(file.size)}`;
+      if (!confirm(
+        `Remplacer « ${targetName || relPath || r2Key} » par « ${file.name} » ?${sizeInfo}\n\n` +
+        `Le fichier d’origine sera écrasé de façon atomique et réindexé automatiquement dans le RAG et la recherche.`
+      )) {
+        return;
+      }
+      const prevHtml = buttonEl ? buttonEl.innerHTML : "";
+      if (buttonEl) {
+        buttonEl.disabled = true;
+        buttonEl.textContent = "…";
+      }
+      try {
+        const res = await root.EM_DB.replaceSourceFile({
+          relPath,
+          r2Key,
+          semesterId,
+          slug: subjectSlug,
+          courseId,
+          file,
+          oldSizeBytes,
+        });
+        const rag = res?.rag;
+        if (rag?.error) {
+          notify(`Source remplacée ⚠️ (erreur RAG : ${rag.error})`);
+        } else if (rag?.indexed) {
+          const embNote = rag.embeddingStarted ? ", vectorisation en cours" : "";
+          notify(`Source remplacée et réindexée ✅ (${rag.chunkCount} extrait${rag.chunkCount > 1 ? "s" : ""}${embNote})`);
+        } else {
+          notify("Source remplacée et réindexée ✅");
+        }
+        if (typeof onDone === "function") await onDone(res);
+      } catch (err) {
+        notify(`⚠️ ${err?.message || "Remplacement impossible."}`);
+      } finally {
+        if (buttonEl) {
+          buttonEl.disabled = false;
+          buttonEl.innerHTML = prevHtml || "🔄";
+        }
+      }
+    });
+    input.addEventListener("cancel", cleanup);
+    input.click();
+  }
+
   /* ---------- Images de notes directement sur R2 (EV-28 : zéro base64 en Postgres) ---------- */
   const IMAGE_EXTS = [".png", ".jpg", ".jpeg", ".webp", ".svg"];
   const _signedGetCache = new Map(); // r2Key -> { url, expiresAt }
@@ -1614,9 +1703,10 @@
                 ${titleHtml}
                 ${row.size != null ? `<div style="font-size:11.5px;color:var(--muted);">${formatBytes(row.size)}</div>` : ""}
               </div>
-              <div style="display:flex;gap:6px;flex-shrink:0;">
+              <div style="display:flex;gap:6px;flex-shrink:0;align-items:center;">
                 ${openControl}
-                <button type="button" class="btn sm danger" data-cf-uni-del="${idx}" title="Retirer ce fichier">🗑</button>
+                <button type="button" class="btn sm ghost" data-cf-uni-replace="${idx}" title="Remplacer ce fichier et réindexer" aria-label="Remplacer ${escapeHtml(row.label)}">🔄</button>
+                <button type="button" class="btn sm danger" data-cf-uni-del="${idx}" title="Retirer ce fichier" aria-label="Retirer ${escapeHtml(row.label)}">🗑</button>
               </div>
             </div>
           `;
@@ -1659,6 +1749,93 @@
             }
           } catch (err) {
             notify(`⚠️ ${err?.message || "Ouverture impossible."}`);
+          }
+        });
+      });
+
+      container.querySelectorAll("[data-cf-uni-replace]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const row = unifiedRows[Number(btn.getAttribute("data-cf-uni-replace"))];
+          if (!row) return;
+          if (row.kind === "library") {
+            promptReplaceSourceFile({
+              relPath: row.filePath,
+              semesterId,
+              subjectSlug,
+              courseId,
+              label: row.label,
+              oldSizeBytes: row.size || 0,
+              buttonEl: btn,
+              onDone: refresh,
+            });
+          } else if (row.kind === "official-r2") {
+            promptReplaceSourceFile({
+              r2Key: row.r2_key,
+              relPath: row.label,
+              semesterId,
+              subjectSlug,
+              courseId,
+              label: row.label,
+              oldSizeBytes: row.size || 0,
+              buttonEl: btn,
+              onDone: refresh,
+            });
+          } else if (cloud && row.raw) {
+            promptReplaceSourceFile({
+              r2Key: row.raw.r2_key || "",
+              relPath: row.raw.rel_path || row.label,
+              semesterId: row.raw.semester_id || semesterId,
+              subjectSlug: row.raw.subject_slug || subjectSlug,
+              courseId: row.raw.course_id || courseId,
+              label: row.label,
+              oldSizeBytes: row.raw.size_bytes || 0,
+              buttonEl: btn,
+              onDone: refresh,
+            });
+          } else if (!cloud && row.raw?.file) {
+            promptReplaceSourceFile({
+              relPath: row.raw.file,
+              subjectSlug,
+              courseId,
+              label: row.label,
+              oldSizeBytes: row.raw.size || 0,
+              buttonEl: btn,
+              onDone: refresh,
+            });
+          } else if (!cloud) {
+            // Pièce jointe locale stockée en base64 dans IndexedDB
+            const input = document.createElement("input");
+            input.type = "file";
+            input.style.display = "none";
+            const ext = getFileExt(row.label);
+            if (ext) input.accept = ext;
+            document.body.appendChild(input);
+            input.addEventListener("change", async () => {
+              const file = input.files?.[0];
+              try { input.remove(); } catch (_) { /* ignore */ }
+              if (!file || !root.EM_DB?.DB) return;
+              try {
+                const key = `${subjectSlug}::${courseId}`;
+                const existing = await root.EM_DB.DB.get("progress", key);
+                if (!existing?.content?.attachments?.[row.localIndex]) return;
+                const b64 = await fileToBase64(file);
+                const attachments = [...existing.content.attachments];
+                attachments[row.localIndex] = {
+                  ...attachments[row.localIndex],
+                  name: file.name || row.label,
+                  mime: file.type || attachments[row.localIndex].mime,
+                  size: file.size,
+                  data: b64,
+                  updatedAt: new Date().toISOString(),
+                };
+                await root.EM_DB.DB.put("progress", { ...existing, content: { ...existing.content, attachments } });
+                notify("Fichier remplacé ✅");
+                await refresh();
+              } catch (err) {
+                notify(`⚠️ ${err?.message || "Remplacement impossible."}`);
+              }
+            });
+            input.click();
           }
         });
       });
@@ -1832,6 +2009,7 @@
     openLocalCourseFile,
     uploadCourseFile,
     replaceSourceFile,
+    promptReplaceSourceFile,
     uploadNoteImage,
     resolveSignedR2GetUrl,
     hydrateR2Images,
