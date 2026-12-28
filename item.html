@@ -151,9 +151,9 @@
               <div class="note-search-bar" id="note-search-bar" role="search" aria-label="Rechercher dans la note">
                 <svg class="note-search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
                 <input type="search" id="note-search-input" class="note-search-input" placeholder="Rechercher dans cette note… (Ctrl+F)" aria-label="Rechercher dans cette note" autocomplete="off" />
-                <span class="note-search-count" id="note-search-count" aria-live="polite"></span>
-                <button type="button" class="note-search-nav-btn" id="note-search-prev-btn" title="Occurrence précédente (Maj+Entrée)" aria-label="Occurrence précédente" disabled>▲</button>
-                <button type="button" class="note-search-nav-btn" id="note-search-next-btn" title="Occurrence suivante (Entrée)" aria-label="Occurrence suivante" disabled>▼</button>
+                <span class="note-search-count" id="note-search-count" aria-live="polite" hidden></span>
+                <button type="button" class="note-search-nav-btn" id="note-search-prev-btn" title="Occurrence précédente (Maj+Entrée)" aria-label="Occurrence précédente" disabled hidden>▲</button>
+                <button type="button" class="note-search-nav-btn" id="note-search-next-btn" title="Occurrence suivante (Entrée)" aria-label="Occurrence suivante" disabled hidden>▼</button>
                 <button type="button" class="note-search-clear-btn" id="note-search-clear-btn" title="Effacer la recherche (Échap)" aria-label="Effacer la recherche" hidden>×</button>
               </div>
 
@@ -187,30 +187,49 @@
 
     <!-- ASSISTANT IA DÉDIÉ -->
     <div class="tab-panel" id="panel-ia">
-      <div class="card" style="display:flex; flex-direction:column; gap:12px;">
+      <div class="card item-ai-shell" style="display:flex; flex-direction:column; gap:12px;">
         <div>
           <h3 id="item-ai-title" style="margin:0; font-size:15px;">🤖 Assistant IA dédié</h3>
           <div id="item-ai-subtitle" style="font-size:12px; color:var(--muted); margin-top:3px;"></div>
         </div>
         <div id="item-ai-sessions-mount"></div>
-        <div id="item-ai-quick-prompts" style="display:flex; gap:6px; flex-wrap:wrap;"></div>
         <div id="item-ai-messages" style="display:flex; flex-direction:column; gap:10px; max-height:420px; overflow:auto; padding:6px 0;"></div>
-        <div id="item-ai-closed-notice" class="context-chat-closed-notice" style="margin:0;" hidden>
-          <div class="context-chat-closed-notice-text">
-            🔒 <strong>Session terminée</strong> : Cette discussion est en consultation seule.
+        <div class="item-ai-dock">
+          <div id="item-ai-closed-notice" class="context-chat-closed-notice" style="margin:0;" hidden>
+            <div class="context-chat-closed-notice-text">
+              🔒 <strong>Session terminée</strong> : Cette discussion est en consultation seule.
+            </div>
+            <button type="button" class="context-chat-btn-resume" id="item-ai-new-from-closed">+ Nouvelle discussion</button>
           </div>
-          <button type="button" class="context-chat-btn-resume" id="item-ai-new-from-closed">+ Nouvelle discussion</button>
-        </div>
-        <div id="item-ai-composer-row" style="display:flex; gap:8px; align-items:flex-end;">
-          <textarea id="item-ai-input" rows="2" style="flex:1; resize:vertical;" placeholder="Pose une question sur ce document, un exercice ou une correction…"></textarea>
-          <button type="button" class="btn primary sm" id="item-ai-send-btn">Envoyer →</button>
-        </div>
-        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
-          <label class="ctx-check" style="font-size:12px;">
-            <input type="checkbox" id="item-ai-include-notes" checked />
-            <span>Inclure mes notes dans le contexte IA</span>
-          </label>
-          <button type="button" class="btn sm ghost" id="item-ai-clear-btn" title="Effacer l’affichage (conserve l’historique dans la session)">Effacer l’affichage</button>
+          <div class="context-chat-suggestions item-ai-suggestions is-collapsed" id="item-ai-suggestions">
+            <div class="context-chat-suggestions-head">
+              <div class="context-chat-suggestions-title">
+                <button type="button" id="item-ai-suggestions-toggle" class="context-chat-suggestions-toggle" aria-expanded="false" aria-controls="item-ai-quick-prompts" title="Afficher les suggestions">▸</button>
+                <span>Suggestions</span>
+              </div>
+              <button type="button" id="item-ai-suggestions-refine" title="Affiner les suggestions avec l'IA">↻ Affiner</button>
+            </div>
+            <div class="context-chat-suggestion-list" id="item-ai-quick-prompts"></div>
+          </div>
+          <div id="item-ai-composer-row" class="assistant-composer item-ai-composer">
+            <textarea id="item-ai-input" class="item-ai-input" rows="1" placeholder="Pose une question sur ce document, un exercice ou une correction…"></textarea>
+            <div class="assistant-composer-bar">
+              <div class="assistant-composer-left" style="flex-wrap:wrap; gap:10px;">
+                <label class="ctx-check" style="font-size:12px; padding:0;">
+                  <input type="checkbox" id="item-ai-include-files" checked />
+                  <span id="item-ai-include-files-label">Inclure les supports</span>
+                </label>
+                <label class="ctx-check" style="font-size:12px; padding:0;">
+                  <input type="checkbox" id="item-ai-include-notes" checked />
+                  <span>Inclure mes notes</span>
+                </label>
+              </div>
+              <div class="assistant-composer-right">
+                <button type="button" class="btn sm ghost" id="item-ai-clear-btn" title="Effacer l’affichage (conserve l’historique dans la session)">Effacer</button>
+                <button type="button" class="composer-send-btn" id="item-ai-send-btn" aria-label="Envoyer" title="Envoyer (Entrée)">➔</button>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </div>

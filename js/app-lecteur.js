@@ -1064,11 +1064,24 @@ function parseInitialTarget() {
   document.getElementById("close-btn").addEventListener("click", () => {
     window.close();
     setTimeout(() => {
-      if (!window.closed) {
-        if (window.history.length > 1) window.history.back();
-        else window.location.href = "index.html";
+      if (window.closed) return;
+      try {
+        if (document.referrer) {
+          const ref = new URL(document.referrer);
+          if (ref.origin === location.origin && !/\/lecteur\.html$/i.test(ref.pathname)) {
+            window.location.href = ref.href;
+            return;
+          }
+        }
+      } catch (_) { /* ignore */ }
+      if (READER_DOC.slug && READER_DOC.courseId) {
+        window.location.href = `cours.html?slug=${encodeURIComponent(READER_DOC.slug)}&id=${encodeURIComponent(READER_DOC.courseId)}`;
+      } else if (READER_DOC.slug) {
+        window.location.href = `matiere.html?slug=${encodeURIComponent(READER_DOC.slug)}`;
+      } else {
+        window.location.href = "index.html";
       }
-    }, 120);
+    }, 150);
   });
   window.addEventListener("beforeunload", () => {
     while (_createdBlobUrls.length) {

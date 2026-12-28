@@ -922,9 +922,16 @@
       const total = currentMatchesLength();
       const hasQuery = Boolean(normalizeForSearch(query).trim());
       if (clearBtn) clearBtn.hidden = !query;
-      if (prevBtn) prevBtn.disabled = !total;
-      if (nextBtn) nextBtn.disabled = !total;
+      if (prevBtn) {
+        prevBtn.hidden = !hasQuery;
+        prevBtn.disabled = !total;
+      }
+      if (nextBtn) {
+        nextBtn.hidden = !hasQuery;
+        nextBtn.disabled = !total;
+      }
       if (countEl) {
+        countEl.hidden = !hasQuery;
         if (!hasQuery) {
           countEl.textContent = "";
           countEl.classList.remove("is-empty");

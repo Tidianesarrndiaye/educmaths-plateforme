@@ -346,6 +346,10 @@ assert.equal(dateCtx.EM_DATE.daysUntil('2026-09-02'), expected);
   assert.match(itemHtmlSrc, /id="note-search-input"/);
   assert.match(itemHtmlSrc, /id="note-search-prev-btn"/);
   assert.match(itemHtmlSrc, /id="note-search-next-btn"/);
+  assert.match(itemHtmlSrc, /id="item-ai-suggestions"/);
+  assert.match(itemHtmlSrc, /id="item-ai-suggestions-toggle"/);
+  assert.match(itemHtmlSrc, /id="item-ai-suggestions-refine"/);
+  assert.match(itemHtmlSrc, /id="item-ai-include-files"/);
   assert.match(itemHtmlSrc, /<textarea id="note-text" hidden aria-hidden="true"/);
 
   const appItemSrc = fs.readFileSync('js/app-item.js', 'utf8');
@@ -353,6 +357,17 @@ assert.equal(dateCtx.EM_DATE.daysUntil('2026-09-02'), expected);
   assert.match(appItemSrc, /EM_COURS_DICTATION\.initTranscription\(/);
   assert.match(appItemSrc, /migrateLegacySingleNote/);
   assert.match(appItemSrc, /collectItemNotesContext/);
+  assert.match(appItemSrc, /collectItemFileBlocks/);
+  assert.match(appItemSrc, /autoResizeItemAiInput/);
+  assert.match(appItemSrc, /refineItemSuggestions/);
+
+  const ctxChatBarSrc = fs.readFileSync('js/context-chat.js', 'utf8');
+  assert.match(ctxChatBarSrc, /id="context-chat-quick-session-bar"/);
+  assert.match(ctxChatBarSrc, /id="context-chat-bar-close-session"/);
+  assert.match(ctxChatBarSrc, /id="context-chat-bar-new-session"/);
+
+  const appLecteurSrcCheck = fs.readFileSync('js/app-lecteur.js', 'utf8');
+  assert.match(appLecteurSrcCheck, /document\.referrer/);
 
   const coursHtmlSrc = fs.readFileSync('cours.html', 'utf8');
   assert.match(coursHtmlSrc, /src="js\/note-tools\.js"/);

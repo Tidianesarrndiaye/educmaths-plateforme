@@ -690,9 +690,22 @@
     const form = document.getElementById("context-chat-form");
     const actionsSlot = document.getElementById("context-chat-session-actions-slot");
     const clearBtn = document.getElementById("context-chat-clear-view");
+    const barCloseBtn = document.getElementById("context-chat-bar-close-session");
+    const countBtn = document.getElementById("context-chat-sessions-count-btn");
 
     if (!currentSession) return;
     const isClosed = currentSession.status === "closed";
+    const hasMsgs = Boolean(currentSession.messages && currentSession.messages.length > 0);
+
+    if (countBtn) {
+      const ctxKey = currentContext?.key || currentSession.contextKey;
+      const ctxCount = allSessions.filter((s) => s.contextKey === ctxKey && (s.messages?.length || 0) > 0).length;
+      countBtn.textContent = ctxCount > 0 ? `Sessions (${ctxCount})` : "Sessions";
+    }
+
+    if (barCloseBtn) {
+      barCloseBtn.hidden = isClosed || !hasMsgs;
+    }
 
     if (badge) {
       badge.textContent = isClosed ? "Fermée · Consultation" : "Session en cours";
@@ -1069,16 +1082,26 @@
             <div class="context-chat-header-text">
               <div class="context-chat-title-row">
                 <strong class="context-chat-brand-title"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v3"/><rect x="4" y="7" width="16" height="12" rx="4"/><circle cx="9.2" cy="12.8" r="1.2" fill="currentColor" stroke="none"/><circle cx="14.8" cy="12.8" r="1.2" fill="currentColor" stroke="none"/><path d="M9.5 16h5"/></svg> Assistant IA</strong>
-                <span class="context-chat-session-badge" id="context-chat-session-badge">Session en cours</span>
               </div>
               <div id="context-chat-label">Chargement du contexte…</div>
             </div>
           </div>
           <div class="context-chat-header-actions">
-            <button type="button" class="context-chat-header-btn" id="context-chat-clear-view" aria-label="Effacer l’affichage de la discussion" title="Effacer l’affichage (conserve l’historique)">🧹</button>
             <button type="button" class="context-chat-close" aria-label="Fermer l’assistant">×</button>
           </div>
         </header>
+
+        <div class="context-chat-inline-bar" id="context-chat-quick-session-bar">
+          <div class="context-chat-inline-left">
+            <button type="button" class="context-chat-inline-count-btn" id="context-chat-sessions-count-btn" title="Ouvrir l’historique des sessions">Sessions</button>
+            <span class="context-chat-session-badge" id="context-chat-session-badge">Session en cours</span>
+          </div>
+          <div class="context-chat-inline-right">
+            <button type="button" class="context-chat-inline-btn is-close" id="context-chat-bar-close-session" title="Clôturer la session en cours (consultation seule)" hidden>🔒 Clôturer</button>
+            <button type="button" class="context-chat-inline-icon-btn" id="context-chat-clear-view" aria-label="Effacer l’affichage de la discussion" title="Effacer l’affichage (conserve l’historique)">🧹</button>
+            <button type="button" class="context-chat-btn-new-session" id="context-chat-bar-new-session">+ Nouvelle session</button>
+          </div>
+        </div>
 
         <div class="context-chat-sessions-drawer" id="context-chat-sessions-drawer" hidden>
           <div class="context-chat-sessions-drawer-header">
@@ -1129,19 +1152,21 @@
               </div>
               <button type="button" class="context-chat-btn-resume" id="context-chat-new-from-closed">+ Nouvelle discussion</button>
             </div>
-            <form class="context-chat-form" id="context-chat-form">
+            <form class="assistant-composer context-chat-form" id="context-chat-form">
               <label class="context-chat-sr" for="context-chat-input">Votre question</label>
-              <textarea id="context-chat-input" rows="2" placeholder="Pose ta question…"></textarea>
-              <div class="context-chat-form-toolbar">
-                <div class="context-chat-input-tools">
-                  <select id="context-chat-language" aria-label="Langue de la dictée" title="Langue de la dictée">
+              <textarea id="context-chat-input" rows="1" placeholder="Pose ta question…"></textarea>
+              <div class="assistant-composer-bar">
+                <div class="assistant-composer-left">
+                  <select id="context-chat-language" class="composer-lang-select" aria-label="Langue de la dictée" title="Langue de la dictée">
                     <option value="fr-FR">FR</option>
                     <option value="en-US">EN</option>
                     <option value="ar-SA">AR</option>
                   </select>
-                  <button type="button" id="context-chat-mic" aria-label="Activer la dictée" title="Dicter" aria-pressed="false">🎙</button>
                 </div>
-                <button type="submit" id="context-chat-send" aria-label="Envoyer la question">➤</button>
+                <div class="assistant-composer-right">
+                  <button type="button" class="composer-icon-btn" id="context-chat-mic" aria-label="Activer la dictée" title="Dicter" aria-pressed="false">🎙</button>
+                  <button type="submit" class="composer-send-btn" id="context-chat-send" aria-label="Envoyer la question" title="Envoyer (Entrée)">➔</button>
+                </div>
               </div>
             </form>
             <div class="context-chat-voice-status" id="context-chat-voice-status" role="status"></div>
@@ -1195,10 +1220,19 @@
     document.getElementById("context-chat-toggle-sessions")?.addEventListener("click", () => {
       toggleSessionsDrawer();
     });
+    document.getElementById("context-chat-sessions-count-btn")?.addEventListener("click", () => {
+      toggleSessionsDrawer();
+    });
 
-    // Boutons de nouvelle session
+    // Boutons de nouvelle session & clôture rapide
     document.getElementById("context-chat-btn-new-session")?.addEventListener("click", () => {
       createNewSession(currentContext);
+    });
+    document.getElementById("context-chat-bar-new-session")?.addEventListener("click", () => {
+      createNewSession(currentContext);
+    });
+    document.getElementById("context-chat-bar-close-session")?.addEventListener("click", () => {
+      closeCurrentSession();
     });
     document.getElementById("context-chat-new-from-closed")?.addEventListener("click", () => {
       createNewSession(currentContext);
@@ -1627,16 +1661,36 @@
       }
     }
 
+    function positionDrawer() {
+      const bar = root.querySelector(".em-inline-sessions-bar");
+      if (!bar) return;
+      const topPx = bar.offsetTop + bar.offsetHeight;
+      if (topPx > 0) drawer.style.top = `${topPx}px`;
+    }
+
     function setDrawerOpen(open) {
       drawerOpen = Boolean(open);
       drawer.hidden = !drawerOpen;
       toggleBtn.classList.toggle("is-active", drawerOpen);
       toggleBtn.setAttribute("aria-expanded", String(drawerOpen));
       if (drawerOpen) {
+        positionDrawer();
         syncFilterButtons();
         renderList();
       }
     }
+
+    const onInlineKeydown = (e) => {
+      if (e.key === "Escape" && drawerOpen) {
+        e.preventDefault();
+        setDrawerOpen(false);
+      }
+    };
+    const onInlineResize = () => {
+      if (drawerOpen) positionDrawer();
+    };
+    document.addEventListener("keydown", onInlineKeydown);
+    window.addEventListener("resize", onInlineResize);
 
     function update() {
       const ctxCount = allSessions.filter((s) => s.contextKey === contextKey && (s.messages?.length || 0) > 0).length;
@@ -1708,7 +1762,11 @@
       update,
       setDrawerOpen,
       isDrawerOpen: () => drawerOpen,
-      destroy: () => root.remove(),
+      destroy: () => {
+        document.removeEventListener("keydown", onInlineKeydown);
+        window.removeEventListener("resize", onInlineResize);
+        root.remove();
+      },
     };
   }
 

@@ -47,28 +47,157 @@
   // des séquences d'échappement reconnues (tabulation verticale, retour arrière…), donc ces
   // entrées inséraient des caractères de contrôle invisibles dans les notes au lieu du LaTeX
   // attendu (et les entrées comme '\hat{}', '\mathbb{R}'… perdaient carrément leur antislash).
-  const AUTO_FORMAT = {
-    "->": "\\rightarrow ", "<-": "\\leftarrow ", "<->": "\\leftrightarrow ",
-    "!=": "\\neq ", ">=": "\\geq ", "<=": "\\leq ", "=>": "\\Rightarrow ", "<=>": "\\Leftrightarrow ",
-    inf: "\\infty ", Inf: "\\infty ", INF: "\\infty ",
-    alpha: "\\alpha ", beta: "\\beta ", gamma: "\\gamma ", delta: "\\delta ", Delta: "\\Delta ",
-    epsilon: "\\epsilon ", zeta: "\\zeta ", eta: "\\eta ", theta: "\\theta ", Theta: "\\Theta ",
-    lambda: "\\lambda ", Lambda: "\\Lambda ", mu: "\\mu ",
-    pi: "\\pi ", Pi: "\\Pi ", rho: "\\rho ", sigma: "\\sigma ", Sigma: "\\Sigma ", tau: "\\tau ",
-    phi: "\\phi ", Phi: "\\Phi ", chi: "\\chi ", psi: "\\psi ", Psi: "\\Psi ", omega: "\\omega ", Omega: "\\Omega ",
-    sum: "\\sum ", Sum: "\\sum ", prod: "\\prod ", Prod: "\\prod ",
-    int: "\\int ", Int: "\\int ", iint: "\\iint ", iiint: "\\iiint ", oint: "\\oint ",
-    lim: "\\lim ", Lim: "\\lim ", max: "\\max ", min: "\\min ",
-    sin: "\\sin ", cos: "\\cos ", tan: "\\tan ", log: "\\log ", ln: "\\ln ", exp: "\\exp ",
-    sqrt: "\\sqrt{}", Sqrt: "\\sqrt{}",
-    vec: "\\vec{}", hat: "\\hat{}", bar: "\\bar{}", dot: "\\dot{}", ddot: "\\ddot{}",
-    pm: "\\pm ", mp: "\\mp ", times: "\\times ", div: "\\div ", cdot: "\\cdot ",
-    forall: "\\forall ", exists: "\\exists ", in: "\\in ", notin: "\\notin ",
-    subset: "\\subset ", subseteq: "\\subseteq ", union: "\\cup ", inter: "\\cap ", emptyset: "\\emptyset ",
-    RR: "\\mathbb{R}", NN: "\\mathbb{N}", ZZ: "\\mathbb{Z}", QQ: "\\mathbb{Q}", CC: "\\mathbb{C}", PP: "\\mathbb{P}", EE: "\\mathbb{E}",
-    Var: "\\mathrm{Var}", Cov: "\\mathrm{Cov}",
-  };
-  const AUTO_FORMAT_RE = /(^|[^A-Za-z\\])([A-Za-z]+|<->|<=>|->|<-|!=|>=|<=|=>) $/;
+  // Table d'aide contextuelle (façon VS Code) : ne remplace plus automatiquement les mots
+  // en tapant Espace (ce qui transformait "in " en "\in ", "bar " en "\bar{}"...).
+  // Les suggestions apparaissent en menu contextuel ; Tab/Entrée ou clic les applique,
+  // continuer à taper / Espace / Échap conserve le texte tel quel.
+  const LATEX_SUGGESTIONS = [
+    { label: "->", symbol: "→", insert: "\\rightarrow ", info: "Flèche droite" },
+    { label: "<-", symbol: "←", insert: "\\leftarrow ", info: "Flèche gauche" },
+    { label: "<->", symbol: "↔", insert: "\\leftrightarrow ", info: "Double flèche" },
+    { label: "=>", symbol: "⇒", insert: "\\Rightarrow ", info: "Implique" },
+    { label: "<=>", symbol: "⇔", insert: "\\Leftrightarrow ", info: "Équivalent" },
+    { label: "!=", symbol: "≠", insert: "\\neq ", info: "Différent" },
+    { label: ">=", symbol: "≥", insert: "\\geq ", info: "Supérieur ou égal" },
+    { label: "<=", symbol: "≤", insert: "\\leq ", info: "Inférieur ou égal" },
+    { label: "in", symbol: "∈", insert: "\\in ", info: "Appartient à" },
+    { label: "notin", symbol: "∉", insert: "\\notin ", info: "N'appartient pas à" },
+    { label: "inf", symbol: "∞", insert: "\\infty ", info: "Infini" },
+    { label: "int", symbol: "∫", snippet: "\\int_{${1}}^{${2}} ${0}", detail: "\\int_{a}^{b}" },
+    { label: "iint", symbol: "∬", snippet: "\\iint_{${1}}^{${2}} ${0}", detail: "\\iint_{a}^{b}" },
+    { label: "iiint", symbol: "∭", insert: "\\iiint ", info: "Intégrale triple" },
+    { label: "oint", symbol: "∮", insert: "\\oint ", info: "Intégrale curviligne" },
+    { label: "sum", symbol: "∑", snippet: "\\sum_{${1}}^{${2}} ${0}", detail: "\\sum_{k}^{n}" },
+    { label: "prod", symbol: "∏", snippet: "\\prod_{${1}}^{${2}} ${0}", detail: "\\prod_{k}^{n}" },
+    { label: "lim", symbol: "lim", snippet: "\\lim_{${1}} ${0}", detail: "\\lim_{x}" },
+    { label: "frac", symbol: "a/b", snippet: "\\frac{${1:1}}{${2:2}}${0}", detail: "\\frac{a}{b}" },
+    { label: "sqrt", symbol: "√", snippet: "\\sqrt{${1}}${0}", detail: "\\sqrt{x}" },
+    { label: "matrix", symbol: "[ ]", snippet: "\\begin{bmatrix} ${1} & ${2} \\\\ ${3} & ${4} \\end{bmatrix}${0}", detail: "bmatrix 2×2" },
+    { label: "pmatrix", symbol: "( )", snippet: "\\begin{pmatrix} ${1} & ${2} \\\\ ${3} & ${4} \\end{pmatrix}${0}", detail: "pmatrix 2×2" },
+    { label: "cases", symbol: "{", snippet: "\\begin{cases} ${1} \\\\ ${2} \\end{cases}${0}", detail: "Système / cas" },
+    { label: "align", symbol: "align", snippet: "\\begin{align*} ${1} \\end{align*}${0}", detail: "Équations alignées" },
+    { label: "alpha", symbol: "α", insert: "\\alpha " },
+    { label: "beta", symbol: "β", insert: "\\beta " },
+    { label: "gamma", symbol: "γ", insert: "\\gamma " },
+    { label: "delta", symbol: "δ", insert: "\\delta " },
+    { label: "Delta", symbol: "Δ", insert: "\\Delta " },
+    { label: "epsilon", symbol: "ε", insert: "\\epsilon " },
+    { label: "zeta", symbol: "ζ", insert: "\\zeta " },
+    { label: "eta", symbol: "η", insert: "\\eta " },
+    { label: "theta", symbol: "θ", insert: "\\theta " },
+    { label: "Theta", symbol: "Θ", insert: "\\Theta " },
+    { label: "lambda", symbol: "λ", insert: "\\lambda " },
+    { label: "Lambda", symbol: "Λ", insert: "\\Lambda " },
+    { label: "mu", symbol: "μ", insert: "\\mu " },
+    { label: "pi", symbol: "π", insert: "\\pi " },
+    { label: "Pi", symbol: "Π", insert: "\\Pi " },
+    { label: "rho", symbol: "ρ", insert: "\\rho " },
+    { label: "sigma", symbol: "σ", insert: "\\sigma " },
+    { label: "Sigma", symbol: "Σ", insert: "\\Sigma " },
+    { label: "tau", symbol: "τ", insert: "\\tau " },
+    { label: "phi", symbol: "φ", insert: "\\phi " },
+    { label: "Phi", symbol: "Φ", insert: "\\Phi " },
+    { label: "chi", symbol: "χ", insert: "\\chi " },
+    { label: "psi", symbol: "ψ", insert: "\\psi " },
+    { label: "Psi", symbol: "Ψ", insert: "\\Psi " },
+    { label: "omega", symbol: "ω", insert: "\\omega " },
+    { label: "Omega", symbol: "Ω", insert: "\\Omega " },
+    { label: "forall", symbol: "∀", insert: "\\forall ", info: "Pour tout" },
+    { label: "exists", symbol: "∃", insert: "\\exists ", info: "Il existe" },
+    { label: "subset", symbol: "⊂", insert: "\\subset ", info: "Inclus strictement" },
+    { label: "subseteq", symbol: "⊆", insert: "\\subseteq ", info: "Inclus ou égal" },
+    { label: "union", symbol: "∪", insert: "\\cup ", info: "Réunion" },
+    { label: "inter", symbol: "∩", insert: "\\cap ", info: "Intersection" },
+    { label: "emptyset", symbol: "∅", insert: "\\emptyset ", info: "Ensemble vide" },
+    { label: "pm", symbol: "±", insert: "\\pm ", info: "Plus ou moins" },
+    { label: "mp", symbol: "∓", insert: "\\mp ", info: "Moins ou plus" },
+    { label: "times", symbol: "×", insert: "\\times ", info: "Multiplication" },
+    { label: "div", symbol: "÷", insert: "\\div ", info: "Division" },
+    { label: "cdot", symbol: "·", insert: "\\cdot ", info: "Produit scalaire" },
+    { label: "circ", symbol: "°/∘", insert: "\\circ ", info: "Degré / composition" },
+    { label: "vec", symbol: "v⃗", snippet: "\\vec{${1}}${0}", detail: "\\vec{x}" },
+    { label: "hat", symbol: "x̂", snippet: "\\hat{${1}}${0}", detail: "\\hat{x}" },
+    { label: "bar", symbol: "x̄", snippet: "\\bar{${1}}${0}", detail: "\\bar{x}" },
+    { label: "dot", symbol: "ẋ", snippet: "\\dot{${1}}${0}", detail: "\\dot{x}" },
+    { label: "ddot", symbol: "ẍ", snippet: "\\ddot{${1}}${0}", detail: "\\ddot{x}" },
+    { label: "tilde", symbol: "x̃", snippet: "\\tilde{${1}}${0}", detail: "\\tilde{x}" },
+    { label: "max", symbol: "max", insert: "\\max " },
+    { label: "min", symbol: "min", insert: "\\min " },
+    { label: "sin", symbol: "sin", insert: "\\sin " },
+    { label: "cos", symbol: "cos", insert: "\\cos " },
+    { label: "tan", symbol: "tan", insert: "\\tan " },
+    { label: "log", symbol: "log", insert: "\\log " },
+    { label: "ln", symbol: "ln", insert: "\\ln " },
+    { label: "exp", symbol: "exp", insert: "\\exp " },
+    { label: "RR", symbol: "ℝ", insert: "\\mathbb{R}", info: "Réels" },
+    { label: "NN", symbol: "ℕ", insert: "\\mathbb{N}", info: "Entiers naturels" },
+    { label: "ZZ", symbol: "ℤ", insert: "\\mathbb{Z}", info: "Entiers relatifs" },
+    { label: "QQ", symbol: "ℚ", insert: "\\mathbb{Q}", info: "Rationnels" },
+    { label: "CC", symbol: "ℂ", insert: "\\mathbb{C}", info: "Complexes" },
+    { label: "PP", symbol: "ℙ", insert: "\\mathbb{P}", info: "Probabilité" },
+    { label: "EE", symbol: "𝔼", insert: "\\mathbb{E}", info: "Espérance" },
+    { label: "Var", symbol: "Var", insert: "\\mathrm{Var}", info: "Variance" },
+    { label: "Cov", symbol: "Cov", insert: "\\mathrm{Cov}", info: "Covariance" },
+    { label: "textbf", symbol: "B", snippet: "\\textbf{${1}}${0}", detail: "\\textbf{...}" },
+    { label: "textit", symbol: "I", snippet: "\\textit{${1}}${0}", detail: "\\textit{...}" },
+    { label: "mathbf", symbol: "v", snippet: "\\mathbf{${1}}${0}", detail: "\\mathbf{...}" },
+    { label: "text", symbol: "txt", snippet: "\\text{${1}}${0}", detail: "\\text{...}" },
+  ];
+
+  const COMPLETION_OPTIONS = LATEX_SUGGESTIONS.map((item) => {
+    const detail = `${item.symbol}  ${item.detail || (item.insert || "").trim()}`;
+    if (item.snippet) {
+      return AC.snippetCompletion(item.snippet, {
+        label: item.label,
+        detail,
+        type: "keyword",
+        info: item.info,
+      });
+    }
+    return {
+      label: item.label,
+      detail,
+      type: "keyword",
+      info: item.info,
+      apply: item.insert,
+    };
+  });
+
+  function latexCompletionSource(context) {
+    // 1. Opérateurs symboliques (->, <-, <->, !=, >=, <=, =>, <=>)
+    const symMatch = context.matchBefore(/(<->|<=>|->|<-|!=|>=|<=|=>)$/);
+    if (symMatch) {
+      const options = COMPLETION_OPTIONS.filter((o) => o.label === symMatch.text);
+      if (options.length) {
+        return { from: symMatch.from, options, filter: false };
+      }
+    }
+    // 2. Commande commençant par "\" (ex. "\al" -> \alpha, \align)
+    const slashMatch = context.matchBefore(/\\[A-Za-z]*$/);
+    if (slashMatch) {
+      const prefix = slashMatch.text.slice(1).toLowerCase();
+      const options = COMPLETION_OPTIONS.filter((o) => o.label.toLowerCase().startsWith(prefix));
+      if (options.length) {
+        return { from: slashMatch.from, options, filter: false };
+      }
+    }
+    // 3. Mot-clé d'au moins 2 lettres (ou 1 lettre sur Ctrl+Espace)
+    const wordMatch = context.matchBefore(/(?:^|[^A-Za-z\\])([A-Za-z]+)$/);
+    const word = wordMatch ? wordMatch.text.replace(/^[^A-Za-z]+/, "") : "";
+    if (!word && !context.explicit) return null;
+    if (word.length < 2 && !context.explicit) return null;
+    const lower = word.toLowerCase();
+    const matches = COMPLETION_OPTIONS
+      .filter((o) => o.label.toLowerCase().startsWith(lower) || (!context.explicit && lower.length >= 3 && o.label.toLowerCase().includes(lower)))
+      .sort((a, b) => {
+        const aExact = a.label === word ? 0 : (a.label.toLowerCase() === lower ? 1 : (a.label.toLowerCase().startsWith(lower) ? 2 : 3));
+        const bExact = b.label === word ? 0 : (b.label.toLowerCase() === lower ? 1 : (b.label.toLowerCase().startsWith(lower) ? 2 : 3));
+        return aExact - bExact || a.label.length - b.label.length || a.label.localeCompare(b.label);
+      });
+    if (!matches.length) return null;
+    const from = wordMatch ? wordMatch.to - word.length : context.pos;
+    return { from, options: matches.slice(0, 12), filter: false };
+  }
 
   const DIAGRAM_TEMPLATES = [
     {
@@ -316,6 +445,15 @@
         anchorFlashField,
         V.EditorView.editable.of(!this.options.readOnly),
         S.EditorState.readOnly.of(!!this.options.readOnly),
+        AC.autocompletion({
+          override: [latexCompletionSource],
+          activateOnTyping: true,
+          activateOnTypingDelay: 60,
+          selectOnOpen: true,
+          defaultKeymap: false,
+          maxRenderedOptions: 10,
+          icons: false,
+        }),
       ];
       const state = S.EditorState.create({ doc: this.options.initialContent, extensions });
       this.view = new V.EditorView({ state, parent: this.editorHost });
@@ -341,7 +479,11 @@
         { key: "Mod-Shift-m", run: cmd((v) => this.insertMathBlock(v)) },
         { key: "Mod-Shift-f", run: cmd(() => this.toggleFocusMode()) },
         { key: "Mod-Shift-d", run: Cmd.copyLineDown },
-        { key: "Enter", run: (v) => this.handleEnter(v) },
+        { key: "Mod-Space", run: AC.startCompletion },
+        { key: "ArrowDown", run: (v) => (AC.completionStatus(v.state) === "active" ? AC.moveCompletionSelection(true)(v) : false) },
+        { key: "ArrowUp", run: (v) => (AC.completionStatus(v.state) === "active" ? AC.moveCompletionSelection(false)(v) : false) },
+        { key: "Escape", run: (v) => (AC.completionStatus(v.state) === "active" ? AC.closeCompletion(v) : false) },
+        { key: "Enter", run: (v) => (AC.completionStatus(v.state) === "active" ? AC.acceptCompletion(v) : this.handleEnter(v)) },
         { key: "Tab", run: (v) => this.handleTab(v) },
         { key: "Shift-Tab", run: (v) => (AC.hasPrevSnippetField(v.state) ? AC.prevSnippetField(v) : false) },
       ];
@@ -652,6 +794,7 @@
 
     handleTab(view) {
       const { state } = view;
+      if (AC.completionStatus(state) === "active") return AC.acceptCompletion(view);
       if (AC.hasNextSnippetField(state)) return AC.nextSnippetField(view);
 
       const range = state.selection.main;
@@ -775,30 +918,8 @@
 
     handleUpdate(update) {
       if (!update.docChanged) return;
-      this.applyAutoFormat(update.view);
       this.updateToc();
       this.debounceChange();
-    }
-
-    applyAutoFormat(view) {
-      const { state } = view;
-      const range = state.selection.main;
-      if (!range.empty) return;
-      const pos = range.head;
-      const line = state.doc.lineAt(pos);
-      const before = line.text.slice(0, pos - line.from);
-      const m = before.match(AUTO_FORMAT_RE);
-      if (!m) return;
-      const keyword = m[2];
-      const replacement = AUTO_FORMAT[keyword];
-      if (!replacement) return;
-      const matchStart = line.from + before.length - m[0].length;
-      const keywordStart = matchStart + m[1].length;
-      view.dispatch({
-        changes: { from: keywordStart, to: pos, insert: replacement },
-        selection: { anchor: keywordStart + replacement.length },
-        userEvent: "input.complete",
-      });
     }
 
     debounceChange() {

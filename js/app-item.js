@@ -90,7 +90,204 @@
   let ITEM_SESSION = null;
   let ITEM_SESSIONS_UI = null;
   let ITEM_CLEARED_DISPLAY = new Set();
+  let ITEM_SUGGESTIONS_BUSY = false;
+  let ITEM_UPLOADED_FILES = { primary: [], correction: [], isCloud: false };
+  let ITEM_FILE_BLOCKS_CACHE = { key: "", blocks: [] };
   let MOUNT_SEQ = 0;
+
+  const MAX_ATTACH_BYTES = 18 * 1024 * 1024;
+
+  function listItemSourceDescriptors() {
+    const out = [];
+    for (const doc of ITEM?.primaryFiles || []) {
+      if (doc?.file) {
+        out.push({ kind: "lib", roleLabel: "Énoncé / Sujet", title: doc.title || doc.file.split("/").pop(), file: doc.file });
+      }
+    }
+    for (const doc of ITEM?.correctionFiles || []) {
+      if (doc?.file) {
+        out.push({ kind: "lib", roleLabel: "Corrigé", title: doc.title || doc.file.split("/").pop(), file: doc.file });
+      }
+    }
+    const isCloud = Boolean(ITEM_UPLOADED_FILES?.isCloud);
+    for (const [bucket, roleLabel] of [["primary", "Énoncé / Sujet joint"], ["correction", "Corrigé joint"]]) {
+      for (const f of ITEM_UPLOADED_FILES?.[bucket] || []) {
+        if (isCloud && f?.r2_key) {
+          const title = String(f.rel_path || "").split("/").pop() || "fichier";
+          out.push({ kind: "r2", roleLabel, title, r2Key: f.r2_key, size: Number(f.size_bytes) || 0 });
+        } else if (f?.file) {
+          const title = f.name || String(f.file).split("/").pop() || "fichier";
+          out.push({ kind: "lib", roleLabel, title, file: f.file, size: Number(f.size) || 0 });
+        }
+      }
+    }
+    return out;
+  }
+
+  function updateItemFilesCheckboxLabel() {
+    const lbl = document.getElementById("item-ai-include-files-label");
+    if (!lbl) return;
+    const count = listItemSourceDescriptors().length;
+    lbl.textContent = count > 0
+      ? `Inclure les supports (${count})`
+      : "Inclure les supports";
+  }
+
+  async function fetchR2FileBlock(r2Key, title, sizeBytes) {
+    if (!r2Key || !window.EM_CLOUD?.getSignedR2Url) return null;
+    if (sizeBytes > MAX_ATTACH_BYTES) {
+      return { type: "text", text: `[Fichier « ${title} » trop volumineux (${Math.round(sizeBytes / 1048576)} Mo) pour être joint intégralement]` };
+    }
+    try {
+      const url = await window.EM_CLOUD.getSignedR2Url(r2Key, "get");
+      const res = await fetch(url);
+      if (!res.ok) return null;
+      const blob = await res.blob();
+      if (!blob || blob.size === 0 || blob.size > MAX_ATTACH_BYTES) return null;
+      const fileKind = EM_COMMON.fileKindFromExt ? EM_COMMON.fileKindFromExt(title || r2Key) : "other";
+      if (fileKind === "pdf" || fileKind === "image") {
+        if (/^text\/html/i.test(blob.type || "")) return null;
+        const base64 = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || "").split(",")[1] || "");
+          reader.onerror = reject;
+          reader.readAsDataURL(blob);
+        });
+        if (!base64) return null;
+        const mime = fileKind === "pdf" ? "application/pdf" : (blob.type || "image/png");
+        return { type: fileKind === "pdf" ? "document" : "image", source: { type: "base64", media_type: mime, data: base64 } };
+      }
+      const text = await blob.text();
+      return text.trim() ? { type: "text", text: `[Document « ${title} »]\n\n${text.slice(0, 40000)}` } : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async function collectItemFileBlocks() {
+    const descriptors = listItemSourceDescriptors();
+    if (!descriptors.length) return [];
+    const cacheKey = `${SLUG}::${TYPE}::${ITEM_ID}::${descriptors.map((d) => d.r2Key || d.file).join("|")}`;
+    if (ITEM_FILE_BLOCKS_CACHE.key === cacheKey && ITEM_FILE_BLOCKS_CACHE.blocks.length) {
+      return ITEM_FILE_BLOCKS_CACHE.blocks;
+    }
+    const blocks = [];
+    for (const d of descriptors) {
+      let block = null;
+      if (d.kind === "r2") {
+        block = await fetchR2FileBlock(d.r2Key, d.title, d.size || 0);
+      } else if (d.file && EM_COMMON.fetchLibraryFileBlock) {
+        if ((d.size || 0) > MAX_ATTACH_BYTES) {
+          block = { type: "text", text: `[Fichier « ${d.title} » trop volumineux pour être joint intégralement]` };
+        } else {
+          const fileKind = EM_COMMON.fileKindFromExt ? EM_COMMON.fileKindFromExt(d.file) : "other";
+          block = await EM_COMMON.fetchLibraryFileBlock(d.file, fileKind, d.title);
+        }
+      }
+      if (block) {
+        blocks.push({ type: "text", text: `${d.roleLabel} : « ${d.title} »` });
+        blocks.push(block);
+      }
+    }
+    ITEM_FILE_BLOCKS_CACHE = { key: cacheKey, blocks };
+    return blocks;
+  }
+
+  function itemSuggestionsSettingKey() {
+    return `item_ai_suggestions::${itemContextKey()}`;
+  }
+
+  function autoResizeItemAiInput(el = document.getElementById("item-ai-input")) {
+    if (!el) return;
+    el.style.height = "40px";
+    const maxH = 150;
+    const nextH = Math.min(maxH, Math.max(40, el.scrollHeight || 40));
+    el.style.height = `${nextH}px`;
+    el.style.overflowY = (el.scrollHeight || 0) > maxH ? "auto" : "hidden";
+  }
+
+  function setItemSuggestionsCollapsed(collapsed) {
+    const box = document.getElementById("item-ai-suggestions");
+    const toggle = document.getElementById("item-ai-suggestions-toggle");
+    if (!box || !toggle) return;
+    box.classList.toggle("is-collapsed", Boolean(collapsed));
+    toggle.textContent = collapsed ? "▸" : "▾";
+    toggle.setAttribute("aria-expanded", String(!collapsed));
+    toggle.title = collapsed ? "Afficher les suggestions" : "Replier les suggestions";
+  }
+
+  function renderItemSuggestions(items) {
+    const qpBox = document.getElementById("item-ai-quick-prompts");
+    if (!qpBox) return;
+    const list = Array.isArray(items) && items.length ? items : meta().quickPrompts;
+    qpBox.replaceChildren();
+    for (const q of list) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "context-chat-suggestion";
+      btn.textContent = q;
+      btn.addEventListener("click", () => {
+        setItemSuggestionsCollapsed(true);
+        sendAiMessage(q, { allowStartFromClosed: true });
+      });
+      qpBox.appendChild(btn);
+    }
+  }
+
+  async function loadItemSuggestions() {
+    const stored = window.EM_DB?.getSetting
+      ? await EM_DB.getSetting(itemSuggestionsSettingKey(), []).catch(() => [])
+      : [];
+    renderItemSuggestions(Array.isArray(stored) && stored.length ? stored : meta().quickPrompts);
+    const hasMsgs = Boolean(ITEM_SESSION?.messages?.length);
+    setItemSuggestionsCollapsed(hasMsgs);
+  }
+
+  async function refineItemSuggestions() {
+    if (ITEM_SUGGESTIONS_BUSY || !window.EM_AI?.generateSuggestions) return;
+    ITEM_SUGGESTIONS_BUSY = true;
+    const btn = document.getElementById("item-ai-suggestions-refine");
+    if (btn) btn.disabled = true;
+    try {
+      const settingKey = itemSuggestionsSettingKey();
+      const existing = await EM_DB.getSetting(settingKey, []).catch(() => []);
+      const notesText = document.getElementById("item-ai-include-notes")?.checked
+        ? await collectItemNotesContext()
+        : "";
+      const recentHistory = (ITEM_SESSION?.messages || [])
+        .filter((item) => item.role === "user")
+        .slice(-8)
+        .map((item) => ({ text: typeof item.text === "string" ? item.text : String(item.content || "") }));
+      const fileBlocks = document.getElementById("item-ai-include-files")?.checked
+        ? await collectItemFileBlocks()
+        : [];
+      const blocks = [
+        {
+          type: "text",
+          text: `Matière : ${SUBJECT?.name || SLUG}\nType : ${meta().label}\nTitre : ${ITEM?.title || ITEM_ID}`,
+        },
+        ...fileBlocks,
+        ...(notesText ? [{ type: "text", text: `Notes de l'étudiant :\n${notesText.slice(0, 4000)}` }] : []),
+      ];
+      const suggestions = await EM_AI.generateSuggestions({
+        blocks,
+        history: recentHistory,
+        existing: Array.isArray(existing) ? existing : meta().quickPrompts,
+        count: 5,
+        cacheKey: `item-suggestions::${itemContextKey()}`,
+      });
+      if (Array.isArray(suggestions) && suggestions.length) {
+        await EM_DB.setSetting(settingKey, suggestions).catch(() => {});
+        renderItemSuggestions(suggestions);
+        setItemSuggestionsCollapsed(false);
+      }
+    } catch (_) {
+      /* Optionnel : ne bloque jamais le chat */
+    } finally {
+      ITEM_SUGGESTIONS_BUSY = false;
+      if (btn) btn.disabled = false;
+    }
+  }
 
   function itemCourseId() {
     return `${TYPE}::${ITEM_ID}`;
@@ -182,7 +379,7 @@
       const hasMsgs = Boolean(ITEM_SESSION?.messages?.length);
       clearBtn.hidden = !hasMsgs;
       const isCleared = Boolean(ITEM_SESSION && ITEM_CLEARED_DISPLAY.has(ITEM_SESSION.id));
-      clearBtn.textContent = isCleared ? "↺ Réafficher la discussion" : "Effacer l’affichage";
+      clearBtn.textContent = isCleared ? "↺ Réafficher" : "Effacer";
     }
     ITEM_SESSIONS_UI?.update();
   }
@@ -202,6 +399,7 @@
         ITEM_SESSION = session;
         updateItemSessionUI();
         renderAiMessages();
+        setItemSuggestionsCollapsed(Boolean(ITEM_SESSION?.messages?.length));
       },
       onNewSession: async () => {
         if (!hasSessionManager()) return;
@@ -213,6 +411,7 @@
         ITEM_CLEARED_DISPLAY.delete(ITEM_SESSION.id);
         updateItemSessionUI();
         renderAiMessages();
+        setItemSuggestionsCollapsed(false);
         document.getElementById("item-ai-input")?.focus();
       },
       onCloseSession: async (id) => {
@@ -325,6 +524,9 @@
       m.secondaryTitle ? loadBucket("correction") : Promise.resolve([]),
     ]);
     if (seq !== MOUNT_SEQ) return;
+    ITEM_UPLOADED_FILES = { primary: primaryUploads || [], correction: secondaryUploads || [], isCloud };
+    ITEM_FILE_BLOCKS_CACHE = { key: "", blocks: [] };
+    updateItemFilesCheckboxLabel();
 
     const buildSection = (bucket, title, subtitle, btnLabel, libDocs, uploads) => {
       const libHtml = (libDocs || []).map((doc) => {
@@ -641,7 +843,7 @@
     if (!msgs.length) {
       box.innerHTML = `<div style="font-size:12.5px; color:var(--muted); padding:10px 0;">${ITEM_SESSION?.status === "closed"
         ? "Cette session est terminée et ne contient aucun message."
-        : `Démarre une conversation dédiée à ce ${EM_COMMON.escapeHtml(meta().label.toLowerCase())} ou utilise un raccourci ci-dessus.`}</div>`;
+        : `Démarre une conversation dédiée à ce ${EM_COMMON.escapeHtml(meta().label.toLowerCase())} ou utilise une suggestion ci-dessous.`}</div>`;
       return;
     }
     box.innerHTML = "";
@@ -736,8 +938,10 @@
 
     const sendBtn = document.getElementById("item-ai-send-btn");
     const input = document.getElementById("item-ai-input");
+    const incFiles = document.getElementById("item-ai-include-files")?.checked !== false;
     const incNotes = document.getElementById("item-ai-include-notes")?.checked;
     const notesText = incNotes ? await collectItemNotesContext() : "";
+    const fileBlocks = incFiles ? await collectItemFileBlocks() : [];
 
     if (!ITEM_SESSION.messages.length || ITEM_SESSION.title === itemContextLabel() || ITEM_SESSION.title === "Nouvelle discussion") {
       ITEM_SESSION.title = window.EM_CONTEXT_CHAT?.autoTitleFromText
@@ -747,7 +951,11 @@
     ITEM_CLEARED_DISPLAY.delete(ITEM_SESSION.id);
     ITEM_SESSION.messages.push({ role: "user", text: prompt, timestamp: Date.now() });
     ITEM_SESSION.updatedAt = Date.now();
-    if (input) input.value = "";
+    if (input) {
+      input.value = "";
+      autoResizeItemAiInput(input);
+    }
+    setItemSuggestionsCollapsed(true);
     updateItemSessionUI();
     renderAiMessages();
     if (sendBtn) {
@@ -759,14 +967,28 @@
         meta().systemRole,
         `Matière : ${SUBJECT?.name || SLUG}.`,
         `Élément (${meta().label}) : ${ITEM?.title || ITEM_ID}.`,
+        fileBlocks.length
+          ? `Les documents officiels / fichiers joints de ce ${meta().label.toLowerCase()} sont fournis dans le dernier message de l'étudiant : base ta réponse directement sur leur contenu exact (énoncés, questions, formules, données).`
+          : "",
         notesText ? `\nNotes de l'étudiant :\n${notesText.slice(0, 6000)}` : "",
         EM_COMMON.LATEX_INSTRUCTION || "",
       ].filter(Boolean).join("\n");
 
-      const messagesForApi = ITEM_SESSION.messages.slice(-12).map((m) => ({
-        role: m.role === "user" ? "user" : "assistant",
-        content: typeof m.text === "string" ? m.text : String(m.content || ""),
-      }));
+      const recentMsgs = ITEM_SESSION.messages.slice(-12);
+      const messagesForApi = recentMsgs.map((m, idx) => {
+        const textContent = typeof m.text === "string" ? m.text : String(m.content || "");
+        const isLastUser = m.role === "user" && idx === recentMsgs.length - 1;
+        if (isLastUser && fileBlocks.length) {
+          return {
+            role: "user",
+            content: [...fileBlocks, { type: "text", text: textContent }],
+          };
+        }
+        return {
+          role: m.role === "user" ? "user" : "assistant",
+          content: textContent,
+        };
+      });
       const reply = await window.EM_AI.callAI({
         system,
         messages: messagesForApi,
@@ -793,6 +1015,31 @@
       if (hasSessionManager()) await window.EM_CONTEXT_CHAT.saveAllSessions();
       updateItemSessionUI();
       renderAiMessages();
+      // Affine les suggestions en arrière-plan après la réponse (sans rouvrir le panneau)
+      if (window.EM_AI?.generateSuggestions && !ITEM_SUGGESTIONS_BUSY) {
+        const settingKey = itemSuggestionsSettingKey();
+        const prev = await EM_DB.getSetting(settingKey, []).catch(() => []);
+        const hist = ITEM_SESSION.messages
+          .filter((item) => item.role === "user")
+          .slice(-8)
+          .map((item) => ({ text: typeof item.text === "string" ? item.text : String(item.content || "") }));
+        const blocks = [
+          { type: "text", text: `Matière : ${SUBJECT?.name || SLUG}\nType : ${meta().label}\nTitre : ${ITEM?.title || ITEM_ID}` },
+          ...(notesText ? [{ type: "text", text: `Notes de l'étudiant :\n${notesText.slice(0, 4000)}` }] : []),
+        ];
+        EM_AI.generateSuggestions({
+          blocks,
+          history: hist,
+          existing: Array.isArray(prev) ? prev : meta().quickPrompts,
+          count: 5,
+          cacheKey: `item-suggestions::${itemContextKey()}`,
+        }).then(async (nextList) => {
+          if (Array.isArray(nextList) && nextList.length) {
+            await EM_DB.setSetting(settingKey, nextList).catch(() => {});
+            renderItemSuggestions(nextList);
+          }
+        }).catch(() => {});
+      }
     } catch (err) {
       ITEM_SESSION.messages.push({
         role: "assistant",
@@ -806,7 +1053,7 @@
     } finally {
       if (sendBtn) {
         sendBtn.disabled = false;
-        sendBtn.textContent = "Envoyer →";
+        sendBtn.textContent = "➔";
       }
     }
   }
@@ -868,12 +1115,25 @@
     const newFromClosedBtn = document.getElementById("item-ai-new-from-closed");
     if (sendBtn && aiInput) {
       sendBtn.onclick = () => sendAiMessage(aiInput.value);
+      aiInput.oninput = () => autoResizeItemAiInput(aiInput);
       aiInput.onkeydown = (e) => {
         if (e.key === "Enter" && !e.shiftKey) {
           e.preventDefault();
           sendAiMessage(aiInput.value);
         }
       };
+      autoResizeItemAiInput(aiInput);
+    }
+    const sugToggle = document.getElementById("item-ai-suggestions-toggle");
+    const sugRefine = document.getElementById("item-ai-suggestions-refine");
+    if (sugToggle) {
+      sugToggle.onclick = () => {
+        const box = document.getElementById("item-ai-suggestions");
+        setItemSuggestionsCollapsed(!box?.classList.contains("is-collapsed"));
+      };
+    }
+    if (sugRefine) {
+      sugRefine.onclick = () => refineItemSuggestions();
     }
     if (clearBtn) {
       clearBtn.onclick = () => {
@@ -895,6 +1155,7 @@
         ITEM_CLEARED_DISPLAY.delete(ITEM_SESSION.id);
         updateItemSessionUI();
         renderAiMessages();
+        setItemSuggestionsCollapsed(false);
         document.getElementById("item-ai-input")?.focus();
       };
     }
@@ -936,16 +1197,9 @@
     document.getElementById("item-meta").textContent = `${SUBJECT.name} · ${m.label}${ITEM.date ? " · " + EM_COMMON.fmtDate(ITEM.date) : ""}`;
     document.getElementById("item-ai-title").textContent = m.aiTitle;
     document.getElementById("item-ai-subtitle").textContent = m.aiSub;
-
-    const qpBox = document.getElementById("item-ai-quick-prompts");
-    if (qpBox) {
-      qpBox.innerHTML = m.quickPrompts
-        .map((q) => `<button type="button" class="btn sm ghost" data-qp="${EM_COMMON.escapeHtml(q)}">${EM_COMMON.escapeHtml(q)}</button>`)
-        .join("");
-      qpBox.querySelectorAll("[data-qp]").forEach((btn) => {
-        btn.addEventListener("click", () => sendAiMessage(btn.dataset.qp, { allowStartFromClosed: true }));
-      });
-    }
+    ITEM_UPLOADED_FILES = { primary: [], correction: [], isCloud: false };
+    ITEM_FILE_BLOCKS_CACHE = { key: "", blocks: [] };
+    updateItemFilesCheckboxLabel();
 
     NOTE_RECORD = await EM_DB.DB.get("progress", progressKey(SLUG, TYPE, ITEM_ID)).catch(() => null);
     if (seq !== MOUNT_SEQ) return;
@@ -958,6 +1212,7 @@
     mountItemSessionsUI();
     updateItemSessionUI();
     renderAiMessages();
+    await loadItemSuggestions();
 
     EM_COMMON.initTabs();
     bindControls();
@@ -981,6 +1236,8 @@
     ITEM_SESSIONS_UI = null;
     ITEM_SESSION = null;
     ITEM_CLEARED_DISPLAY.clear();
+    ITEM_UPLOADED_FILES = { primary: [], correction: [], isCloud: false };
+    ITEM_FILE_BLOCKS_CACHE = { key: "", blocks: [] };
   }
 
   if (window.EM_ROUTER) {

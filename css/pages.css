@@ -169,6 +169,8 @@ label.field-label { font-size: 12.5px; font-weight: 600; color: var(--muted); di
   opacity: 0.35;
   cursor: default;
 }
+.note-search-nav-btn[hidden],
+.note-search-count[hidden],
 .note-search-clear-btn[hidden] {
   display: none;
 }
@@ -708,6 +710,63 @@ label.field-label { font-size: 12.5px; font-weight: 600; color: var(--muted); di
 }
 .enhanced-editor .cm-focus-dim { opacity: 0.4; transition: opacity .15s; }
 .enhanced-editor .cm-snippetFieldPosition { border: none; border-bottom: 2px solid var(--primary); }
+
+/* Menu contextuel d'aide / autocomplétion LaTeX (façon VS Code) */
+.enhanced-editor .cm-tooltip.cm-tooltip-autocomplete {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+  padding: 4px;
+  font-size: 12.5px;
+  z-index: 60;
+}
+.enhanced-editor .cm-tooltip-autocomplete > ul {
+  max-height: 220px;
+  min-width: 190px;
+  font-family: inherit;
+  margin: 0;
+  padding: 0;
+}
+.enhanced-editor .cm-tooltip-autocomplete > ul > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 5px 9px;
+  border-radius: 6px;
+  color: var(--text);
+  cursor: pointer;
+}
+.enhanced-editor .cm-tooltip-autocomplete > ul > li[aria-selected] {
+  background: var(--primary);
+  color: #fff;
+}
+.enhanced-editor .cm-completionLabel {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 600;
+}
+.enhanced-editor .cm-completionDetail {
+  font-size: 11.5px;
+  font-style: normal;
+  opacity: 0.78;
+  margin-left: auto;
+  white-space: nowrap;
+}
+.enhanced-editor .cm-tooltip-autocomplete > ul > li[aria-selected] .cm-completionDetail {
+  opacity: 0.95;
+  color: #fff;
+}
+.enhanced-editor .cm-tooltip.cm-completionInfo {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+  padding: 6px 10px;
+  font-size: 12px;
+  line-height: 1.4;
+}
 
 /* Coloration markdown de l'éditeur de notes (classes fixes posées par le tagHighlighter dans
    js/editor-enhanced.js). En CSS statique plutôt que dans le thème CodeMirror injecté au runtime,
