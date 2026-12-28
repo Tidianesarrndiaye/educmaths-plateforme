@@ -5,6 +5,8 @@
 (function () {
 let MOUNT_SEQ = 0;
 
+let serverStatusCleanup = null;
+
 function updateProviderFieldsVisibility() {
   const provider = document.getElementById("s-provider")?.value;
   if (!provider) return;
@@ -1020,10 +1022,24 @@ async function mount() {
   if (window.EM_CLOUD_FILES?.autoMount) {
     window.EM_CLOUD_FILES.autoMount();
   }
+  if (serverStatusCleanup) {
+    serverStatusCleanup();
+    serverStatusCleanup = null;
+  }
+  if (window.EM_COMMON?.bindServerStatusControl) {
+    serverStatusCleanup = window.EM_COMMON.bindServerStatusControl(
+      document.getElementById("server-status-pill"),
+      document.getElementById("server-status-detail")
+    );
+  }
 }
 
 function unmount() {
   MOUNT_SEQ++;
+  if (serverStatusCleanup) {
+    serverStatusCleanup();
+    serverStatusCleanup = null;
+  }
   if (ragPollTimer) {
     clearInterval(ragPollTimer);
     ragPollTimer = null;

@@ -679,15 +679,15 @@ hr.sep { border: none; border-top: 1px solid var(--border); margin: 20px 0; }
   }
   .app-topbar .topbar-link > span:first-child { display: inline; }
   .app-topbar .topbar-link > span:last-child { display: none; }
-  .app-topbar .server-status-pill {
-    width: 28px;
-    min-width: 28px;
-    height: 28px;
+  .app-topbar .topbar-logout-btn {
+    width: 36px;
+    min-width: 36px;
+    height: 36px;
     padding: 0;
     justify-content: center;
     flex-shrink: 0;
   }
-  .app-topbar .server-status-text { display: none; }
+  .app-topbar .topbar-logout-text { display: none; }
   .gs-backdrop { padding: 12px 10px; }
   .gs-dialog {
     max-width: min(680px, calc(100vw - 20px));

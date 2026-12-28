@@ -737,7 +737,10 @@ async function run() {
 
     // 4. Vérification UI et CSS (indicateur discret + lisibilité fenêtre étroite)
     const commonSrc = fs.readFileSync('js/common.js', 'utf8');
-    assert.match(commonSrc, /id="server-status-pill"/);
+    const reglagesHtml = fs.readFileSync('reglages.html', 'utf8');
+    assert.match(commonSrc, /id="topbar-logout-btn"/);
+    assert.match(commonSrc, /location\.href = "presentation\.html"/);
+    assert.match(reglagesHtml, /id="server-status-pill"/);
     assert.match(commonSrc, /em:serverstatus/);
     assert.match(commonSrc, /removeEventListener\("em:serverstatus"/);
     assert.match(commonSrc, /aria-label="\$\{item\.label\}" title="\$\{item\.label\}"/);
