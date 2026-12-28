@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EducMaths — Plateforme d’étude, notes Markdown/LaTeX et révision avec IA</title>
+  <meta name="description" content="EducMaths est une plateforme d’étude multi-semestres pour organiser ses matières, prendre des notes en Markdown et LaTeX, annoter ses PDF, réviser avec des résumés, QCM, flashcards et un assistant IA contextualisé." />
+  <meta name="robots" content="index, follow" />
+  <link rel="canonical" href="https://educmaths-plateforme.vercel.app/presentation.html" />
+
+  <!-- Open Graph / Réseaux sociaux -->
+  <meta property="og:type" content="website" />
+  <meta property="og:locale" content="fr_FR" />
+  <meta property="og:site_name" content="EducMaths" />
+  <meta property="og:title" content="EducMaths — Organise tes cours, notes LaTeX et révisions avec l’IA" />
+  <meta property="og:description" content="Une plateforme d’étude pensée pour les étudiants : matières multi-semestres, notes Markdown/LaTeX avec dictée vocale, lecture/annotation PDF, résumés, correction de TD, QCM et planning IA." />
+  <meta property="og:url" content="https://educmaths-plateforme.vercel.app/presentation.html" />
+  <meta property="og:image" content="https://educmaths-plateforme.vercel.app/img/showcase/assistant-ia.png" />
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="EducMaths — Plateforme d’étude et révision avec IA" />
+  <meta name="twitter:description" content="Notes Markdown/LaTeX, dictée vocale, lecteur PDF, résumés, QCM, flashcards et assistant IA contextualisé pour tes semestres." />
+  <meta name="twitter:image" content="https://educmaths-plateforme.vercel.app/img/showcase/assistant-ia.png" />
+
+  <link rel="icon" type="image/svg+xml" href="img/logo.svg" />
+  <link rel="stylesheet" href="css/base.css" />
+  <link rel="stylesheet" href="css/presentation.css" />
+
+  <!-- Données structurées JSON-LD pour Google -->
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "WebApplication",
+      "name": "EducMaths",
+      "url": "https://educmaths-plateforme.vercel.app/presentation.html",
+      "applicationCategory": "EducationalApplication",
+      "operatingSystem": "Web, Windows, macOS, Linux",
+      "inLanguage": "fr",
+      "description": "Plateforme d’étude multi-semestres pour organiser ses matières, prendre des notes en Markdown et LaTeX, annoter ses PDF et réviser avec des résumés, QCM, flashcards et un assistant IA contextualisé.",
+      "author": {
+        "@type": "Person",
+        "name": "Tidiane Ndiaye",
+        "url": "https://github.com/Tidianesarrndiaye"
+      }
+    }
+  </script>
+</head>
+<body class="pres-body">
+  <header class="pres-nav" role="banner">
+    <div class="pres-container pres-nav-inner">
+      <a class="pres-brand" href="#accueil" aria-label="EducMaths — Haut de page">
+        <img src="img/logo.svg" alt="Logo EducMaths" class="pres-logo" width="34" height="34" />
+        <div class="pres-brand-text">
+          <span class="pres-brand-name">EducMaths</span>
+          <span class="pres-brand-sub">Plateforme d’étude</span>
+        </div>
+      </a>
+
+      <nav class="pres-nav-links" aria-label="Navigation principale">
+        <a href="#fonctionnalites">Fonctionnalités</a>
+        <a href="#comment-ca-marche">Comment ça marche</a>
+        <a href="#apercu">Aperçu</a>
+        <a href="#contact">Contact</a>
+      </nav>
+
+      <div class="pres-nav-actions">
+        <button type="button" class="pres-icon-btn" id="pres-theme-toggle" aria-label="Changer de thème clair ou sombre" title="Changer de thème">
+          🌓
+        </button>
+        <div class="pres-auth-group" id="pres-auth-group">
+          <button type="button" class="pres-btn ghost" id="pres-login-btn">Se connecter</button>
+          <button type="button" class="pres-btn primary" id="pres-signup-btn">S’inscrire</button>
+        </div>
+        <a href="index.html" class="pres-btn primary" id="pres-dashboard-btn" hidden>Ouvrir mon espace →</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="accueil">
+    <!-- Hero -->
+    <section class="pres-hero">
+      <div class="pres-container pres-hero-grid">
+        <div class="pres-hero-copy">
+          <div class="pres-eyebrow">
+            <span class="pres-dot" aria-hidden="true"></span>
+            Conçue pour les étudiants · Local-first &amp; Cloud
+          </div>
+          <h1>Tout ton semestre, tes notes <span>LaTeX</span> et ton assistant <span>IA</span> au même endroit.</h1>
+          <p class="pres-lead">
+            EducMaths rassemble tes matières, tes supports PDF, tes prises de notes en Markdown et formules mathématiques,
+            tes résumés, tes corrections de TD, tes QCM et ton planning de révision dans un espace clair, rapide et respectueux de tes données.
+          </p>
+
+          <div class="pres-hero-cta">
+            <button type="button" class="pres-btn primary lg" id="pres-hero-signup-btn">Créer un compte</button>
+            <a href="#apercu" class="pres-btn ghost lg">Voir les captures</a>
+            <a href="index.html" class="pres-link-subtle" id="pres-local-entry">Accéder à l’espace →</a>
+          </div>
+
+          <ul class="pres-badges" aria-label="Points forts">
+            <li>Markdown &amp; KaTeX</li>
+            <li>Dictée vocale + IA</li>
+            <li>Lecteur &amp; annotateur PDF</li>
+            <li>QCM &amp; flashcards</li>
+          </ul>
+        </div>
+
+        <div class="pres-hero-preview">
+          <div class="pres-window" role="region" aria-label="Aperçu interactif de l’interface EducMaths">
+            <div class="pres-window-bar">
+              <div class="pres-window-dots" aria-hidden="true">
+                <span></span><span></span><span></span>
+              </div>
+              <div class="pres-preview-tabs" role="tablist" aria-label="Choisir une capture">
+                <button type="button" class="pres-tab active" role="tab" aria-selected="true"
+                  data-img="img/showcase/assistant-ia.png"
+                  data-alt="Assistant IA EducMaths expliquant la méthode des éléments finis avec équation LaTeX"
+                  data-caption="Assistant IA contextualisé : explications claires et rendu mathématique KaTeX.">
+                  Assistant IA
+                </button>
+                <button type="button" class="pres-tab" role="tab" aria-selected="false"
+                  data-img="img/showcase/editor-notes.png"
+                  data-alt="Éditeur de notes Markdown et LaTeX EducMaths avec dictée vocale et mise en forme IA"
+                  data-caption="Éditeur de notes Markdown & LaTeX avec dictée vocale et mise en forme IA en un clic.">
+                  Notes &amp; Dictée
+                </button>
+                <button type="button" class="pres-tab" role="tab" aria-selected="false"
+                  data-img="img/showcase/cours-test.png"
+                  data-alt="Test de maîtrise QCM généré par l’IA dans EducMaths"
+                  data-caption="Tests de maîtrise QCM avec formules mathématiques et suivi des tentatives.">
+                  QCM
+                </button>
+              </div>
+            </div>
+            <button type="button" class="pres-window-media" id="pres-hero-zoom" aria-label="Agrandir la capture d’écran">
+              <img id="pres-hero-img" src="img/showcase/assistant-ia.png" alt="Assistant IA EducMaths expliquant la méthode des éléments finis avec équation LaTeX" />
+            </button>
+            <div class="pres-window-caption" id="pres-hero-caption">
+              Assistant IA contextualisé : explications claires et rendu mathématique KaTeX.
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Bandeau chiffres / principes -->
+    <section class="pres-strip" aria-label="Principes clés">
+      <div class="pres-container pres-strip-grid">
+        <div class="pres-strip-item">
+          <strong>Multi-semestres</strong>
+          <span>Archive et change de semestre sans rien perdre.</span>
+        </div>
+        <div class="pres-strip-item">
+          <strong>Compatible IA au choix</strong>
+          <span>Gemini, Claude, Mistral, Groq, NVIDIA ou modèles locaux.</span>
+        </div>
+        <div class="pres-strip-item">
+          <strong>Local ou Cloud</strong>
+          <span>Sur ton PC en SQLite + Markdown, ou synchronisé via Supabase &amp; R2.</span>
+        </div>
+        <div class="pres-strip-item">
+          <strong>Zéro bruit</strong>
+          <span>Interface rapide, mode sombre, raccourcis clavier et recherche globale.</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Fonctionnalités -->
+    <section class="pres-section" id="fonctionnalites">
+      <div class="pres-container">
+        <div class="pres-section-head">
+          <div class="pres-kicker">Fonctionnalités</div>
+          <h2>Tout ce qu’il faut pour comprendre, rédiger et réviser</h2>
+          <p>Pensée au départ pour les études scientifiques et d’ingénieur, EducMaths s’adapte à n’importe quelle filière, école ou niveau.</p>
+        </div>
+
+        <div class="pres-grid-3">
+          <article class="pres-card">
+            <div class="pres-card-icon" aria-hidden="true">📚</div>
+            <h3>Matières &amp; multi-semestres</h3>
+            <p>Classe tes cours, TD, TP, corrections et compléments par matière. Crée ou archive des semestres complets en gardant tout ton historique.</p>
+          </article>
+
+          <article class="pres-card">
+            <div class="pres-card-icon" aria-hidden="true">✍️</div>
+            <h3>Notes Markdown, LaTeX &amp; dictée</h3>
+            <p>Rédige des notes structurées avec aperçu en direct, matrices, formules KaTeX, diagrammes Mermaid et dictée vocale mise en forme par l’IA.</p>
+          </article>
+
+          <article class="pres-card">
+            <div class="pres-card-icon" aria-hidden="true">🤖</div>
+            <h3>Assistant IA &amp; RAG sur tes cours</h3>
+            <p>Pose des questions directement sur tes propres supports indexés : l’assistant cite ses sources et garde le contexte du cours ou de ton planning.</p>
+          </article>
+
+          <article class="pres-card">
+            <div class="pres-card-icon" aria-hidden="true">📝</div>
+            <h3>Résumés, TD &amp; correction IA</h3>
+            <p>Génère une fiche de résumé modifiable, dépose ton énoncé et ta réponse de TD pour obtenir un retour détaillé, une note indicative et des conseils.</p>
+          </article>
+
+          <article class="pres-card">
+            <div class="pres-card-icon" aria-hidden="true">🎯</div>
+            <h3>QCM, flashcards &amp; graphe</h3>
+            <p>Évalue ta maîtrise avec des QCM corrigés, révise avec des cartes mémoire à répétition espacée et visualise les prérequis dans le graphe de connaissances.</p>
+          </article>
+
+          <article class="pres-card">
+            <div class="pres-card-icon" aria-hidden="true">📄</div>
+            <h3>Lecteur PDF &amp; planning intelligent</h3>
+            <p>Ouvre et annote tes PDF dans un onglet dédié, importe ton emploi du temps Excel et génère un planning de révision hebdomadaire adapté.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Comment ça fonctionne -->
+    <section class="pres-section pres-section-alt" id="comment-ca-marche">
+      <div class="pres-container">
+        <div class="pres-section-head">
+          <div class="pres-kicker">Comment ça marche</div>
+          <h2>Prise en main en 3 étapes simples</h2>
+          <p>Que tu utilises la plateforme en ligne ou en local sur ton ordinateur, le flux de travail reste fluide et direct.</p>
+        </div>
+
+        <div class="pres-steps">
+          <article class="pres-step">
+            <div class="pres-step-num">1</div>
+            <h3>Configure ton espace &amp; tes matières</h3>
+            <p>Crée ton compte (ou lance le serveur local), renseigne ton établissement, ton niveau et ton semestre actif, puis ajoute tes matières.</p>
+          </article>
+
+          <article class="pres-step">
+            <div class="pres-step-num">2</div>
+            <h3>Centralise tes cours &amp; prends tes notes</h3>
+            <p>Importe tes PDF, rédige en Markdown/LaTeX ou dicte tes idées pendant le cours. Tes notes sont sauvegardées automatiquement et indexées pour la recherche.</p>
+          </article>
+
+          <article class="pres-step">
+            <div class="pres-step-num">3</div>
+            <h3>Révise activement avec l’IA</h3>
+            <p>Génère des résumés, fais corriger tes TD, lance des QCM de maîtrise, révise tes flashcards et construis ton planning de la semaine.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Galerie d'aperçus réels -->
+    <section class="pres-section" id="apercu">
+      <div class="pres-container">
+        <div class="pres-section-head">
+          <div class="pres-kicker">La plateforme en images</div>
+          <h2>Découvre l’interface avec de vraies captures</h2>
+          <p>Clique sur n’importe quelle capture pour l’ouvrir en grand et explorer les détails.</p>
+        </div>
+
+        <div class="pres-showcase-list">
+          <article class="pres-showcase-row">
+            <div class="pres-showcase-text">
+              <span class="pres-tag">Rédaction</span>
+              <h3>Éditeur Markdown, LaTeX &amp; dictée vocale</h3>
+              <p>Passe de la parole ou du brouillon à une note propre, structurée et prête à réviser. La barre d’outils intègre titres, listes, liens, formules en ligne ou centrées, matrices et table des matières.</p>
+              <ul>
+                <li>Mise en forme automatique de la dictée par l’IA</li>
+                <li>Mode focus pour rester concentré sur la ligne active</li>
+                <li>Sauvegarde automatique et export Markdown / PDF</li>
+              </ul>
+            </div>
+            <button type="button" class="pres-shot-card" data-zoom="img/showcase/editor-notes.png" data-caption="Éditeur de notes Markdown & LaTeX avec dictée vocale et mise en forme IA">
+              <img src="img/showcase/editor-notes.png" alt="Capture de l’éditeur de notes Markdown et LaTeX avec dictée vocale" loading="lazy" />
+            </button>
+          </article>
+
+          <article class="pres-showcase-row reverse">
+            <div class="pres-showcase-text">
+              <span class="pres-tag">Accompagnement</span>
+              <h3>Assistant IA contextualisé &amp; formules nettes</h3>
+              <p>Pose tes questions directement depuis la page dédiée ou via le panneau flottant présent sur chaque cours. Les équations sont rendues proprement avec KaTeX et l’assistant peut s’appuyer sur tes notes et ton planning.</p>
+              <ul>
+                <li>Choix libre du fournisseur IA (Gemini, Claude, Mistral, Groq, NVIDIA, local)</li>
+                <li>Citation des sources issues de ta bibliothèque de cours</li>
+                <li>Historique des conversations sauvegardé</li>
+              </ul>
+            </div>
+            <button type="button" class="pres-shot-card" data-zoom="img/showcase/assistant-ia.png" data-caption="Assistant IA contextualisé avec rendu mathématique KaTeX">
+              <img src="img/showcase/assistant-ia.png" alt="Capture de l’assistant IA répondant avec une explication structurée et une équation KaTeX" loading="lazy" />
+            </button>
+          </article>
+
+          <article class="pres-showcase-row">
+            <div class="pres-showcase-text">
+              <span class="pres-tag">Synthèse</span>
+              <h3>Résumés de cours générés et éditables</h3>
+              <p>Transforme un chapitre entier en fiche claire pour réviser rapidement avant un partiel. Tu peux régénérer le résumé avec l’IA ou l’ajuster manuellement à ta façon.</p>
+              <ul>
+                <li>Génération en un clic depuis le cours et ses notes</li>
+                <li>Édition libre et sauvegarde dans ta bibliothèque</li>
+                <li>Réutilisation dans la recherche globale et le RAG</li>
+              </ul>
+            </div>
+            <button type="button" class="pres-shot-card" data-zoom="img/showcase/cours-resume.png" data-caption="Résumé de cours généré par l’IA et modifiable">
+              <img src="img/showcase/cours-resume.png" alt="Capture de l’onglet Résumé du cours généré par l’IA" loading="lazy" />
+            </button>
+          </article>
+
+          <article class="pres-showcase-row reverse">
+            <div class="pres-showcase-text">
+              <span class="pres-tag">Entraînement</span>
+              <h3>Correction guidée de tes TD et TP</h3>
+              <p>Dépose l’énoncé (optionnel) et ta tentative : l’IA identifie ce qui est juste, repère les erreurs de raisonnement ou de signe, propose une note indicative et des conseils concrets pour progresser.</p>
+              <ul>
+                <li>Support de plusieurs TD par cours</li>
+                <li>Retour structuré avec points forts et pistes d’amélioration</li>
+                <li>Horodatage et conservation de tes corrections</li>
+              </ul>
+            </div>
+            <button type="button" class="pres-shot-card" data-zoom="img/showcase/cours-tds.png" data-caption="Correction de TD/TP assistée par IA">
+              <img src="img/showcase/cours-tds.png" alt="Capture de la correction de TD par l’IA avec note et conseils" loading="lazy" />
+            </button>
+          </article>
+
+          <article class="pres-showcase-row">
+            <div class="pres-showcase-text">
+              <span class="pres-tag">Évaluation</span>
+              <h3>Tests de maîtrise QCM &amp; suivi</h3>
+              <p>Vérifie ce que tu as vraiment retenu grâce à des QCM dynamiques avec formules mathématiques. Chaque tentative alimente tes statistiques de progression et repère les notions à renforcer.</p>
+              <ul>
+                <li>Génération de nouveaux QCM à la demande</li>
+                <li>Historique complet des tentatives par cours</li>
+                <li>Intégration directe aux priorités de révision</li>
+              </ul>
+            </div>
+            <button type="button" class="pres-shot-card" data-zoom="img/showcase/cours-test.png" data-caption="Tests de maîtrise QCM et historique des tentatives">
+              <img src="img/showcase/cours-test.png" alt="Capture d’un test de maîtrise QCM dans EducMaths" loading="lazy" />
+            </button>
+          </article>
+
+          <article class="pres-showcase-row reverse">
+            <div class="pres-showcase-text">
+              <span class="pres-tag">Organisation</span>
+              <h3>Planning de révision hebdomadaire IA</h3>
+              <p>À partir de ton emploi du temps et de tes priorités, EducMaths propose un plan d’étude concret sur la semaine : quoi réviser, quand, et sur quel chapitre concentrer ton énergie.</p>
+              <ul>
+                <li>Import d’emploi du temps depuis un fichier Excel</li>
+                <li>Proposition de créneaux de révision ciblés</li>
+                <li>Mise à jour rapide selon ton avancée</li>
+              </ul>
+            </div>
+            <button type="button" class="pres-shot-card" data-zoom="img/showcase/planning-ia.png" data-caption="Planning de travail hebdomadaire proposé par l’IA">
+              <img src="img/showcase/planning-ia.png" alt="Capture du planning de révision hebdomadaire généré par l’IA" loading="lazy" />
+            </button>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Local vs Cloud -->
+    <section class="pres-section pres-section-alt" aria-label="Modes d’utilisation">
+      <div class="pres-container">
+        <div class="pres-section-head">
+          <div class="pres-kicker">Deux façons de l’utiliser</div>
+          <h2>Sur ton ordinateur ou en ligne, selon tes besoins</h2>
+        </div>
+
+        <div class="pres-compare-grid">
+          <div class="pres-compare-card">
+            <div class="pres-compare-badge">Local-first</div>
+            <h3>Serveur local sur ton PC</h3>
+            <p>Tes fichiers Markdown, PDF et base SQLite restent 100 % sur ta machine (<code>localhost</code>), accessibles même hors connexion Internet.</p>
+            <ul>
+              <li>Idéal pour travailler en toute confidentialité</li>
+              <li>Compatible avec des modèles IA locaux (Ollama, LM Studio…)</li>
+              <li>Zéro quota cloud imposé</li>
+            </ul>
+          </div>
+
+          <div class="pres-compare-card highlight">
+            <div class="pres-compare-badge">Cloud privé</div>
+            <h3>Version en ligne sécurisée</h3>
+            <p>Accède à tes cours, notes et révisions depuis n’importe quel navigateur avec authentification Supabase et stockage Cloudflare R2.</p>
+            <ul>
+              <li>Synchronisation des données et des fichiers PDF</li>
+              <li>Export / import bidirectionnel avec la version locale</li>
+              <li>Accès privé protégé par compte</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- FAQ -->
+    <section class="pres-section" id="faq">
+      <div class="pres-container pres-faq-wrap">
+        <div class="pres-section-head">
+          <div class="pres-kicker">Questions fréquentes</div>
+          <h2>En bref</h2>
+        </div>
+
+        <div class="pres-faq-list">
+          <details class="pres-faq-item">
+            <summary>Comment accéder à la plateforme en ligne ?</summary>
+            <p>Clique sur <strong>Se connecter</strong> en haut de la page si tu as déjà un compte autorisé, ou sur <strong>S’inscrire</strong> pour demander/créer un accès cloud. En mode local, utilise directement le serveur Python du dépôt.</p>
+          </details>
+          <details class="pres-faq-item">
+            <summary>Mes notes et mes fichiers sont-ils privés ?</summary>
+            <p>Oui. En mode local, tout reste stocké sur ton ordinateur. En mode cloud, l’accès à ta base et à tes fichiers est cloisonné par authentification Supabase et politiques de sécurité (RLS).</p>
+          </details>
+          <details class="pres-faq-item">
+            <summary>Quelles IA puis-je utiliser ?</summary>
+            <p>Tu connectes ta propre clé API selon ton choix : Gemini, Claude, Mistral, Groq, NVIDIA NIM, ou un modèle local compatible OpenAI si tu utilises la version locale.</p>
+          </details>
+          <details class="pres-faq-item">
+            <summary>Puis-je récupérer toutes mes données hors ligne ?</summary>
+            <p>Oui. Tes notes sont au format Markdown standard, tes réglages et historiques sont exportables en JSON, et tes supports de cours peuvent être rapatriés en archive ZIP ou via l’outil d’import cloud → local.</p>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <!-- Contact & Réseaux -->
+    <section class="pres-section pres-section-alt" id="contact">
+      <div class="pres-container">
+        <div class="pres-contact-card">
+          <div class="pres-contact-copy">
+            <div class="pres-kicker">Contact &amp; Réseaux</div>
+            <h2>Une question, un retour ou envie d’échanger ?</h2>
+            <p>
+              EducMaths est un projet en évolution continue. Tu peux me contacter pour poser une question sur la plateforme,
+              signaler un bug, proposer une amélioration ou demander un accès.
+            </p>
+            <div class="pres-contact-note" id="pres-contact-note" hidden></div>
+          </div>
+
+          <div class="pres-contact-links" id="pres-contact-links">
+            <a class="pres-contact-item" id="pres-contact-email" href="#contact">
+              <span class="pres-contact-ic" aria-hidden="true">✉️</span>
+              <span>
+                <strong>Email</strong>
+                <small id="pres-contact-email-label">À configurer dans app-presentation.js</small>
+              </span>
+            </a>
+
+            <a class="pres-contact-item" id="pres-contact-github" href="https://github.com/Tidianesarrndiaye/educmaths-plateforme" target="_blank" rel="noopener noreferrer">
+              <span class="pres-contact-ic" aria-hidden="true">💻</span>
+              <span>
+                <strong>GitHub</strong>
+                <small>@Tidianesarrndiaye / educmaths-plateforme</small>
+              </span>
+            </a>
+
+            <a class="pres-contact-item is-pending" id="pres-contact-linkedin" href="#contact">
+              <span class="pres-contact-ic" aria-hidden="true">💼</span>
+              <span>
+                <strong>LinkedIn</strong>
+                <small>Lien à ajouter</small>
+              </span>
+            </a>
+
+            <a class="pres-contact-item is-pending" id="pres-contact-social" href="#contact">
+              <span class="pres-contact-ic" aria-hidden="true">🌐</span>
+              <span>
+                <strong>Autres réseaux (X, Instagram, YouTube…)</strong>
+                <small>Liens à ajouter</small>
+              </span>
+            </a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="pres-footer">
+    <div class="pres-container pres-footer-inner">
+      <a class="pres-footer-brand" href="#accueil" aria-label="EducMaths — Retour en haut">
+        <img src="img/logo.svg" alt="" width="24" height="24" />
+        <span><strong>EducMaths</strong> — Plateforme d’étude, notes &amp; révision IA</span>
+      </a>
+      <div class="pres-footer-links">
+        <a href="#fonctionnalites">Fonctionnalités</a>
+        <a href="#apercu">Aperçu</a>
+        <a href="#contact">Contact</a>
+        <a href="index.html">Ouvrir l’application</a>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Lightbox pour zoomer sur les captures -->
+  <div class="pres-lightbox" id="pres-lightbox" role="dialog" aria-modal="true" aria-label="Aperçu agrandi" hidden>
+    <div class="pres-lightbox-inner">
+      <button type="button" class="pres-lightbox-close" id="pres-lightbox-close" aria-label="Fermer l’aperçu">✕</button>
+      <img id="pres-lightbox-img" src="" alt="" />
+      <p id="pres-lightbox-caption"></p>
+    </div>
+  </div>
+
+  <!-- Modale d'information locale (si Supabase Cloud est inactif sur localhost) -->
+  <div class="pres-lightbox" id="pres-local-modal" role="dialog" aria-modal="true" aria-labelledby="pres-local-modal-title" hidden>
+    <div class="pres-local-dialog">
+      <button type="button" class="pres-lightbox-close" id="pres-local-modal-close" aria-label="Fermer">✕</button>
+      <img src="img/logo.svg" alt="" width="40" height="40" style="margin-bottom:10px;" />
+      <h3 id="pres-local-modal-title">Mode local détecté</h3>
+      <p id="pres-local-modal-desc">
+        Tu consultes EducMaths en local (<code>localhost</code>). L’authentification Supabase Cloud est automatiquement désactivée ici :
+        ton espace est directement accessible sans compte.
+      </p>
+      <div class="pres-local-dialog-actions">
+        <a href="index.html" class="pres-btn primary">Ouvrir mon espace local →</a>
+        <button type="button" class="pres-btn ghost" id="pres-local-modal-ok">Rester sur la présentation</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="js/cloud-adapter.js"></script>
+  <script src="js/app-presentation.js"></script>
+</body>
+</html>
