@@ -336,18 +336,89 @@ assert.equal(dateCtx.EM_DATE.daysUntil('2026-09-02'), expected);
   const itemHtmlSrc = fs.readFileSync('item.html', 'utf8');
   assert.match(itemHtmlSrc, /src="vendor\/codemirror\/codemirror\.bundle\.js"/);
   assert.match(itemHtmlSrc, /src="js\/editor-enhanced\.js"/);
-  assert.match(itemHtmlSrc, /id="item-note-editor-surface"/);
-  assert.match(itemHtmlSrc, /<textarea id="item-note-input" hidden aria-hidden="true"/);
+  assert.match(itemHtmlSrc, /src="js\/note-tools\.js"/);
+  assert.match(itemHtmlSrc, /src="js\/cours-dictation\.js"/);
+  assert.match(itemHtmlSrc, /src="js\/cours-notes\.js"/);
+  assert.match(itemHtmlSrc, /id="note-transcribe-panel"/);
+  assert.match(itemHtmlSrc, /id="notes-list"/);
+  assert.match(itemHtmlSrc, /id="note-editor-surface"/);
+  assert.match(itemHtmlSrc, /id="note-search-bar"/);
+  assert.match(itemHtmlSrc, /id="note-search-input"/);
+  assert.match(itemHtmlSrc, /id="note-search-prev-btn"/);
+  assert.match(itemHtmlSrc, /id="note-search-next-btn"/);
+  assert.match(itemHtmlSrc, /<textarea id="note-text" hidden aria-hidden="true"/);
 
   const appItemSrc = fs.readFileSync('js/app-item.js', 'utf8');
-  assert.match(appItemSrc, /new window\.EnhancedMathEditor\(/);
-  assert.match(appItemSrc, /EM_COMMON\.renderAiText\(notePreview, content\)/);
-  assert.match(appItemSrc, /syncInputFromEditor\(\)/);
-  assert.match(appItemSrc, /destroyNoteEditor\(\)/);
-  assert.match(appItemSrc, /flushPendingNoteSave\(\)/);
-  assert.match(appItemSrc, /addEventListener\("pagehide", onItemPageLeave\)/);
-  assert.match(appItemSrc, /addEventListener\("visibilitychange", onItemVisibilityChange\)/);
-  assert.match(appItemSrc, /NOTE_AUTOSAVE_DELAY_MS = 15000;/);
+  assert.match(appItemSrc, /EM_COURS_NOTES\.initContentTab\(/);
+  assert.match(appItemSrc, /EM_COURS_DICTATION\.initTranscription\(/);
+  assert.match(appItemSrc, /migrateLegacySingleNote/);
+  assert.match(appItemSrc, /collectItemNotesContext/);
+
+  const coursHtmlSrc = fs.readFileSync('cours.html', 'utf8');
+  assert.match(coursHtmlSrc, /src="js\/note-tools\.js"/);
+  assert.match(coursHtmlSrc, /id="note-search-bar"/);
+  assert.match(coursHtmlSrc, /id="resume-search-bar"/);
+
+  const noteTools = require('../js/note-tools.js');
+  const sampleMd = [
+    '# Introduction',
+    '',
+    'Texte de la section A avec dérivation et dérivée.',
+    '',
+    '## Section B : Théorème de **Stokes**',
+    '',
+    'On applique le théorème sur le domaine Omega.',
+    '',
+    '```python',
+    '# Faux titre dans code',
+    '```',
+    '',
+    '## Section C : Applications',
+    'Encore un théorème de Stokes ici.',
+  ].join('\n');
+
+  // Vérification recherche insensible aux accents et à la casse
+  const matches = noteTools.findMatchRanges(sampleMd, 'derivation');
+  assert.equal(matches.length, 1);
+  assert.equal(sampleMd.slice(matches[0][0], matches[0][1]), 'dérivation');
+  const stokesMatches = noteTools.findMatchRanges(sampleMd, 'stokes');
+  assert.equal(stokesMatches.length, 2);
+
+  // Vérification parsing des titres (ignore les faux titres dans les blocs de code)
+  const headings = noteTools.parseMarkdownHeadings(sampleMd);
+  assert.equal(headings.length, 3);
+  assert.equal(headings[1].normTitle, 'section b theoreme de stokes');
+
+  // Vérification résolution d'ancre Aperçu -> Éditeur (reste sur Section B)
+  const resolvedHeading = noteTools.resolveEditorLineForAnchor(sampleMd, {
+    heading: { level: 2, normTitle: 'section b theoreme de stokes', headingIndex: 1 },
+    ratio: 0.1,
+  });
+  assert.equal(resolvedHeading.lineIndex, 4);
+  assert.equal(resolvedHeading.matchType, 'heading');
+
+  const resolvedSnippet = noteTools.resolveEditorLineForAnchor(sampleMd, {
+    heading: null,
+    headingAbove: { level: 2, normTitle: 'section b theoreme de stokes', headingIndex: 1 },
+    textSnippet: 'on applique le theoreme sur le domaine',
+    ratio: 0.1,
+  });
+  assert.equal(resolvedSnippet.lineIndex, 6);
+  assert.equal(resolvedSnippet.matchType, 'snippet');
+
+  // Vérification sanitisation KaTeX : commande d'espacement suivie de ^ ou _
+  const commonSrc = fs.readFileSync('js/common.js', 'utf8');
+  assert.match(commonSrc, /function sanitizeLatexForKatex\(/);
+  assert.match(commonSrc, /preProcess:\s*sanitizeLatexForKatex/);
+  const katex = require('../vendor/katex/katex.min.js');
+  const sanitizeMatch = commonSrc.match(/function sanitizeLatexForKatex\(math\)\s*\{[\s\S]*?\n\}/);
+  assert.ok(sanitizeMatch, 'sanitizeLatexForKatex doit exister dans js/common.js');
+  const sanitizeFn = new Function(`${sanitizeMatch[0]}; return sanitizeLatexForKatex;`)();
+  for (const broken of ['20 \\, ^\\circ\\text{C}', '95 \\,^\\circ\\text{C}', 'a \\; _1', 'x \\quad ^2']) {
+    const fixed = sanitizeFn(broken);
+    assert.doesNotThrow(() => katex.renderToString(fixed), `KaTeX doit rendre "${fixed}"`);
+  }
+  assert.equal(sanitizeFn('a \\\\ ^b'), 'a \\\\ ^b');
 
   const dbSrc = fs.readFileSync('js/db.js', 'utf8');
   assert.match(dbSrc, /async function isCloudBackendActive\(\)/);

@@ -21,8 +21,9 @@ const formatAiUsageSuffix = (meta) => activeCtx.formatAiUsageSuffix(meta);
 /* ---------------- Onglet Contenu ---------------- */
 
 function renderAttachments() {
-  const atts = getProgress().content.attachments || [];
   const box = document.getElementById("attach-list");
+  if (!box) return;
+  const atts = getProgress().content.attachments || [];
   if (!atts.length) { box.innerHTML = `<span style="color:var(--muted); font-size:12.5px;">Aucune pièce jointe.</span>`; return; }
   box.innerHTML = atts.map((att, i) => {
     const directHref = (att.file && !att.data && EM_COMMON.resolveLibraryOpenUrl)
@@ -66,6 +67,7 @@ function renderAttachments() {
    pour ne pas laisser de notes fantômes vides). */
 let currentNoteName = null;
 let noteEditor = null;
+let noteSearchCtrl = null;
 let saveCurrentNoteFn = null;
 let clearNoteFormatUndoFn = null;
 let lastSavedNoteText = "";
@@ -109,19 +111,65 @@ function showEmptyNoteState() {
   updateTranscriptTargetSelectLabel();
 }
 
-function showNotePreview() {
+function lockNoteCardHeightBriefly() {
+  const card = document.getElementById("note-card");
+  if (!card || !card.getBoundingClientRect) return;
+  const h = card.getBoundingClientRect().height;
+  if (!h) return;
+  card.style.minHeight = `${Math.ceil(h)}px`;
+  setTimeout(() => { card.style.minHeight = ""; }, 260);
+}
+
+function showNotePreview({ preserveScroll = false } = {}) {
   const textEl = document.getElementById("note-text");
   const renderEl = document.getElementById("note-render");
+  const editorSurface = document.getElementById("note-editor-surface");
   const toggleBtn = document.getElementById("toggle-note-view-btn");
+  const tools = window.EM_NOTE_TOOLS;
+  const wasEditing = editorSurface && editorSurface.style.display !== "none";
+  const anchor = (preserveScroll && wasEditing && tools)
+    ? tools.captureCodeMirrorAnchor(noteEditor)
+    : null;
+  const activeSearchRatio = noteSearchCtrl?.getActiveRatio?.() ?? null;
+
+  if (preserveScroll) lockNoteCardHeightBriefly();
   EM_COMMON.renderAiText(renderEl, textEl.value);
   renderEl.style.display = "";
-  document.getElementById("note-editor-surface").style.display = "none";
+  if (editorSurface) editorSurface.style.display = "none";
   toggleBtn.textContent = "✏️ Modifier";
+
+  if (noteSearchCtrl?.getQuery?.()) {
+    noteSearchCtrl.refresh({ scroll: false, preserveIndex: true, preferredRatio: activeSearchRatio });
+  }
+  if (preserveScroll && anchor && tools) {
+    tools.applyScrollToPreview(renderEl, anchor);
+  } else if (!preserveScroll && renderEl) {
+    renderEl.scrollTop = 0;
+  }
 }
-function showNoteEdit() {
-  document.getElementById("note-render").style.display = "none";
-  document.getElementById("note-editor-surface").style.display = "";
-  document.getElementById("toggle-note-view-btn").textContent = "👁 Aperçu";
+function showNoteEdit({ preserveScroll = false } = {}) {
+  const renderEl = document.getElementById("note-render");
+  const editorSurface = document.getElementById("note-editor-surface");
+  const toggleBtn = document.getElementById("toggle-note-view-btn");
+  const tools = window.EM_NOTE_TOOLS;
+  const wasPreview = renderEl && renderEl.style.display !== "none";
+  const anchor = (preserveScroll && wasPreview && tools)
+    ? tools.capturePreviewAnchor(renderEl)
+    : null;
+  const activeSearchRatio = noteSearchCtrl?.getActiveRatio?.() ?? null;
+
+  if (preserveScroll) lockNoteCardHeightBriefly();
+  if (editorSurface) editorSurface.style.display = "";
+  renderEl.style.display = "none";
+  noteEditor?.view?.requestMeasure?.();
+  toggleBtn.textContent = "👁 Aperçu";
+
+  if (noteSearchCtrl?.getQuery?.()) {
+    noteSearchCtrl.refresh({ scroll: false, preserveIndex: true, preferredRatio: activeSearchRatio });
+  }
+  if (preserveScroll && anchor && tools) {
+    tools.applyScrollToEditor(noteEditor, anchor, { flash: true });
+  }
 }
 
 function syncNoteEditor(text) {
@@ -141,9 +189,10 @@ async function refreshNotesList(selectedName) {
   }
   if (!notes.length) {
     const isCloud = Boolean(window.EM_CLOUD?.isEnabled?.());
+    const itemLabel = activeCtx?.getItemLabel?.() || "ce cours";
     listEl.innerHTML = isCloud
-      ? `<div class="note-item-empty">Aucune note pour ce cours pour l'instant. Clique sur "＋ Nouvelle note" pour commencer (synchronisé avec le cloud).</div>`
-      : `<div class="note-item-empty">Aucune note pour ce cours pour l'instant. Clique sur "＋ Nouvelle note", ou dépose directement un fichier .md dans data/notes/${EM_COMMON.escapeHtml(getSubject().slug)}/${EM_COMMON.escapeHtml(getCourse().id)}/ pour qu'il apparaisse ici.</div>`;
+      ? `<div class="note-item-empty">Aucune note pour ${EM_COMMON.escapeHtml(itemLabel)} pour l'instant. Clique sur "＋ Nouvelle note" pour commencer (synchronisé avec le cloud).</div>`
+      : `<div class="note-item-empty">Aucune note pour ${EM_COMMON.escapeHtml(itemLabel)} pour l'instant. Clique sur "＋ Nouvelle note", ou dépose directement un fichier .md dans data/notes/${EM_COMMON.escapeHtml(getSubject().slug)}/${EM_COMMON.escapeHtml(getCourse().id)}/ pour qu'il apparaisse ici.</div>`;
   } else {
     listEl.innerHTML = notes.map((n) => `
       <div class="note-item ${n.name === selectedName ? "active" : ""}" data-note-name="${EM_COMMON.escapeHtml(n.name)}">
@@ -208,9 +257,28 @@ function initContentTab(ctx) {
     },
   });
 
+  noteSearchCtrl?.destroy?.();
+  noteSearchCtrl = window.EM_NOTE_TOOLS?.createNoteSearch?.({
+    inputEl: document.getElementById("note-search-input"),
+    countEl: document.getElementById("note-search-count"),
+    prevBtn: document.getElementById("note-search-prev-btn"),
+    nextBtn: document.getElementById("note-search-next-btn"),
+    clearBtn: document.getElementById("note-search-clear-btn"),
+    scopeEl: document.getElementById("note-editor"),
+    getMode: () => (document.getElementById("note-render")?.style.display !== "none" ? "preview" : "edit"),
+    getPreviewEl: () => document.getElementById("note-render"),
+    getEditor: () => noteEditor,
+    getRawText: () => document.getElementById("note-text")?.value || "",
+    isVisible: () => {
+      const editorEl = document.getElementById("note-editor");
+      return Boolean(editorEl && editorEl.style.display !== "none" && editorEl.offsetParent !== null);
+    },
+  }) || null;
+
   const toggleBtn = document.getElementById("toggle-note-view-btn");
   toggleBtn.addEventListener("click", () => {
-    if (document.getElementById("note-render").style.display !== "none") showNoteEdit(); else showNotePreview();
+    if (document.getElementById("note-render").style.display !== "none") showNoteEdit({ preserveScroll: true });
+    else showNotePreview({ preserveScroll: true });
   });
 
   const printNoteBtn = document.getElementById("print-note-btn");
@@ -236,8 +304,11 @@ function initContentTab(ctx) {
         subjectName: getSubject()?.name || "",
         courseTitle: getCourse()?.title || "",
         docTitle,
-        ensurePreview: () => showNotePreview(),
-        restoreEdit: wasEditing ? () => showNoteEdit() : null,
+        ensurePreview: () => {
+          showNotePreview({ preserveScroll: true });
+          window.EM_NOTE_TOOLS?.clearPreviewHighlights?.(renderEl);
+        },
+        restoreEdit: wasEditing ? () => showNoteEdit({ preserveScroll: true }) : null,
       });
     });
   }
@@ -348,6 +419,7 @@ function initContentTab(ctx) {
   document.getElementById("note-text").addEventListener("input", () => {
     clearTimeout(autosaveTimer);
     if (autosaveMeta) autosaveMeta.textContent = "Modifications non enregistrées (auto-save dans 15 s)…";
+    if (noteSearchCtrl?.getQuery?.()) noteSearchCtrl.refresh({ scroll: false, preserveIndex: true });
     autosaveTimer = setTimeout(() => doSaveNote().catch((err) => EM_COMMON.toast(`⚠️ ${err.message}`)), NOTE_AUTOSAVE_DELAY_MS);
   });
 
@@ -364,7 +436,7 @@ function initContentTab(ctx) {
     try {
       await doSaveNote();
       EM_COMMON.toast("Note enregistrée ✅");
-      if (document.getElementById("note-render").style.display === "none") showNotePreview();
+      if (document.getElementById("note-render").style.display === "none") showNotePreview({ preserveScroll: true });
     } catch (err) {
       EM_COMMON.toast(`⚠️ ${err.message}`);
     }
@@ -387,7 +459,7 @@ function initContentTab(ctx) {
     clearNoteFormatUndoFn?.();
     try {
       await doSaveNote();
-      if (document.getElementById("note-render").style.display !== "none") showNotePreview();
+      if (document.getElementById("note-render").style.display !== "none") showNotePreview({ preserveScroll: true });
       EM_COMMON.toast("Contenu original restauré ↩");
     } catch (err) {
       EM_COMMON.toast(`⚠️ ${err.message}`);
@@ -531,7 +603,7 @@ function initContentTab(ctx) {
   };
   reloadForCourse(getNavigationSeq(), { preferredNoteName: qsc("note") });
 
-  document.getElementById("attach-input").addEventListener("change", async (e) => {
+  document.getElementById("attach-input")?.addEventListener("change", async (e) => {
     const files = Array.from(e.target.files || []);
     if (!getProgress().content.attachments) getProgress().content.attachments = [];
     for (const f of files) getProgress().content.attachments.push(await fileInputToAttachment(f));
@@ -548,6 +620,8 @@ function initContentTab(ctx) {
     clearTimeout(autosaveTimer);
     autosaveTimer = null;
     clearNoteFormatUndoFn = null;
+    noteSearchCtrl?.destroy?.();
+    noteSearchCtrl = null;
     if (noteEditor) {
       noteEditor.destroy?.();
       noteEditor = null;

@@ -180,6 +180,60 @@
     { decorations: (p) => p.decorations }
   );
 
+  // ---------- Surlignage de recherche interne à la note (façon lecteur PDF) ----------
+  const setSearchHighlightsEffect = S.StateEffect.define();
+  const searchMarkDeco = V.Decoration.mark({ class: "cm-note-search-mark" });
+  const searchActiveMarkDeco = V.Decoration.mark({ class: "cm-note-search-mark is-active" });
+  const searchHighlightsField = S.StateField.define({
+    create: () => V.Decoration.none,
+    update(deco, tr) {
+      let next = deco.map(tr.changes);
+      for (const e of tr.effects) {
+        if (e.is(setSearchHighlightsEffect)) {
+          const { ranges, activeIndex } = e.value || {};
+          if (!Array.isArray(ranges) || !ranges.length) return V.Decoration.none;
+          const docLen = tr.state.doc.length;
+          const builder = new S.RangeSetBuilder();
+          const sorted = ranges
+            .map(([from, to], idx) => ({ from, to, idx }))
+            .filter((r) => r.from >= 0 && r.to > r.from && r.to <= docLen)
+            .sort((a, b) => a.from - b.from || a.to - b.to);
+          let lastEnd = 0;
+          for (const r of sorted) {
+            if (r.from < lastEnd) continue;
+            builder.add(r.from, r.to, r.idx === activeIndex ? searchActiveMarkDeco : searchMarkDeco);
+            lastEnd = r.to;
+          }
+          next = builder.finish();
+        }
+      }
+      return next;
+    },
+    provide: (f) => V.EditorView.decorations.from(f),
+  });
+
+  // ---------- Flash visuel discret lors du saut Aperçu -> Modifier ----------
+  const setAnchorFlashEffect = S.StateEffect.define();
+  const anchorFlashDeco = V.Decoration.line({ attributes: { class: "cm-anchor-flash" } });
+  const anchorFlashField = S.StateField.define({
+    create: () => V.Decoration.none,
+    update(deco, tr) {
+      let next = deco.map(tr.changes);
+      for (const e of tr.effects) {
+        if (e.is(setAnchorFlashEffect)) {
+          const lineNum = e.value;
+          if (!lineNum || lineNum < 1 || lineNum > tr.state.doc.lines) return V.Decoration.none;
+          const line = tr.state.doc.line(lineNum);
+          const builder = new S.RangeSetBuilder();
+          builder.add(line.from, line.from, anchorFlashDeco);
+          next = builder.finish();
+        }
+      }
+      return next;
+    },
+    provide: (f) => V.EditorView.decorations.from(f),
+  });
+
   class EnhancedMathEditor {
     constructor(container, options = {}) {
       this.container = container;
@@ -258,6 +312,8 @@
         V.EditorView.updateListener.of((update) => this.handleUpdate(update)),
         focusModeField,
         focusModePlugin,
+        searchHighlightsField,
+        anchorFlashField,
         V.EditorView.editable.of(!this.options.readOnly),
         S.EditorState.readOnly.of(!!this.options.readOnly),
       ];
@@ -771,9 +827,52 @@
       this.updateToc();
     }
 
+    setSearchHighlights(ranges, activeIndex = -1) {
+      if (!this.view) return;
+      this.view.dispatch({
+        effects: setSearchHighlightsEffect.of({ ranges: ranges || [], activeIndex }),
+      });
+    }
+
+    clearSearchHighlights() {
+      if (!this.view) return;
+      this.view.dispatch({
+        effects: setSearchHighlightsEffect.of({ ranges: [], activeIndex: -1 }),
+      });
+    }
+
+    scrollToRange(from, to) {
+      if (!this.view) return;
+      const docLen = this.view.state.doc.length;
+      const safeFrom = Math.max(0, Math.min(docLen, Number(from) || 0));
+      const safeTo = Math.max(safeFrom, Math.min(docLen, Number(to) || safeFrom));
+      try {
+        const scroller = this.view.scrollDOM;
+        const block = this.view.lineBlockAt(safeFrom);
+        const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+        const targetTop = block.top - Math.max(0, (scroller.clientHeight - block.height) / 2);
+        scroller.scrollTop = Math.max(0, Math.min(maxScroll, Math.round(targetTop)));
+      } catch (_) {
+        this.view.dispatch({
+          effects: V.EditorView.scrollIntoView(safeTo, { y: "center" }),
+        });
+      }
+    }
+
+    flashLine(lineNum) {
+      if (!this.view) return;
+      clearTimeout(this._flashTimer);
+      this.view.dispatch({ effects: setAnchorFlashEffect.of(lineNum) });
+      this._flashTimer = setTimeout(() => {
+        if (this.view) this.view.dispatch({ effects: setAnchorFlashEffect.of(null) });
+      }, 1100);
+    }
+
     destroy() {
       clearTimeout(this.changeTimer);
+      clearTimeout(this._flashTimer);
       this.changeTimer = null;
+      this._flashTimer = null;
       if (this._onDocClickForMenu) {
         document.removeEventListener("click", this._onDocClickForMenu);
         this._onDocClickForMenu = null;

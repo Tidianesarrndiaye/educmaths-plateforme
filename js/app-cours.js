@@ -341,11 +341,11 @@ function initRename() {
 function refreshNotesList(selectedName) {
   return EM_COURS_NOTES.refreshNotesList(selectedName);
 }
-function showNotePreview() {
-  return EM_COURS_NOTES.showNotePreview();
+function showNotePreview(opts) {
+  return EM_COURS_NOTES.showNotePreview(opts);
 }
-function showNoteEdit() {
-  return EM_COURS_NOTES.showNoteEdit();
+function showNoteEdit(opts) {
+  return EM_COURS_NOTES.showNoteEdit(opts);
 }
 function initContentTab() {
   return EM_COURS_NOTES.initContentTab({
@@ -458,20 +458,63 @@ function initResumeTab() {
   const textEl = document.getElementById("resume-text");
   const renderEl = document.getElementById("resume-render");
   const toggleBtn = document.getElementById("toggle-resume-view-btn");
+  let resumeSearchCtrl = null;
 
-  const showPreview = () => {
+  const showPreview = ({ preserveScroll = false } = {}) => {
+    const tools = window.EM_NOTE_TOOLS;
+    const wasEditing = textEl && textEl.style.display !== "none";
+    const anchor = (preserveScroll && wasEditing && tools)
+      ? tools.captureTextareaAnchor(textEl)
+      : null;
+    const activeSearchRatio = resumeSearchCtrl?.getActiveRatio?.() ?? null;
     EM_COMMON.renderAiText(renderEl, textEl.value);
     renderEl.style.display = "";
     textEl.style.display = "none";
     toggleBtn.textContent = "✏️ Modifier";
+    if (resumeSearchCtrl?.getQuery?.()) {
+      resumeSearchCtrl.refresh({ scroll: false, preserveIndex: true, preferredRatio: activeSearchRatio });
+    }
+    if (preserveScroll && anchor && tools) {
+      tools.applyScrollToPreview(renderEl, anchor);
+    }
   };
-  const showEdit = () => {
+  const showEdit = ({ preserveScroll = false } = {}) => {
+    const tools = window.EM_NOTE_TOOLS;
+    const wasPreview = renderEl && renderEl.style.display !== "none";
+    const anchor = (preserveScroll && wasPreview && tools)
+      ? tools.capturePreviewAnchor(renderEl)
+      : null;
+    const activeSearchRatio = resumeSearchCtrl?.getActiveRatio?.() ?? null;
     renderEl.style.display = "none";
     textEl.style.display = "";
     toggleBtn.textContent = "👁 Aperçu";
+    if (resumeSearchCtrl?.getQuery?.()) {
+      resumeSearchCtrl.refresh({ scroll: false, preserveIndex: true, preferredRatio: activeSearchRatio });
+    }
+    if (preserveScroll && anchor && tools) {
+      tools.applyScrollToTextarea(textEl, anchor);
+    }
   };
   toggleBtn.addEventListener("click", () => {
-    if (textEl.style.display === "none") showEdit(); else showPreview();
+    if (textEl.style.display === "none") showEdit({ preserveScroll: true });
+    else showPreview({ preserveScroll: true });
+  });
+
+  resumeSearchCtrl = window.EM_NOTE_TOOLS?.createNoteSearch?.({
+    inputEl: document.getElementById("resume-search-input"),
+    countEl: document.getElementById("resume-search-count"),
+    prevBtn: document.getElementById("resume-search-prev-btn"),
+    nextBtn: document.getElementById("resume-search-next-btn"),
+    clearBtn: document.getElementById("resume-search-clear-btn"),
+    scopeEl: document.getElementById("panel-resume"),
+    getMode: () => (renderEl?.style.display !== "none" ? "preview" : "edit"),
+    getPreviewEl: () => renderEl,
+    getTextarea: () => textEl,
+    getRawText: () => textEl?.value || "",
+    isVisible: () => Boolean(document.getElementById("panel-resume")?.classList.contains("active")),
+  }) || null;
+  textEl?.addEventListener("input", () => {
+    if (resumeSearchCtrl?.getQuery?.()) resumeSearchCtrl.refresh({ scroll: false, preserveIndex: true });
   });
 
   const printResumeBtn = document.getElementById("print-resume-btn");
@@ -696,6 +739,8 @@ function initResumeTab() {
     document.removeEventListener("visibilitychange", onResumeVisibilityChange);
     clearTimeout(autosaveTimer);
     autosaveTimer = null;
+    resumeSearchCtrl?.destroy?.();
+    resumeSearchCtrl = null;
   };
 
   return { flushPendingSave, reloadForCourse, destroy };
@@ -1364,6 +1409,7 @@ function initPrintHooks() {
         generatedAt: PROGRESS?.resume?.generatedAt || null,
         ensurePreview: () => {
           EM_COMMON.renderAiText(renderEl, raw);
+          window.EM_NOTE_TOOLS?.clearPreviewHighlights?.(renderEl);
           renderEl.style.display = "";
           textEl.style.display = "none";
         },
@@ -1393,8 +1439,11 @@ function initPrintHooks() {
         subjectName: SUBJECT?.name || "",
         courseTitle: COURSE?.title || "",
         docTitle,
-        ensurePreview: () => showNotePreview(),
-        restoreEdit: wasEditing ? () => showNoteEdit() : null,
+        ensurePreview: () => {
+          showNotePreview({ preserveScroll: true });
+          window.EM_NOTE_TOOLS?.clearPreviewHighlights?.(renderEl);
+        },
+        restoreEdit: wasEditing ? () => showNoteEdit({ preserveScroll: true }) : null,
       });
       if (session.ok) nativePrintCleanup = session.cleanup;
     }

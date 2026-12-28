@@ -1624,6 +1624,16 @@ function renderMarkdown(raw) {
   return html;
 }
 
+// Corrige avant rendu les commandes d'espacement suivies directement de ^ ou _
+// (ex. "20 \, ^\circ\text{C}" généré par certaines IA), qui provoquent l'erreur
+// KaTeX "Got group of unknown type: 'internal'".
+function sanitizeLatexForKatex(math) {
+  return String(math || "").replace(
+    /(\\\\|\\[,;:! ]|\\q?quad)(\s*)([_^])/g,
+    (full, cmd, _ws, op) => (cmd === "\\\\" ? full : `${cmd}{}${op}`)
+  );
+}
+
 // Convertit le HTML de `el` (déjà inséré via renderMarkdown) en maths rendues KaTeX.
 // Ne fait rien si KaTeX n'est pas chargé sur la page (ex: page sans réponse IA).
 function renderMath(el) {
@@ -1636,6 +1646,7 @@ function renderMath(el) {
         { left: "$", right: "$", display: false },
         { left: "\\(", right: "\\)", display: false },
       ],
+      preProcess: sanitizeLatexForKatex,
       throwOnError: false,
     });
   } catch (e) { /* formule mal formée : on laisse le texte brut */ }
@@ -1875,6 +1886,7 @@ const LATEX_INSTRUCTION =
   "d'une formule (ex. noms de fonctions Scilab comme zeros, toeplitz, linspace) DOIT être écrit avec \\text{...} (ex. \\text{zeros}) — n'invente jamais " +
   "de commande LaTeX comme \\zeros ou \\toeplitz. " +
   "Laisse les montants monétaires, unités simples et pourcentages courants en texte brut hors $...$ (ex. 981 €/t, 981 $/t, 90 %) — " +
+  "pour les degrés en LaTeX écris $20^\\circ\\text{C}$ (jamais $20 \\, ^\\circ\\text{C}$), " +
   "ne mets jamais de commande mathématique (comme \\in, \\alpha, \\to) à l'intérieur de \\text{...} et ne confonds jamais € avec \\in.";
 
 const READER_FORMAT_INSTRUCTION =
@@ -2359,7 +2371,7 @@ if (typeof document !== "undefined" && typeof document.addEventListener === "fun
 window.EM_COMMON = {
   renderSidebar, ensureSidebar, isPlainPrimaryClick,
   openNewSemesterModal, openProfileWizardModal, renderArchiveBanner,
-  toast, fmtDate, escapeHtml, slugify, toggleTheme, renderMarkdown, renderMath, renderAiText,
+  toast, fmtDate, escapeHtml, slugify, toggleTheme, renderMarkdown, sanitizeLatexForKatex, renderMath, renderAiText,
   LATEX_INSTRUCTION, READER_FORMAT_INSTRUCTION, DIAGRAM_INSTRUCTION, DIAGRAM_FORMAT_INSTRUCTION, firstUnusedColor,
   activateTab, initTabs,
   fileKindFromExt, fetchLibraryFileBlock, resolveLibraryOpenUrl, openLibraryFile, buildReaderUrlForR2Key, openInNewTabOrReader, subjectInitials, courseBadge, setFavicon, resetFavicon,

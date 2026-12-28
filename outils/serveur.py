@@ -594,9 +594,27 @@ def _resolve_course_folder_and_title(slug, course_id, state=None):
     state = state if state is not None else load_state()
     subject, lib_dir, folder = resolve_subject_folder_with_dir(state, slug)
     course = next((c for c in subject.get("courses", []) if c.get("id") == course_id), None)
-    if course and course.get("sourceFolder"):
-        folder = _safe_segment(course["sourceFolder"])
-    course_title = _slugify_note_title(course.get("title") if course else course_id)
+    if course:
+        if course.get("sourceFolder"):
+            folder = _safe_segment(course["sourceFolder"])
+        course_title = _slugify_note_title(course.get("title") or course_id)
+        return lib_dir, folder, course_title
+
+    # Support des notes multiples rattachées aux TD/TP, Examens et Compléments (td::id, exam::id, complement::id)
+    for prefix, list_key, fallback_label in (
+        ("td::", "tdItems", "TD"),
+        ("exam::", "examItems", "Examen"),
+        ("complement::", "complementItems", "Complement"),
+    ):
+        if isinstance(course_id, str) and course_id.startswith(prefix):
+            item_id = course_id[len(prefix):]
+            items = subject.get(list_key) or []
+            item = next((it for it in items if str(it.get("id")) == str(item_id)), None)
+            if item and item.get("title"):
+                return lib_dir, folder, _slugify_note_title(item["title"])
+            return lib_dir, folder, _slugify_note_title(f"{fallback_label} {item_id}")
+
+    course_title = _slugify_note_title(course_id)
     return lib_dir, folder, course_title
 
 

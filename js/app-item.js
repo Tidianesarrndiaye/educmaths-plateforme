@@ -79,23 +79,26 @@
     return "tdItems";
   }
 
-  const NOTE_AUTOSAVE_DELAY_MS = 15000;
-
   let SLUG = "";
   let TYPE = "td";
   let ITEM_ID = "";
   let SUBJECT = null;
   let ITEM = null;
   let NOTE_RECORD = null;
-  let NOTE_EDITOR = null;
-  let NOTE_AUTOSAVE_TIMER = null;
-  let NOTE_DIRTY = false;
-  let LAST_SAVED_NOTE = "";
-  let IS_PREVIEW = false;
+  let CONTENT_CTRL = null;
+  let TRANSCRIPTION_CTRL = null;
   let ITEM_SESSION = null;
   let ITEM_SESSIONS_UI = null;
   let ITEM_CLEARED_DISPLAY = new Set();
   let MOUNT_SEQ = 0;
+
+  function itemCourseId() {
+    return `${TYPE}::${ITEM_ID}`;
+  }
+
+  function itemAsCourseObject() {
+    return { id: itemCourseId(), title: ITEM?.title || ITEM_ID };
+  }
 
   function itemContextKey() {
     return `item::${SLUG}::${TYPE}::${ITEM_ID}`;
@@ -523,156 +526,92 @@
     });
   }
 
-  function syncInputFromEditor() {
-    const noteInput = document.getElementById("item-note-input");
-    if (!noteInput || !NOTE_EDITOR) return;
-    const content = NOTE_EDITOR.getContent();
-    if (noteInput.value !== content) noteInput.value = content;
-  }
-
-  function showNotePreview() {
-    const noteInput = document.getElementById("item-note-input");
-    const notePreview = document.getElementById("item-note-preview");
-    const editorSurface = document.getElementById("item-note-editor-surface");
-    const toggleBtn = document.getElementById("item-note-toggle-btn");
-    if (!notePreview) return;
-    syncInputFromEditor();
-    const content = (noteInput?.value || "") || "*Aucune note.*";
-    if (typeof EM_COMMON.renderAiText === "function") {
-      EM_COMMON.renderAiText(notePreview, content);
-    } else {
-      notePreview.innerHTML = EM_COMMON.renderMarkdown(content);
-      if (EM_COMMON.renderMath) EM_COMMON.renderMath(notePreview);
-    }
-    notePreview.style.display = "";
-    if (editorSurface) editorSurface.style.display = "none";
-    if (noteInput && !NOTE_EDITOR) noteInput.hidden = true;
-    if (toggleBtn) toggleBtn.textContent = "✏️ Modifier";
-    IS_PREVIEW = true;
-  }
-
-  function showNoteEdit() {
-    const noteInput = document.getElementById("item-note-input");
-    const notePreview = document.getElementById("item-note-preview");
-    const editorSurface = document.getElementById("item-note-editor-surface");
-    const toggleBtn = document.getElementById("item-note-toggle-btn");
-    if (notePreview) notePreview.style.display = "none";
-    if (NOTE_EDITOR) {
-      if (editorSurface) editorSurface.style.display = "";
-      if (noteInput) {
-        noteInput.hidden = true;
-        noteInput.setAttribute("aria-hidden", "true");
+  async function migrateLegacySingleNote() {
+    const legacyText = String(NOTE_RECORD?.notes || "");
+    if (!legacyText.trim() || NOTE_RECORD?.notesMigrated) return;
+    if (!window.EM_DB?.listCourseNotes || !window.EM_DB?.saveCourseNote) return;
+    try {
+      const existing = await EM_DB.listCourseNotes(SLUG, itemCourseId());
+      if (Array.isArray(existing) && existing.length === 0) {
+        await EM_DB.saveCourseNote(SLUG, itemCourseId(), null, "Note principale", legacyText);
       }
-    } else if (noteInput) {
-      noteInput.hidden = false;
-      noteInput.removeAttribute("aria-hidden");
-    }
-    if (toggleBtn) toggleBtn.textContent = "👁 Aperçu";
-    IS_PREVIEW = false;
-  }
-
-  function scheduleNoteAutosave() {
-    NOTE_DIRTY = true;
-    clearTimeout(NOTE_AUTOSAVE_TIMER);
-    const status = document.getElementById("item-note-status");
-    if (status) status.textContent = "Modifications non enregistrées (auto-save dans 15 s)…";
-    const targetKey = progressKey(SLUG, TYPE, ITEM_ID);
-    NOTE_AUTOSAVE_TIMER = setTimeout(() => {
-      if (progressKey(SLUG, TYPE, ITEM_ID) !== targetKey) return;
-      saveNoteState().catch((err) => EM_COMMON.toast?.(`⚠️ ${err?.message || "Erreur d'enregistrement."}`));
-    }, NOTE_AUTOSAVE_DELAY_MS);
-  }
-
-  function flushPendingNoteSave() {
-    syncInputFromEditor();
-    const noteInput = document.getElementById("item-note-input");
-    const currentText = noteInput ? noteInput.value : LAST_SAVED_NOTE;
-    if (!NOTE_DIRTY && !NOTE_AUTOSAVE_TIMER && currentText === LAST_SAVED_NOTE) {
-      return Promise.resolve();
-    }
-    clearTimeout(NOTE_AUTOSAVE_TIMER);
-    NOTE_AUTOSAVE_TIMER = null;
-    return saveNoteState().catch(() => {});
-  }
-
-  function onItemPageLeave() {
-    flushPendingNoteSave();
-  }
-
-  function onItemVisibilityChange() {
-    if (document.visibilityState === "hidden") onItemPageLeave();
-  }
-
-  function destroyNoteEditor() {
-    window.removeEventListener("pagehide", onItemPageLeave);
-    window.removeEventListener("beforeunload", onItemPageLeave);
-    document.removeEventListener("visibilitychange", onItemVisibilityChange);
-    clearTimeout(NOTE_AUTOSAVE_TIMER);
-    NOTE_AUTOSAVE_TIMER = null;
-    if (NOTE_EDITOR) {
-      NOTE_EDITOR.destroy?.();
-      NOTE_EDITOR = null;
+      NOTE_RECORD = {
+        ...(NOTE_RECORD || {}),
+        key: progressKey(SLUG, TYPE, ITEM_ID),
+        slug: SLUG,
+        courseId: itemCourseId(),
+        notesMigrated: true,
+        updatedAt: new Date().toISOString(),
+      };
+      await EM_DB.DB.put("progress", NOTE_RECORD).catch(() => {});
+    } catch (_) {
+      // Serveur local hors ligne : on retentera au prochain chargement
     }
   }
 
-  function initNoteEditor(initialContent) {
-    destroyNoteEditor();
-    LAST_SAVED_NOTE = initialContent || "";
-    NOTE_DIRTY = false;
-    const editorSurface = document.getElementById("item-note-editor-surface");
-    const noteInput = document.getElementById("item-note-input");
-    if (noteInput) noteInput.value = initialContent || "";
-    if (!editorSurface || typeof window.EnhancedMathEditor !== "function") {
-      if (noteInput) {
-        noteInput.hidden = false;
-        noteInput.removeAttribute("aria-hidden");
+  async function collectItemNotesContext() {
+    const cid = itemCourseId();
+    try {
+      const list = await EM_DB.listCourseNotes(SLUG, cid);
+      if (Array.isArray(list) && list.length) {
+        const parts = [];
+        for (const n of list) {
+          const full = await EM_DB.readCourseNote(SLUG, cid, n.name).catch(() => null);
+          if (full?.text?.trim()) {
+            parts.push(`### ${full.title || n.title || "Note"}\n${full.text.trim()}`);
+          }
+        }
+        if (parts.length) return parts.join("\n\n").slice(0, 8000);
       }
-      showNoteEdit();
-      window.addEventListener("pagehide", onItemPageLeave);
-      window.addEventListener("beforeunload", onItemPageLeave);
-      document.addEventListener("visibilitychange", onItemVisibilityChange);
-      return;
+    } catch (_) {
+      // Repli sur la note active / héritée
     }
-    const uploadCourseId = `${TYPE}_${ITEM_ID}`;
-    NOTE_EDITOR = new window.EnhancedMathEditor(editorSurface, {
-      placeholder: "Rédige tes notes, pistes de résolution, questions ou points clés…",
-      initialContent: initialContent || "",
-      onUploadImage: typeof window.EM_DB?.uploadCourseNoteImage === "function"
-        ? (file) => window.EM_DB.uploadCourseNoteImage(SLUG, uploadCourseId, file)
-        : null,
-      onChange: (content) => {
-        if (noteInput && noteInput.value === content) return;
-        if (noteInput) noteInput.value = content;
-        scheduleNoteAutosave();
+    const activeText = (document.getElementById("note-text")?.value || "").trim();
+    if (activeText) return activeText.slice(0, 8000);
+    return String(NOTE_RECORD?.notes || "").trim().slice(0, 8000);
+  }
+
+  function initItemNotesAndDictation() {
+    TRANSCRIPTION_CTRL?.destroy?.();
+    CONTENT_CTRL?.destroy?.();
+    TRANSCRIPTION_CTRL = null;
+    CONTENT_CTRL = null;
+
+    if (!window.EM_COURS_NOTES?.initContentTab) return;
+    const itemLabel = TYPE === "exam" ? "cet examen"
+      : (TYPE === "complement" ? "ce complément" : "ce TD/TP");
+
+    CONTENT_CTRL = EM_COURS_NOTES.initContentTab({
+      getSubject: () => SUBJECT,
+      getCourse: () => itemAsCourseObject(),
+      getSlug: () => SLUG,
+      getCourseId: () => itemCourseId(),
+      getProgress: () => NOTE_RECORD || { key: progressKey(SLUG, TYPE, ITEM_ID), slug: SLUG, courseId: itemCourseId(), content: { attachments: [] } },
+      getNavigationSeq: () => MOUNT_SEQ,
+      getItemLabel: () => itemLabel,
+      qsc: (name) => qs(name) || null,
+      openViewerForAttachment: () => {},
+      base64ToBlobUrl: () => "",
+      fileInputToAttachment: async () => null,
+      formatTranscriptWithAI: (rawText, options = {}) => {
+        const { excludeNoteName = EM_COURS_NOTES.getCurrentNoteName(), ...rest } = options;
+        return EM_COURS_DICTATION_FORMAT.formatTranscriptWithAI(rawText, {
+          ...rest,
+          subject: SUBJECT,
+          course: itemAsCourseObject(),
+          excludeNoteName,
+        });
+      },
+      formatAiUsageSuffix: (m) => EM_COURS_DICTATION_FORMAT.formatAiUsageSuffix(m),
+      initTranscription: (dictCtx) => {
+        if (!window.EM_COURS_DICTATION?.initTranscription) return;
+        TRANSCRIPTION_CTRL = EM_COURS_DICTATION.initTranscription({
+          getSubject: () => SUBJECT,
+          getCourse: () => itemAsCourseObject(),
+          ...dictCtx,
+        });
       },
     });
-    showNoteEdit();
-    window.addEventListener("pagehide", onItemPageLeave);
-    window.addEventListener("beforeunload", onItemPageLeave);
-    document.addEventListener("visibilitychange", onItemVisibilityChange);
-  }
-
-  async function saveNoteState() {
-    clearTimeout(NOTE_AUTOSAVE_TIMER);
-    NOTE_AUTOSAVE_TIMER = null;
-    syncInputFromEditor();
-    const key = progressKey(SLUG, TYPE, ITEM_ID);
-    const input = document.getElementById("item-note-input");
-    const status = document.getElementById("item-note-status");
-    const text = input ? input.value : "";
-    const next = {
-      ...(NOTE_RECORD || {}),
-      key,
-      slug: SLUG,
-      courseId: `${TYPE}::${ITEM_ID}`,
-      notes: text,
-      updatedAt: new Date().toISOString(),
-    };
-    await EM_DB.DB.put("progress", next);
-    NOTE_RECORD = next;
-    LAST_SAVED_NOTE = text;
-    NOTE_DIRTY = false;
-    if (status) status.textContent = `Enregistré à ${new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })} ✅`;
   }
 
   function renderAiMessages() {
@@ -798,8 +737,7 @@
     const sendBtn = document.getElementById("item-ai-send-btn");
     const input = document.getElementById("item-ai-input");
     const incNotes = document.getElementById("item-ai-include-notes")?.checked;
-    if (incNotes) syncInputFromEditor();
-    const notesText = incNotes ? (document.getElementById("item-note-input")?.value || "").trim() : "";
+    const notesText = incNotes ? await collectItemNotesContext() : "";
 
     if (!ITEM_SESSION.messages.length || ITEM_SESSION.title === itemContextLabel() || ITEM_SESSION.title === "Nouvelle discussion") {
       ITEM_SESSION.title = window.EM_CONTEXT_CHAT?.autoTitleFromText
@@ -906,6 +844,12 @@
         fresh[key] = (fresh[key] || []).filter((it) => String(it.id) !== String(ITEM_ID));
         await EM_DB.saveSubject(fresh);
         await EM_DB.DB.delete("progress", progressKey(SLUG, TYPE, ITEM_ID)).catch(() => {});
+        // Supprime aussi les notes multiples associées à cet élément
+        if (window.EM_DB?.listCourseNotes && window.EM_DB?.deleteCourseNote) {
+          const cid = itemCourseId();
+          const notes = await EM_DB.listCourseNotes(SLUG, cid).catch(() => []);
+          for (const n of notes || []) await EM_DB.deleteCourseNote(SLUG, cid, n.name).catch(() => {});
+        }
         // Supprime aussi les fichiers cloud rattachés
         if (window.EM_CLOUD?.isEnabled?.() && window.EM_CLOUD_FILES?.deleteCourseFile) {
           for (const bucket of ["primary", "correction"]) {
@@ -916,27 +860,6 @@
         EM_COMMON.toast("Supprimé 🗑");
         location.href = `matiere.html?slug=${encodeURIComponent(SLUG)}&tab=${meta().sectionTab}`;
       };
-    }
-
-    const noteInput = document.getElementById("item-note-input");
-    const toggleBtn = document.getElementById("item-note-toggle-btn");
-    const saveBtn = document.getElementById("item-note-save-btn");
-    if (noteInput) {
-      noteInput.oninput = () => scheduleNoteAutosave();
-    }
-    if (toggleBtn) {
-      toggleBtn.onclick = () => {
-        if (IS_PREVIEW) showNoteEdit();
-        else showNotePreview();
-      };
-    }
-    if (saveBtn) {
-      saveBtn.onclick = () => saveNoteState()
-        .then(() => {
-          EM_COMMON.toast("Notes enregistrées ✅");
-          if (!IS_PREVIEW) showNotePreview();
-        })
-        .catch((err) => EM_COMMON.toast(`⚠️ ${err?.message || "Erreur d'enregistrement."}`));
     }
 
     const sendBtn = document.getElementById("item-ai-send-btn");
@@ -1026,7 +949,9 @@
 
     NOTE_RECORD = await EM_DB.DB.get("progress", progressKey(SLUG, TYPE, ITEM_ID)).catch(() => null);
     if (seq !== MOUNT_SEQ) return;
-    initNoteEditor(NOTE_RECORD?.notes || "");
+    await migrateLegacySingleNote();
+    if (seq !== MOUNT_SEQ) return;
+    initItemNotesAndDictation();
     ITEM_CLEARED_DISPLAY.clear();
     await loadItemSessions();
     if (seq !== MOUNT_SEQ) return;
@@ -1040,14 +965,18 @@
   }
 
   async function beforeLeave() {
-    await flushPendingNoteSave();
+    await CONTENT_CTRL?.flushPendingNoteSave?.();
+    TRANSCRIPTION_CTRL?.onBeforeCourseLeave?.();
     return true;
   }
 
   function unmount() {
     MOUNT_SEQ++;
-    flushPendingNoteSave();
-    destroyNoteEditor();
+    CONTENT_CTRL?.flushPendingNoteSave?.();
+    TRANSCRIPTION_CTRL?.destroy?.();
+    CONTENT_CTRL?.destroy?.();
+    TRANSCRIPTION_CTRL = null;
+    CONTENT_CTRL = null;
     ITEM_SESSIONS_UI?.destroy?.();
     ITEM_SESSIONS_UI = null;
     ITEM_SESSION = null;
