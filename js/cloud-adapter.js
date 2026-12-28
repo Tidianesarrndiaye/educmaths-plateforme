@@ -856,7 +856,7 @@
     return _authWaitPromise;
   }
 
-  function showLoginOverlay() {
+  function showLoginOverlay({ mode: initialMode = "login", dismissible = false } = {}) {
     return new Promise((resolve) => {
       const existing = document.getElementById("em-cloud-login-overlay");
       if (existing) existing.remove();
@@ -878,7 +878,8 @@
       ].join(";");
 
       overlay.innerHTML = `
-        <form id="em-cloud-login-form" style="width:100%;max-width:400px;background:#111827;color:#f9fafb;border:1px solid #374151;border-radius:16px;padding:28px;box-shadow:0 24px 60px rgba(0,0,0,0.45);font-family:inherit;">
+        <form id="em-cloud-login-form" style="position:relative;width:100%;max-width:400px;background:#111827;color:#f9fafb;border:1px solid #374151;border-radius:16px;padding:28px;box-shadow:0 24px 60px rgba(0,0,0,0.45);font-family:inherit;">
+          ${dismissible ? '<button type="button" id="em-cloud-login-close" aria-label="Fermer" style="position:absolute;top:14px;right:14px;width:30px;height:30px;border-radius:8px;border:1px solid #374151;background:#1f2937;color:#d1d5db;cursor:pointer;font-size:14px;line-height:1;">✕</button>' : ""}
           <h2 style="margin:0 0 6px;font-size:20px;">EducMaths Cloud</h2>
           <p id="em-cloud-auth-subtitle" style="margin:0 0 14px;font-size:13px;color:#9ca3af;">Connecte-toi ou crée un compte pour accéder à ton espace (500 Mo inclus).</p>
           <div style="display:flex;gap:6px;margin-bottom:16px;background:#1f2937;padding:4px;border-radius:10px;">
@@ -921,7 +922,7 @@
         });
       }
 
-      let mode = "login";
+      let mode = initialMode === "signup" ? "signup" : "login";
       const setMode = (next) => {
         mode = next;
         errBox.style.display = "none";
@@ -934,8 +935,33 @@
         passInput.setAttribute("autocomplete", isLogin ? "current-password" : "new-password");
         btn.textContent = isLogin ? "Se connecter" : "Créer mon compte";
       };
+      const onKeyDown = (e) => {
+        if (dismissible && e.key === "Escape") {
+          cleanup();
+          resolve(null);
+        }
+      };
+      const cleanup = () => {
+        document.removeEventListener("keydown", onKeyDown);
+        overlay.remove();
+      };
+      if (dismissible) {
+        const closeBtn = overlay.querySelector("#em-cloud-login-close");
+        closeBtn?.addEventListener("click", () => {
+          cleanup();
+          resolve(null);
+        });
+        overlay.addEventListener("click", (e) => {
+          if (e.target === overlay) {
+            cleanup();
+            resolve(null);
+          }
+        });
+        document.addEventListener("keydown", onKeyDown);
+      }
       tabLogin.addEventListener("click", () => setMode("login"));
       tabSignup.addEventListener("click", () => setMode("signup"));
+      setMode(mode);
 
       emailInput.focus();
 
@@ -948,12 +974,12 @@
         try {
           if (mode === "login") {
             const session = await signInWithPassword(emailInput.value, passInput.value);
-            overlay.remove();
+            cleanup();
             resolve(session);
           } else {
             const result = await signUpWithPassword(emailInput.value, passInput.value);
             if (result.session) {
-              overlay.remove();
+              cleanup();
               resolve(result.session);
             } else {
               infoBox.textContent = "Compte créé ✅ Vérifie ta boîte email pour confirmer ton adresse, puis connecte-toi.";
@@ -972,6 +998,11 @@
     });
   }
 
+  function openAuthModal({ mode = "login", dismissible = true } = {}) {
+    if (typeof document === "undefined" || !document.body) return Promise.resolve(null);
+    return showLoginOverlay({ mode, dismissible });
+  }
+
   root.EM_CLOUD = {
     STORE_KEY_PATHS,
     detectConfig,
@@ -979,6 +1010,7 @@
     getSession,
     getUser,
     ensureAuthenticated,
+    openAuthModal,
     signInWithPassword,
     signUpWithPassword,
     signOut,

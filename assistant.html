@@ -26,42 +26,47 @@
     </div>
 
     <div class="two-col assistant-layout">
-      <div class="chat-col">
-        <div id="assistant-sessions-mount"></div>
+      <div class="chat-col card assistant-chat-shell">
+        <div id="assistant-sessions-mount" class="assistant-shell-sessions"></div>
         <div class="chat-window" id="chat-window"></div>
-        <div id="assistant-closed-notice" class="context-chat-closed-notice" style="margin:0 0 10px;" hidden>
-          <div class="context-chat-closed-notice-text">
-            🔒 <strong>Session terminée</strong> : Cette discussion est en consultation seule.
-          </div>
-          <button type="button" class="context-chat-btn-resume" id="assistant-new-from-closed">+ Nouvelle discussion</button>
-        </div>
-        <div class="ai-suggestions" id="ai-suggestions">
-          <div class="ai-suggestions-head">
-            <button type="button" class="ai-suggestions-toggle" id="ai-suggestions-toggle" aria-expanded="false" aria-controls="ai-suggestion-list" title="Déplier les suggestions">▸ Suggestions</button>
-            <button type="button" class="btn sm ghost" id="regenerate-suggestions-btn">↻ Affiner</button>
-          </div>
-          <div class="ai-suggestion-list" id="ai-suggestion-list" hidden></div>
-        </div>
-        <div class="assistant-composer">
-          <div id="assistant-pending-attachments" class="chat-attachments-bar" hidden></div>
-          <textarea id="chat-input" rows="2" placeholder="Pose ta question de cours… (Ctrl+V pour coller une image)"></textarea>
-          <div class="assistant-composer-bar">
-            <div class="assistant-composer-left">
-              <button type="button" class="composer-icon-btn" id="assistant-attach-btn" aria-label="Joindre une image ou un PDF" title="Joindre une image ou un PDF">＋</button>
-              <input type="file" id="assistant-attach-input" accept="image/*,.pdf" multiple style="display:none;" />
-              <select id="assistant-dict-lang" class="composer-lang-select" aria-label="Langue de la dictée" title="Langue de la dictée">
-                <option value="fr-FR">FR</option>
-                <option value="en-US">EN</option>
-                <option value="ar-SA">AR</option>
-              </select>
+        <div class="assistant-dock">
+          <div id="assistant-closed-notice" class="context-chat-closed-notice" style="margin:0 0 8px;" hidden>
+            <div class="context-chat-closed-notice-text">
+              🔒 <strong>Session terminée</strong> : Cette discussion est en consultation seule.
             </div>
-            <div class="assistant-composer-right">
-              <button type="button" class="composer-icon-btn" id="assistant-mic-btn" aria-label="Activer la dictée vocale" title="Dicter (navigateur)" aria-pressed="false">🎙</button>
-              <button type="button" class="composer-send-btn" id="send-btn" aria-label="Envoyer" title="Envoyer (Entrée)">➔</button>
+            <button type="button" class="context-chat-btn-resume" id="assistant-new-from-closed">+ Nouvelle discussion</button>
+          </div>
+          <div class="context-chat-suggestions assistant-dock-suggestions is-collapsed" id="ai-suggestions">
+            <div class="context-chat-suggestions-head">
+              <div class="context-chat-suggestions-title">
+                <button type="button" class="context-chat-suggestions-toggle ai-suggestions-toggle" id="ai-suggestions-toggle" aria-expanded="false" aria-controls="ai-suggestion-list" title="Déplier les suggestions">▸</button>
+                <span>Suggestions</span>
+              </div>
+              <button type="button" id="regenerate-suggestions-btn" title="Affiner les suggestions avec l'IA">↻ Affiner</button>
+            </div>
+            <div class="ai-suggestion-list context-chat-suggestion-list" id="ai-suggestion-list" hidden></div>
+          </div>
+          <div class="assistant-composer">
+            <div id="assistant-pending-attachments" class="chat-attachments-bar" hidden></div>
+            <textarea id="chat-input" rows="1" placeholder="Pose ta question de cours… (Ctrl+V pour coller une image)"></textarea>
+            <div class="assistant-composer-bar">
+              <div class="assistant-composer-left">
+                <button type="button" class="composer-icon-btn" id="assistant-attach-btn" aria-label="Joindre une image ou un PDF" title="Joindre une image ou un PDF">＋</button>
+                <input type="file" id="assistant-attach-input" accept="image/*,.pdf" multiple style="display:none;" />
+                <select id="assistant-dict-lang" class="composer-lang-select" aria-label="Langue de la dictée" title="Langue de la dictée">
+                  <option value="fr-FR">FR</option>
+                  <option value="en-US">EN</option>
+                  <option value="ar-SA">AR</option>
+                </select>
+              </div>
+              <div class="assistant-composer-right">
+                <button type="button" class="composer-icon-btn" id="assistant-mic-btn" aria-label="Activer la dictée vocale" title="Dicter (navigateur)" aria-pressed="false">🎙</button>
+                <button type="button" class="composer-send-btn" id="send-btn" aria-label="Envoyer" title="Envoyer (Entrée)">➔</button>
+              </div>
             </div>
           </div>
+          <div id="assistant-voice-status" class="assistant-voice-status" role="status"></div>
         </div>
-        <div id="assistant-voice-status" class="assistant-voice-status" role="status"></div>
       </div>
       <div class="card ctx-card">
         <div class="ctx-card-head">

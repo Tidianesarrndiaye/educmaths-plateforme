@@ -1571,12 +1571,14 @@ async function mount() {
   renderSuggestions(Array.isArray(initialSuggestions) ? initialSuggestions : []);
   if (!initialSuggestions.length) regenerateAssistantSuggestions();
 
+  const suggestionsBox = document.getElementById("ai-suggestions");
   const suggestionsToggle = document.getElementById("ai-suggestions-toggle");
   const suggestionsList = document.getElementById("ai-suggestion-list");
   const setSuggestionsExpanded = (expanded) => {
     suggestionsList.hidden = !expanded;
+    suggestionsBox?.classList.toggle("is-collapsed", !expanded);
     suggestionsToggle.setAttribute("aria-expanded", String(expanded));
-    suggestionsToggle.textContent = `${expanded ? "▾" : "▸"} Suggestions`;
+    suggestionsToggle.textContent = expanded ? "▾" : "▸";
     suggestionsToggle.title = expanded ? "Replier les suggestions" : "Déplier les suggestions";
   };
   setSuggestionsExpanded(localStorage.getItem("em_assistant_suggestions_expanded") === "1");

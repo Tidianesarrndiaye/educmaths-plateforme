@@ -160,6 +160,15 @@
                 </div>
               </div>
 
+              <div class="note-search-bar" id="note-search-bar" role="search" aria-label="Rechercher dans la note">
+                <svg class="note-search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+                <input type="search" id="note-search-input" class="note-search-input" placeholder="Rechercher dans cette note… (Ctrl+F)" aria-label="Rechercher dans cette note" autocomplete="off" />
+                <span class="note-search-count" id="note-search-count" aria-live="polite" hidden></span>
+                <button type="button" class="note-search-nav-btn" id="note-search-prev-btn" title="Occurrence précédente (Maj+Entrée)" aria-label="Occurrence précédente" disabled hidden>▲</button>
+                <button type="button" class="note-search-nav-btn" id="note-search-next-btn" title="Occurrence suivante (Entrée)" aria-label="Occurrence suivante" disabled hidden>▼</button>
+                <button type="button" class="note-search-clear-btn" id="note-search-clear-btn" title="Effacer la recherche (Échap)" aria-label="Effacer la recherche" hidden>×</button>
+              </div>
+
               <div id="note-print-header" class="print-doc-header" aria-hidden="true"></div>
               <div id="note-render" class="markdown-body scrollable-reader" style="display:none; margin-top:12px;"></div>
               <div id="note-editor-surface" style="margin-top:12px;"></div>
@@ -202,6 +211,14 @@
           <button class="btn primary sm" id="gen-resume-btn">🤖 Générer / régénérer avec l'IA</button>
         </div>
         <div id="resume-meta" style="font-size:12px; color:var(--muted); margin:6px 0;"></div>
+        <div class="note-search-bar" id="resume-search-bar" role="search" aria-label="Rechercher dans le résumé">
+          <svg class="note-search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input type="search" id="resume-search-input" class="note-search-input" placeholder="Rechercher dans le résumé… (Ctrl+F)" aria-label="Rechercher dans le résumé" autocomplete="off" />
+          <span class="note-search-count" id="resume-search-count" aria-live="polite" hidden></span>
+          <button type="button" class="note-search-nav-btn" id="resume-search-prev-btn" title="Occurrence précédente (Maj+Entrée)" aria-label="Occurrence précédente" disabled hidden>▲</button>
+          <button type="button" class="note-search-nav-btn" id="resume-search-next-btn" title="Occurrence suivante (Entrée)" aria-label="Occurrence suivante" disabled hidden>▼</button>
+          <button type="button" class="note-search-clear-btn" id="resume-search-clear-btn" title="Effacer la recherche (Échap)" aria-label="Effacer la recherche" hidden>×</button>
+        </div>
         <div id="resume-print-header" class="print-doc-header" aria-hidden="true"></div>
         <div id="resume-render" class="markdown-body scrollable-reader scrollable-reader-lg" style="display:none;"></div>
         <textarea id="resume-text" class="scrollable-editor-lg" placeholder="Le résumé généré apparaîtra ici (modifiable). Formules en LaTeX entre $...$ (inline) ou $$...$$ (bloc)."></textarea>
@@ -428,6 +445,7 @@
 <script src="js/flashcards.js"></script>
 <script src="js/dictation-transcript.js"></script>
 <script src="js/export-doc.js"></script>
+<script src="js/note-tools.js"></script>
 <script src="js/cours-dictation-format.js"></script>
 <script src="js/cours-dictation-engines.js"></script>
 <script src="js/cours-dictation.js"></script>
