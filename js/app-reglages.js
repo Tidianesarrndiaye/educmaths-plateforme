@@ -5,6 +5,8 @@
 (function () {
 let MOUNT_SEQ = 0;
 
+let serverStatusCleanup = null;
+
 function updateProviderFieldsVisibility() {
   const provider = document.getElementById("s-provider")?.value;
   if (!provider) return;
@@ -100,6 +102,7 @@ async function renderSemestersListUI() {
         </div>
         <div class="workspace-item-actions">
           ${!isActive ? `<button type="button" class="btn sm primary" data-sem-activate="${EM_COMMON.escapeHtml(sem.id)}">Activer</button>` : ""}
+          <button type="button" class="btn sm" data-sem-export-zip="${EM_COMMON.escapeHtml(sem.id)}" title="Télécharger une archive .zip organisée (cours, TD/TP, examens, notes et résumés)">📦 .zip</button>
           <button type="button" class="btn sm" data-sem-archive="${EM_COMMON.escapeHtml(sem.id)}" data-sem-next-archived="${!sem.archived}">${sem.archived ? "Désarchiver" : "Archiver"}</button>
           ${semesters.length > 1 ? `<button type="button" class="btn sm danger" data-sem-delete="${EM_COMMON.escapeHtml(sem.id)}">Supprimer</button>` : ""}
         </div>
@@ -118,13 +121,49 @@ async function renderSemestersListUI() {
       }
     });
   });
+  box.querySelectorAll("[data-sem-export-zip]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!window.EM_ARCHIVE?.exportSemesterArchive) {
+        EM_COMMON.toast("⚠️ Module d’archive indisponible.");
+        return;
+      }
+      const orig = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "⏳…";
+      try {
+        const res = await window.EM_ARCHIVE.exportSemesterArchive({
+          semesterId: btn.dataset.semExportZip,
+          onProgress: ({ phase, done, total }) => {
+            btn.textContent = phase === "download" ? `⏳ ${done}/${total}` : "⏳ ZIP…";
+          },
+        });
+        EM_COMMON.toast(`Archive exportée : ${res.fileName} (${res.entryCount} fichiers) ✅`, 5000);
+      } catch (err) {
+        EM_COMMON.toast(`⚠️ ${err?.message || "Échec export archive."}`, 5000);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = orig;
+      }
+    });
+  });
   box.querySelectorAll("[data-sem-archive]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       try {
+        const semId = btn.dataset.semArchive;
         const nextVal = btn.dataset.semNextArchived === "true";
-        await window.EM_WORKSPACE.setSemesterArchived(btn.dataset.semArchive, nextVal);
+        await window.EM_WORKSPACE.setSemesterArchived(semId, nextVal);
+        let purgedMsg = "";
+        if (nextVal && window.EM_CLOUD?.isEnabled?.() && typeof window.EM_CLOUD.purgeRagChunksForSemester === "function") {
+          const wantPurge = confirm(
+            "Semestre archivé !\n\nSouhaites-tu aussi purger l’index RAG de ce semestre dans Supabase pour libérer de l’espace ?\n(Les fichiers dans R2 et l’archive .zip restent intacts.)"
+          );
+          if (wantPurge) {
+            const deleted = await window.EM_CLOUD.purgeRagChunksForSemester(semId);
+            purgedMsg = ` · ${deleted} extrait(s) RAG purgé(s)`;
+          }
+        }
         await loadWorkspaceSettingsUI();
-        EM_COMMON.toast(nextVal ? "Semestre archivé 📦" : "Semestre désarchivé ✅");
+        EM_COMMON.toast((nextVal ? "Semestre archivé 📦" : "Semestre désarchivé ✅") + purgedMsg, 4500);
       } catch (err) {
         EM_COMMON.toast(`⚠️ ${err.message}`, 5000);
       }
@@ -236,6 +275,10 @@ async function loadSettings() {
     setV("s-tts-provider", ttsCfg.provider);
     setV("s-tts-voice", ttsCfg.voice);
     setV("s-local-tts-model", ttsCfg.localModel);
+    setV("s-local-tts-http-url", ttsCfg.localHttpUrl);
+    setV("s-local-tts-http-model", ttsCfg.localHttpModel);
+    setV("s-local-tts-http-voice", ttsCfg.localHttpVoice);
+    setV("s-local-tts-http-token", ttsCfg.localHttpToken);
     setV("s-gemini-tts-model", ttsCfg.geminiModel);
     setV("s-gemini-tts-voice", ttsCfg.geminiVoice);
     setV("s-groq-tts-model", ttsCfg.groqModel);
@@ -338,6 +381,10 @@ async function saveSettings() {
       setOpt("tts_provider", "s-tts-provider", EM_VOICE.DEFAULT_TTS_PROVIDER);
       setOpt("tts_voice", "s-tts-voice", "");
       setOpt("local_tts_model", "s-local-tts-model", "");
+      setOpt("local_tts_http_url", "s-local-tts-http-url", EM_VOICE.DEFAULT_LOCAL_TTS_HTTP_URL);
+      setOpt("local_tts_http_model", "s-local-tts-http-model", EM_VOICE.DEFAULT_LOCAL_TTS_HTTP_MODEL);
+      setOpt("local_tts_http_voice", "s-local-tts-http-voice", "");
+      setOpt("local_tts_http_token", "s-local-tts-http-token", "");
       setOpt("gemini_tts_model", "s-gemini-tts-model", EM_VOICE.DEFAULT_GEMINI_TTS_MODEL);
       setOpt("gemini_tts_voice", "s-gemini-tts-voice", EM_VOICE.DEFAULT_GEMINI_TTS_VOICE);
       setOpt("groq_tts_model", "s-groq-tts-model", EM_VOICE.DEFAULT_GROQ_TTS_MODEL);
@@ -367,7 +414,9 @@ async function saveSettings() {
     if (typeof document !== "undefined") {
       document.dispatchEvent(new CustomEvent("em:apikeyschange"));
     }
-    if (syncRes.ok) {
+    if (syncRes.cloud) {
+      EM_COMMON.toast("Réglages et clés API enregistrés sur ton compte cloud ✅");
+    } else if (syncRes.ok) {
       EM_COMMON.toast("Réglages enregistrés et clés synchronisées avec js/config.local.js ✅");
     } else if (syncRes.offline) {
       EM_COMMON.toast("Réglages enregistrés dans le navigateur (serveur local arrêté : js/config.local.js non mis à jour) ⚠️", 5000);
@@ -500,28 +549,190 @@ async function mount() {
     }, 10000);
   };
 
+  let lastRagSnapshot = null;
+
+  function formatRagInt(n) {
+    return (Number(n) || 0).toLocaleString("fr-FR");
+  }
+
+  function ragBarFillClass(key) {
+    const k = String(key || "").toLowerCase();
+    if (k.includes("ollama") || k.includes("nomic")) return "is-ollama";
+    if (k.includes("gemini")) return "is-gemini";
+    return "is-other";
+  }
+
+  function renderRagProgressBars({
+    stateLabel = "Prêt",
+    stateKind = "ready",
+    docs = 0,
+    chunks = 0,
+    models = [],
+    separateEmbeddings = false,
+    quota = null,
+    activeModel = "",
+    minuteInfo = null,
+    note = "",
+  } = {}) {
+    const wrap = document.getElementById("rag-progress-bars");
+    if (!wrap) return;
+    const esc = EM_COMMON.escapeHtml;
+    const badgeClass = stateKind === "busy" ? "is-busy" : (stateKind === "ready" ? "is-ready" : "");
+    const safeChunks = Math.max(0, Number(chunks) || 0);
+
+    const summaryParts = [
+      `<span class="rag-state-badge ${badgeClass}">${esc(stateLabel)}</span>`,
+      `<span><strong>${formatRagInt(docs)}</strong> document(s)</span>`,
+      `<span><strong>${formatRagInt(safeChunks)}</strong> extrait(s)</span>`,
+    ];
+    if (separateEmbeddings) summaryParts.push(`<span>table <code>rag_embeddings</code> séparée</span>`);
+
+    const modelRows = (models || []).map((entry) => {
+      const count = Math.max(0, Number(entry.count) || 0);
+      const pct = safeChunks > 0 ? Math.min(100, (count / safeChunks) * 100) : 0;
+      const pctLabel = pct > 0 && pct < 1 ? pct.toFixed(1) : (pct >= 99.5 && count < safeChunks ? pct.toFixed(1) : String(Math.round(pct * 10) / 10));
+      const isAct = activeModel && entry.name === activeModel;
+      return `<div class="rag-bar-row">
+        <div class="rag-bar-head">
+          <span class="rag-bar-label">${esc(entry.name)}${isAct ? ` <span class="rag-bar-active-tag">actif</span>` : ""}</span>
+          <span class="rag-bar-meta"><strong>${formatRagInt(count)}</strong> / ${formatRagInt(safeChunks)} (${esc(pctLabel)} %)</span>
+        </div>
+        <div class="rag-bar-track" role="progressbar" aria-label="${esc(entry.name)}" aria-valuenow="${count}" aria-valuemin="0" aria-valuemax="${safeChunks}">
+          <div class="rag-bar-fill ${ragBarFillClass(entry.name)}" style="width:${pct.toFixed(2)}%"></div>
+        </div>
+      </div>`;
+    }).join("");
+
+    let quotaRow = "";
+    if (quota && Number(quota.dailyLimit) > 0) {
+      const used = Math.max(0, Number(quota.used) || 0);
+      const limit = Number(quota.dailyLimit) || 1000;
+      const pct = Math.min(100, (used / limit) * 100);
+      const tone = pct >= 100 ? "is-danger" : (pct >= 75 ? "is-warn" : "");
+      const minText = minuteInfo
+        ? ` · ${formatRagInt(minuteInfo.used)}/${formatRagInt(minuteInfo.limit)}/min`
+        : " · 100/min";
+      quotaRow = `<div class="rag-bar-row">
+        <div class="rag-bar-head">
+          <span class="rag-bar-label">Quota Gemini (jour)</span>
+          <span class="rag-bar-meta"><strong>${formatRagInt(used)}</strong> / ${formatRagInt(limit)} (${(Math.round(pct * 10) / 10)} %${esc(minText)})</span>
+        </div>
+        <div class="rag-bar-track" role="progressbar" aria-label="Quota Gemini jour" aria-valuenow="${used}" aria-valuemin="0" aria-valuemax="${limit}">
+          <div class="rag-bar-fill is-quota ${tone}" style="width:${pct.toFixed(2)}%"></div>
+        </div>
+      </div>`;
+    }
+
+    const noteHtml = note ? `<div class="rag-bars-note">${esc(note)}</div>` : "";
+    wrap.innerHTML = `<div class="rag-bars-summary">${summaryParts.join("<span>·</span>")}</div>${modelRows}${quotaRow}${noteHtml}`;
+    wrap.hidden = false;
+  }
+
   async function refreshRagStatus() {
     const statusEl = document.getElementById("rag-status-text");
+    const barsEl = document.getElementById("rag-progress-bars");
     const providerSel = document.getElementById("rag-embed-provider");
     const embedBtn = document.getElementById("rag-embed-btn");
     const reindexBtn = document.getElementById("rag-reindex-btn");
     if (!statusEl || !window.EM_RAG?.getStatus) return;
     try {
       const st = await window.EM_RAG.getStatus();
+      if (st.cloud) {
+        stopRagPolling();
+        const docs = Number(st.docCount ?? st.indexedFiles ?? 0);
+        const chunks = Number(st.chunkCount ?? st.totalChunks ?? 0);
+        const vecs = Number(st.embeddedCount ?? 0);
+        const geminiVecs = Number(st.geminiEmbeddedCount ?? 0);
+        const otherVecs = Number(st.otherEmbeddedCount ?? 0);
+        const byModel = st.embeddedByModel && typeof st.embeddedByModel === "object" ? st.embeddedByModel : null;
+        const quota = st.geminiQuota || null;
+        const stateLabel = docs > 0 ? "Prêt (Cloud)" : "Non indexé (Cloud)";
+        const models = [];
+        if (byModel && Object.keys(byModel).length > 0) {
+          Object.entries(byModel)
+            .sort(([nameA, countA], [nameB, countB]) => {
+              const aGemini = nameA.toLowerCase().includes("gemini") ? 0 : 1;
+              const bGemini = nameB.toLowerCase().includes("gemini") ? 0 : 1;
+              if (aGemini !== bGemini) return aGemini - bGemini;
+              return Number(countB) - Number(countA);
+            })
+            .forEach(([name, count]) => models.push({ name, count: Number(count) || 0 }));
+          if (!models.some((m) => m.name.toLowerCase().includes("gemini"))) {
+            models.unshift({ name: "gemini-embedding-001", count: geminiVecs });
+          }
+        } else {
+          models.push({ name: "gemini-embedding-001", count: geminiVecs || vecs });
+          if (otherVecs > 0) models.push({ name: "Autre modèle", count: otherVecs });
+        }
+        const exhaustedToday = Boolean(quota && (quota.exhausted || quota.dailyRemaining <= 0));
+        lastRagSnapshot = {
+          docs,
+          chunks,
+          models,
+          separateEmbeddings: Boolean(st.separateEmbeddings),
+          quota,
+        };
+        statusEl.textContent = "";
+        statusEl.style.display = "none";
+        renderRagProgressBars({
+          stateLabel: exhaustedToday ? "Quota jour atteint" : stateLabel,
+          stateKind: exhaustedToday ? "busy" : (docs > 0 ? "ready" : "idle"),
+          docs,
+          chunks,
+          models,
+          separateEmbeddings: Boolean(st.separateEmbeddings),
+          quota,
+          activeModel: "gemini-embedding-001",
+          note: exhaustedToday
+            ? "Quota Gemini épuisé pour aujourd’hui : la vectorisation automatique reprendra demain sans nouvel essai inutile."
+            : quota
+              ? "En cloud, Gemini est le modèle actif (automatique en arrière-plan). Le quota compte les appels réservés (dont erreurs 429) ; les barres comptent les extraits enregistrés."
+              : "",
+        });
+        if (reindexBtn) reindexBtn.disabled = false;
+        if (embedBtn) {
+          embedBtn.disabled = exhaustedToday;
+          embedBtn.textContent = exhaustedToday
+            ? "⏳ Reprise automatique demain"
+            : (otherVecs > 0 ? "✨ Vectoriser avec Gemini (séparé)" : "✨ Calculer les embeddings Gemini manquants");
+        }
+        return;
+      }
       const byModel = st.embeddedByModel || {};
-      const ollamaCount = byModel[`ollama:${st.ollamaModel || "nomic-embed-text"}`] || 0;
-      const geminiCount = byModel[st.embeddingModel || "gemini-embedding-001"] || 0;
+      const ollamaModelName = `ollama:${st.ollamaModel || "nomic-embed-text"}`;
+      const geminiModelName = st.embeddingModel || "gemini-embedding-001";
+      const ollamaCount = byModel[ollamaModelName] || 0;
+      const geminiCount = byModel[geminiModelName] || 0;
       if (providerSel && !providerSel.dataset.userChanged) {
         providerSel.value = st.ollamaAvailable ? "ollama" : "gemini";
       }
       const selected = providerSel ? providerSel.value : (st.ollamaAvailable ? "ollama" : "gemini");
       const activeCount = selected === "ollama" ? ollamaCount : geminiCount;
       const embPct = st.totalChunks ? Math.round((activeCount / st.totalChunks) * 100) : 0;
-      const stateTag = st.indexing ? "Indexation en cours…" : st.embedding ? "Calcul des embeddings en arrière-plan…" : st.ready ? "Prêt" : "Non indexé";
+      const stateTag = st.indexing ? "Indexation en cours…" : st.embedding ? "Vectorisation en cours…" : st.ready ? "Prêt" : "Non indexé";
       const ollamaTag = st.ollamaAvailable
         ? (st.ollamaHasModel ? "Ollama prêt (nomic-embed-text)" : "Ollama détecté (modèle nomic-embed-text à télécharger)")
         : "Ollama non détecté";
-      statusEl.textContent = `${stateTag} — ${st.indexedFiles} fichier(s) · ${st.totalChunks} extrait(s) · ${activeCount} vecteur(s) ${selected === "ollama" ? "Ollama" : "Gemini"} (${embPct} %) · ${ollamaTag}.`;
+      const models = [
+        { name: ollamaModelName, count: ollamaCount },
+        { name: geminiModelName, count: geminiCount },
+      ];
+      Object.entries(byModel).forEach(([name, count]) => {
+        if (name !== ollamaModelName && name !== geminiModelName) {
+          models.push({ name, count: Number(count) || 0 });
+        }
+      });
+      statusEl.textContent = "";
+      statusEl.style.display = "none";
+      renderRagProgressBars({
+        stateLabel: stateTag,
+        stateKind: (st.embedding || st.indexing) ? "busy" : (st.ready ? "ready" : "idle"),
+        docs: st.indexedFiles || 0,
+        chunks: st.totalChunks || 0,
+        models,
+        activeModel: selected === "ollama" ? ollamaModelName : geminiModelName,
+        note: ollamaTag,
+      });
 
       if (st.embedding || st.indexing) {
         if (embedBtn) {
@@ -543,9 +754,13 @@ async function mount() {
           EM_COMMON.toast(`Embeddings ${selected === "ollama" ? "Ollama" : "Gemini"} : ${activeCount} / ${st.totalChunks} vecteur(s) (${embPct} %) ✅`, 4500);
         }
       }
-    } catch (_) {
+    } catch (err) {
       stopRagPolling();
-      statusEl.textContent = "Index RAG indisponible (lance python outils/serveur.py).";
+      if (barsEl) barsEl.hidden = true;
+      statusEl.style.display = "";
+      statusEl.textContent = (typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.())
+        ? `Index RAG cloud indisponible (${err?.message || "erreur réseau"}).`
+        : "Index RAG indisponible (lance python outils/serveur.py).";
     }
   }
 
@@ -554,18 +769,128 @@ async function mount() {
     ragProviderSel.dataset.userChanged = "1";
     refreshRagStatus();
   });
+  const ragAutoEmbedToggle = document.getElementById("rag-auto-embed-toggle");
+  if (ragAutoEmbedToggle && window.EM_CLOUD_FILES?.isAutoEmbedEnabled) {
+    ragAutoEmbedToggle.checked = window.EM_CLOUD_FILES.isAutoEmbedEnabled();
+    ragAutoEmbedToggle.addEventListener("change", () => {
+      const enabled = window.EM_CLOUD_FILES.setAutoEmbedEnabled(ragAutoEmbedToggle.checked);
+      EM_COMMON.toast(
+        enabled
+          ? "Vectorisation Gemini automatique activée ✅"
+          : "Vectorisation Gemini automatique mise en pause.",
+        3000
+      );
+    });
+  }
+  let autoRunBaseGeminiCount = null;
+  document.addEventListener("em:rag-embed-progress", (ev) => {
+    const info = ev?.detail;
+    if (!info || !lastRagSnapshot) return;
+    if (info.phase === "daily_exhausted" || info.phase === "complete" || info.phase === "error" || info.phase === "idle") {
+      autoRunBaseGeminiCount = null;
+      refreshRagStatus();
+      return;
+    }
+    if (autoRunBaseGeminiCount === null) {
+      autoRunBaseGeminiCount = lastRagSnapshot.models.find((m) => m.name.toLowerCase().includes("gemini"))?.count || 0;
+    }
+    const liveModels = lastRagSnapshot.models.map((m) => (
+      m.name.toLowerCase().includes("gemini")
+        ? { ...m, count: autoRunBaseGeminiCount + (Number(info.computed) || 0) }
+        : m
+    ));
+    const liveQuota = info.dailyLimit
+      ? { used: Number(info.dailyUsed) || 0, dailyLimit: Number(info.dailyLimit), exhausted: false }
+      : lastRagSnapshot.quota;
+    renderRagProgressBars({
+      stateLabel: info.phase === "wait" ? "Pause limite Gemini…" : "Vectorisation auto…",
+      stateKind: "busy",
+      docs: lastRagSnapshot.docs,
+      chunks: lastRagSnapshot.chunks,
+      models: liveModels,
+      separateEmbeddings: lastRagSnapshot.separateEmbeddings,
+      quota: liveQuota,
+      activeModel: "gemini-embedding-001",
+      minuteInfo: info.minuteLimit ? { used: Number(info.minuteUsed) || 0, limit: Number(info.minuteLimit) } : null,
+      note: info.phase === "wait"
+        ? `Pause automatique (${info.minuteUsed}/${info.minuteLimit}/min) : reprise dans ~${Math.max(1, Math.ceil((Number(info.waitMs) || 1000) / 1000))} s…`
+        : `Vectorisation Gemini en arrière-plan : +${info.computed || 0} enregistré(s)${info.failed ? ` · ${info.failed} erreur(s)` : ""}.`,
+    });
+  });
   refreshRagStatus();
 
   const ragReindexBtn = document.getElementById("rag-reindex-btn");
   const ragEmbedBtn = document.getElementById("rag-embed-btn");
+  const migrateNoteImgsBtn = document.getElementById("cloud-migrate-note-images-btn");
+  migrateNoteImgsBtn?.addEventListener("click", async () => {
+    if (!window.EM_CLOUD_FILES?.migrateBase64NoteImagesToR2) return;
+    migrateNoteImgsBtn.disabled = true;
+    migrateNoteImgsBtn.textContent = "⏳ Migration…";
+    try {
+      const res = await window.EM_CLOUD_FILES.migrateBase64NoteImagesToR2({
+        onProgress: ({ migratedImages }) => {
+          migrateNoteImgsBtn.textContent = `⏳ ${migratedImages} image(s)…`;
+        },
+      });
+      EM_COMMON.toast(
+        res.migratedImages > 0
+          ? `${res.migratedImages} image(s) migrée(s) vers R2 (${res.updatedRecords} fiche(s)) ✅`
+          : "Aucune image base64 à migrer ✅",
+        5000
+      );
+    } catch (err) {
+      EM_COMMON.toast(`⚠️ ${err?.message || "Échec migration images."}`, 5000);
+    } finally {
+      migrateNoteImgsBtn.disabled = false;
+      migrateNoteImgsBtn.textContent = "🖼 Migrer images notes → R2";
+    }
+  });
+  const importArchiveInput = document.getElementById("ws-import-archive-input");
+  importArchiveInput?.addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || !window.EM_ARCHIVE?.importSemesterArchive) return;
+    EM_COMMON.toast("Import de l’archive .zip en cours…", 4000);
+    try {
+      const res = await window.EM_ARCHIVE.importSemesterArchive(file, {
+        onProgress: ({ phase, done, total }) => {
+          if (phase === "upload") {
+            const st = document.getElementById("rag-status-text");
+            if (st) st.textContent = `Import archive : envoi R2 ${done}/${total}…`;
+          }
+        },
+      });
+      await loadWorkspaceSettingsUI();
+      EM_COMMON.toast(`Archive importée (${res.recordCount} enregistrement(s), ${res.uploadedFiles} fichier(s) R2) ✅`, 5500);
+    } catch (err) {
+      EM_COMMON.toast(`⚠️ ${err?.message || "Échec import archive."}`, 5500);
+    }
+  });
   ragReindexBtn?.addEventListener("click", async () => {
     const statusEl = document.getElementById("rag-status-text");
     ragReindexBtn.disabled = true;
     if (ragEmbedBtn) ragEmbedBtn.disabled = true;
-    if (statusEl) statusEl.textContent = "Réindexation des fichiers en cours…";
+    if (statusEl) {
+      statusEl.style.display = "";
+      statusEl.textContent = "Réindexation des fichiers en cours…";
+    }
     try {
-      const res = await window.EM_RAG.reindex({ force: false, embed: false });
-      EM_COMMON.toast(`Index RAG mis à jour : ${res.sync?.indexed || 0} fichier(s) indexé(s) ✅`);
+      const res = await window.EM_RAG.reindex({
+        force: false,
+        embed: false,
+        onProgress: ({ done, total, fileName }) => {
+          if (statusEl) {
+            statusEl.textContent = `Indexation cloud : ${done}/${total} — ${fileName || ""}…`;
+          }
+        },
+      });
+      const s = res.sync || {};
+      const parts = [`${s.indexed || 0} indexé(s)`];
+      if (s.notesIndexed) parts.push(`${s.notesIndexed} note(s)`);
+      if (s.resumesIndexed) parts.push(`${s.resumesIndexed} résumé(s)`);
+      if (s.skipped) parts.push(`${s.skipped} déjà à jour/ignoré(s)`);
+      if (s.failed) parts.push(`${s.failed} erreur(s)`);
+      EM_COMMON.toast(`Index RAG mis à jour : ${parts.join(", ")} ✅`);
       await refreshRagStatus();
     } catch (err) {
       EM_COMMON.toast(`Échec RAG : ${err.message}`, 5000);
@@ -577,11 +902,84 @@ async function mount() {
   });
   ragEmbedBtn?.addEventListener("click", async () => {
     const statusEl = document.getElementById("rag-status-text");
+    const isCloud = Boolean(typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.());
+    if (isCloud) {
+      ragEmbedBtn.disabled = true;
+      ragEmbedBtn.textContent = "⏳ Vectorisation Gemini…";
+      if (ragReindexBtn) ragReindexBtn.disabled = true;
+      const baseSnapshot = lastRagSnapshot ? {
+        ...lastRagSnapshot,
+        models: lastRagSnapshot.models.map((m) => ({ ...m })),
+      } : null;
+      const baseGeminiCount = baseSnapshot
+        ? (baseSnapshot.models.find((m) => m.name.toLowerCase().includes("gemini"))?.count || 0)
+        : 0;
+      if (statusEl) {
+        statusEl.style.display = "";
+        statusEl.textContent = "Vectorisation cloud Gemini en cours depuis le navigateur…";
+      }
+      try {
+        const res = await window.EM_RAG.reindex({
+          force: false,
+          embed: true,
+          embeddingProvider: "gemini",
+          onProgress: (info) => {
+            if (!info) return;
+            if (baseSnapshot) {
+              const liveModels = baseSnapshot.models.map((m) => (
+                m.name.toLowerCase().includes("gemini")
+                  ? { ...m, count: baseGeminiCount + (Number(info.computed) || 0) }
+                  : m
+              ));
+              const liveQuota = info.dailyLimit
+                ? { used: Number(info.dailyUsed) || 0, dailyLimit: Number(info.dailyLimit) }
+                : baseSnapshot.quota;
+              renderRagProgressBars({
+                stateLabel: info.phase === "wait" ? "Pause limite Gemini…" : "Vectorisation Gemini…",
+                stateKind: "busy",
+                docs: baseSnapshot.docs,
+                chunks: baseSnapshot.chunks,
+                models: liveModels,
+                separateEmbeddings: baseSnapshot.separateEmbeddings,
+                quota: liveQuota,
+                activeModel: "gemini-embedding-001",
+                minuteInfo: info.minuteLimit ? { used: Number(info.minuteUsed) || 0, limit: Number(info.minuteLimit) } : null,
+                note: info.phase === "wait"
+                  ? `Pause automatique (${info.minuteUsed}/${info.minuteLimit}/min) : reprise dans ~${Math.max(1, Math.ceil((Number(info.waitMs) || 1000) / 1000))} s…`
+                  : `${info.computed || 0} calculé(s)${info.failed ? ` · ${info.failed} erreur(s)` : ""} sur cette session.`,
+              });
+            }
+            if (!statusEl) return;
+            if (info.phase === "wait") {
+              const secs = Math.max(1, Math.ceil((Number(info.waitMs) || 1000) / 1000));
+              statusEl.textContent = `Pause limite Gemini (${info.minuteUsed}/${info.minuteLimit}/min) : reprise dans ~${secs} s (${info.computed} calculé(s), jour ${info.dailyUsed}/${info.dailyLimit})…`;
+              return;
+            }
+            const qTxt = info.dailyLimit ? ` · jour ${info.dailyUsed}/${info.dailyLimit}` : "";
+            statusEl.textContent = `Vectorisation Gemini cloud : ${info.done}/${info.total} (${info.computed} calculé(s)${info.failed ? `, ${info.failed} erreur(s)` : ""}${qTxt})…`;
+          },
+        });
+        const msg = res.stoppedByQuota
+          ? `${res.error || "Limite Gemini atteinte."} Progression sauvegardée : ${res.computed || 0} extrait(s) vectorisé(s), ${res.remaining || 0} restant(s).`
+          : res.error
+            ? `Vectorisation interrompue (${res.error}) : ${res.computed || 0} extrait(s) vectorisé(s), ${res.remaining || 0} restant(s). Tu peux relancer pour reprendre.`
+            : `Embeddings Gemini cloud : ${res.computed || 0} extrait(s) vectorisé(s), ${res.remaining || 0} restant(s) ✅`;
+        EM_COMMON.toast(msg, (res.error || res.stoppedByQuota) ? 6500 : 4500);
+      } catch (err) {
+        EM_COMMON.toast(`Échec embeddings Gemini : ${err.message}`, 5000);
+      } finally {
+        if (ragReindexBtn) ragReindexBtn.disabled = false;
+        ragEmbedBtn.disabled = false;
+        await refreshRagStatus();
+      }
+      return;
+    }
     const provider = document.getElementById("rag-embed-provider")?.value || "ollama";
     ragEmbedBtn.disabled = true;
     ragEmbedBtn.textContent = "⏳ Démarrage…";
     if (ragReindexBtn) ragReindexBtn.disabled = true;
     if (statusEl) {
+      statusEl.style.display = "";
       statusEl.textContent = provider === "ollama"
         ? "Lancement de la vectorisation Ollama en arrière-plan (continue même si tu quittes les Réglages)…"
         : "Lancement de la vectorisation Gemini en arrière-plan (continue même si tu quittes les Réglages)…";
@@ -644,6 +1042,23 @@ async function mount() {
     if (!window.EM_VOICE) return;
     const provider = document.getElementById("s-tts-provider")?.value || "browser";
     const voice = document.getElementById("s-tts-voice")?.value.trim() || "";
+    const testText = "Bonjour ! La synthèse vocale d'EducMaths fonctionne correctement.";
+    if (provider === "local-openai") {
+      try {
+        const audio = await EM_VOICE.synthesizeLocalOpenAiHttp({
+          text: testText,
+          baseUrl: document.getElementById("s-local-tts-http-url")?.value.trim() || EM_VOICE.DEFAULT_LOCAL_TTS_HTTP_URL,
+          model: document.getElementById("s-local-tts-http-model")?.value.trim() || EM_VOICE.DEFAULT_LOCAL_TTS_HTTP_MODEL,
+          voice: document.getElementById("s-local-tts-http-voice")?.value.trim() || voice,
+          token: document.getElementById("s-local-tts-http-token")?.value.trim() || "",
+        });
+        const played = await EM_VOICE.playBase64Audio(audio.audioBase64, audio.mimeType);
+        if (!played?.ok) EM_COMMON.toast(`⚠️ Lecture audio échouée : ${played?.error?.message || "erreur"}`, 5000);
+      } catch (err) {
+        EM_COMMON.toast(`⚠️ Test voix échoué : ${err?.message || "Mimvox/HTTP local indisponible"}`, 5000);
+      }
+      return;
+    }
     const model = provider === "local"
       ? (document.getElementById("s-local-tts-model")?.value.trim() || "")
       : provider === "gemini"
@@ -652,7 +1067,7 @@ async function mount() {
           ? (document.getElementById("s-groq-tts-model")?.value.trim() || EM_VOICE.DEFAULT_GROQ_TTS_MODEL)
           : "";
     const res = await EM_VOICE.speak({
-      text: "Bonjour ! La synthèse vocale d'EducMaths fonctionne correctement.",
+      text: testText,
       lang: "fr-FR",
       provider,
       voice: voice || (provider === "gemini" ? document.getElementById("s-gemini-tts-voice")?.value.trim() : provider === "groq" ? document.getElementById("s-groq-tts-voice")?.value.trim() : ""),
@@ -665,11 +1080,17 @@ async function mount() {
     const vEl = document.getElementById("voice-status-text");
     if (!vEl || !window.EM_VOICE?.getVoiceStatus) return;
     try {
+      const cfg = window.EM_CLOUD?.detectConfig ? await window.EM_CLOUD.detectConfig() : null;
+      if (cfg?.enabled) {
+        vEl.textContent = "Mode Cloud — synthèse navigateur, Gemini et Groq disponibles (détection locale Ollama/Whisper inactive en ligne).";
+        return;
+      }
       const st = await EM_VOICE.getVoiceStatus();
       const parts = [];
       parts.push(`Ollama : ${st.localAi?.ollama?.available ? `✅ (${(st.localAi.ollama.models || []).length} modèle(s))` : "arrêté"}`);
       parts.push(`LM Studio : ${st.localAi?.lmStudio?.available ? "✅" : "arrêté"}`);
       parts.push(`TTS local : ${st.tts?.localAvailable ? `✅ (${st.tts.engines.join(", ")})` : "navigateur seul"}`);
+      parts.push(`Mimvox/HTTP : ${st.tts?.httpLocal?.available ? "✅" : "arrêté"}`);
       parts.push(`ASR local : ${st.asr?.localAvailable ? `✅ (${st.asr.engines.join(", ")})` : "non installé"}`);
       vEl.textContent = parts.join(" · ");
     } catch (_) {
@@ -816,10 +1237,27 @@ async function mount() {
     document.addEventListener("em:semesterchange", workspaceChangeHandler);
     document.addEventListener("em:workspacechange", workspaceChangeHandler);
   }
+  if (window.EM_CLOUD_FILES?.autoMount) {
+    window.EM_CLOUD_FILES.autoMount();
+  }
+  if (serverStatusCleanup) {
+    serverStatusCleanup();
+    serverStatusCleanup = null;
+  }
+  if (window.EM_COMMON?.bindServerStatusControl) {
+    serverStatusCleanup = window.EM_COMMON.bindServerStatusControl(
+      document.getElementById("server-status-pill"),
+      document.getElementById("server-status-detail")
+    );
+  }
 }
 
 function unmount() {
   MOUNT_SEQ++;
+  if (serverStatusCleanup) {
+    serverStatusCleanup();
+    serverStatusCleanup = null;
+  }
   if (ragPollTimer) {
     clearInterval(ragPollTimer);
     ragPollTimer = null;

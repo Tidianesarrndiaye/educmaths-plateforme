@@ -1,0 +1,22 @@
+User-agent: *
+Allow: /presentation.html
+Allow: /img/
+Allow: /css/
+Allow: /js/
+Disallow: /api/
+Disallow: /data/
+Disallow: /outils/
+Disallow: /local/
+Disallow: /scratch/
+Disallow: /tmp/
+Disallow: /index.html
+Disallow: /cours.html
+Disallow: /matiere.html
+Disallow: /matiere-nouvelle.html
+Disallow: /item.html
+Disallow: /planning.html
+Disallow: /assistant.html
+Disallow: /reglages.html
+Disallow: /lecteur.html
+
+Sitemap: https://educmaths-plateforme.vercel.app/sitemap.xml

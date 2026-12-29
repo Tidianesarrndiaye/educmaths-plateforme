@@ -146,6 +146,7 @@ function createEngines(ctx) {
   };
 
   const listPendingChunksFromDisk = async () => {
+    if (typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.()) return [];
     if (typeof fetch !== "function") return [];
     const subj = getSubject();
     const course = getCourse();

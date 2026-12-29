@@ -73,7 +73,12 @@ async function openViewerForAttachment(att) {
     : EM_COMMON.fileKindFromExt(att.name);
   const id = await EM_DB.putViewerTransfer({ name: att.name, mime: att.mime, data: att.data });
   const params = new URLSearchParams({ transferId: id, kind, name: att.name, slug: SLUG, cid: COURSE_ID });
-  window.open(`lecteur.html?${params.toString()}`, "_blank");
+  const readerUrl = `lecteur.html?${params.toString()}`;
+  if (EM_COMMON.openInNewTabOrReader) {
+    EM_COMMON.openInNewTabOrReader(readerUrl, readerUrl);
+  } else {
+    window.open(readerUrl, "_blank");
+  }
 }
 
 async function renderLibraryContent() {
@@ -94,6 +99,32 @@ async function renderLibraryContent() {
       replaceInput.value = "";
       if (!file) return;
       try {
+        if (typeof EM_DB.replaceSourceFile === "function" && COURSE.libraryFile && !COURSE.missingLibraryFile) {
+          const fileExt = file.name && file.name.includes(".") ? file.name.slice(file.name.lastIndexOf(".")).toLowerCase() : "";
+          const srcExt = COURSE.libraryFile.includes(".") ? COURSE.libraryFile.slice(COURSE.libraryFile.lastIndexOf(".")).toLowerCase() : "";
+          const equiv = (e) => (e === ".jpg" ? ".jpeg" : e);
+          if (!srcExt || !fileExt || equiv(fileExt) === equiv(srcExt)) {
+            const confirmed = confirm(
+              `Remplacer le fichier source « ${COURSE.libraryFile} » par « ${file.name} » ?\n\n` +
+              `Le fichier d’origine sera remplacé de façon atomique (sans copie .bak) puis réindexé automatiquement dans le RAG et la recherche.`
+            );
+            if (!confirmed) return;
+            const res = await EM_DB.replaceSourceFile({
+              relPath: COURSE.libraryFile,
+              file,
+              slug: SLUG,
+              courseId: COURSE_ID,
+            });
+            await renderLibraryContent();
+            const ragNote = res?.rag?.indexed
+              ? ` (${res.rag.chunkCount} extrait${res.rag.chunkCount > 1 ? "s" : ""}${res.rag.embeddingStarted ? ", vectorisation en cours" : ""})`
+              : res?.rag?.error
+                ? ` (erreur RAG : ${res.rag.error})`
+                : "";
+            EM_COMMON.toast(`Source remplacée et réindexée ✅${ragNote}`);
+            return;
+          }
+        }
         if (typeof EM_DB.uploadAttachment !== "function") {
           EM_COMMON.toast("⚠️ Serveur local requis pour enregistrer le fichier de remplacement.");
           return;
@@ -123,14 +154,29 @@ async function renderLibraryContent() {
   if (COURSE.libraryFile) {
     card.style.display = "block";
     card.style.borderColor = "";
-    if (labelEl) labelEl.textContent = "📚 Contenu officiel (depuis ton dossier local)";
+    if (labelEl) {
+      labelEl.textContent = (typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.())
+        ? "📚 Support officiel (Cloud R2)"
+        : "📚 Contenu officiel (depuis ton dossier local)";
+    }
     const name = COURSE.libraryFile.split("/").pop();
     if (metaEl) metaEl.textContent = name;
     if (readBtn) {
       readBtn.style.display = "";
-      readBtn.onclick = () => {
-        EM_COMMON.openLibraryFile(COURSE.libraryFile, COURSE.title, { slug: SLUG, courseId: COURSE_ID });
-      };
+      const readUrl = EM_COMMON.resolveLibraryOpenUrl
+        ? EM_COMMON.resolveLibraryOpenUrl(COURSE.libraryFile, COURSE.title, { slug: SLUG, courseId: COURSE_ID })
+        : COURSE.libraryFile;
+      if (readBtn.tagName === "A") {
+        readBtn.href = readUrl;
+        readBtn.target = "_blank";
+        readBtn.rel = "noopener noreferrer";
+        readBtn.setAttribute("data-no-spa", "true");
+        readBtn.onclick = null;
+      } else {
+        readBtn.onclick = () => {
+          EM_COMMON.openLibraryFile(COURSE.libraryFile, COURSE.title, { slug: SLUG, courseId: COURSE_ID });
+        };
+      }
     }
     if (dismissBtn) dismissBtn.style.display = "none";
     if (replaceBtn) replaceBtn.textContent = "📎 Remplacer";
@@ -295,11 +341,11 @@ function initRename() {
 function refreshNotesList(selectedName) {
   return EM_COURS_NOTES.refreshNotesList(selectedName);
 }
-function showNotePreview() {
-  return EM_COURS_NOTES.showNotePreview();
+function showNotePreview(opts) {
+  return EM_COURS_NOTES.showNotePreview(opts);
 }
-function showNoteEdit() {
-  return EM_COURS_NOTES.showNoteEdit();
+function showNoteEdit(opts) {
+  return EM_COURS_NOTES.showNoteEdit(opts);
 }
 function initContentTab() {
   return EM_COURS_NOTES.initContentTab({
@@ -412,20 +458,63 @@ function initResumeTab() {
   const textEl = document.getElementById("resume-text");
   const renderEl = document.getElementById("resume-render");
   const toggleBtn = document.getElementById("toggle-resume-view-btn");
+  let resumeSearchCtrl = null;
 
-  const showPreview = () => {
+  const showPreview = ({ preserveScroll = false } = {}) => {
+    const tools = window.EM_NOTE_TOOLS;
+    const wasEditing = textEl && textEl.style.display !== "none";
+    const anchor = (preserveScroll && wasEditing && tools)
+      ? tools.captureTextareaAnchor(textEl)
+      : null;
+    const activeSearchRatio = resumeSearchCtrl?.getActiveRatio?.() ?? null;
     EM_COMMON.renderAiText(renderEl, textEl.value);
     renderEl.style.display = "";
     textEl.style.display = "none";
     toggleBtn.textContent = "✏️ Modifier";
+    if (resumeSearchCtrl?.getQuery?.()) {
+      resumeSearchCtrl.refresh({ scroll: false, preserveIndex: true, preferredRatio: activeSearchRatio });
+    }
+    if (preserveScroll && anchor && tools) {
+      tools.applyScrollToPreview(renderEl, anchor);
+    }
   };
-  const showEdit = () => {
+  const showEdit = ({ preserveScroll = false } = {}) => {
+    const tools = window.EM_NOTE_TOOLS;
+    const wasPreview = renderEl && renderEl.style.display !== "none";
+    const anchor = (preserveScroll && wasPreview && tools)
+      ? tools.capturePreviewAnchor(renderEl)
+      : null;
+    const activeSearchRatio = resumeSearchCtrl?.getActiveRatio?.() ?? null;
     renderEl.style.display = "none";
     textEl.style.display = "";
     toggleBtn.textContent = "👁 Aperçu";
+    if (resumeSearchCtrl?.getQuery?.()) {
+      resumeSearchCtrl.refresh({ scroll: false, preserveIndex: true, preferredRatio: activeSearchRatio });
+    }
+    if (preserveScroll && anchor && tools) {
+      tools.applyScrollToTextarea(textEl, anchor);
+    }
   };
   toggleBtn.addEventListener("click", () => {
-    if (textEl.style.display === "none") showEdit(); else showPreview();
+    if (textEl.style.display === "none") showEdit({ preserveScroll: true });
+    else showPreview({ preserveScroll: true });
+  });
+
+  resumeSearchCtrl = window.EM_NOTE_TOOLS?.createNoteSearch?.({
+    inputEl: document.getElementById("resume-search-input"),
+    countEl: document.getElementById("resume-search-count"),
+    prevBtn: document.getElementById("resume-search-prev-btn"),
+    nextBtn: document.getElementById("resume-search-next-btn"),
+    clearBtn: document.getElementById("resume-search-clear-btn"),
+    scopeEl: document.getElementById("panel-resume"),
+    getMode: () => (renderEl?.style.display !== "none" ? "preview" : "edit"),
+    getPreviewEl: () => renderEl,
+    getTextarea: () => textEl,
+    getRawText: () => textEl?.value || "",
+    isVisible: () => Boolean(document.getElementById("panel-resume")?.classList.contains("active")),
+  }) || null;
+  textEl?.addEventListener("input", () => {
+    if (resumeSearchCtrl?.getQuery?.()) resumeSearchCtrl.refresh({ scroll: false, preserveIndex: true });
   });
 
   const printResumeBtn = document.getElementById("print-resume-btn");
@@ -544,11 +633,20 @@ function initResumeTab() {
     }
   };
   const flushPendingSave = async () => {
-    if (!autosaveTimer) return;
+    if (!autosaveTimer && !hasUnsavedInput) return;
     clearTimeout(autosaveTimer);
     autosaveTimer = null;
     await doSaveResume();
   };
+  const onResumePageLeave = () => {
+    flushPendingSave().catch(() => {});
+  };
+  const onResumeVisibilityChange = () => {
+    if (document.visibilityState === "hidden") onResumePageLeave();
+  };
+  window.addEventListener("pagehide", onResumePageLeave);
+  window.addEventListener("beforeunload", onResumePageLeave);
+  document.addEventListener("visibilitychange", onResumeVisibilityChange);
   const RESUME_AUTOSAVE_DELAY_MS = 15000;
   textEl.addEventListener("input", () => {
     hasUnsavedInput = true;
@@ -636,8 +734,13 @@ function initResumeTab() {
 
   document.getElementById("gen-resume-btn").addEventListener("click", triggerGenerateResume);
   const destroy = () => {
+    window.removeEventListener("pagehide", onResumePageLeave);
+    window.removeEventListener("beforeunload", onResumePageLeave);
+    document.removeEventListener("visibilitychange", onResumeVisibilityChange);
     clearTimeout(autosaveTimer);
     autosaveTimer = null;
+    resumeSearchCtrl?.destroy?.();
+    resumeSearchCtrl = null;
   };
 
   return { flushPendingSave, reloadForCourse, destroy };
@@ -663,7 +766,7 @@ function renderTdSlots() {
           ${slot.statementLibraryFile ? `
             <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
               <span class="filename">📄 ${EM_COMMON.escapeHtml(slot.statementLibraryFile.split("/").pop())} (dossier local)</span>
-              <button class="btn sm ghost" data-read-statement="${i}">▶ Lire</button>
+              <a class="btn sm ghost" href="${EM_COMMON.escapeHtml(EM_COMMON.resolveLibraryOpenUrl ? EM_COMMON.resolveLibraryOpenUrl(slot.statementLibraryFile, undefined, { slug: SLUG, courseId: COURSE_ID }) : slot.statementLibraryFile)}" target="_blank" rel="noopener noreferrer" data-no-spa="true">▶ Lire</a>
               <button class="btn sm ghost" data-unlink-statement="${i}" title="Ce n'est pas le bon énoncé ? Le détacher">🗑</button>
             </div>
           ` : `
@@ -1188,6 +1291,7 @@ async function navigateToCourse(targetCourseId, targetSlug = SLUG, { tab = "cont
 
 async function beforeLeave() {
   await CONTENT_CTRL?.flushPendingNoteSave();
+  await ORAL_CTRL?.flushPendingQueueSave?.();
   await RESUME_CTRL?.flushPendingSave();
   TRANSCRIPTION_CTRL?.onBeforeCourseLeave();
   return true;
@@ -1306,6 +1410,7 @@ function initPrintHooks() {
         generatedAt: PROGRESS?.resume?.generatedAt || null,
         ensurePreview: () => {
           EM_COMMON.renderAiText(renderEl, raw);
+          window.EM_NOTE_TOOLS?.clearPreviewHighlights?.(renderEl);
           renderEl.style.display = "";
           textEl.style.display = "none";
         },
@@ -1335,8 +1440,11 @@ function initPrintHooks() {
         subjectName: SUBJECT?.name || "",
         courseTitle: COURSE?.title || "",
         docTitle,
-        ensurePreview: () => showNotePreview(),
-        restoreEdit: wasEditing ? () => showNoteEdit() : null,
+        ensurePreview: () => {
+          showNotePreview({ preserveScroll: true });
+          window.EM_NOTE_TOOLS?.clearPreviewHighlights?.(renderEl);
+        },
+        restoreEdit: wasEditing ? () => showNoteEdit({ preserveScroll: true }) : null,
       });
       if (session.ok) nativePrintCleanup = session.cleanup;
     }

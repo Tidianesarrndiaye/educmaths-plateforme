@@ -21,19 +21,28 @@ const formatAiUsageSuffix = (meta) => activeCtx.formatAiUsageSuffix(meta);
 /* ---------------- Onglet Contenu ---------------- */
 
 function renderAttachments() {
-  const atts = getProgress().content.attachments || [];
   const box = document.getElementById("attach-list");
+  if (!box) return;
+  const atts = getProgress().content.attachments || [];
   if (!atts.length) { box.innerHTML = `<span style="color:var(--muted); font-size:12.5px;">Aucune pièce jointe.</span>`; return; }
-  box.innerHTML = atts.map((att, i) => `
+  box.innerHTML = atts.map((att, i) => {
+    const directHref = (att.file && !att.data && EM_COMMON.resolveLibraryOpenUrl)
+      ? EM_COMMON.resolveLibraryOpenUrl(att.file, att.name)
+      : "";
+    const readEl = directHref
+      ? `<a class="btn sm ghost" href="${EM_COMMON.escapeHtml(directHref)}" target="_blank" rel="noopener noreferrer" data-no-spa="true">▶ Lire</a>`
+      : `<button class="btn sm ghost" data-preview="${i}">▶ Lire</button>`;
+    return `
     <div style="display:flex; justify-content:space-between; align-items:center; padding:6px 0; border-bottom:1px solid var(--border); font-size:12.5px;">
       <span>📎 ${EM_COMMON.escapeHtml(att.name)}</span>
       <span>
-        <button class="btn sm ghost" data-preview="${i}">▶ Lire</button>
+        ${readEl}
         <button class="btn sm ghost" data-dl="${i}">Télécharger</button>
         <button class="btn sm danger" data-rm="${i}">Suppr.</button>
       </span>
     </div>
-  `).join("");
+  `;
+  }).join("");
   box.querySelectorAll("[data-preview]").forEach((b) => b.addEventListener("click", () => {
     openViewerForAttachment(atts[Number(b.dataset.preview)]);
   }));
@@ -58,8 +67,11 @@ function renderAttachments() {
    pour ne pas laisser de notes fantômes vides). */
 let currentNoteName = null;
 let noteEditor = null;
+let noteSearchCtrl = null;
 let saveCurrentNoteFn = null;
 let clearNoteFormatUndoFn = null;
+let lastSavedNoteText = "";
+let lastSavedNoteTitle = "";
 
 function fmtNoteDate(iso) {
   try { return new Date(iso).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }); }
@@ -92,24 +104,72 @@ function showEmptyNoteState() {
   if (titleInput) titleInput.value = "";
   if (metaEl) metaEl.textContent = "";
   syncNoteEditor("");
+  lastSavedNoteText = "";
+  lastSavedNoteTitle = "";
   if (editor) editor.style.display = "none";
   if (emptyState) emptyState.style.display = "";
   updateTranscriptTargetSelectLabel();
 }
 
-function showNotePreview() {
+function lockNoteCardHeightBriefly() {
+  const card = document.getElementById("note-card");
+  if (!card || !card.getBoundingClientRect) return;
+  const h = card.getBoundingClientRect().height;
+  if (!h) return;
+  card.style.minHeight = `${Math.ceil(h)}px`;
+  setTimeout(() => { card.style.minHeight = ""; }, 260);
+}
+
+function showNotePreview({ preserveScroll = false } = {}) {
   const textEl = document.getElementById("note-text");
   const renderEl = document.getElementById("note-render");
+  const editorSurface = document.getElementById("note-editor-surface");
   const toggleBtn = document.getElementById("toggle-note-view-btn");
+  const tools = window.EM_NOTE_TOOLS;
+  const wasEditing = editorSurface && editorSurface.style.display !== "none";
+  const anchor = (preserveScroll && wasEditing && tools)
+    ? tools.captureCodeMirrorAnchor(noteEditor)
+    : null;
+  const activeSearchRatio = noteSearchCtrl?.getActiveRatio?.() ?? null;
+
+  if (preserveScroll) lockNoteCardHeightBriefly();
   EM_COMMON.renderAiText(renderEl, textEl.value);
   renderEl.style.display = "";
-  document.getElementById("note-editor-surface").style.display = "none";
+  if (editorSurface) editorSurface.style.display = "none";
   toggleBtn.textContent = "✏️ Modifier";
+
+  if (noteSearchCtrl?.getQuery?.()) {
+    noteSearchCtrl.refresh({ scroll: false, preserveIndex: true, preferredRatio: activeSearchRatio });
+  }
+  if (preserveScroll && anchor && tools) {
+    tools.applyScrollToPreview(renderEl, anchor);
+  } else if (!preserveScroll && renderEl) {
+    renderEl.scrollTop = 0;
+  }
 }
-function showNoteEdit() {
-  document.getElementById("note-render").style.display = "none";
-  document.getElementById("note-editor-surface").style.display = "";
-  document.getElementById("toggle-note-view-btn").textContent = "👁 Aperçu";
+function showNoteEdit({ preserveScroll = false } = {}) {
+  const renderEl = document.getElementById("note-render");
+  const editorSurface = document.getElementById("note-editor-surface");
+  const toggleBtn = document.getElementById("toggle-note-view-btn");
+  const tools = window.EM_NOTE_TOOLS;
+  const wasPreview = renderEl && renderEl.style.display !== "none";
+  const anchor = (preserveScroll && wasPreview && tools)
+    ? tools.capturePreviewAnchor(renderEl)
+    : null;
+  const activeSearchRatio = noteSearchCtrl?.getActiveRatio?.() ?? null;
+
+  if (preserveScroll) lockNoteCardHeightBriefly();
+  if (editorSurface) editorSurface.style.display = "";
+  renderEl.style.display = "none";
+  noteEditor?.view?.requestMeasure?.();
+  toggleBtn.textContent = "👁 Aperçu";
+
+  if (noteSearchCtrl?.getQuery?.()) {
+    noteSearchCtrl.refresh({ scroll: false, preserveIndex: true, preferredRatio: activeSearchRatio });
+  }
+  if (preserveScroll && anchor && tools) {
+    tools.applyScrollToEditor(noteEditor, anchor, { flash: true });
+  }
 }
 
 function syncNoteEditor(text) {
@@ -128,7 +188,11 @@ async function refreshNotesList(selectedName) {
     return notes;
   }
   if (!notes.length) {
-    listEl.innerHTML = `<div class="note-item-empty">Aucune note pour ce cours pour l'instant. Clique sur "＋ Nouvelle note", ou dépose directement un fichier .md dans data/notes/${EM_COMMON.escapeHtml(getSubject().slug)}/${EM_COMMON.escapeHtml(getCourse().id)}/ pour qu'il apparaisse ici.</div>`;
+    const isCloud = Boolean(window.EM_CLOUD?.isEnabled?.());
+    const itemLabel = activeCtx?.getItemLabel?.() || "ce cours";
+    listEl.innerHTML = isCloud
+      ? `<div class="note-item-empty">Aucune note pour ${EM_COMMON.escapeHtml(itemLabel)} pour l'instant. Clique sur "＋ Nouvelle note" pour commencer (synchronisé avec le cloud).</div>`
+      : `<div class="note-item-empty">Aucune note pour ${EM_COMMON.escapeHtml(itemLabel)} pour l'instant. Clique sur "＋ Nouvelle note", ou dépose directement un fichier .md dans data/notes/${EM_COMMON.escapeHtml(getSubject().slug)}/${EM_COMMON.escapeHtml(getCourse().id)}/ pour qu'il apparaisse ici.</div>`;
   } else {
     listEl.innerHTML = notes.map((n) => `
       <div class="note-item ${n.name === selectedName ? "active" : ""}" data-note-name="${EM_COMMON.escapeHtml(n.name)}">
@@ -161,9 +225,13 @@ async function openNote(name, seq = getNavigationSeq()) {
     if (seq !== getNavigationSeq() || getSlug() !== targetSlug || getCourseId() !== targetCourseId) return;
     titleInput.value = note.title;
     syncNoteEditor(note.text);
+    lastSavedNoteTitle = note.title || "";
+    lastSavedNoteText = note.text || "";
   } else {
     titleInput.value = "";
     syncNoteEditor("");
+    lastSavedNoteTitle = "";
+    lastSavedNoteText = "";
   }
   metaEl.textContent = "";
   if (textEl.value) showNotePreview(); else showNoteEdit();
@@ -189,9 +257,28 @@ function initContentTab(ctx) {
     },
   });
 
+  noteSearchCtrl?.destroy?.();
+  noteSearchCtrl = window.EM_NOTE_TOOLS?.createNoteSearch?.({
+    inputEl: document.getElementById("note-search-input"),
+    countEl: document.getElementById("note-search-count"),
+    prevBtn: document.getElementById("note-search-prev-btn"),
+    nextBtn: document.getElementById("note-search-next-btn"),
+    clearBtn: document.getElementById("note-search-clear-btn"),
+    scopeEl: document.getElementById("note-editor"),
+    getMode: () => (document.getElementById("note-render")?.style.display !== "none" ? "preview" : "edit"),
+    getPreviewEl: () => document.getElementById("note-render"),
+    getEditor: () => noteEditor,
+    getRawText: () => document.getElementById("note-text")?.value || "",
+    isVisible: () => {
+      const editorEl = document.getElementById("note-editor");
+      return Boolean(editorEl && editorEl.style.display !== "none" && editorEl.offsetParent !== null);
+    },
+  }) || null;
+
   const toggleBtn = document.getElementById("toggle-note-view-btn");
   toggleBtn.addEventListener("click", () => {
-    if (document.getElementById("note-render").style.display !== "none") showNoteEdit(); else showNotePreview();
+    if (document.getElementById("note-render").style.display !== "none") showNoteEdit({ preserveScroll: true });
+    else showNotePreview({ preserveScroll: true });
   });
 
   const printNoteBtn = document.getElementById("print-note-btn");
@@ -217,8 +304,11 @@ function initContentTab(ctx) {
         subjectName: getSubject()?.name || "",
         courseTitle: getCourse()?.title || "",
         docTitle,
-        ensurePreview: () => showNotePreview(),
-        restoreEdit: wasEditing ? () => showNoteEdit() : null,
+        ensurePreview: () => {
+          showNotePreview({ preserveScroll: true });
+          window.EM_NOTE_TOOLS?.clearPreviewHighlights?.(renderEl);
+        },
+        restoreEdit: wasEditing ? () => showNoteEdit({ preserveScroll: true }) : null,
       });
     });
   }
@@ -259,34 +349,77 @@ function initContentTab(ctx) {
   document.getElementById("note-title-input")?.addEventListener("input", updateTranscriptTargetSelectLabel);
 
   let autosaveTimer = null;
+  let saveInFlight = null;
   const autosaveMeta = document.getElementById("note-autosave-meta");
+  const syncEditorToHiddenInput = () => {
+    const textEl = document.getElementById("note-text");
+    if (textEl && noteEditor) {
+      const content = noteEditor.getContent();
+      if (textEl.value !== content) textEl.value = content;
+    }
+  };
   const doSaveNote = async () => {
+    if (saveInFlight) {
+      await saveInFlight;
+    }
+    syncEditorToHiddenInput();
     const titleInput = document.getElementById("note-title-input");
     const textEl = document.getElementById("note-text");
-    const targetSlug = getSubject().slug;
-    const targetCourseId = getCourse().id;
+    const targetSlug = getSubject()?.slug;
+    const targetCourseId = getCourse()?.id;
+    if (!targetSlug || !targetCourseId || !titleInput || !textEl) return;
     const targetNoteName = currentNoteName;
-    const title = titleInput.value.trim() || "Note sans titre";
-    const saved = await EM_DB.saveCourseNote(targetSlug, targetCourseId, targetNoteName, title, textEl.value);
-    if (getSlug() !== targetSlug || getCourseId() !== targetCourseId) return;
-    currentNoteName = saved.name;
-    titleInput.value = saved.title;
-    if (autosaveMeta) autosaveMeta.textContent = `Sauvegardé à ${new Date().toLocaleTimeString("fr-FR")}`;
-    updateTranscriptTargetSelectLabel();
-    await refreshNotesList(currentNoteName);
+    const rawTitle = titleInput.value;
+    const title = rawTitle.trim() || "Note sans titre";
+    const text = textEl.value;
+    const promise = EM_DB.saveCourseNote(targetSlug, targetCourseId, targetNoteName, title, text);
+    saveInFlight = promise;
+    try {
+      const saved = await promise;
+      if (getSlug() !== targetSlug || getCourseId() !== targetCourseId) return;
+      currentNoteName = saved.name;
+      titleInput.value = saved.title;
+      lastSavedNoteTitle = saved.title || "";
+      lastSavedNoteText = text;
+      if (autosaveMeta) autosaveMeta.textContent = `Sauvegardé à ${new Date().toLocaleTimeString("fr-FR")}`;
+      updateTranscriptTargetSelectLabel();
+      await refreshNotesList(currentNoteName);
+    } finally {
+      if (saveInFlight === promise) saveInFlight = null;
+    }
   };
   saveCurrentNoteFn = doSaveNote;
   const flushPendingNoteSave = async () => {
-    if (!autosaveTimer) return;
+    syncEditorToHiddenInput();
+    const editorEl = document.getElementById("note-editor");
+    const titleInput = document.getElementById("note-title-input");
+    const textEl = document.getElementById("note-text");
+    const isEditorOpen = Boolean(editorEl && editorEl.style.display !== "none");
+    const isDirty = isEditorOpen && Boolean(
+      autosaveTimer ||
+      (textEl && textEl.value !== lastSavedNoteText) ||
+      (titleInput && titleInput.value !== lastSavedNoteTitle)
+    );
+    if (!isDirty) return;
     clearTimeout(autosaveTimer);
     autosaveTimer = null;
     try { await doSaveNote(); } catch (err) { EM_COMMON.toast(`⚠️ ${err.message}`); }
   };
+  const onPageLeave = () => {
+    flushPendingNoteSave().catch(() => {});
+  };
+  const onVisibilityChange = () => {
+    if (document.visibilityState === "hidden") onPageLeave();
+  };
+  window.addEventListener("pagehide", onPageLeave);
+  window.addEventListener("beforeunload", onPageLeave);
+  document.addEventListener("visibilitychange", onVisibilityChange);
 
   const NOTE_AUTOSAVE_DELAY_MS = 15000;
   document.getElementById("note-text").addEventListener("input", () => {
     clearTimeout(autosaveTimer);
     if (autosaveMeta) autosaveMeta.textContent = "Modifications non enregistrées (auto-save dans 15 s)…";
+    if (noteSearchCtrl?.getQuery?.()) noteSearchCtrl.refresh({ scroll: false, preserveIndex: true });
     autosaveTimer = setTimeout(() => doSaveNote().catch((err) => EM_COMMON.toast(`⚠️ ${err.message}`)), NOTE_AUTOSAVE_DELAY_MS);
   });
 
@@ -303,7 +436,7 @@ function initContentTab(ctx) {
     try {
       await doSaveNote();
       EM_COMMON.toast("Note enregistrée ✅");
-      if (document.getElementById("note-render").style.display === "none") showNotePreview();
+      if (document.getElementById("note-render").style.display === "none") showNotePreview({ preserveScroll: true });
     } catch (err) {
       EM_COMMON.toast(`⚠️ ${err.message}`);
     }
@@ -326,7 +459,7 @@ function initContentTab(ctx) {
     clearNoteFormatUndoFn?.();
     try {
       await doSaveNote();
-      if (document.getElementById("note-render").style.display !== "none") showNotePreview();
+      if (document.getElementById("note-render").style.display !== "none") showNotePreview({ preserveScroll: true });
       EM_COMMON.toast("Contenu original restauré ↩");
     } catch (err) {
       EM_COMMON.toast(`⚠️ ${err.message}`);
@@ -470,7 +603,7 @@ function initContentTab(ctx) {
   };
   reloadForCourse(getNavigationSeq(), { preferredNoteName: qsc("note") });
 
-  document.getElementById("attach-input").addEventListener("change", async (e) => {
+  document.getElementById("attach-input")?.addEventListener("change", async (e) => {
     const files = Array.from(e.target.files || []);
     if (!getProgress().content.attachments) getProgress().content.attachments = [];
     for (const f of files) getProgress().content.attachments.push(await fileInputToAttachment(f));
@@ -481,9 +614,14 @@ function initContentTab(ctx) {
   });
 
   const destroy = () => {
+    window.removeEventListener("pagehide", onPageLeave);
+    window.removeEventListener("beforeunload", onPageLeave);
+    document.removeEventListener("visibilitychange", onVisibilityChange);
     clearTimeout(autosaveTimer);
     autosaveTimer = null;
     clearNoteFormatUndoFn = null;
+    noteSearchCtrl?.destroy?.();
+    noteSearchCtrl = null;
     if (noteEditor) {
       noteEditor.destroy?.();
       noteEditor = null;

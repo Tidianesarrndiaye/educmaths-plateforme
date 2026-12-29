@@ -184,8 +184,9 @@ class TestGlobalSearch(unittest.TestCase):
             "S7-2026-2027/EDP/Corrections/Corr1_Sobolev.pdf",
             "S7-2026-2027/EDP/Complements/Formulaire_Sobolev.pdf",
         })
-        self.assertTrue(all(r["openInNewTab"] and r["url"].endswith(".pdf") and not r["url"].startswith("lecteur.html?") for r in res["results"]))
+        self.assertTrue(all(r["openInNewTab"] and r["url"].startswith("lecteur.html?") and "kind=pdf" in r["url"] for r in res["results"]))
         self.assertTrue(serveur.search_index._build_viewer_url("S7-2026-2027/EDP/fiche.docx", "Fiche").startswith("lecteur.html?"))
+        self.assertTrue(serveur.search_index._build_viewer_url("S7-2026-2027/EDP/schema.png", "Schema").endswith(".png"))
 
         # La matière supprimée (deletedSubjectSlugs) ne doit jamais apparaître
         res_del = serveur.global_search("ancienne matiere", repo_root=self.repo_root, state_path=self.state_path)

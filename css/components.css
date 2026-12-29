@@ -679,15 +679,15 @@ hr.sep { border: none; border-top: 1px solid var(--border); margin: 20px 0; }
   }
   .app-topbar .topbar-link > span:first-child { display: inline; }
   .app-topbar .topbar-link > span:last-child { display: none; }
-  .app-topbar .server-status-pill {
-    width: 28px;
-    min-width: 28px;
-    height: 28px;
+  .app-topbar .topbar-logout-btn {
+    width: 36px;
+    min-width: 36px;
+    height: 36px;
     padding: 0;
     justify-content: center;
     flex-shrink: 0;
   }
-  .app-topbar .server-status-text { display: none; }
+  .app-topbar .topbar-logout-text { display: none; }
   .gs-backdrop { padding: 12px 10px; }
   .gs-dialog {
     max-width: min(680px, calc(100vw - 20px));
@@ -703,13 +703,16 @@ hr.sep { border: none; border-top: 1px solid var(--border); margin: 20px 0; }
 .semester-switcher {
   height: 32px;
   max-width: 190px;
-  padding: 4px 10px;
+  padding: 0 12px;
+  line-height: 30px;
+  box-sizing: border-box;
   border-radius: 999px;
   border: 1px solid var(--border);
   background: var(--surface-2);
   color: var(--text);
   font-size: 12px;
   font-weight: 600;
+  vertical-align: middle;
   cursor: pointer;
   flex-shrink: 0;
 }

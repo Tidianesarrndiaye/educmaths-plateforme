@@ -284,6 +284,75 @@ _library_sync_lock = threading.Lock()
 _state_write_lock = threading.RLock()
 
 
+def _atomic_write_bytes(path, raw_bytes, retries=8, base_delay=0.05):
+    """Écrit un fichier binaire de façon atomique avec tentatives de reprise sur Windows.
+
+    Protège la source contre toute corruption si l'écriture échoue ou si un lecteur
+    (antivirus, lecteur PDF, indexeur Windows) tient brièvement un verrou.
+    """
+    parent = os.path.dirname(os.path.abspath(path))
+    os.makedirs(parent, exist_ok=True)
+    tmp_path = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
+    try:
+        with open(tmp_path, "wb") as f:
+            f.write(raw_bytes)
+            f.flush()
+            os.fsync(f.fileno())
+        for attempt in range(retries):
+            try:
+                os.replace(tmp_path, path)
+                return
+            except OSError as exc:
+                winerror = getattr(exc, "winerror", None)
+                is_transient_lock = isinstance(exc, PermissionError) or winerror in (5, 32)
+                if not is_transient_lock or attempt == retries - 1:
+                    raise
+                time.sleep(base_delay * (1.5 ** attempt))
+    finally:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+
+
+def _resolve_allowed_source_file(rel_path):
+    """Valide qu'un chemin relatif cible un fichier source existant dans une bibliothèque ou data/attachments/."""
+    raw = str(rel_path or "").strip()
+    if not raw or "\x00" in raw:
+        raise ValueError("Chemin source manquant ou invalide.")
+    if raw.startswith(("/", "\\")) or re.match(r"^[a-zA-Z]:", raw):
+        raise ValueError("Chemin absolu non autorisé.")
+    norm = raw.replace("\\", "/")
+    if norm.startswith("./"):
+        norm = norm[2:]
+    parts = [p for p in norm.split("/") if p]
+    if not parts or any(p in (".", "..") for p in parts):
+        raise ValueError("Traversée de répertoire non autorisée.")
+
+    candidate = os.path.realpath(os.path.join(REPO_ROOT, *parts))
+    all_lib_dirs = set(workspace_config.get_all_library_dirs(REPO_ROOT, default_dir=LIBRARY_DIR_NAME))
+    all_lib_dirs.add(LIBRARY_DIR_NAME)
+
+    allowed_lib_roots = [os.path.realpath(os.path.join(REPO_ROOT, d)) for d in all_lib_dirs if d]
+    attachments_root = os.path.realpath(os.path.join(REPO_ROOT, "data", "attachments"))
+
+    def _is_strictly_inside(path_val, root_val):
+        try:
+            common = os.path.commonpath([path_val, root_val])
+        except ValueError:
+            return False
+        return common == root_val and path_val != root_val
+
+    in_library = any(_is_strictly_inside(candidate, r) for r in allowed_lib_roots)
+    in_attachments = _is_strictly_inside(candidate, attachments_root)
+    if not (in_library or in_attachments):
+        raise ValueError("Emplacement source non autorisé.")
+
+    norm_rel = os.path.relpath(candidate, os.path.realpath(REPO_ROOT)).replace("\\", "/")
+    return candidate, norm_rel, in_library
+
+
 def _atomic_write_json(path, data, retries=8, base_delay=0.05):
     """Écrit un fichier JSON de façon atomique avec tentatives de reprise sur Windows.
 
@@ -531,9 +600,27 @@ def _resolve_course_folder_and_title(slug, course_id, state=None):
     state = state if state is not None else load_state()
     subject, lib_dir, folder = resolve_subject_folder_with_dir(state, slug)
     course = next((c for c in subject.get("courses", []) if c.get("id") == course_id), None)
-    if course and course.get("sourceFolder"):
-        folder = _safe_segment(course["sourceFolder"])
-    course_title = _slugify_note_title(course.get("title") if course else course_id)
+    if course:
+        if course.get("sourceFolder"):
+            folder = _safe_segment(course["sourceFolder"])
+        course_title = _slugify_note_title(course.get("title") or course_id)
+        return lib_dir, folder, course_title
+
+    # Support des notes multiples rattachées aux TD/TP, Examens et Compléments (td::id, exam::id, complement::id)
+    for prefix, list_key, fallback_label in (
+        ("td::", "tdItems", "TD"),
+        ("exam::", "examItems", "Examen"),
+        ("complement::", "complementItems", "Complement"),
+    ):
+        if isinstance(course_id, str) and course_id.startswith(prefix):
+            item_id = course_id[len(prefix):]
+            items = subject.get(list_key) or []
+            item = next((it for it in items if str(it.get("id")) == str(item_id)), None)
+            if item and item.get("title"):
+                return lib_dir, folder, _slugify_note_title(item["title"])
+            return lib_dir, folder, _slugify_note_title(f"{fallback_label} {item_id}")
+
+    course_title = _slugify_note_title(course_id)
     return lib_dir, folder, course_title
 
 
@@ -892,6 +979,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return
         if parsed.path == "/api/attachments/upload":
             self._handle_upload_attachment()
+            return
+        if parsed.path == "/api/files/replace-source":
+            self._handle_replace_source()
             return
         if parsed.path == "/api/subject/delete":
             self._handle_delete_subject()
@@ -1423,6 +1513,107 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
         logger.info(f"{self.address_string()} - Pièce jointe enregistrée sur disque : {rel_path} ({size} octets)")
         self._send_json(200, {"ok": True, "file": rel_path, "size": size, "name": filename, "mime": mime})
+
+    def _handle_replace_source(self):
+        """Remplace de façon atomique un fichier source existant (ex. PDF surligné) et réindexe RAG/recherche."""
+        try:
+            body = self._read_json_body()
+            rel_path = str(body.get("relPath") or "").strip()
+            data_b64 = body.get("dataBase64") or ""
+            filename = str(body.get("filename") or "").strip()
+            if not rel_path:
+                raise ValueError("Chemin source (relPath) manquant.")
+            if not data_b64:
+                raise ValueError("Contenu du fichier (dataBase64) manquant.")
+            target_path, norm_rel, in_library = _resolve_allowed_source_file(rel_path)
+        except ValueError as exc:
+            logger.warning(f"{self.address_string()} - [_handle_replace_source] Requête refusée : {exc}")
+            self._send_json(400, {"ok": False, "error": str(exc)})
+            return
+        except Exception as exc:
+            logger.warning(f"{self.address_string()} - [_handle_replace_source] Corps invalide : {exc}")
+            self._send_json(400, {"ok": False, "error": f"Corps invalide : {exc}"})
+            return
+
+        if not os.path.isfile(target_path):
+            self._send_json(404, {"ok": False, "error": "Fichier source introuvable sur le disque."})
+            return
+
+        target_ext = os.path.splitext(target_path)[1].lower()
+        if filename:
+            new_ext = os.path.splitext(os.path.basename(filename))[1].lower()
+            equiv = {".jpg": ".jpeg", ".jpeg": ".jpeg"}
+            if new_ext and equiv.get(new_ext, new_ext) != equiv.get(target_ext, target_ext):
+                self._send_json(400, {
+                    "ok": False,
+                    "error": f"Extension incompatible : attendu « {target_ext or 'aucune'} », reçu « {new_ext} ».",
+                })
+                return
+
+        try:
+            raw_bytes = base64.b64decode(data_b64, validate=True)
+        except Exception:
+            self._send_json(400, {"ok": False, "error": "Encodage base64 invalide."})
+            return
+
+        if not raw_bytes:
+            self._send_json(400, {"ok": False, "error": "Le fichier de remplacement est vide."})
+            return
+        if len(raw_bytes) > state_store.MAX_ATTACHMENT_BYTES:
+            self._send_json(413, {"ok": False, "error": "Fichier trop volumineux (max 50 Mo)."})
+            return
+        if target_ext == ".pdf" and b"%PDF-" not in raw_bytes[:1024]:
+            self._send_json(400, {"ok": False, "error": "Le fichier fourni n'est pas un PDF valide (en-tête %PDF- absent)."})
+            return
+
+        old_size = os.path.getsize(target_path)
+        try:
+            _atomic_write_bytes(target_path, raw_bytes)
+        except OSError as exc:
+            logger.error(f"{self.address_string()} - [_handle_replace_source] Écriture impossible pour {norm_rel} : {exc}")
+            self._send_json(500, {"ok": False, "error": f"Impossible de remplacer le fichier (verrouillé ou en lecture seule ?) : {exc}"})
+            return
+
+        invalidate_search_cache()
+
+        rag_info = {
+            "supported": bool(in_library and target_ext in rag_index.SUPPORTED_EXTENSIONS),
+            "indexed": False,
+            "chunkCount": 0,
+            "preservedEmbeddings": 0,
+            "newChunks": 0,
+            "embeddingStarted": False,
+        }
+        if rag_info["supported"]:
+            rag_stats = {}
+            try:
+                indexed = rag_index.index_single_file(REPO_ROOT, _get_rag_db_path(), target_path, stats_out=rag_stats)
+                rag_info["indexed"] = bool(indexed)
+                rag_info["chunkCount"] = int(rag_stats.get("chunkCount", 0))
+                rag_info["preservedEmbeddings"] = int(rag_stats.get("preservedEmbeddings", 0))
+                rag_info["newChunks"] = int(rag_stats.get("newChunks", 0))
+                if indexed and rag_info["newChunks"] > 0:
+                    start_background_ollama_embed()
+                    rag_info["embeddingStarted"] = True
+            except Exception as exc:
+                rag_info["error"] = str(exc)
+                logger.warning(f"{self.address_string()} - [_handle_replace_source] Réindexation RAG échouée pour {norm_rel} : {exc}")
+
+        stat = os.stat(target_path)
+        logger.info(
+            f"{self.address_string()} - Source remplacée : {norm_rel} "
+            f"({old_size} -> {stat.st_size} octets, RAG indexed={rag_info['indexed']}, "
+            f"chunks={rag_info['chunkCount']}, preserved={rag_info['preservedEmbeddings']}, new={rag_info['newChunks']})"
+        )
+        self._send_json(200, {
+            "ok": True,
+            "file": norm_rel,
+            "size": stat.st_size,
+            "oldSize": old_size,
+            "mtime": stat.st_mtime,
+            "updatedAt": datetime.datetime.fromtimestamp(stat.st_mtime, tz=datetime.timezone.utc).isoformat(),
+            "rag": rag_info,
+        })
 
     def _handle_get_config_keys(self):
         try:

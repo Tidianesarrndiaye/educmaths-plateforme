@@ -512,6 +512,7 @@ async function renderKnowledgeGraph(stats) {
       const path = EM_GRAPH.computeStudyPath(graph, { maxItems: 6 });
       const basisLabel = graph.basis === "embedding" ? "sémantique (embeddings)"
         : graph.basis === "hybrid" ? "hybride (embeddings + BM25)"
+        : graph.basis === "cloud" ? "Supabase Cloud (pgvector)"
         : "lexical (hors ligne)";
       if (metaEl) {
         metaEl.textContent = graph.nodes.length
@@ -533,7 +534,7 @@ async function renderKnowledgeGraph(stats) {
         detailEl.innerHTML = `
           <div style="font-weight:700; font-size:13.5px; margin-bottom:4px;">${escape(node.label)}</div>
           <div style="font-size:12px; color:var(--muted); margin-bottom:6px;">${escape(node.subjectName)} · ${escape(node.docKind)}${node.masteryScore !== null ? ` · maîtrise ${node.masteryScore}%` : ""}</div>
-          ${href ? `<a class="rag-source-chip" href="${escape(href)}" ${href.toLowerCase().includes(".pdf") ? 'target="_blank" rel="noopener" data-no-spa="true"' : ""}>📚 ${escape(node.sourceLabel)}</a>` : `<span class="rag-source-chip">📚 ${escape(node.sourceLabel)}</span>`}
+          ${href ? `<a class="rag-source-chip" href="${escape(href)}" ${(href.toLowerCase().includes(".pdf") || href.startsWith("lecteur.html")) ? 'target="_blank" rel="noopener" data-no-spa="true"' : ""}>📚 ${escape(node.sourceLabel)}</a>` : `<span class="rag-source-chip">📚 ${escape(node.sourceLabel)}</span>`}
           ${incoming.length ? `<div style="margin-top:8px; font-size:12px;"><b>Prérequis (${incoming.length}) :</b><ul style="margin:4px 0 0; padding-left:16px;">${incoming.slice(0, 4).map((e) => `<li>${escape(byId.get(e.source)?.label || "")} <span style="color:var(--muted);">— ${escape(e.reason)}</span></li>`).join("")}</ul></div>` : ""}
           ${outgoing.length ? `<div style="margin-top:8px; font-size:12px;"><b>S'applique à (${outgoing.length}) :</b><ul style="margin:4px 0 0; padding-left:16px;">${outgoing.slice(0, 4).map((e) => `<li>${escape(byId.get(e.target)?.label || "")} <span style="color:var(--muted);">— ${escape(e.reason)}</span></li>`).join("")}</ul></div>` : ""}
         `;

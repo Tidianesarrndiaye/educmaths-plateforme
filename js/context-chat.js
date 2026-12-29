@@ -19,7 +19,7 @@
 
   function currentPageSlug() {
     const page = location.pathname.split("/").pop();
-    if (page !== "cours.html" && page !== "matiere.html") return null;
+    if (page !== "cours.html" && page !== "matiere.html" && page !== "lecteur.html") return null;
     const rawSlug = new URLSearchParams(location.search).get("slug");
     if (!rawSlug) return null;
     return (typeof EM_DB !== "undefined" && EM_DB.resolveSubjectSlug?.(rawSlug)) || rawSlug;
@@ -203,6 +203,9 @@
   async function context({ includeBlocks = true, includeSchedule = true } = {}) {
     const page = location.pathname.split("/").pop();
     const params = new URLSearchParams(location.search);
+    if (page === "lecteur.html" && typeof window.EM_READER_CONTEXT?.getContext === "function") {
+      return window.EM_READER_CONTEXT.getContext({ includeBlocks, includeSchedule });
+    }
     if (page === "planning.html") {
       const index = Number(document.getElementById("week-select")?.value || 0);
       const tdGroup = document.getElementById("my-group-select")?.value || "";
@@ -281,15 +284,38 @@
     }
   }
 
+  function stripHeavyAttachments(sessions) {
+    return (sessions || []).map((s) => ({
+      ...s,
+      messages: Array.isArray(s?.messages)
+        ? s.messages.map((m) => {
+            if (!Array.isArray(m?.attachments) || !m.attachments.length) return m;
+            return {
+              ...m,
+              attachments: m.attachments.map((a) => ({
+                name: a?.name,
+                mime: a?.mime,
+              })),
+            };
+          })
+        : [],
+    }));
+  }
+
   function writeLocalBackupSessions(sessions) {
+    const write = (list) => localStorage.setItem(LOCAL_BACKUP_KEY, JSON.stringify({
+      version: 1,
+      updatedAt: new Date().toISOString(),
+      count: list.length,
+      sessions: list,
+    }));
     try {
-      localStorage.setItem(LOCAL_BACKUP_KEY, JSON.stringify({
-        version: 1,
-        updatedAt: new Date().toISOString(),
-        count: sessions.length,
-        sessions,
-      }));
-    } catch (_) { /* quota localStorage ou mode privé */ }
+      write(sessions);
+    } catch (_) {
+      try {
+        write(stripHeavyAttachments(sessions));
+      } catch (_e) { /* quota localStorage ou mode privé */ }
+    }
   }
 
   function mergeSessionBackups(current, incoming) {
@@ -664,9 +690,22 @@
     const form = document.getElementById("context-chat-form");
     const actionsSlot = document.getElementById("context-chat-session-actions-slot");
     const clearBtn = document.getElementById("context-chat-clear-view");
+    const barCloseBtn = document.getElementById("context-chat-bar-close-session");
+    const countBtn = document.getElementById("context-chat-sessions-count-btn");
 
     if (!currentSession) return;
     const isClosed = currentSession.status === "closed";
+    const hasMsgs = Boolean(currentSession.messages && currentSession.messages.length > 0);
+
+    if (countBtn) {
+      const ctxKey = currentContext?.key || currentSession.contextKey;
+      const ctxCount = allSessions.filter((s) => s.contextKey === ctxKey && (s.messages?.length || 0) > 0).length;
+      countBtn.textContent = ctxCount > 0 ? `Sessions (${ctxCount})` : "Sessions";
+    }
+
+    if (barCloseBtn) {
+      barCloseBtn.hidden = isClosed || !hasMsgs;
+    }
 
     if (badge) {
       badge.textContent = isClosed ? "Fermée · Consultation" : "Session en cours";
@@ -768,6 +807,9 @@
           EM_COMMON.renderAiText(message, item.text);
         } else {
           message.textContent = item.text;
+        }
+        if (typeof window.EM_READER_CONTEXT?.decorateMessage === "function") {
+          try { window.EM_READER_CONTEXT.decorateMessage(message); } catch (_) { /* ignore */ }
         }
         const copyBtn = document.createElement("button");
         copyBtn.type = "button";
@@ -964,6 +1006,7 @@
         + "Va directement à la réponse : pas de « Bonjour », pas de « En tant qu'assistant pédagogique », ni de formule de politesse répétitive en introduction ou conclusion. "
         + "Adapte la longueur à la question (explique en détail quand on te demande d'approfondir une notion, reste concis sinon). "
         + "Utilise le contexte transmis et indique si une information manque. "
+        + (ctx.systemAddon ? `${ctx.systemAddon} ` : "")
         + scheduleRule
         + (EM_COMMON.READER_FORMAT_INSTRUCTION || EM_COMMON.LATEX_INSTRUCTION);
       const result = await EM_AI.callAI({
@@ -1039,16 +1082,26 @@
             <div class="context-chat-header-text">
               <div class="context-chat-title-row">
                 <strong class="context-chat-brand-title"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v3"/><rect x="4" y="7" width="16" height="12" rx="4"/><circle cx="9.2" cy="12.8" r="1.2" fill="currentColor" stroke="none"/><circle cx="14.8" cy="12.8" r="1.2" fill="currentColor" stroke="none"/><path d="M9.5 16h5"/></svg> Assistant IA</strong>
-                <span class="context-chat-session-badge" id="context-chat-session-badge">Session en cours</span>
               </div>
               <div id="context-chat-label">Chargement du contexte…</div>
             </div>
           </div>
           <div class="context-chat-header-actions">
-            <button type="button" class="context-chat-header-btn" id="context-chat-clear-view" aria-label="Effacer l’affichage de la discussion" title="Effacer l’affichage (conserve l’historique)">🧹</button>
             <button type="button" class="context-chat-close" aria-label="Fermer l’assistant">×</button>
           </div>
         </header>
+
+        <div class="context-chat-inline-bar" id="context-chat-quick-session-bar">
+          <div class="context-chat-inline-left">
+            <button type="button" class="context-chat-inline-count-btn" id="context-chat-sessions-count-btn" title="Ouvrir l’historique des sessions">Sessions</button>
+            <span class="context-chat-session-badge" id="context-chat-session-badge">Session en cours</span>
+          </div>
+          <div class="context-chat-inline-right">
+            <button type="button" class="context-chat-inline-btn is-close" id="context-chat-bar-close-session" title="Clôturer la session en cours (consultation seule)" hidden>🔒 Clôturer</button>
+            <button type="button" class="context-chat-inline-icon-btn" id="context-chat-clear-view" aria-label="Effacer l’affichage de la discussion" title="Effacer l’affichage (conserve l’historique)">🧹</button>
+            <button type="button" class="context-chat-btn-new-session" id="context-chat-bar-new-session">+ Nouvelle session</button>
+          </div>
+        </div>
 
         <div class="context-chat-sessions-drawer" id="context-chat-sessions-drawer" hidden>
           <div class="context-chat-sessions-drawer-header">
@@ -1099,19 +1152,21 @@
               </div>
               <button type="button" class="context-chat-btn-resume" id="context-chat-new-from-closed">+ Nouvelle discussion</button>
             </div>
-            <form class="context-chat-form" id="context-chat-form">
+            <form class="assistant-composer context-chat-form" id="context-chat-form">
               <label class="context-chat-sr" for="context-chat-input">Votre question</label>
-              <textarea id="context-chat-input" rows="2" placeholder="Pose ta question…"></textarea>
-              <div class="context-chat-form-toolbar">
-                <div class="context-chat-input-tools">
-                  <select id="context-chat-language" aria-label="Langue de la dictée" title="Langue de la dictée">
+              <textarea id="context-chat-input" rows="1" placeholder="Pose ta question…"></textarea>
+              <div class="assistant-composer-bar">
+                <div class="assistant-composer-left">
+                  <select id="context-chat-language" class="composer-lang-select" aria-label="Langue de la dictée" title="Langue de la dictée">
                     <option value="fr-FR">FR</option>
                     <option value="en-US">EN</option>
                     <option value="ar-SA">AR</option>
                   </select>
-                  <button type="button" id="context-chat-mic" aria-label="Activer la dictée" title="Dicter" aria-pressed="false">🎙</button>
                 </div>
-                <button type="submit" id="context-chat-send" aria-label="Envoyer la question">➤</button>
+                <div class="assistant-composer-right">
+                  <button type="button" class="composer-icon-btn" id="context-chat-mic" aria-label="Activer la dictée" title="Dicter" aria-pressed="false">🎙</button>
+                  <button type="submit" class="composer-send-btn" id="context-chat-send" aria-label="Envoyer la question" title="Envoyer (Entrée)">➔</button>
+                </div>
               </div>
             </form>
             <div class="context-chat-voice-status" id="context-chat-voice-status" role="status"></div>
@@ -1165,10 +1220,19 @@
     document.getElementById("context-chat-toggle-sessions")?.addEventListener("click", () => {
       toggleSessionsDrawer();
     });
+    document.getElementById("context-chat-sessions-count-btn")?.addEventListener("click", () => {
+      toggleSessionsDrawer();
+    });
 
-    // Boutons de nouvelle session
+    // Boutons de nouvelle session & clôture rapide
     document.getElementById("context-chat-btn-new-session")?.addEventListener("click", () => {
       createNewSession(currentContext);
+    });
+    document.getElementById("context-chat-bar-new-session")?.addEventListener("click", () => {
+      createNewSession(currentContext);
+    });
+    document.getElementById("context-chat-bar-close-session")?.addEventListener("click", () => {
+      closeCurrentSession();
     });
     document.getElementById("context-chat-new-from-closed")?.addEventListener("click", () => {
       createNewSession(currentContext);
@@ -1232,8 +1296,8 @@
       });
     }
     const close = () => { dictation.stop(); panel.hidden = true; root.classList.remove("is-open"); launcher.setAttribute("aria-expanded", "false"); launcher.focus(); };
-    launcher.addEventListener("click", async () => {
-      if (!panel.hidden) { close(); return; }
+    const openPanel = async () => {
+      if (!panel.hidden) return;
       panel.hidden = false;
       root.classList.add("is-open");
       launcher.setAttribute("aria-expanded", "true");
@@ -1241,7 +1305,13 @@
       resizeInput();
       try { await selectContext(await context({ includeBlocks: false }), true); } catch (err) { document.getElementById("context-chat-status").textContent = err.message; }
       document.getElementById("context-chat-input").focus();
+    };
+    launcher.addEventListener("click", async () => {
+      if (!panel.hidden) { close(); return; }
+      await openPanel();
     });
+    window.EM_CONTEXT_CHAT.openPanel = openPanel;
+    window.EM_CONTEXT_CHAT.closePanel = close;
     root.querySelector(".context-chat-close").addEventListener("click", close);
     document.getElementById("context-chat-regenerate").addEventListener("click", async () => {
       try { await regenerateContextSuggestions(await context()); } catch (_) { /* Les erreurs restent optionnelles. */ }
@@ -1297,7 +1367,430 @@
     document.addEventListener("em:coursechange", refreshOnContextNavigation);
     document.addEventListener("em:pagechange", refreshOnContextNavigation);
   }
-  window.EM_CONTEXT_CHAT = { context, needsScheduleContext, createDictation, loadAllSessions, saveAllSessions, createNewSession };
+  async function createSessionForContext({ contextKey, contextLabel, title, closePrevious = true } = {}) {
+    const key = contextKey || currentContext?.key || "general";
+    const label = contextLabel || currentContext?.label || "Discussion";
+    if (closePrevious) {
+      const prev = allSessions.find((s) => s.contextKey === key && s.status === "active");
+      if (prev && Array.isArray(prev.messages) && prev.messages.length) {
+        prev.status = "closed";
+        prev.updatedAt = Date.now();
+      }
+    }
+    const session = {
+      id: `cs_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      title: title || label || "Nouvelle discussion",
+      contextKey: key,
+      contextLabel: label,
+      status: "active",
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      messages: [],
+    };
+    allSessions.unshift(session);
+    await saveAllSessions();
+    if (currentContext && currentContext.key === key) {
+      currentSession = session;
+      history = session.messages;
+      clearedDisplaySessions.delete(session.id);
+      updateSessionUI();
+      renderHistory();
+    }
+    renderSessionsList();
+    return session;
+  }
+
+  function getSessions() {
+    return allSessions;
+  }
+
+  function getSessionsForContext(contextKey) {
+    return allSessions
+      .filter((s) => s.contextKey === contextKey)
+      .sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
+  }
+
+  function getActiveSession(contextKey) {
+    return allSessions.find((s) => s.contextKey === contextKey && s.status === "active") || null;
+  }
+
+  function getSessionById(id) {
+    return allSessions.find((s) => s.id === id) || null;
+  }
+
+  async function upsertSession(session) {
+    if (!session || !session.id) return null;
+    const idx = allSessions.findIndex((s) => s.id === session.id);
+    if (idx === -1) allSessions.unshift(session);
+    else allSessions[idx] = session;
+    await saveAllSessions();
+    if (currentSession && currentSession.id === session.id) {
+      currentSession = session;
+      history = session.messages || [];
+      updateSessionUI();
+    }
+    renderSessionsList();
+    return session;
+  }
+
+  async function closeSession(id) {
+    const s = allSessions.find((item) => item.id === id);
+    if (!s || s.status === "closed") return s || null;
+    s.status = "closed";
+    s.updatedAt = Date.now();
+    await saveAllSessions();
+    if (currentSession && currentSession.id === id) {
+      updateSessionUI();
+    }
+    renderSessionsList();
+    return s;
+  }
+
+  async function deleteSessionById(id) {
+    await deleteSession(id);
+    return true;
+  }
+
+  async function backupSessions() {
+    writeLocalBackupSessions(allSessions);
+    const srv = await pushSessionsBackupToServer(allSessions, { allowEmpty: allSessions.length === 0 });
+    downloadSessionsBackupFile(allSessions);
+    return { count: allSessions.length, serverOk: Boolean(srv?.ok) };
+  }
+
+  async function importSessionsFromList(list) {
+    if (!Array.isArray(list)) throw new Error("Format de sauvegarde invalide.");
+    const before = allSessions.length;
+    allSessions = mergeSessionBackups(allSessions, list);
+    await saveAllSessions();
+    renderSessionsList();
+    return {
+      read: list.length,
+      added: Math.max(0, allSessions.length - before),
+      total: allSessions.length,
+    };
+  }
+
+  function autoTitleFromText(text, fallback = "Nouvelle discussion") {
+    const clean = String(text || "").trim().replace(/\s+/g, " ");
+    if (!clean) return fallback;
+    return clean.length > 40 ? clean.slice(0, 38) + "…" : clean;
+  }
+
+  function createInlineSessionsUI(options) {
+    const {
+      container,
+      contextKey,
+      contextLabel,
+      defaultFilter = "current",
+      getCurrentSession = () => null,
+      isViewCleared = () => false,
+      onSelectSession = () => {},
+      onNewSession = () => {},
+      onCloseSession = () => {},
+      onDeleteSession = () => {},
+      onToggleClearView = null,
+    } = options || {};
+    if (!container) return null;
+
+    let filter = defaultFilter;
+    let drawerOpen = false;
+
+    const root = document.createElement("div");
+    root.className = "em-inline-sessions";
+    root.innerHTML = `
+      <div class="em-inline-sessions-bar">
+        <div class="em-inline-sessions-bar-left">
+          <button type="button" class="context-chat-nav-btn em-is-toggle" aria-expanded="false" aria-label="Sessions de discussion" title="Historique des sessions">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="3" width="18" height="18" rx="3"></rect>
+              <line x1="15" y1="3" x2="15" y2="21"></line>
+            </svg>
+          </button>
+          <span class="em-is-count-label">Sessions</span>
+          <span class="context-chat-session-badge em-is-badge is-active">Session en cours</span>
+        </div>
+        <div class="em-inline-sessions-bar-right">
+          <button type="button" class="btn sm ghost em-is-close-btn" title="Clôturer la session active en consultation seule" hidden>🔒 Clôturer</button>
+          ${onToggleClearView ? `<button type="button" class="context-chat-header-btn em-is-clear-btn" aria-label="Effacer l’affichage" title="Effacer l’affichage (conserve l’historique)">🧹</button>` : ""}
+          <button type="button" class="context-chat-btn-new-session em-is-new-btn">+ Nouvelle session</button>
+        </div>
+      </div>
+      <div class="em-inline-sessions-drawer" hidden>
+        <div class="context-chat-sessions-filter">
+          <button type="button" class="context-chat-filter-btn" data-is-filter="current">Ce contexte</button>
+          <button type="button" class="context-chat-filter-btn" data-is-filter="all">Toutes</button>
+          <button type="button" class="context-chat-filter-btn" data-is-filter="active">En cours</button>
+          <button type="button" class="context-chat-filter-btn" data-is-filter="closed">Closes</button>
+        </div>
+        <div class="context-chat-sessions-backup-bar">
+          <button type="button" class="context-chat-backup-btn em-is-backup-save" title="Enregistrer sur disque (data/chat_backups/) et télécharger un fichier JSON">💾 Sauvegarder</button>
+          <label class="context-chat-backup-btn" title="Restaurer ou fusionner des sessions depuis un fichier JSON">
+            📂 Importer
+            <input type="file" class="em-is-backup-import" accept=".json" hidden />
+          </label>
+        </div>
+        <div class="context-chat-sessions-list em-is-list"></div>
+      </div>
+    `;
+    container.replaceChildren(root);
+
+    const toggleBtn = root.querySelector(".em-is-toggle");
+    const badgeEl = root.querySelector(".em-is-badge");
+    const countLabelEl = root.querySelector(".em-is-count-label");
+    const closeBtn = root.querySelector(".em-is-close-btn");
+    const clearBtn = root.querySelector(".em-is-clear-btn");
+    const newBtn = root.querySelector(".em-is-new-btn");
+    const drawer = root.querySelector(".em-inline-sessions-drawer");
+    const listEl = root.querySelector(".em-is-list");
+    const filterBtns = root.querySelectorAll("[data-is-filter]");
+    const backupSaveBtn = root.querySelector(".em-is-backup-save");
+    const backupImportInput = root.querySelector(".em-is-backup-import");
+
+    function syncFilterButtons() {
+      filterBtns.forEach((btn) => {
+        btn.classList.toggle("is-active", btn.dataset.isFilter === filter);
+      });
+    }
+
+    function getFiltered() {
+      const sorted = [...allSessions].sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
+      return sorted.filter((s) => {
+        if (filter === "current") return s.contextKey === contextKey;
+        if (filter === "active") return s.status === "active";
+        if (filter === "closed") return s.status === "closed";
+        return true;
+      });
+    }
+
+    function renderList() {
+      listEl.replaceChildren();
+      const filtered = getFiltered();
+      if (!filtered.length) {
+        const empty = document.createElement("div");
+        empty.className = "context-chat-sessions-empty";
+        empty.textContent = filter === "current"
+          ? "Aucune session pour ce contexte."
+          : (filter === "closed" ? "Aucune session fermée." : (filter === "active" ? "Aucune session en cours." : "Aucune session enregistrée."));
+        listEl.appendChild(empty);
+        return;
+      }
+      const active = getCurrentSession();
+      for (const s of filtered) {
+        const isCurrent = active && active.id === s.id;
+        const card = document.createElement("div");
+        card.className = `context-chat-session-item ${isCurrent ? "is-current" : ""}`;
+        card.dataset.id = s.id;
+
+        const body = document.createElement("div");
+        body.className = "context-chat-session-item-body";
+
+        const header = document.createElement("div");
+        header.className = "context-chat-session-item-header";
+
+        const title = document.createElement("span");
+        title.className = "context-chat-session-item-title";
+        title.textContent = s.title || s.contextLabel || "Discussion";
+
+        const badge = document.createElement("span");
+        badge.className = `context-chat-item-badge ${s.status === "closed" ? "is-closed" : "is-active"}`;
+        badge.textContent = s.status === "closed" ? "Fermée" : "En cours";
+
+        header.appendChild(title);
+        header.appendChild(badge);
+
+        const count = Array.isArray(s.messages) ? s.messages.length : 0;
+        const meta = document.createElement("div");
+        meta.className = "context-chat-session-item-meta";
+        const ctxSpan = document.createElement("span");
+        ctxSpan.className = "context-chat-session-item-context";
+        ctxSpan.textContent = s.contextLabel || contextLabel || "Général";
+        const dot1 = document.createElement("span");
+        dot1.className = "context-chat-session-item-dot";
+        dot1.textContent = "·";
+        const dateSpan = document.createElement("span");
+        dateSpan.textContent = formatSessionDate(s.updatedAt || s.createdAt);
+        const dot2 = document.createElement("span");
+        dot2.className = "context-chat-session-item-dot";
+        dot2.textContent = "·";
+        const countSpan = document.createElement("span");
+        countSpan.textContent = `${count} message${count > 1 ? "s" : ""}`;
+        meta.append(ctxSpan, dot1, dateSpan, dot2, countSpan);
+
+        body.append(header, meta);
+        body.addEventListener("click", () => {
+          setDrawerOpen(false);
+          onSelectSession(s);
+        });
+
+        const actions = document.createElement("div");
+        actions.className = "context-chat-session-item-actions";
+
+        if (s.status === "active") {
+          const itemCloseBtn = document.createElement("button");
+          itemCloseBtn.type = "button";
+          itemCloseBtn.className = "context-chat-session-item-btn btn-close-session";
+          itemCloseBtn.title = "Clôturer cette session";
+          itemCloseBtn.setAttribute("aria-label", "Clôturer la session");
+          itemCloseBtn.textContent = "🔒";
+          itemCloseBtn.addEventListener("click", async (e) => {
+            e.stopPropagation();
+            await onCloseSession(s.id);
+            update();
+          });
+          actions.appendChild(itemCloseBtn);
+        }
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "context-chat-session-item-btn btn-delete-session";
+        delBtn.title = "Supprimer définitivement";
+        delBtn.setAttribute("aria-label", "Supprimer la session");
+        delBtn.textContent = "🗑";
+        delBtn.addEventListener("click", async (e) => {
+          e.stopPropagation();
+          if (confirm("Supprimer cette session et ses messages ?")) {
+            await onDeleteSession(s.id);
+            update();
+          }
+        });
+        actions.appendChild(delBtn);
+
+        card.append(body, actions);
+        listEl.appendChild(card);
+      }
+    }
+
+    function positionDrawer() {
+      const bar = root.querySelector(".em-inline-sessions-bar");
+      if (!bar) return;
+      const topPx = bar.offsetTop + bar.offsetHeight;
+      if (topPx > 0) drawer.style.top = `${topPx}px`;
+    }
+
+    function setDrawerOpen(open) {
+      drawerOpen = Boolean(open);
+      drawer.hidden = !drawerOpen;
+      toggleBtn.classList.toggle("is-active", drawerOpen);
+      toggleBtn.setAttribute("aria-expanded", String(drawerOpen));
+      if (drawerOpen) {
+        positionDrawer();
+        syncFilterButtons();
+        renderList();
+      }
+    }
+
+    const onInlineKeydown = (e) => {
+      if (e.key === "Escape" && drawerOpen) {
+        e.preventDefault();
+        setDrawerOpen(false);
+      }
+    };
+    const onInlineResize = () => {
+      if (drawerOpen) positionDrawer();
+    };
+    document.addEventListener("keydown", onInlineKeydown);
+    window.addEventListener("resize", onInlineResize);
+
+    function update() {
+      const ctxCount = allSessions.filter((s) => s.contextKey === contextKey && (s.messages?.length || 0) > 0).length;
+      countLabelEl.textContent = ctxCount > 0 ? `Sessions (${ctxCount})` : "Sessions";
+      const cur = getCurrentSession();
+      const isClosed = Boolean(cur && cur.status === "closed");
+      badgeEl.textContent = isClosed ? "Fermée · Consultation" : "Session en cours";
+      badgeEl.className = `context-chat-session-badge em-is-badge ${isClosed ? "is-closed" : "is-active"}`;
+      const canClose = Boolean(cur && cur.status === "active" && (cur.messages?.length || 0) > 0);
+      closeBtn.hidden = !canClose;
+      if (clearBtn) {
+        const cleared = Boolean(cur && isViewCleared(cur.id));
+        clearBtn.title = cleared ? "Réafficher les messages masqués" : "Effacer l’affichage (conserve l’historique)";
+        clearBtn.style.opacity = cleared ? "1" : ".7";
+        clearBtn.hidden = !cur || !(cur.messages?.length || 0);
+      }
+      if (drawerOpen) renderList();
+    }
+
+    toggleBtn.addEventListener("click", () => setDrawerOpen(!drawerOpen));
+    newBtn.addEventListener("click", async () => {
+      setDrawerOpen(false);
+      await onNewSession();
+      update();
+    });
+    closeBtn.addEventListener("click", async () => {
+      const cur = getCurrentSession();
+      if (!cur) return;
+      await onCloseSession(cur.id);
+      update();
+    });
+    if (clearBtn && onToggleClearView) {
+      clearBtn.addEventListener("click", () => {
+        onToggleClearView();
+        update();
+      });
+    }
+    filterBtns.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        filter = btn.dataset.isFilter || "current";
+        syncFilterButtons();
+        renderList();
+      });
+    });
+    backupSaveBtn.addEventListener("click", async () => {
+      const res = await backupSessions();
+      const detail = res.serverOk ? " (navigateur, serveur local et JSON)" : " (navigateur et fichier JSON)";
+      window.EM_COMMON?.toast?.(`${res.count} session(s) sauvegardée(s)${detail} ✅`, 4000);
+    });
+    backupImportInput.addEventListener("change", async (ev) => {
+      const file = ev.target.files?.[0];
+      ev.target.value = "";
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const parsed = JSON.parse(text);
+        const list = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.sessions) ? parsed.sessions : null);
+        const res = await importSessionsFromList(list);
+        update();
+        window.EM_COMMON?.toast?.(`Sauvegarde importée : ${res.read} lue(s), ${res.added} nouvelle(s) ✅`, 4000);
+      } catch (err) {
+        window.EM_COMMON?.toast?.(`⚠️ Import impossible : ${err?.message || err}`, 5000);
+      }
+    });
+
+    syncFilterButtons();
+    update();
+    return {
+      update,
+      setDrawerOpen,
+      isDrawerOpen: () => drawerOpen,
+      destroy: () => {
+        document.removeEventListener("keydown", onInlineKeydown);
+        window.removeEventListener("resize", onInlineResize);
+        root.remove();
+      },
+    };
+  }
+
+  window.EM_CONTEXT_CHAT = {
+    context,
+    needsScheduleContext,
+    createDictation,
+    loadAllSessions,
+    saveAllSessions,
+    createNewSession,
+    getSessions,
+    getSessionsForContext,
+    getActiveSession,
+    getSessionById,
+    createSessionForContext,
+    upsertSession,
+    closeSession,
+    deleteSessionById,
+    formatSessionDate,
+    autoTitleFromText,
+    backupSessions,
+    importSessionsFromList,
+    createInlineSessionsUI,
+  };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
   else init();
 })();

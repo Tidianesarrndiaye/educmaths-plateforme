@@ -221,7 +221,8 @@ def _file_kind_from_path(file_path):
 
 def _build_viewer_url(file_path, name, slug=None, course_id=None):
     kind = _file_kind_from_path(file_path)
-    if kind in ("pdf", "image", "text"):
+    # Les PDF passent par lecteur.html pour afficher le remplacement de source et le chat contextuel.
+    if kind in ("image", "text"):
         return "/".join(urllib.parse.quote(seg, safe="") for seg in str(file_path).split("/"))
     params = {
         "src": file_path,

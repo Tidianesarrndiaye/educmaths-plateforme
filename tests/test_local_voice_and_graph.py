@@ -106,7 +106,72 @@ class TestLocalVoiceProxy(unittest.TestCase):
         self.assertTrue(status["localAi"]["ollama"]["available"])
         self.assertIn("qwen3:8b", status["localAi"]["ollama"]["models"])
         self.assertIn("localAvailable", status["tts"])
+        self.assertIn("httpLocal", status["tts"])
         self.assertIn("localAvailable", status["asr"])
+
+    def test_local_tts_openai_http_blocks_non_loopback(self):
+        handler = _FakeHandler(body={
+            "engine": "openai-http",
+            "baseUrl": "https://evil.example/v1",
+            "model": "mimvox",
+            "text": "Bonjour",
+        })
+        ai_proxy.handle_local_tts_proxy(handler, mock.MagicMock())
+        self.assertEqual(handler.status, 400)
+        self.assertIn("non autorisé", handler.response["error"]["message"])
+
+    def test_local_tts_openai_http_success_and_auth_forwarding(self):
+        fake_wav = b"RIFF" + b"0" * 64
+        captured = {}
+
+        class _FakeResp:
+            status = 200
+            headers = {"Content-Type": "audio/wav"}
+            def read(self):
+                return fake_wav
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+
+        def _fake_urlopen(req, timeout=0):
+            captured["url"] = req.full_url
+            captured["auth"] = req.get_header("Authorization")
+            captured["body"] = json.loads(req.data.decode("utf-8"))
+            return _FakeResp()
+
+        handler = _FakeHandler(
+            body={
+                "engine": "mimvox",
+                "baseUrl": "http://127.0.0.1:8765/v1",
+                "model": "mimvox",
+                "voice": "My voice",
+                "text": "Salut Mimvox",
+            },
+            headers={"Authorization": "Bearer secret-local-token"},
+        )
+        with mock.patch("urllib.request.urlopen", side_effect=_fake_urlopen):
+            ai_proxy.handle_local_tts_proxy(handler, mock.MagicMock())
+
+        self.assertEqual(handler.status, 200)
+        self.assertTrue(handler.response["ok"])
+        self.assertEqual(handler.response["engine"], "openai-http")
+        self.assertEqual(base64.b64decode(handler.response["audioBase64"]), fake_wav)
+        self.assertEqual(captured["url"], "http://127.0.0.1:8765/v1/audio/speech")
+        self.assertEqual(captured["auth"], "Bearer secret-local-token")
+        self.assertEqual(captured["body"]["voice"], "My voice")
+        self.assertEqual(captured["body"]["input"], "Salut Mimvox")
+
+    def test_local_tts_openai_http_unreachable_returns_502(self):
+        handler = _FakeHandler(body={
+            "engine": "openai-http",
+            "baseUrl": "http://127.0.0.1:8765/v1",
+            "text": "Test",
+        })
+        with mock.patch("urllib.request.urlopen", side_effect=OSError("Connection refused")):
+            ai_proxy.handle_local_tts_proxy(handler, mock.MagicMock())
+        self.assertEqual(handler.status, 502)
+        self.assertIn("Mimvox", handler.response["error"]["message"])
 
 
 class TestRagKnowledgeGraph(unittest.TestCase):

@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>EducMaths — Espace de travail</title>
+<link rel="icon" type="image/svg+xml" href="img/logo.svg">
+<link rel="stylesheet" href="css/style.css" />
+<link rel="stylesheet" href="vendor/katex/katex.min.css" />
+</head>
+<body>
+<div class="app-shell">
+  <div id="sidebar-mount"></div>
+
+  <main class="main">
+    <nav class="breadcrumb">
+      <a href="index.html">Accueil</a>
+      <span class="crumb-sep">›</span>
+      <a id="bc-subject" href="#" class="crumb-subject"><span id="bc-subject-dot" class="crumb-dot"></span><span id="bc-subject-text"></span></a>
+      <span class="crumb-sep">›</span>
+      <a id="bc-section" href="#"></a>
+      <span class="crumb-sep">›</span>
+      <span id="bc-item" class="crumb-current"></span>
+    </nav>
+
+    <div class="page-header">
+      <div>
+        <h1 id="item-title">…</h1>
+        <div class="desc" id="item-meta"></div>
+      </div>
+      <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+        <button class="btn sm" id="item-rename-btn">✏️ Renommer</button>
+        <button class="btn sm danger" id="item-delete-btn">🗑 Supprimer</button>
+      </div>
+    </div>
+
+    <div class="section-tabs">
+      <button class="active" data-tab="fichiers" id="tab-item-fichiers">📁 Fichiers &amp; supports</button>
+      <button data-tab="notes">📝 Notes</button>
+      <button data-tab="ia">🤖 Assistant IA dédié</button>
+    </div>
+
+    <!-- FICHIERS -->
+    <div class="tab-panel active" id="panel-fichiers">
+      <div id="item-files-mount" style="display:flex; flex-direction:column; gap:14px;"></div>
+    </div>
+
+    <!-- NOTES (multi-notes + dictée/transcription, identique aux cours) -->
+    <div class="tab-panel" id="panel-notes">
+      <div class="two-col course-content-grid">
+        <div class="course-main-col">
+          <!-- Lecteur Dictée / Transcription façon YouTube -->
+          <section class="card yt-transcript-card" id="note-transcribe-panel" aria-label="Lecteur dictée et transcription">
+            <div class="yt-transcript-header">
+              <div class="yt-transcript-title-group">
+                <button type="button" class="yt-transcript-collapse-btn" id="transcript-collapse-btn" aria-expanded="true" aria-controls="transcript-body" title="Replier/déplier le lecteur dictée">▾</button>
+                <div class="yt-transcript-title-meta">
+                  <div class="yt-transcript-title-row">
+                    <span class="yt-transcript-title">🎙 Transcription</span>
+                    <span class="yt-transcript-timer" id="record-timer-badge">0:00</span>
+                  </div>
+                  <div class="yt-transcript-session-meta" id="transcript-session-meta">Aucune session active</div>
+                </div>
+              </div>
+              <div class="yt-transcript-controls">
+                <select id="record-engine-select" class="btn sm ghost" title="Moteur de transcription" aria-label="Moteur de transcription">
+                  <option value="browser">🌐 Navigateur</option>
+                  <option value="gemini-live">⚡ Gemini Live (streaming)</option>
+                  <option value="groq">🚀 Groq Whisper</option>
+                  <option value="gemini">✨ Gemini Audio</option>
+                  <option value="nvidia">🟢 NVIDIA NIM</option>
+                </select>
+                <select id="record-lang-select" class="btn sm ghost" title="Langue de la dictée" aria-label="Langue de la dictée">
+                  <option value="fr-FR">🇫🇷 FR</option>
+                  <option value="en-US">🇬🇧 EN</option>
+                  <option value="ar-SA">🇸🇦 AR</option>
+                </select>
+                <button type="button" class="btn sm" id="record-toggle-btn">🎙 Démarrer la dictée</button>
+                <button type="button" class="btn sm danger" id="record-stop-btn" title="Terminer cette session de dictée" style="display:none;">⏹ Arrêter</button>
+                <button type="button" class="btn sm ghost yt-transcript-clear-btn" id="clear-transcript-btn" title="Effacer la transcription" aria-label="Effacer la transcription" style="display:none;">🗑</button>
+              </div>
+            </div>
+
+            <div class="yt-transcript-body" id="transcript-body">
+              <div id="record-status" class="note-transcribe-status" role="status"></div>
+              <div id="transcript-pending-chunks-bar" class="note-transcribe-pending" style="display:none; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; padding:6px 10px; margin-bottom:8px; border:1px solid var(--warning, #d97706); border-radius:8px; font-size:12.5px;">
+                <span id="transcript-pending-chunks-label"></span>
+                <span style="display:flex; gap:6px; align-items:center;">
+                  <button type="button" class="btn sm primary" id="retry-pending-chunks-btn">↻ Réessayer</button>
+                  <button type="button" class="btn sm ghost" id="discard-pending-chunks-btn" title="Supprimer les extraits audio en attente">× Supprimer</button>
+                </span>
+              </div>
+
+              <div class="yt-transcript-search-wrap" id="transcript-search-wrap">
+                <svg class="yt-transcript-search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+                <input type="search" id="transcript-search-input" class="yt-transcript-search-input" placeholder="Rechercher dans la transcription…" aria-label="Rechercher dans la transcription" autocomplete="off" />
+                <span class="yt-transcript-search-count" id="transcript-search-count"></span>
+                <button type="button" class="yt-transcript-search-clear" id="transcript-search-clear" title="Effacer la recherche" aria-label="Effacer la recherche" hidden>×</button>
+              </div>
+
+              <div id="transcript-segments-list" class="yt-transcript-list" role="log" aria-live="polite"></div>
+
+              <div class="yt-transcript-live" id="transcript-live-bar" hidden>
+                <span class="yt-transcript-time is-live" id="transcript-live-time">0:00</span>
+                <span class="yt-transcript-live-text" id="transcript-live-text"></span>
+              </div>
+
+              <div class="yt-transcript-actions" id="transcript-actions-bar" style="display:none;">
+                <div class="yt-transcript-actions-options">
+                  <button type="button" class="btn sm ghost" id="transcript-select-all-btn" title="Tout sélectionner / désélectionner">☑ Tout</button>
+                  <span class="yt-transcript-selection-info" id="transcript-selection-info"></span>
+                  <label class="yt-transcript-opt">
+                    <input type="checkbox" id="transcript-include-timestamps" />
+                    <span>Horodatages</span>
+                  </label>
+                  <label class="yt-transcript-opt" title="Autoriser l'IA à illustrer les notions ou schémas décrits avec des diagrammes UML (Mermaid)">
+                    <input type="checkbox" id="transcript-include-diagrams" checked />
+                    <span>Schémas UML</span>
+                  </label>
+                </div>
+                <div class="yt-transcript-actions-send">
+                  <select id="transcript-target-select" class="yt-transcript-target-select" aria-label="Note de destination">
+                    <option value="active">Note active</option>
+                    <option value="new">＋ Nouvelle note</option>
+                  </select>
+                  <button type="button" class="btn sm" id="insert-raw-transcript-btn">➕ Insérer tel quel</button>
+                  <button type="button" class="btn primary sm" id="format-transcript-btn">✨ Mettre en forme IA</button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Note active -->
+          <div class="card" id="note-card">
+            <div id="note-empty-state" class="note-empty-state">
+              <p>Aucune note sélectionnée. Choisis une note dans la colonne de droite, crée une nouvelle note ou lance une dictée ci-dessus.</p>
+              <button type="button" class="btn sm" id="empty-new-note-btn">＋ Nouvelle note</button>
+            </div>
+
+            <div id="note-editor" style="display:none;">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+                <input type="text" id="note-title-input" class="note-title-input" placeholder="Titre de la note" />
+                <div class="doc-export-actions" style="display:flex; gap:6px; flex-shrink:0; flex-wrap:wrap;">
+                  <button type="button" class="btn sm ghost" id="export-note-md-btn" title="Télécharger cette note en fichier Markdown (.md)">⬇ .md</button>
+                  <button type="button" class="btn sm" id="print-note-btn" title="Imprimer ou enregistrer en PDF (formules KaTeX incluses)">🖨 PDF</button>
+                  <button type="button" class="btn sm" id="toggle-note-view-btn">👁 Aperçu</button>
+                  <button type="button" class="btn sm danger" id="delete-note-btn" title="Supprimer cette note">🗑</button>
+                </div>
+              </div>
+
+              <div class="note-search-bar" id="note-search-bar" role="search" aria-label="Rechercher dans la note">
+                <svg class="note-search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+                <input type="search" id="note-search-input" class="note-search-input" placeholder="Rechercher dans cette note… (Ctrl+F)" aria-label="Rechercher dans cette note" autocomplete="off" />
+                <span class="note-search-count" id="note-search-count" aria-live="polite" hidden></span>
+                <button type="button" class="note-search-nav-btn" id="note-search-prev-btn" title="Occurrence précédente (Maj+Entrée)" aria-label="Occurrence précédente" disabled hidden>▲</button>
+                <button type="button" class="note-search-nav-btn" id="note-search-next-btn" title="Occurrence suivante (Entrée)" aria-label="Occurrence suivante" disabled hidden>▼</button>
+                <button type="button" class="note-search-clear-btn" id="note-search-clear-btn" title="Effacer la recherche (Échap)" aria-label="Effacer la recherche" hidden>×</button>
+              </div>
+
+              <div id="note-print-header" class="print-doc-header" aria-hidden="true"></div>
+              <div id="note-render" class="markdown-body scrollable-reader" style="display:none; margin-top:12px;"></div>
+              <div id="note-editor-surface" style="margin-top:12px;"></div>
+              <textarea id="note-text" hidden aria-hidden="true"></textarea>
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-top:10px;">
+                <span id="note-autosave-meta" style="font-size:11.5px; color:var(--muted);"></span>
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                  <button type="button" class="btn sm" id="undo-format-note-btn" style="display:none;" title="Restaurer le contenu de la note avant la mise en forme IA">↩ Annuler la mise en forme</button>
+                  <button type="button" class="btn sm" id="format-note-btn" title="Mettre en forme toute cette note avec l'IA (structure, Markdown et LaTeX)">✨ Mettre en forme IA</button>
+                  <button type="button" class="btn primary sm" id="save-note-btn">Enregistrer</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="course-side-col">
+          <div class="card course-notes-card">
+            <div class="course-notes-head">
+              <label class="field-label" style="margin:0;">Notes</label>
+              <button type="button" class="btn sm" id="new-note-btn">＋ Nouvelle note</button>
+            </div>
+            <div id="notes-list" class="notes-list"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ASSISTANT IA DÉDIÉ -->
+    <div class="tab-panel" id="panel-ia">
+      <div class="card item-ai-shell" style="display:flex; flex-direction:column; gap:12px;">
+        <div>
+          <h3 id="item-ai-title" style="margin:0; font-size:15px;">🤖 Assistant IA dédié</h3>
+          <div id="item-ai-subtitle" style="font-size:12px; color:var(--muted); margin-top:3px;"></div>
+        </div>
+        <div id="item-ai-sessions-mount"></div>
+        <div id="item-ai-messages" style="display:flex; flex-direction:column; gap:10px; max-height:420px; overflow:auto; padding:6px 0;"></div>
+        <div class="item-ai-dock">
+          <div id="item-ai-closed-notice" class="context-chat-closed-notice" style="margin:0;" hidden>
+            <div class="context-chat-closed-notice-text">
+              🔒 <strong>Session terminée</strong> : Cette discussion est en consultation seule.
+            </div>
+            <button type="button" class="context-chat-btn-resume" id="item-ai-new-from-closed">+ Nouvelle discussion</button>
+          </div>
+          <div class="context-chat-suggestions item-ai-suggestions is-collapsed" id="item-ai-suggestions">
+            <div class="context-chat-suggestions-head">
+              <div class="context-chat-suggestions-title">
+                <button type="button" id="item-ai-suggestions-toggle" class="context-chat-suggestions-toggle" aria-expanded="false" aria-controls="item-ai-quick-prompts" title="Afficher les suggestions">▸</button>
+                <span>Suggestions</span>
+              </div>
+              <button type="button" id="item-ai-suggestions-refine" title="Affiner les suggestions avec l'IA">↻ Affiner</button>
+            </div>
+            <div class="context-chat-suggestion-list" id="item-ai-quick-prompts"></div>
+          </div>
+          <div id="item-ai-composer-row" class="assistant-composer item-ai-composer">
+            <textarea id="item-ai-input" class="item-ai-input" rows="1" placeholder="Pose une question sur ce document, un exercice ou une correction…"></textarea>
+            <div class="assistant-composer-bar">
+              <div class="assistant-composer-left" style="flex-wrap:wrap; gap:10px;">
+                <label class="ctx-check" style="font-size:12px; padding:0;">
+                  <input type="checkbox" id="item-ai-include-files" checked />
+                  <span id="item-ai-include-files-label">Inclure les supports</span>
+                </label>
+                <label class="ctx-check" style="font-size:12px; padding:0;">
+                  <input type="checkbox" id="item-ai-include-notes" checked />
+                  <span>Inclure mes notes</span>
+                </label>
+              </div>
+              <div class="assistant-composer-right">
+                <button type="button" class="btn sm ghost" id="item-ai-clear-btn" title="Effacer l’affichage (conserve l’historique dans la session)">Effacer</button>
+                <button type="button" class="composer-send-btn" id="item-ai-send-btn" aria-label="Envoyer" title="Envoyer (Entrée)">➔</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script src="js/data-schedule.js"></script>
+<script src="js/data-subjects.js"></script>
+<script src="js/data-library.js"></script>
+<script src="js/data-quizzes.js"></script>
+<script src="js/cloud-adapter.js"></script>
+<script src="js/cloud-files.js"></script>
+<script src="js/db.js"></script>
+<script src="js/workspace-config.js"></script>
+<script src="js/date-utils.js"></script>
+<script src="js/config.local.js"></script>
+<script src="js/claude-api.js"></script>
+<script src="js/ai-gemini.js"></script>
+<script src="js/ai-mistral.js"></script>
+<script src="js/ai-nvidia.js"></script>
+<script src="js/ai-groq.js"></script>
+<script src="js/ai-local.js"></script>
+<script src="js/ai-providers.js"></script>
+<script src="js/stats.js"></script>
+<script src="js/flashcards.js"></script>
+<script src="vendor/katex/katex.min.js"></script>
+<script src="vendor/katex/auto-render.min.js"></script>
+<script src="js/diagram-renderer.js"></script>
+<script src="js/common.js"></script>
+<script src="js/router.js"></script>
+<script src="js/global-search.js"></script>
+<script src="vendor/codemirror/codemirror.bundle.js"></script>
+<script src="js/editor-enhanced.js"></script>
+<script src="js/dictation-transcript.js"></script>
+<script src="js/export-doc.js"></script>
+<script src="js/note-tools.js"></script>
+<script src="js/cours-dictation-format.js"></script>
+<script src="js/cours-dictation-engines.js"></script>
+<script src="js/cours-dictation.js"></script>
+<script src="js/cours-notes.js"></script>
+<script src="js/rag-client.js"></script>
+<script src="js/context-chat.js"></script>
+<script src="js/app-item.js"></script>
+</body>
+</html>

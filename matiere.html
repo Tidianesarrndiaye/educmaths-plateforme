@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="fr">
 <head>
 <meta charset="UTF-8" />
@@ -36,23 +36,35 @@
     <div class="section-tabs">
       <button class="active" data-tab="cours">📘 Cours</button>
       <button data-tab="tds" id="tab-tds">🧮 TD/TP</button>
-      <button data-tab="corrections" id="tab-corrections">✅ Corrections</button>
+      <button data-tab="examens" id="tab-examens">📝 Examens</button>
       <button data-tab="complements" id="tab-complements">📎 Compléments</button>
     </div>
 
     <div class="tab-panel active" id="panel-cours">
+      <div style="display:flex; justify-content:flex-end; margin-bottom:10px;">
+        <button class="btn primary sm" id="tab-add-course-btn">＋ Ajouter un cours</button>
+      </div>
       <div id="courses-list" style="display:flex; flex-direction:column; gap:10px;"></div>
     </div>
 
     <div class="tab-panel" id="panel-tds">
+      <div style="display:flex; justify-content:flex-end; margin-bottom:10px;">
+        <button class="btn primary sm" id="tab-add-td-btn">＋ Ajouter un TD/TP</button>
+      </div>
       <div id="tds-list" style="display:flex; flex-direction:column; gap:10px;"></div>
     </div>
 
-    <div class="tab-panel" id="panel-corrections">
-      <div id="corrections-list" style="display:flex; flex-direction:column; gap:10px;"></div>
+    <div class="tab-panel" id="panel-examens">
+      <div style="display:flex; justify-content:flex-end; margin-bottom:10px;">
+        <button class="btn primary sm" id="tab-add-exam-btn">＋ Ajouter un examen</button>
+      </div>
+      <div id="examens-list" style="display:flex; flex-direction:column; gap:10px;"></div>
     </div>
 
     <div class="tab-panel" id="panel-complements">
+      <div style="display:flex; justify-content:flex-end; margin-bottom:10px;">
+        <button class="btn primary sm" id="tab-add-complement-btn">＋ Ajouter un complément</button>
+      </div>
       <div id="complements-list" style="display:flex; flex-direction:column; gap:10px;"></div>
     </div>
   </main>
@@ -69,6 +81,10 @@
     <div class="field">
       <label class="field-label">Date (optionnel)</label>
       <input type="date" id="new-course-date" />
+    </div>
+    <div class="field">
+      <label class="field-label" for="new-course-file">Fichier (optionnel — PDF, MD, TXT, image)</label>
+      <input type="file" id="new-course-file" accept=".pdf,.md,.txt,.png,.jpg,.jpeg,.webp,.svg" />
     </div>
     <div style="display:flex; gap:8px; justify-content:flex-end;">
       <button class="btn" id="cancel-course-btn">Annuler</button>
@@ -107,6 +123,29 @@
   </div>
 </div>
 
+<!-- Modale ajout TD/TP, Examen ou Complément -->
+<div id="item-modal" data-page-modal style="display:none; position:fixed; inset:0; background:rgba(0,0,0,.4); align-items:center; justify-content:center; z-index:100;">
+  <div class="card" style="width:420px; max-width:92vw;">
+    <h3 id="item-modal-title" style="margin-bottom:14px;">Nouvel élément</h3>
+    <div class="field">
+      <label class="field-label" for="new-item-title">Titre</label>
+      <input type="text" id="new-item-title" placeholder="Ex. TD 3 / Partiel 2025 / Formulaire" />
+    </div>
+    <div class="field">
+      <label class="field-label" for="new-item-date">Date (optionnel)</label>
+      <input type="date" id="new-item-date" />
+    </div>
+    <div class="field">
+      <label class="field-label" for="new-item-file" id="new-item-file-label">Fichier (optionnel — PDF, MD, TXT, image)</label>
+      <input type="file" id="new-item-file" accept=".pdf,.md,.txt,.png,.jpg,.jpeg,.webp,.svg" />
+    </div>
+    <div style="display:flex; gap:8px; justify-content:flex-end;">
+      <button class="btn" id="cancel-item-btn">Annuler</button>
+      <button class="btn primary" id="save-item-btn">Ajouter</button>
+    </div>
+  </div>
+</div>
+
 <!-- Modale retrait d'un cours connecté depuis un dossier local -->
 <div id="remove-doc-modal" data-page-modal style="display:none; position:fixed; inset:0; background:rgba(0,0,0,.4); align-items:center; justify-content:center; z-index:100;">
   <div class="card" style="width:460px; max-width:92vw;">
@@ -138,6 +177,8 @@
 <script src="js/data-subjects.js"></script>
 <script src="js/data-library.js"></script>
 <script src="js/data-quizzes.js"></script>
+<script src="js/cloud-adapter.js"></script>
+<script src="js/cloud-files.js"></script>
 <script src="js/db.js"></script>
 <script src="js/workspace-config.js"></script>
 <script src="js/date-utils.js"></script>

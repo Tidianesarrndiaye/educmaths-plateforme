@@ -240,7 +240,8 @@
 
   function buildViewerUrl(filePath, name, slug, courseId) {
     const kind = window.EM_COMMON?.fileKindFromExt ? window.EM_COMMON.fileKindFromExt(filePath) : "other";
-    if (kind === "pdf" || kind === "image" || kind === "text") {
+    const cloudActive = typeof window !== "undefined" && Boolean(window.EM_CLOUD?.isEnabled?.());
+    if (!cloudActive && (kind === "pdf" || kind === "image" || kind === "text")) {
       return String(filePath || "").split("/").map((seg) => encodeURIComponent(seg)).join("/");
     }
     const params = new URLSearchParams({ src: filePath, kind, name: name || filePath.split("/").pop() || "Document" });
@@ -454,6 +455,10 @@
       return { query: "", results: [], counts: emptyCounts, total: 0, offline: false };
     }
     const activeSemId = semester || (typeof window !== "undefined" && window.EM_WORKSPACE?.getActiveSemesterSync?.()?.id) || null;
+    const isCloud = Boolean(typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.());
+    if (isCloud) {
+      return { ...(await searchLocal(trimmed, { typeFilter, slugFilter, limit, semester: activeSemId })), cloud: true, offline: false };
+    }
     const canFetch = typeof fetch === "function" && (location.protocol === "http:" || location.protocol === "https:");
     if (canFetch) {
       try {
@@ -663,7 +668,7 @@
     if (!modalEl) return;
     const notice = modalEl.querySelector("#gs-notice");
     if (notice) {
-      if (data.offline && data.query) {
+      if (data.offline && data.query && !data.cloud) {
         notice.textContent = "Mode hors ligne : recherche locale dans les matières, cours, résumés et supports (notes .md sur disque indisponibles sans serveur).";
         notice.hidden = false;
       } else {
@@ -758,7 +763,14 @@
     if (!item || !item.url) return;
     close();
     if (item.openInNewTab || forceNewTab) {
-      window.open(item.url, "_blank", "noopener");
+      if (window.EM_COMMON?.openInNewTabOrReader) {
+        window.EM_COMMON.openInNewTabOrReader(item.url, item.url);
+      } else {
+        const win = window.open(item.url, "_blank");
+        if (win) {
+          try { win.opener = null; } catch (_) { /* ignore */ }
+        }
+      }
       return;
     }
     if (window.EM_ROUTER && typeof window.EM_ROUTER.navigate === "function") {

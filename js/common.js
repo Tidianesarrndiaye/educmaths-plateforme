@@ -52,6 +52,10 @@ function openQuickAddCourseModal(slug, onCreated) {
           <label class="field-label" for="quick-course-date">Date (optionnel)</label>
           <input type="date" id="quick-course-date" />
         </div>
+        <div class="field">
+          <label class="field-label" for="quick-course-file">Fichier (optionnel — PDF, MD, TXT, image)</label>
+          <input type="file" id="quick-course-file" accept=".pdf,.md,.txt,.png,.jpg,.jpeg,.webp,.svg" />
+        </div>
         <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:16px;">
           <button type="button" class="btn sm ghost" id="quick-course-cancel">Annuler</button>
           <button type="button" class="btn sm primary" id="quick-course-save">Ajouter</button>
@@ -64,16 +68,32 @@ function openQuickAddCourseModal(slug, onCreated) {
   }
   const titleInput = backdrop.querySelector("#quick-course-title");
   const dateInput = backdrop.querySelector("#quick-course-date");
+  const fileInput = backdrop.querySelector("#quick-course-file");
   const saveBtn = backdrop.querySelector("#quick-course-save");
   titleInput.value = "";
   dateInput.value = typeof window.EM_DATE?.todayLocalIso === "function" ? window.EM_DATE.todayLocalIso() : "";
+  if (fileInput) {
+    fileInput.value = "";
+    fileInput.onchange = () => {
+      const f = fileInput.files?.[0];
+      if (f && !titleInput.value.trim()) {
+        titleInput.value = f.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim();
+      }
+    };
+  }
   backdrop.style.display = "flex";
   titleInput.focus();
 
   const submit = async () => {
-    const title = titleInput.value.trim();
+    const selectedFile = fileInput?.files?.[0] || null;
+    let title = titleInput.value.trim();
+    if (!title && selectedFile) {
+      title = selectedFile.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim();
+    }
     if (!title) { titleInput.focus(); return; }
     saveBtn.disabled = true;
+    const origText = saveBtn.textContent;
+    saveBtn.textContent = selectedFile ? "Envoi…" : "Ajout…";
     try {
       const subject = await EM_DB.getSubject(slug);
       if (!subject) throw new Error("Matière introuvable.");
@@ -82,13 +102,24 @@ function openQuickAddCourseModal(slug, onCreated) {
       subject.courses = Array.isArray(subject.courses) ? subject.courses : [];
       subject.courses.push(newCourse);
       await EM_DB.saveSubject(subject);
+      if (selectedFile && window.EM_CLOUD_FILES?.uploadCourseFile) {
+        const semId = window.EM_WORKSPACE?.getActiveSemesterSync?.()?.id || "s7-2026-2027";
+        await window.EM_CLOUD_FILES.uploadCourseFile({
+          semesterId: semId,
+          subjectSlug: slug,
+          courseId: id,
+          file: selectedFile,
+        });
+      }
       backdrop.style.display = "none";
-      toast("Cours ajouté ✅");
+      toast(selectedFile ? "Cours créé et fichier envoyé ✅" : "Cours ajouté ✅");
       if (typeof onCreated === "function") await onCreated(newCourse);
     } catch (err) {
-      toast(`⚠️ ${err?.message || "Impossible d'ajouter le cours."}`);
+      toast(`⚠️ ${err?.message || "Impossible d'ajouter le cours."}`, 5000);
     } finally {
       saveBtn.disabled = false;
+      saveBtn.textContent = origText || "Ajouter";
+      if (fileInput) fileInput.value = "";
     }
   };
   saveBtn.onclick = submit;
@@ -560,9 +591,9 @@ function renderSidebar(activeId, options = {}) {
       <nav class="topbar-links" aria-label="Outils">
         ${NAV_ITEMS.map((item) => `<a class="topbar-link ${item.id === effectiveActiveId ? "active" : ""}" data-nav-id="${item.id}" href="${item.href}" aria-label="${item.label}" title="${item.label}" ${item.id === effectiveActiveId ? 'aria-current="page"' : ""}><span aria-hidden="true">${item.icon}</span><span>${item.label}</span></a>`).join("")}
       </nav>
-      <button type="button" class="server-status-pill is-checking" id="server-status-pill" aria-live="polite" title="Vérification du serveur local (127.0.0.1)…">
-        <span class="server-status-dot" aria-hidden="true"></span>
-        <span class="server-status-text">Local</span>
+      <button type="button" class="topbar-logout-btn" id="topbar-logout-btn" aria-label="Se déconnecter" title="Se déconnecter">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+        <span class="topbar-logout-text">Se déconnecter</span>
       </button>
     </header>
     <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
@@ -606,7 +637,14 @@ function renderSidebar(activeId, options = {}) {
     const importBtn = document.getElementById("import-library-btn");
     if (nameEl) nameEl.textContent = meta.appName;
     if (subEl) subEl.textContent = meta.subText;
-    if (importBtn) importBtn.title = `Synchroniser les fichiers déposés dans ${meta.sem.libraryDir}/`;
+    if (importBtn) {
+      const isCloud = Boolean(typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.());
+      importBtn.title = isCloud
+        ? "Synchroniser ton compte avec Supabase Cloud"
+        : `Synchroniser les fichiers déposés dans ${meta.sem.libraryDir}/`;
+      const lbl = importBtn.querySelector(".label");
+      if (lbl) lbl.textContent = isCloud ? "Synchroniser" : "Importer les fichiers";
+    }
     if (semesterSwitchers.length) {
       const ws = typeof window !== "undefined" ? window.EM_WORKSPACE : null;
       const list = meta.semesters || [];
@@ -676,67 +714,50 @@ function renderSidebar(activeId, options = {}) {
     window.EM_SEARCH?.open?.();
   });
 
-  // Indicateur discret d'état du serveur local (EV-05)
-  const serverStatusPill = document.getElementById("server-status-pill");
-  const serverStatusText = serverStatusPill?.querySelector(".server-status-text");
+  // Bouton Se déconnecter dans la barre du haut : déconnecte la session Cloud et renvoie sur la page de présentation
+  const logoutBtn = document.getElementById("topbar-logout-btn");
+  logoutBtn?.addEventListener("click", async () => {
+    logoutBtn.disabled = true;
+    try {
+      if (window.EM_CLOUD?.isEnabled?.() && typeof window.EM_CLOUD.signOut === "function") {
+        await window.EM_CLOUD.signOut();
+      }
+    } catch (_) { /* ignore */ }
+    location.href = "presentation.html";
+  });
+
+  // Reconnexion automatique discrète au retour de focus (l'indicateur visuel est dans Réglages)
   let recheckInFlight = false;
-  const applyServerStatus = (status) => {
-    if (!serverStatusPill) return;
-    const state = status?.state || "checking";
-    const pendingSync = Boolean(status?.pendingSync);
-    serverStatusPill.classList.toggle("is-online", state === "online");
-    serverStatusPill.classList.toggle("is-offline", state === "offline");
-    serverStatusPill.classList.toggle("is-checking", state === "checking");
-    if (state === "offline") {
-      if (serverStatusText) serverStatusText.textContent = pendingSync ? "Hors ligne · en attente" : "Hors ligne";
-      const detail = status?.lastError ? ` (${status.lastError})` : "";
-      const tip = `Serveur local (127.0.0.1) hors ligne${detail} — lecture/écriture locale IndexedDB active. Cliquer pour retester.`;
-      serverStatusPill.title = tip;
-      serverStatusPill.setAttribute("aria-label", tip);
-    } else if (state === "online") {
-      if (serverStatusText) serverStatusText.textContent = "Local";
-      const tip = "Serveur local connecté (127.0.0.1) — cliquer pour vérifier";
-      serverStatusPill.title = tip;
-      serverStatusPill.setAttribute("aria-label", tip);
-    } else {
-      if (serverStatusText) serverStatusText.textContent = "Vérif…";
-      serverStatusPill.title = "Vérification du serveur local (127.0.0.1)…";
-      serverStatusPill.setAttribute("aria-label", "Vérification du serveur local");
-    }
-  };
   const triggerServerRecheck = async ({ notify = false } = {}) => {
     if (recheckInFlight || !window.EM_DB?.checkServerConnection) return;
+    const isCloud = Boolean(typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.());
     const wasPending = Boolean(window.EM_DB.getServerStatus?.().pendingSync);
     recheckInFlight = true;
-    applyServerStatus({ state: "checking" });
     try {
       const ok = await window.EM_DB.checkServerConnection({ syncIfPending: true });
-      applyServerStatus(window.EM_DB.getServerStatus?.() || { state: ok ? "online" : "offline" });
       if (notify) {
         if (ok) {
-          toast(wasPending ? "✅ Serveur local reconnecté et données synchronisées" : "✅ Serveur local connecté (127.0.0.1)");
+          toast(isCloud
+            ? (wasPending ? "✅ Cloud reconnecté et données synchronisées" : "✅ Supabase Cloud connecté")
+            : (wasPending ? "✅ Serveur local reconnecté et données synchronisées" : "✅ Serveur local connecté (127.0.0.1)"));
         } else {
-          toast("⚠️ Serveur local injoignable (mode IndexedDB actif). Lance python outils/serveur.py.", 4500);
+          toast(isCloud
+            ? "⚠️ Cloud inaccessible (mode IndexedDB actif). Vérifie ta connexion."
+            : "⚠️ Serveur local injoignable (mode IndexedDB actif). Lance python outils/serveur.py.", 4500);
         }
       }
     } finally {
       recheckInFlight = false;
     }
   };
-  const handleServerStatusEvent = (event) => applyServerStatus(event.detail);
   const handleAutoReconnect = () => {
     if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
     if (window.EM_DB?.getServerStatus?.().state === "offline") {
       triggerServerRecheck({ notify: false });
     }
   };
-  serverStatusPill?.addEventListener("click", () => triggerServerRecheck({ notify: true }));
-  document.addEventListener("em:serverstatus", handleServerStatusEvent);
   window.addEventListener?.("focus", handleAutoReconnect);
   document.addEventListener("visibilitychange", handleAutoReconnect);
-  if (window.EM_DB?.getServerStatus) {
-    applyServerStatus(window.EM_DB.getServerStatus());
-  }
 
   const panels = document.getElementById("navigation-panels");
   const topbarToggleBtn = document.getElementById("topbar-toggle");
@@ -840,7 +861,6 @@ function renderSidebar(activeId, options = {}) {
   mount.cleanupNavigation = () => {
     document.removeEventListener("keydown", handleMenuKeys);
     document.removeEventListener("em:sectionchange", handleSectionChange);
-    document.removeEventListener("em:serverstatus", handleServerStatusEvent);
     document.removeEventListener("em:workspacechange", handleWorkspaceChange);
     document.removeEventListener("em:semesterchange", handleWorkspaceChange);
     document.removeEventListener("visibilitychange", handleAutoReconnect);
@@ -1093,6 +1113,73 @@ function ensureSidebar(activeId, options = {}) {
   return renderSidebar(activeId, options);
 }
 
+function bindServerStatusControl(pillEl, detailEl) {
+  if (!pillEl) return () => {};
+  const textEl = pillEl.querySelector(".server-status-text");
+  let checking = false;
+  const apply = (status) => {
+    const isCloud = Boolean(typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.());
+    const state = status?.state || "checking";
+    const pendingSync = Boolean(status?.pendingSync);
+    pillEl.classList.toggle("is-online", state === "online");
+    pillEl.classList.toggle("is-offline", state === "offline");
+    pillEl.classList.toggle("is-checking", state === "checking");
+    if (state === "offline") {
+      if (textEl) textEl.textContent = pendingSync ? "Hors ligne · en attente" : "Hors ligne";
+      const detail = status?.lastError ? ` (${status.lastError})` : "";
+      const tip = isCloud
+        ? `Cloud hors ligne${detail} — lecture/écriture locale IndexedDB active. Cliquer pour retester.`
+        : `Serveur local (127.0.0.1) hors ligne${detail} — lecture/écriture locale IndexedDB active. Cliquer pour retester.`;
+      pillEl.title = tip;
+      pillEl.setAttribute("aria-label", tip);
+      if (detailEl) detailEl.textContent = isCloud ? `Cloud hors ligne${detail} — mode local IndexedDB actif.` : `Serveur local hors ligne${detail} — mode local IndexedDB actif.`;
+    } else if (state === "online") {
+      if (textEl) textEl.textContent = isCloud ? "Cloud" : "Local";
+      const tip = isCloud
+        ? "Supabase Cloud connecté — cliquer pour vérifier"
+        : "Serveur local connecté (127.0.0.1) — cliquer pour vérifier";
+      pillEl.title = tip;
+      pillEl.setAttribute("aria-label", tip);
+      if (detailEl) detailEl.textContent = isCloud ? "Supabase Cloud connecté et synchronisé. Clique sur le badge pour vérifier." : "Serveur local connecté (127.0.0.1). Clique sur le badge pour vérifier.";
+    } else {
+      if (textEl) textEl.textContent = "Vérif…";
+      pillEl.title = isCloud ? "Vérification de Supabase Cloud…" : "Vérification du serveur local (127.0.0.1)…";
+      pillEl.setAttribute("aria-label", isCloud ? "Vérification de Supabase Cloud" : "Vérification du serveur local");
+      if (detailEl) detailEl.textContent = isCloud ? "Vérification de Supabase Cloud…" : "Vérification du serveur local (127.0.0.1)…";
+    }
+  };
+  const onEvent = (event) => apply(event.detail);
+  const onClick = async () => {
+    if (checking || !window.EM_DB?.checkServerConnection) return;
+    const isCloud = Boolean(typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.());
+    const wasPending = Boolean(window.EM_DB.getServerStatus?.().pendingSync);
+    checking = true;
+    apply({ state: "checking" });
+    try {
+      const ok = await window.EM_DB.checkServerConnection({ syncIfPending: true });
+      apply(window.EM_DB.getServerStatus?.() || { state: ok ? "online" : "offline" });
+      if (ok) {
+        toast(isCloud
+          ? (wasPending ? "✅ Cloud reconnecté et données synchronisées" : "✅ Supabase Cloud connecté")
+          : (wasPending ? "✅ Serveur local reconnecté et données synchronisées" : "✅ Serveur local connecté (127.0.0.1)"));
+      } else {
+        toast(isCloud
+          ? "⚠️ Cloud inaccessible (mode IndexedDB actif). Vérifie ta connexion."
+          : "⚠️ Serveur local injoignable (mode IndexedDB actif). Lance python outils/serveur.py.", 4500);
+      }
+    } finally {
+      checking = false;
+    }
+  };
+  pillEl.addEventListener("click", onClick);
+  document.addEventListener("em:serverstatus", onEvent);
+  if (window.EM_DB?.getServerStatus) apply(window.EM_DB.getServerStatus());
+  return () => {
+    pillEl.removeEventListener("click", onClick);
+    document.removeEventListener("em:serverstatus", onEvent);
+  };
+}
+
 function initTheme() {
   const saved = localStorage.getItem("em_theme");
   if (saved) document.documentElement.setAttribute("data-theme", saved);
@@ -1118,6 +1205,27 @@ function toast(message, ms = 3000) {
 // puis applique toujours la bibliothèque fraîche.
 async function importLibraryFiles(btn) {
   if (btn.disabled) return;
+  const isCloud = Boolean(typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.());
+  if (isCloud) {
+    const originalLabel = btn.innerHTML;
+    btn.disabled = true;
+    btn.setAttribute("aria-busy", "true");
+    btn.textContent = "Synchronisation…";
+    try {
+      const ok = await window.EM_DB?.checkServerConnection?.({ syncIfPending: true });
+      if (ok) {
+        toast("Données synchronisées depuis Supabase Cloud ✅");
+        setTimeout(() => window.location.reload(), 350);
+      } else {
+        toast("⚠️ Impossible de joindre Supabase Cloud.");
+      }
+    } finally {
+      btn.disabled = false;
+      btn.removeAttribute("aria-busy");
+      btn.innerHTML = originalLabel;
+    }
+    return;
+  }
   const originalLabel = btn.innerHTML;
   btn.disabled = true;
   btn.setAttribute("aria-busy", "true");
@@ -1247,11 +1355,47 @@ function libraryViewerHref(url, fallbackKind = "image", label = "") {
     : ["png", "jpg", "jpeg", "gif", "webp", "svg"].includes(ext) ? "image"
     : ["md", "txt"].includes(ext) ? "text"
     : fallbackKind;
-  if (isBrowserNativeKind(kind)) {
+  const cloudActive = typeof window !== "undefined" && Boolean(window.EM_CLOUD?.isEnabled?.());
+  // Les PDF s'ouvrent dans lecteur.html par défaut pour garder la barre d'actions
+  // (remplacement de la source, plein écran, chat contextuel) toujours accessible.
+  if (!cloudActive && kind !== "pdf" && isBrowserNativeKind(kind)) {
     return encodeLibraryPath(decoded);
   }
   const name = label || decoded.split("/").pop() || "Document";
   return `lecteur.html?src=${encodeURIComponent(decoded)}&kind=${encodeURIComponent(kind)}&name=${encodeURIComponent(name)}`;
+}
+
+function renderMarkdownImageHtml(safeAlt, safeUrl, rawUrl = safeUrl) {
+  if (isSafeLibraryPath(rawUrl)) {
+    let decoded = rawUrl;
+    try { decoded = decodeURI(rawUrl); } catch (_) {}
+    const r2Key = typeof resolveCloudR2Key === "function" ? resolveCloudR2Key(decoded) : null;
+    if (r2Key) {
+      const plainAlt = String(safeAlt || "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"');
+      const viewerHref = typeof buildReaderUrlForR2Key === "function"
+        ? buildReaderUrlForR2Key(r2Key, { kind: "image", name: plainAlt || r2Key.split("/").pop() || "Image" })
+        : libraryViewerHref(safeUrl, "image", safeAlt);
+      return `<a class="md-image-link" href="${escapeHtml(viewerHref)}" data-no-spa="true" title="Ouvrir l’image dans le lecteur">` +
+        `<img class="md-inline-img" data-r2-key="${escapeHtml(r2Key)}" alt="${safeAlt}" loading="lazy" /></a>`;
+    }
+    const viewerHref = libraryViewerHref(safeUrl, "image", safeAlt);
+    return `<a class="md-image-link" href="${viewerHref}" data-no-spa="true" title="Ouvrir l’image dans le lecteur">` +
+      `<img class="md-inline-img" src="${safeUrl}" alt="${safeAlt}" loading="lazy" /></a>`;
+  }
+  if (/^r2:\/\/(users\/[^()\s]+)$/i.test(rawUrl)) {
+    const r2Key = rawUrl.slice(5);
+    const plainAlt = String(safeAlt || "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"');
+    const viewerHref = typeof buildReaderUrlForR2Key === "function"
+      ? buildReaderUrlForR2Key(r2Key, { kind: "image", name: plainAlt || r2Key.split("/").pop() || "Image" })
+      : "#";
+    return `<a class="md-image-link" href="${escapeHtml(viewerHref)}" data-no-spa="true" title="Ouvrir l’image dans le lecteur">` +
+      `<img class="md-inline-img" data-r2-key="${escapeHtml(r2Key)}" alt="${safeAlt}" loading="lazy" /></a>`;
+  }
+  if (/^https?:\/\//i.test(rawUrl)) {
+    return `<a class="md-image-link" href="${safeUrl}" target="_blank" rel="noopener noreferrer">` +
+      `<img class="md-inline-img" src="${safeUrl}" alt="${safeAlt}" loading="lazy" /></a>`;
+  }
+  return null;
 }
 
 function inlineMd(text) {
@@ -1265,25 +1409,25 @@ function inlineMd(text) {
     .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
     .replace(MD_ITALIC_RE, "<em>$1</em>")
     .replace(/!\[([^\]]*)\]\(((?:[^()\s]|\([^()\s]*\))+)\)/g, (match, alt, url) => {
-      if (isSafeLibraryPath(url)) {
-        const viewerHref = libraryViewerHref(url, "image", alt);
-        return keep(
-          `<a class="md-image-link" href="${viewerHref}" target="_blank" rel="noopener noreferrer" data-no-spa="true" title="Ouvrir l’image dans le lecteur">` +
-          `<img class="md-inline-img" src="${url}" alt="${alt}" loading="lazy" /></a>`
-        );
-      }
-      if (/^https?:\/\//i.test(url)) {
-        return keep(
-          `<a class="md-image-link" href="${url}" target="_blank" rel="noopener noreferrer">` +
-          `<img class="md-inline-img" src="${url}" alt="${alt}" loading="lazy" /></a>`
-        );
-      }
-      return match;
+      const rendered = renderMarkdownImageHtml(alt, url, url);
+      return rendered ? keep(rendered) : match;
     })
     .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (match, label, url) => {
       if (isSafeLibraryPath(url)) {
         const viewerHref = libraryViewerHref(url, "other", label);
-        return keep(`<a href="${viewerHref}" target="_blank" rel="noopener noreferrer" data-no-spa="true">${label}</a>`);
+        return keep(`<a href="${viewerHref}" data-no-spa="true">${label}</a>`);
+      }
+      if (/^r2:\/\/(users\/[^)\s]+)$/i.test(url)) {
+        const r2Key = url.slice(5);
+        const ext = (r2Key.split(".").pop() || "").toLowerCase();
+        const kind = ext === "pdf" ? "pdf"
+          : ["png", "jpg", "jpeg", "gif", "webp", "svg"].includes(ext) ? "image"
+          : ["md", "txt"].includes(ext) ? "text"
+          : "other";
+        const viewerHref = typeof buildReaderUrlForR2Key === "function"
+          ? buildReaderUrlForR2Key(r2Key, { kind, name: label || r2Key.split("/").pop() || "Document" })
+          : "#";
+        return keep(`<a href="${escapeHtml(viewerHref)}" target="_blank" rel="noopener noreferrer" data-no-spa="true">${label}</a>`);
       }
       if (!/^(?:https?:\/\/|mailto:)/i.test(url)) return match;
       return `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`;
@@ -1448,17 +1592,11 @@ function renderMarkdown(raw) {
       const imgUrl = standaloneImg[2];
       const safeAlt = escapeHtml(imgAlt);
       const safeUrl = escapeHtml(imgUrl);
-      const safeLib = isSafeLibraryPath(imgUrl);
-      const safeHttp = /^https?:\/\//i.test(imgUrl);
-      if (safeLib || safeHttp) {
+      const linkHtml = renderMarkdownImageHtml(safeAlt, safeUrl, imgUrl);
+      if (linkHtml) {
         closeList();
         closeQuote();
         const label = imgAlt.trim() ? `Image · ${safeAlt}` : "Image";
-        const linkHtml = safeLib
-          ? `<a class="md-image-link" href="${libraryViewerHref(safeUrl, "image", safeAlt)}" target="_blank" rel="noopener noreferrer" data-no-spa="true" title="Ouvrir l’image dans le lecteur">` +
-            `<img class="md-inline-img" src="${safeUrl}" alt="${safeAlt}" loading="lazy" /></a>`
-          : `<a class="md-image-link" href="${safeUrl}" target="_blank" rel="noopener noreferrer">` +
-            `<img class="md-inline-img" src="${safeUrl}" alt="${safeAlt}" loading="lazy" /></a>`;
         html += `<details class="md-collapsible md-collapsible-image" open>` +
           `<summary class="md-collapsible-head"><span class="md-collapsible-badge">${label}</span></summary>` +
           `<div class="md-collapsible-body">${linkHtml}</div></details>`;
@@ -1525,6 +1663,16 @@ function renderMarkdown(raw) {
   return html;
 }
 
+// Corrige avant rendu les commandes d'espacement suivies directement de ^ ou _
+// (ex. "20 \, ^\circ\text{C}" généré par certaines IA), qui provoquent l'erreur
+// KaTeX "Got group of unknown type: 'internal'".
+function sanitizeLatexForKatex(math) {
+  return String(math || "").replace(
+    /(\\\\|\\[,;:! ]|\\q?quad)(\s*)([_^])/g,
+    (full, cmd, _ws, op) => (cmd === "\\\\" ? full : `${cmd}{}${op}`)
+  );
+}
+
 // Convertit le HTML de `el` (déjà inséré via renderMarkdown) en maths rendues KaTeX.
 // Ne fait rien si KaTeX n'est pas chargé sur la page (ex: page sans réponse IA).
 function renderMath(el) {
@@ -1537,6 +1685,7 @@ function renderMath(el) {
         { left: "$", right: "$", display: false },
         { left: "\\(", right: "\\)", display: false },
       ],
+      preProcess: sanitizeLatexForKatex,
       throwOnError: false,
     });
   } catch (e) { /* formule mal formée : on laisse le texte brut */ }
@@ -1549,6 +1698,9 @@ function renderAiText(el, raw) {
   renderMath(el);
   if (window.EM_DIAGRAMS && typeof window.EM_DIAGRAMS.enhance === "function") {
     window.EM_DIAGRAMS.enhance(el);
+  }
+  if (window.EM_CLOUD_FILES && typeof window.EM_CLOUD_FILES.hydrateR2Images === "function") {
+    window.EM_CLOUD_FILES.hydrateR2Images(el);
   }
 }
 
@@ -1567,18 +1719,127 @@ function fileKindFromExt(name) {
    Priorité au lecteur natif du navigateur (URL directe du fichier) pour tous les formats
    pris en charge (images, PDF, texte) ; lecteur.html ne sert qu'en second lieu (repli
    pour les formats non natifs ou les pièces jointes stockées en base64 dans IndexedDB). */
+function resolveCloudR2Key(filePath) {
+  if (typeof window === "undefined" || !window.EM_CLOUD?.isEnabled?.()) return null;
+  const session = window.EM_CLOUD.getSession?.();
+  if (!session?.user?.id) return null;
+  const clean = String(filePath || "").replace(/^\/+/, "").replace(/\\/g, "/");
+  const sem = window.EM_WORKSPACE?.getActiveSemesterSync?.();
+  const semId = sem?.id || "s7-2026-2027";
+  const libDir = String(sem?.libraryDir || "S7-2026-2027").replace(/^\/+|\/+$/g, "");
+  let rel = clean;
+  if (libDir && rel.toLowerCase().startsWith(libDir.toLowerCase() + "/")) {
+    rel = rel.slice(libDir.length + 1);
+  }
+  return `users/${session.user.id}/${semId}/${rel}`;
+}
+
+function buildReaderUrlForR2Key(r2Key, { kind = "other", name = "Document", slug = "", courseId = "" } = {}) {
+  const params = new URLSearchParams();
+  const raw = String(r2Key || "");
+  const match = raw.match(/^users\/[^/]+\/([^/]+)\/(.+)$/);
+  if (match && /^[a-zA-Z0-9._-]+$/.test(match[1]) && !match[2].includes("..")) {
+    const keySem = match[1];
+    const relPath = match[2];
+    const activeSem = typeof window !== "undefined" ? window.EM_WORKSPACE?.getActiveSemesterSync?.()?.id : "";
+    params.set("src", relPath);
+    if (keySem && keySem !== activeSem) params.set("sem", keySem);
+  } else {
+    params.set("r2", raw);
+  }
+  params.set("kind", kind);
+  params.set("name", name);
+  if (slug) params.set("slug", slug);
+  if (slug && courseId) params.set("cid", courseId);
+  return `lecteur.html?${params.toString()}`;
+}
+
+function showNewTabFallbackBanner(url, label = "Ouvrir dans un nouvel onglet") {
+  if (typeof document === "undefined" || !document.body) return;
+  const existing = document.getElementById("em-newtab-fallback-bar");
+  if (existing && typeof existing.remove === "function") existing.remove();
+  const bar = document.createElement("div");
+  bar.id = "em-newtab-fallback-bar";
+  bar.style.cssText =
+    "position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:99999;" +
+    "display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px;border-radius:10px;" +
+    "background:var(--surface,#1e293b);color:var(--text,#f8fafc);border:1px solid var(--border,#334155);" +
+    "box-shadow:0 8px 28px rgba(0,0,0,0.28);font-size:13px;max-width:calc(100vw - 24px);";
+  bar.innerHTML =
+    `<span>Le navigateur a bloqué le nouvel onglet.</span>` +
+    `<a class="btn primary sm" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" data-no-spa="true">↗ ${escapeHtml(label)}</a>` +
+    `<button type="button" class="btn ghost sm" aria-label="Fermer">✕</button>`;
+  const close = () => { if (typeof bar.remove === "function") bar.remove(); };
+  bar.querySelector?.("a")?.addEventListener("click", () => setTimeout(close, 50));
+  bar.querySelector?.("button")?.addEventListener("click", close);
+  document.body.appendChild(bar);
+}
+
+function openInNewTabOrReader(targetUrl, fallbackReaderUrl) {
+  const readerUrl = fallbackReaderUrl || targetUrl;
+  let win = null;
+  try {
+    // Ne pas passer "noopener" en 3e argument : selon la spec HTML cela force
+    // window.open() à retourner null même quand l'onglet s'est bien ouvert.
+    win = window.open(targetUrl, "_blank");
+  } catch (_) {
+    win = null;
+  }
+  if (win) {
+    try { win.opener = null; } catch (_) { /* ignore */ }
+    return true;
+  }
+  // Ne JAMAIS remplacer l'onglet courant (window.location.href = ...) :
+  // on propose un vrai lien <a target="_blank"> cliquable que le navigateur ne bloquera pas.
+  showNewTabFallbackBanner(readerUrl);
+  return false;
+}
+
+function resolveLibraryOpenUrl(filePath, title, ctx) {
+  const kind = fileKindFromExt(filePath);
+  const name = title || String(filePath || "").split("/").pop().replace(/\.[^.]+$/, "");
+  const r2Key = resolveCloudR2Key(filePath);
+  if (r2Key) {
+    return buildReaderUrlForR2Key(r2Key, {
+      kind,
+      name,
+      slug: ctx && ctx.slug ? ctx.slug : "",
+      courseId: ctx && ctx.courseId ? ctx.courseId : "",
+    });
+  }
+  if (kind !== "pdf" && isBrowserNativeKind(kind)) {
+    return encodeLibraryPath(filePath);
+  }
+  const params = new URLSearchParams({ src: filePath, kind, name });
+  if (ctx && ctx.slug) params.set("slug", ctx.slug);
+  if (ctx && ctx.slug && ctx.courseId) params.set("cid", ctx.courseId);
+  return `lecteur.html?${params.toString()}`;
+}
+
 function openLibraryFile(filePath, title, ctx) {
   const kind = fileKindFromExt(filePath);
-  if (isBrowserNativeKind(kind)) {
-    window.open(encodeLibraryPath(filePath), "_blank");
+  const name = title || filePath.split("/").pop().replace(/\.[^.]+$/, "");
+  const r2Key = resolveCloudR2Key(filePath);
+  if (r2Key) {
+    const readerUrl = buildReaderUrlForR2Key(r2Key, {
+      kind,
+      name,
+      slug: ctx && ctx.slug ? ctx.slug : "",
+      courseId: ctx && ctx.courseId ? ctx.courseId : "",
+    });
+    openInNewTabOrReader(readerUrl, readerUrl);
     return;
   }
-  const name = title || filePath.split("/").pop().replace(/\.[^.]+$/, "");
   const params = new URLSearchParams({ src: filePath, kind, name });
   // Matière (et cours si précisé) : le lecteur en tire son favicon.
   if (ctx && ctx.slug) params.set("slug", ctx.slug);
   if (ctx && ctx.slug && ctx.courseId) params.set("cid", ctx.courseId);
-  window.open(`lecteur.html?${params.toString()}`, "_blank");
+  const readerUrl = `lecteur.html?${params.toString()}`;
+  if (kind !== "pdf" && isBrowserNativeKind(kind)) {
+    openInNewTabOrReader(encodeLibraryPath(filePath), readerUrl);
+    return;
+  }
+  openInNewTabOrReader(readerUrl, readerUrl);
 }
 
 /* ---------- Favicon par matière / par cours ----------
@@ -1625,7 +1886,11 @@ function resetFavicon() {
 
 async function fetchLibraryFileBlock(filePath, kind, label) {
   try {
-    const res = await fetch(encodeURI(filePath));
+    const r2Key = resolveCloudR2Key(filePath);
+    const fetchUrl = r2Key
+      ? await window.EM_CLOUD.getSignedR2Url(r2Key, "get")
+      : encodeURI(filePath);
+    const res = await fetch(fetchUrl);
     if (!res.ok) return null;
     const blob = await res.blob();
     if (!blob || blob.size === 0) return null;
@@ -1660,6 +1925,7 @@ const LATEX_INSTRUCTION =
   "d'une formule (ex. noms de fonctions Scilab comme zeros, toeplitz, linspace) DOIT être écrit avec \\text{...} (ex. \\text{zeros}) — n'invente jamais " +
   "de commande LaTeX comme \\zeros ou \\toeplitz. " +
   "Laisse les montants monétaires, unités simples et pourcentages courants en texte brut hors $...$ (ex. 981 €/t, 981 $/t, 90 %) — " +
+  "pour les degrés en LaTeX écris $20^\\circ\\text{C}$ (jamais $20 \\, ^\\circ\\text{C}$), " +
   "ne mets jamais de commande mathématique (comme \\in, \\alpha, \\to) à l'intérieur de \\text{...} et ne confonds jamais € avec \\in.";
 
 const READER_FORMAT_INSTRUCTION =
@@ -1914,6 +2180,9 @@ function _applyDefaultKeysInMemory(keys) {
 }
 
 async function fetchConfigLocalKeys() {
+  if (typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.()) {
+    return { ok: true, offline: false, exists: false, cloud: true, keys: {} };
+  }
   const fallback = {};
   for (const p of API_KEY_PROVIDERS) {
     fallback[p.id] = String((typeof window !== "undefined" && window.EM_DEFAULT_KEYS?.[p.id]) || "").trim();
@@ -1937,6 +2206,9 @@ async function fetchConfigLocalKeys() {
 }
 
 async function saveConfigLocalKeys(partialKeys = {}) {
+  if (typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.()) {
+    return { ok: true, offline: false, cloud: true, keys: partialKeys, updated: [] };
+  }
   const payload = {};
   for (const p of API_KEY_PROVIDERS) {
     if (Object.prototype.hasOwnProperty.call(partialKeys, p.id)) {
@@ -2091,7 +2363,11 @@ function openApiKeysSyncModal(diffs) {
 async function refreshApiKeysSyncBanner() {
   if (typeof document === "undefined" || typeof document.createElement !== "function") return;
   if (!window.EM_DB || typeof EM_DB.getSetting !== "function") return;
-
+  if (typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.()) {
+    const existing = document.getElementById("em-apikeys-sync-banner");
+    if (existing) existing.remove();
+    return;
+  }
   let status;
   try {
     status = await getApiKeySyncStatus();
@@ -2132,12 +2408,12 @@ if (typeof document !== "undefined" && typeof document.addEventListener === "fun
 }
 
 window.EM_COMMON = {
-  renderSidebar, ensureSidebar, isPlainPrimaryClick,
+  renderSidebar, ensureSidebar, bindServerStatusControl, isPlainPrimaryClick,
   openNewSemesterModal, openProfileWizardModal, renderArchiveBanner,
-  toast, fmtDate, escapeHtml, slugify, toggleTheme, renderMarkdown, renderMath, renderAiText,
+  toast, fmtDate, escapeHtml, slugify, toggleTheme, renderMarkdown, sanitizeLatexForKatex, renderMath, renderAiText,
   LATEX_INSTRUCTION, READER_FORMAT_INSTRUCTION, DIAGRAM_INSTRUCTION, DIAGRAM_FORMAT_INSTRUCTION, firstUnusedColor,
   activateTab, initTabs,
-  fileKindFromExt, fetchLibraryFileBlock, openLibraryFile, subjectInitials, courseBadge, setFavicon, resetFavicon,
+  fileKindFromExt, fetchLibraryFileBlock, resolveLibraryOpenUrl, openLibraryFile, buildReaderUrlForR2Key, openInNewTabOrReader, subjectInitials, courseBadge, setFavicon, resetFavicon,
   API_KEY_PROVIDERS, maskApiKey, computeApiKeyDiffs, fetchConfigLocalKeys, saveConfigLocalKeys,
   getApiKeySyncStatus, openApiKeysSyncModal, refreshApiKeysSyncBanner,
 };

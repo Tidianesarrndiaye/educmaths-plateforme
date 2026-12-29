@@ -402,14 +402,63 @@ async function run() {
     assert.deepStrictEqual(genericSheetWeeks[0].slots[0].entries.Lun, ['CR1 - Cours générique']);
     assert.deepStrictEqual(genericSheetWeeks[0].slots[0].entries.Mar, ['DR2 - Séminaire']);
 
-    // Validation des chemins multi-semestres dans common.js (lecteur natif en priorité, lecteur.html en repli)
+    // Validation des chemins multi-semestres dans common.js (PDF via lecteur.html par défaut, images/texte natifs, autres en repli)
     const commonWin = loadScript('js/common.js').window;
-    assert.ok(commonWin.EM_COMMON.renderMarkdown('[Cours S8](S8-2026-2027/Algebre/cours.pdf)').includes('href="S8-2026-2027/Algebre/cours.pdf"'));
+    assert.ok(commonWin.EM_COMMON.renderMarkdown('[Cours S8](S8-2026-2027/Algebre/cours.pdf)').includes('href="lecteur.html?src=S8-2026-2027%2FAlgebre%2Fcours.pdf'));
     assert.ok(commonWin.EM_COMMON.renderMarkdown('![Schema](S7-2026-2027/EDP/notes/assets/fig%201.png)').includes('href="S7-2026-2027/EDP/notes/assets/fig%201.png"'));
     assert.ok(commonWin.EM_COMMON.renderMarkdown('[Doc](S8-2026-2027/Algebre/fiche.docx)').includes('lecteur.html?src=S8-2026-2027%2FAlgebre%2Ffiche.docx'));
     assert.doesNotMatch(commonWin.EM_COMMON.renderMarkdown('![Bad](data/state.json)'), /<img/);
     assert.doesNotMatch(commonWin.EM_COMMON.renderMarkdown('![Bad](js/db.js)'), /<img/);
     assert.ok(commonWin.EM_COMMON.renderMarkdown('[Ext](https://example.com/cours.pdf)').includes('href="https://example.com/cours.pdf"'));
+    // Les PDF s'ouvrent par défaut dans lecteur.html (toolbar Remplacer la source + chat contextuel)
+    assert.ok(commonWin.EM_COMMON.resolveLibraryOpenUrl('S7-2026-2027/EDP/Cours1.pdf', 'Cours 1', { slug: 'edp', courseId: 'c1' }).startsWith('lecteur.html?src=S7-2026-2027%2FEDP%2FCours1.pdf'));
+    assert.strictEqual(commonWin.EM_COMMON.resolveLibraryOpenUrl('S7-2026-2027/EDP/fig.png', 'Fig'), 'S7-2026-2027/EDP/fig.png');
+    const lecteurHtml = fs.readFileSync('lecteur.html', 'utf8');
+    assert.ok(lecteurHtml.includes('id="replace-source-btn"'));
+    assert.ok(lecteurHtml.includes('id="replace-source-modal"'));
+    assert.ok(lecteurHtml.includes('id="reader-dropzone"'));
+    assert.ok(lecteurHtml.includes('src="js/pdf-annotator.js"'));
+    assert.ok(fs.existsSync('vendor/pdfjs/pdf.min.js'));
+    assert.ok(fs.existsSync('vendor/pdfjs/pdf.worker.min.js'));
+    assert.ok(fs.existsSync('vendor/pdf-lib/pdf-lib.min.js'));
+    // Vérifie le bouton Remplacer dupliqué sur les lignes de fichiers (cloud-files, app-item, app-matiere)
+    assert.ok(fs.readFileSync('js/cloud-files.js', 'utf8').includes('data-cf-uni-replace'));
+    assert.ok(fs.readFileSync('js/app-item.js', 'utf8').includes('data-up-replace'));
+    assert.ok(fs.readFileSync('js/app-matiere.js', 'utf8').includes('data-exam-lib-replace'));
+    // Tests unitaires des helpers géométriques & écriture PDF /Highlight via vendor/pdf-lib
+    const annotWin = loadScript('js/pdf-annotator.js').window;
+    const mergedRects = annotWin.EM_PDF_ANNOTATOR.mergeLineRects([
+      [10, 100, 50, 112],
+      [52, 100, 90, 112],
+      [10, 80, 60, 92],
+    ]);
+    assert.strictEqual(mergedRects.length, 2);
+    assert.deepStrictEqual(mergedRects[0], [10, 100, 90, 112]);
+    const quads = annotWin.EM_PDF_ANNOTATOR.rectsToQuadPoints(mergedRects);
+    assert.strictEqual(quads.length, 16);
+    assert.deepStrictEqual(annotWin.EM_PDF_ANNOTATOR.quadPointsToRects(quads), mergedRects);
+    // pdf.js renvoie Uint8ClampedArray pour a.color : ne doit jamais retomber sur jaune !
+    const normGreen = annotWin.EM_PDF_ANNOTATOR.normalizePdfColor(new Uint8ClampedArray([74, 222, 128]));
+    assert.strictEqual(normGreen.css, 'rgba(74, 222, 128, 0.38)');
+    const pdfLibCtx = loadScript('vendor/pdf-lib/pdf-lib.min.js').window;
+    const createdDoc = await pdfLibCtx.PDFLib.PDFDocument.create();
+    const pg = createdDoc.addPage([400, 600]);
+    annotWin.EM_PDF_ANNOTATOR.applyHighlightAnnotationsToPdfLib(pdfLibCtx.PDFLib, createdDoc, {
+      newAnnotations: [{ pageNum: 1, rectsPdf: [[50, 500, 180, 514]], rgb: [0.29, 0.87, 0.50], contents: '' }],
+      deletedExisting: [],
+    });
+    const outBytes = await createdDoc.save();
+    const reloaded = await pdfLibCtx.PDFLib.PDFDocument.load(outBytes);
+    const annotsArr = reloaded.getPages()[0].node.Annots();
+    assert.ok(annotsArr && annotsArr.size() === 1, 'Doit enregistrer 1 annotation /Highlight dans le PDF');
+    const savedAnnotDict = reloaded.context.lookup(annotsArr.get(0));
+    assert.strictEqual(savedAnnotDict.get(pdfLibCtx.PDFLib.PDFName.of('Contents')), undefined, 'Un surlignage pur ne doit pas créer de bulle /Contents dans Edge');
+    // Suppression de l'annotation existante via bbox
+    annotWin.EM_PDF_ANNOTATOR.applyHighlightAnnotationsToPdfLib(pdfLibCtx.PDFLib, reloaded, {
+      newAnnotations: [],
+      deletedExisting: [{ pageNum: 1, bbox: [49.5, 499.5, 180.5, 514.5] }],
+    });
+    assert.strictEqual(reloaded.getPages()[0].node.Annots().size(), 0, 'Doit supprimer l’annotation ciblée');
   }
 
   // Gestion des fichiers officiels supprimés du disque : détachement + détection + remplacement / acquittement

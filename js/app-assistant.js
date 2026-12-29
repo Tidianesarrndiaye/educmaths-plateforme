@@ -5,6 +5,160 @@
 (function () {
 let MOUNT_SEQ = 0;
 
+const ASSISTANT_CONTEXT_KEY = "assistant::general";
+const ASSISTANT_CONTEXT_LABEL = "Assistant IA général";
+const ASSISTANT_MIGRATED_KEY = "assistant_chat_migrated_v1";
+let currentSession = null;
+let assistantSessionsUI = null;
+let clearedDisplaySessions = new Set();
+
+function hasSessionManager() {
+  return Boolean(window.EM_CONTEXT_CHAT?.loadAllSessions && window.EM_CONTEXT_CHAT?.createSessionForContext);
+}
+
+function nextMessageId() {
+  return `m_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function ensureSessionMessageIds(session) {
+  if (!session || !Array.isArray(session.messages)) return;
+  session.messages.forEach((m, idx) => {
+    if (m.id === undefined || m.id === null) m.id = `legacy_${idx}_${m.timestamp || 0}`;
+  });
+}
+
+async function loadAssistantSessions() {
+  if (!hasSessionManager()) {
+    const all = await EM_DB.DB.getAll("chat").catch(() => []);
+    all.sort((a, b) => a.id - b.id);
+    currentSession = {
+      id: "local_assistant_general",
+      title: ASSISTANT_CONTEXT_LABEL,
+      contextKey: ASSISTANT_CONTEXT_KEY,
+      contextLabel: ASSISTANT_CONTEXT_LABEL,
+      status: "active",
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      messages: all.map((m) => ({
+        ...m,
+        timestamp: m.timestamp || (m.date ? Date.parse(m.date) || Date.now() : Date.now()),
+      })),
+    };
+    return;
+  }
+  await window.EM_CONTEXT_CHAT.loadAllSessions();
+  const migratedFlag = await EM_DB.getSetting(ASSISTANT_MIGRATED_KEY, false);
+  const existingForCtx = window.EM_CONTEXT_CHAT.getSessionsForContext(ASSISTANT_CONTEXT_KEY);
+  if (!migratedFlag && !existingForCtx.length) {
+    const legacy = await EM_DB.DB.getAll("chat").catch(() => []);
+    legacy.sort((a, b) => a.id - b.id);
+    if (legacy.length) {
+      const firstUser = legacy.find((m) => m.role === "user" && !m.isError)?.text || "";
+      const migrated = {
+        id: `cs_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        title: window.EM_CONTEXT_CHAT.autoTitleFromText(firstUser, ASSISTANT_CONTEXT_LABEL),
+        contextKey: ASSISTANT_CONTEXT_KEY,
+        contextLabel: ASSISTANT_CONTEXT_LABEL,
+        status: "active",
+        createdAt: legacy[0].date ? Date.parse(legacy[0].date) || Date.now() : Date.now(),
+        updatedAt: Date.now(),
+        messages: legacy.map((m) => {
+          const entry = {
+            id: m.id !== undefined ? String(m.id) : nextMessageId(),
+            role: m.role === "user" ? "user" : "assistant",
+            text: m.text || "",
+            timestamp: m.date ? Date.parse(m.date) || Date.now() : Date.now(),
+          };
+          if (Array.isArray(m.attachments) && m.attachments.length) entry.attachments = m.attachments;
+          if (Array.isArray(m.sources) && m.sources.length) entry.sources = m.sources;
+          if (m.ragMode) entry.ragMode = m.ragMode;
+          if (m.isError) entry.isError = true;
+          if (m.failedPrompt) entry.failedPrompt = m.failedPrompt;
+          return entry;
+        }),
+      };
+      await window.EM_CONTEXT_CHAT.upsertSession(migrated);
+    }
+    await EM_DB.setSetting(ASSISTANT_MIGRATED_KEY, true);
+  }
+  currentSession = window.EM_CONTEXT_CHAT.getActiveSession(ASSISTANT_CONTEXT_KEY);
+  ensureSessionMessageIds(currentSession);
+}
+
+function updateAssistantSessionUI() {
+  const isClosed = Boolean(currentSession && currentSession.status === "closed");
+  const closedNotice = document.getElementById("assistant-closed-notice");
+  const composer = document.querySelector(".assistant-composer");
+  const suggestions = document.getElementById("ai-suggestions");
+  const voiceStatus = document.getElementById("assistant-voice-status");
+  if (closedNotice) closedNotice.hidden = !isClosed;
+  if (composer) composer.style.display = isClosed ? "none" : "flex";
+  if (suggestions) suggestions.style.display = isClosed ? "none" : "";
+  if (voiceStatus && isClosed) voiceStatus.textContent = "";
+  const clearBtn = document.getElementById("clear-chat-btn");
+  if (clearBtn) clearBtn.disabled = !currentSession;
+  assistantSessionsUI?.update();
+}
+
+async function createNewAssistantSession() {
+  if (!hasSessionManager()) return;
+  currentSession = await window.EM_CONTEXT_CHAT.createSessionForContext({
+    contextKey: ASSISTANT_CONTEXT_KEY,
+    contextLabel: ASSISTANT_CONTEXT_LABEL,
+    closePrevious: true,
+  });
+  clearedDisplaySessions.delete(currentSession.id);
+  pendingChatAttachments = [];
+  renderPendingChatAttachments();
+  updateAssistantSessionUI();
+  await renderChatHistory();
+  document.getElementById("chat-input")?.focus();
+}
+
+function mountAssistantSessionsUI() {
+  const mountEl = document.getElementById("assistant-sessions-mount");
+  if (!mountEl || !window.EM_CONTEXT_CHAT?.createInlineSessionsUI) return;
+  assistantSessionsUI?.destroy?.();
+  assistantSessionsUI = window.EM_CONTEXT_CHAT.createInlineSessionsUI({
+    container: mountEl,
+    contextKey: ASSISTANT_CONTEXT_KEY,
+    contextLabel: ASSISTANT_CONTEXT_LABEL,
+    defaultFilter: "current",
+    getCurrentSession: () => currentSession,
+    isViewCleared: (id) => clearedDisplaySessions.has(id),
+    onSelectSession: async (session) => {
+      currentSession = session;
+      ensureSessionMessageIds(currentSession);
+      updateAssistantSessionUI();
+      await renderChatHistory();
+    },
+    onNewSession: createNewAssistantSession,
+    onCloseSession: async (id) => {
+      if (!hasSessionManager()) return;
+      await window.EM_CONTEXT_CHAT.closeSession(id);
+      updateAssistantSessionUI();
+    },
+    onDeleteSession: async (id) => {
+      if (!hasSessionManager()) return;
+      await window.EM_CONTEXT_CHAT.deleteSessionById(id);
+      clearedDisplaySessions.delete(id);
+      if (currentSession?.id === id) {
+        currentSession = window.EM_CONTEXT_CHAT.getActiveSession(ASSISTANT_CONTEXT_KEY);
+        ensureSessionMessageIds(currentSession);
+      }
+      updateAssistantSessionUI();
+      await renderChatHistory();
+    },
+    onToggleClearView: async () => {
+      if (!currentSession) return;
+      if (clearedDisplaySessions.has(currentSession.id)) clearedDisplaySessions.delete(currentSession.id);
+      else clearedDisplaySessions.add(currentSession.id);
+      updateAssistantSessionUI();
+      await renderChatHistory();
+    },
+  });
+}
+
 function isMathEntryAssistant(text) {
   if (typeof window !== "undefined" && window.EM_WORKSPACE?.isHighlightedScheduleEntry) {
     return window.EM_WORKSPACE.isHighlightedScheduleEntry(text);
@@ -304,7 +458,9 @@ async function saveSettings() {
     if (typeof document !== "undefined") {
       document.dispatchEvent(new CustomEvent("em:apikeyschange"));
     }
-    if (syncRes.ok) {
+    if (syncRes.cloud) {
+      EM_COMMON.toast("Réglages et clés API enregistrés sur ton compte cloud ✅");
+    } else if (syncRes.ok) {
       EM_COMMON.toast("Réglages enregistrés et clés synchronisées avec js/config.local.js ✅");
     } else if (syncRes.offline) {
       EM_COMMON.toast("Réglages enregistrés dans le navigateur (serveur local arrêté : js/config.local.js non mis à jour) ⚠️", 5000);
@@ -497,13 +653,75 @@ function getCtxSelectionSummary(subjects = ctxSubjectsCache) {
   };
 }
 
+function resolveEffectiveCtxMode(summary, selectedMode = "auto") {
+  const modePref = selectedMode || "auto";
+  const allCourses = Array.isArray(summary?.allSelectedCourses) ? summary.allSelectedCourses : [];
+  const wholeSubjects = Array.isArray(summary?.wholeSubjects) ? summary.wholeSubjects : [];
+  const hasSelection = Boolean(summary?.hasSelection);
+  const ragSlugs = Array.isArray(summary?.ragSlugs) ? summary.ragSlugs : [];
+  const ragRelPaths = Array.isArray(summary?.ragRelPaths) ? summary.ragRelPaths : [];
+  const indexedCourseCount = allCourses.filter((item) => Boolean(item?.course?.libraryFile)).length;
+  const hasEmptyWholeSubject = wholeSubjects.some((s) => !(Array.isArray(s.courses) && s.courses.length > 0));
+  const hasRagTargets = ragSlugs.length > 0 || ragRelPaths.length > 0;
+
+  if (modePref === "all") {
+    return { mode: "rag", ragScope: "all", isAuto: false, fileCount: indexedCourseCount, courseCount: allCourses.length };
+  }
+  if (modePref === "subject") {
+    return {
+      mode: "rag",
+      ragScope: hasSelection ? "selection" : "all",
+      isAuto: false,
+      fileCount: indexedCourseCount,
+      courseCount: allCourses.length,
+    };
+  }
+  if (modePref === "none") {
+    return {
+      mode: hasSelection ? "direct" : "none",
+      ragScope: "none",
+      isAuto: false,
+      fileCount: indexedCourseCount,
+      courseCount: allCourses.length,
+    };
+  }
+
+  // Switch intelligent : 1 seul fichier/cours -> pièces jointes directes ;
+  // sélection multiple ou matière entière -> RAG automatique sur la sélection.
+  if (!hasSelection) {
+    return { mode: "none", ragScope: "none", isAuto: true, fileCount: 0, courseCount: 0 };
+  }
+  if (allCourses.length === 1 && !hasEmptyWholeSubject) {
+    return { mode: "direct", ragScope: "none", isAuto: true, fileCount: indexedCourseCount, courseCount: 1, reason: "single-file" };
+  }
+  if (hasRagTargets && (indexedCourseCount >= 2 || hasEmptyWholeSubject || wholeSubjects.length > 0)) {
+    return {
+      mode: "rag",
+      ragScope: "selection",
+      isAuto: true,
+      fileCount: indexedCourseCount,
+      courseCount: allCourses.length,
+      reason: wholeSubjects.length > 0 ? "whole-subject" : "multi-file",
+    };
+  }
+  return {
+    mode: "direct",
+    ragScope: "none",
+    isAuto: true,
+    fileCount: indexedCourseCount,
+    courseCount: allCourses.length,
+    reason: indexedCourseCount <= 1 ? "single-file" : "notes-only",
+  };
+}
+
 function updateCtxSelectionUI() {
   const summary = getCtxSelectionSummary(ctxSubjectsCache);
   const countEl = document.getElementById("ctx-tree-count");
   const clearBtn = document.getElementById("ctx-tree-clear");
   const toggleAllBtn = document.getElementById("ctx-tree-toggle-all");
   const hintEl = document.getElementById("ctx-tree-hint");
-  const ragScope = document.getElementById("ctx-rag-scope")?.value || "none";
+  const ragScope = document.getElementById("ctx-rag-scope")?.value || "auto";
+  const effective = resolveEffectiveCtxMode(summary, ragScope);
 
   if (countEl) {
     if (summary.hasSelection) {
@@ -526,20 +744,41 @@ function updateCtxSelectionUI() {
     toggleAllBtn.setAttribute("aria-label", toggleAllBtn.title);
   }
   if (hintEl) {
-    const tooManyForDirect = ragScope === "none" && (summary.wholeSubjects.length > 0 || summary.allSelectedCourses.length > 2);
-    if (tooManyForDirect) {
+    const setMode = (nextMode) => {
+      const ragSel = document.getElementById("ctx-rag-scope");
+      if (ragSel) {
+        ragSel.value = nextMode;
+        updateCtxSelectionUI();
+      }
+    };
+    hintEl.classList.remove("is-direct", "is-warning");
+    if (effective.isAuto && effective.mode === "rag") {
       hintEl.hidden = false;
-      hintEl.innerHTML = `<span>Sélection large (${EM_COMMON.escapeHtml(summary.summaryLabel)}) : active la recherche RAG pour interroger tous les supports sans dépasser la limite.</span><button type="button" class="ctx-tree-hint-btn" id="ctx-enable-rag-btn">Activer le RAG sur la sélection</button>`;
-      hintEl.querySelector("#ctx-enable-rag-btn")?.addEventListener("click", () => {
-        const ragSel = document.getElementById("ctx-rag-scope");
-        if (ragSel) {
-          ragSel.value = "subject";
-          updateCtxSelectionUI();
-        }
-      });
+      const countTxt = effective.courseCount > 0 ? ` · ${effective.courseCount} supports` : "";
+      hintEl.innerHTML = `<span>✨ Mode auto : <strong>RAG actif</strong> (${EM_COMMON.escapeHtml(summary.summaryLabel)}${countTxt}).</span><button type="button" class="ctx-tree-hint-btn" id="ctx-switch-mode-btn">Forcer pièces jointes</button>`;
+      hintEl.querySelector("#ctx-switch-mode-btn")?.addEventListener("click", () => setMode("none"));
+    } else if (effective.isAuto && effective.mode === "direct") {
+      hintEl.hidden = false;
+      hintEl.classList.add("is-direct");
+      const detail = effective.courseCount === 1
+        ? `pièce jointe directe (${EM_COMMON.escapeHtml(summary.summaryLabel)})`
+        : effective.fileCount === 1
+          ? `pièce jointe directe (1 support + notes)`
+          : `notes directes (${effective.courseCount} cours sans PDF)`;
+      hintEl.innerHTML = `<span>📎 Mode auto : <strong>${detail}</strong>.</span><button type="button" class="ctx-tree-hint-btn" id="ctx-switch-mode-btn">Forcer le RAG</button>`;
+      hintEl.querySelector("#ctx-switch-mode-btn")?.addEventListener("click", () => setMode("subject"));
+    } else if (ragScope === "none" && (summary.wholeSubjects.length > 0 || summary.allSelectedCourses.length > 1)) {
+      hintEl.hidden = false;
+      hintEl.classList.add("is-warning");
+      hintEl.innerHTML = `<span>Sélection large (${EM_COMMON.escapeHtml(summary.summaryLabel)}) : le mode auto active le RAG pour interroger tous les supports sans dépasser la limite.</span><button type="button" class="ctx-tree-hint-btn" id="ctx-switch-mode-btn">Activer le mode auto (RAG)</button>`;
+      hintEl.querySelector("#ctx-switch-mode-btn")?.addEventListener("click", () => setMode("auto"));
     } else if (ragScope === "subject" && !summary.hasSelection) {
       hintEl.hidden = false;
       hintEl.textContent = "Aucune matière ni aucun cours coché : la recherche RAG portera sur tout le semestre actif.";
+    } else if (ragScope === "subject" && summary.allSelectedCourses.length === 1) {
+      hintEl.hidden = false;
+      hintEl.innerHTML = `<span>RAG forcé sur 1 seul support (${EM_COMMON.escapeHtml(summary.summaryLabel)}).</span><button type="button" class="ctx-tree-hint-btn" id="ctx-switch-mode-btn">Revenir en mode auto (pièce jointe)</button>`;
+      hintEl.querySelector("#ctx-switch-mode-btn")?.addEventListener("click", () => setMode("auto"));
     } else {
       hintEl.hidden = true;
       hintEl.innerHTML = "";
@@ -742,23 +981,52 @@ async function addChatAttachmentFiles(files) {
 
 async function renderChatHistory() {
   const win = document.getElementById("chat-window");
-  const all = await EM_DB.DB.getAll("chat");
-  all.sort((a, b) => a.id - b.id);
+  if (!win) return;
+  if (currentSession && clearedDisplaySessions.has(currentSession.id)) {
+    const msgCount = currentSession.messages?.length || 0;
+    win.innerHTML = `
+      <div class="context-chat-cleared-banner">
+        <div class="context-chat-cleared-icon">🧹</div>
+        <div class="context-chat-cleared-title">Affichage effacé</div>
+        <div class="context-chat-cleared-text">
+          La discussion a été effacée de l’écran.<br>
+          L’historique complet (${msgCount} message${msgCount > 1 ? "s" : ""}) reste conservé dans la session.
+        </div>
+        <button type="button" class="context-chat-btn-restore" id="assistant-btn-restore">↺ Réafficher la discussion</button>
+      </div>
+    `;
+    win.querySelector("#assistant-btn-restore")?.addEventListener("click", async () => {
+      clearedDisplaySessions.delete(currentSession.id);
+      updateAssistantSessionUI();
+      await renderChatHistory();
+    });
+    return;
+  }
+
+  ensureSessionMessageIds(currentSession);
+  const all = Array.isArray(currentSession?.messages) ? currentSession.messages : [];
+  if (!all.length) {
+    win.innerHTML = `<p class="context-chat-empty">${currentSession?.status === "closed"
+      ? "Cette session est terminée et ne contient aucun message."
+      : "Pose ta question : je peux m’appuyer sur tes matières, cours, notes et emploi du temps."}</p>`;
+    return;
+  }
   const isGeminiProvider = (await EM_AI.getAIProvider()) === "gemini";
 
   win.innerHTML = all
     .map((m) => {
+      const msgKey = EM_COMMON.escapeHtml(String(m.id));
       if (m.isError) {
         return `
-          <div class="msg error" data-msg-id="${m.id}">
+          <div class="msg error" data-msg-id="${msgKey}">
             <div class="msg-error-header">⚠️ Échec de la réponse</div>
             <div class="msg-error-text">${EM_COMMON.escapeHtml(m.text)}</div>
             <div class="msg-error-actions">
-              <button class="retry-chat-btn" data-retry-id="${m.id}">
+              <button class="retry-chat-btn" data-retry-id="${msgKey}">
                 🔄 Réessayer ce prompt
               </button>
               ${isGeminiProvider ? `
-                <button class="retry-chat-btn" data-recommended-id="${m.id}">
+                <button class="retry-chat-btn" data-recommended-id="${msgKey}">
                   ⚡ Modèle conseillé
                 </button>
               ` : ""}
@@ -778,20 +1046,27 @@ async function renderChatHistory() {
       }
       return `
         <div class="msg bot">
-          <button type="button" class="msg-copy-btn" data-copy-id="${m.id}" title="Copier la réponse" aria-label="Copier la réponse">📋</button>
-          <div class="markdown-body" data-bot-msg-id="${m.id}"></div>
+          <button type="button" class="msg-copy-btn" data-copy-id="${msgKey}" title="Copier la réponse" aria-label="Copier la réponse">📋</button>
+          <div class="markdown-body" data-bot-msg-id="${msgKey}"></div>
         </div>
       `;
     })
     .join("");
 
   win.querySelectorAll("[data-bot-msg-id]").forEach((el) => {
-    const msg = all.find((item) => item.id === Number(el.dataset.botMsgId));
+    const msg = all.find((item) => String(item.id) === el.dataset.botMsgId);
     if (msg) {
       EM_COMMON.renderAiText(el, msg.text);
       if (Array.isArray(msg.sources) && msg.sources.length && window.EM_RAG?.renderSourcesElement) {
         const sourcesEl = window.EM_RAG.renderSourcesElement(msg.sources, msg.ragMode || null);
         if (sourcesEl) el.parentElement.appendChild(sourcesEl);
+      }
+      const metaLabel = msg.modelLabel || [msg.providerLabel, msg.model].filter(Boolean).join(" · ");
+      if (metaLabel) {
+        const metaEl = document.createElement("div");
+        metaEl.className = "context-chat-message-meta";
+        metaEl.textContent = msg.fallbackFrom ? `Modèle : ${metaLabel} (bascule auto)` : `Modèle : ${metaLabel}`;
+        el.parentElement.appendChild(metaEl);
       }
     }
   });
@@ -799,7 +1074,7 @@ async function renderChatHistory() {
   // Bouton copier sur chaque réponse de l'IA (copie le texte brut, pas le HTML rendu)
   win.querySelectorAll(".msg-copy-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      const msg = all.find((item) => item.id === Number(btn.dataset.copyId));
+      const msg = all.find((item) => String(item.id) === btn.dataset.copyId);
       if (!msg) return;
       try {
         await navigator.clipboard.writeText(msg.text);
@@ -815,8 +1090,8 @@ async function renderChatHistory() {
   // Attache les événements de relance automatique
   win.querySelectorAll("[data-retry-id]").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      const msgId = Number(btn.dataset.retryId);
-      const msg = all.find((item) => item.id === msgId);
+      const msgId = btn.dataset.retryId;
+      const msg = all.find((item) => String(item.id) === msgId);
       if (!msg) return;
       const promptToRetry = msg.failedPrompt || "";
       if (promptToRetry) {
@@ -827,8 +1102,8 @@ async function renderChatHistory() {
 
   win.querySelectorAll("[data-recommended-id]").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      const msgId = Number(btn.dataset.recommendedId);
-      const msg = all.find((item) => item.id === msgId);
+      const msgId = btn.dataset.recommendedId;
+      const msg = all.find((item) => String(item.id) === msgId);
       if (!msg) return;
       await EM_DB.setSetting("gemini_model", "gemini-3.5-flash-lite");
       const modelInput = document.getElementById("s-gemini-model");
@@ -929,11 +1204,12 @@ async function buildContextBlocks(userQuery = "", ragMetaOut = null) {
 
   const subjects = ctxSubjectsCache.length ? ctxSubjectsCache : await EM_DB.getAllSubjects();
   const sel = getCtxSelectionSummary(subjects);
-  const ragScope = document.getElementById("ctx-rag-scope")?.value || "none";
+  const ragScope = document.getElementById("ctx-rag-scope")?.value || "auto";
+  const effective = resolveEffectiveCtxMode(sel, ragScope);
 
-  if (userQuery && (ragScope === "subject" || ragScope === "all") && window.EM_RAG?.search) {
+  if (userQuery && effective.mode === "rag" && window.EM_RAG?.search) {
     const sem = window.EM_WORKSPACE?.getActiveSemesterSync?.();
-    const useSelection = ragScope === "subject" && sel.hasSelection;
+    const useSelection = effective.ragScope === "selection" && sel.hasSelection;
     let scopeLabel = sem ? `Tout le ${sem.code || sem.label}` : "Tout le semestre";
     const ragParams = { query: userQuery, scope: "all", topK: 8 };
 
@@ -1020,6 +1296,10 @@ async function buildContextBlocks(userQuery = "", ragMetaOut = null) {
  */
 async function executeChatTurn(userText, failedMsgId = null, attachedItems = null) {
   if (isSendingChat) return;
+  if (currentSession && currentSession.status === "closed") {
+    EM_COMMON.toast?.("🔒 Cette session est clôturée. Démarre une nouvelle session pour poser une question.");
+    return;
+  }
   if (assistantDictation?.isActive?.()) {
     const vStatus = document.getElementById("assistant-voice-status");
     if (vStatus) vStatus.textContent = "Arrête la dictée avant d’envoyer ta question.";
@@ -1038,12 +1318,39 @@ async function executeChatTurn(userText, failedMsgId = null, attachedItems = nul
 
   const currentAttachments = Array.isArray(attachedItems) ? attachedItems : pendingChatAttachments.slice();
 
-  if (failedMsgId) {
-    try {
-      await EM_DB.DB.delete("chat", failedMsgId);
-    } catch (_) {}
+  if (!currentSession) {
+    if (hasSessionManager()) {
+      currentSession = await window.EM_CONTEXT_CHAT.createSessionForContext({
+        contextKey: ASSISTANT_CONTEXT_KEY,
+        contextLabel: ASSISTANT_CONTEXT_LABEL,
+        closePrevious: false,
+      });
+    } else {
+      currentSession = {
+        id: "local_assistant_general",
+        title: ASSISTANT_CONTEXT_LABEL,
+        contextKey: ASSISTANT_CONTEXT_KEY,
+        contextLabel: ASSISTANT_CONTEXT_LABEL,
+        status: "active",
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        messages: [],
+      };
+    }
+  }
+  clearedDisplaySessions.delete(currentSession.id);
+
+  if (!currentSession.messages.length || currentSession.title === ASSISTANT_CONTEXT_LABEL || currentSession.title === "Nouvelle discussion") {
+    currentSession.title = window.EM_CONTEXT_CHAT?.autoTitleFromText
+      ? window.EM_CONTEXT_CHAT.autoTitleFromText(userText, ASSISTANT_CONTEXT_LABEL)
+      : (userText.length > 40 ? userText.slice(0, 38) + "…" : userText);
+  }
+
+  if (failedMsgId !== null && failedMsgId !== undefined) {
+    const idx = currentSession.messages.findIndex((m) => String(m.id) === String(failedMsgId));
+    if (idx !== -1) currentSession.messages.splice(idx, 1);
   } else {
-    const userEntry = { role: "user", text: userText, date: new Date().toISOString() };
+    const userEntry = { id: nextMessageId(), role: "user", text: userText, timestamp: Date.now() };
     if (currentAttachments.length) {
       userEntry.attachments = currentAttachments.map((a) => ({
         name: a.name,
@@ -1051,12 +1358,14 @@ async function executeChatTurn(userText, failedMsgId = null, attachedItems = nul
         data: a.mime.startsWith("image/") && a.data.length <= 2_500_000 ? a.data : undefined,
       }));
     }
-    await EM_DB.DB.add("chat", userEntry, { awaitServerSync: false });
+    currentSession.messages.push(userEntry);
+    currentSession.updatedAt = Date.now();
     input.value = "";
     input.dispatchEvent(new Event("input", { bubbles: true }));
     pendingChatAttachments = [];
     renderPendingChatAttachments();
   }
+  updateAssistantSessionUI();
   await renderChatHistory();
 
   const win = document.getElementById("chat-window");
@@ -1069,10 +1378,7 @@ async function executeChatTurn(userText, failedMsgId = null, attachedItems = nul
   try {
     const ragMeta = { sources: [], ragMode: null };
     const ctxBlocks = await buildContextBlocks(userText, ragMeta);
-    const history = await EM_DB.DB.getAll("chat");
-    history.sort((a, b) => a.id - b.id);
-    // On exclut les messages d'erreur de l'historique envoyé au modèle
-    const validHistory = history.filter((m) => !m.isError);
+    const validHistory = (currentSession.messages || []).filter((m) => !m.isError);
     const recentHistory = validHistory.slice(-16, -1);
 
     const messages = recentHistory.map((m) => ({ role: m.role === "user" ? "user" : "assistant", content: m.text }));
@@ -1118,24 +1424,38 @@ async function executeChatTurn(userText, failedMsgId = null, attachedItems = nul
       : result.text;
 
     thinkingEl.remove();
-    const botEntry = { role: "assistant", text: reply, date: new Date().toISOString() };
+    const modelLabel = [result.providerLabel, result.model].filter(Boolean).join(" · ") || result.model || result.providerLabel || "";
+    const botEntry = { id: nextMessageId(), role: "assistant", text: reply, timestamp: Date.now() };
+    if (modelLabel) {
+      botEntry.model = result.model || "";
+      botEntry.providerLabel = result.providerLabel || "";
+      botEntry.modelLabel = modelLabel;
+      if (result.fallbackFrom) botEntry.fallbackFrom = result.fallbackFrom;
+    }
     if (ragMeta.sources.length) {
       botEntry.sources = ragMeta.sources;
       botEntry.ragMode = ragMeta.ragMode;
     }
-    await EM_DB.DB.add("chat", botEntry, { awaitServerSync: false });
+    currentSession.messages.push(botEntry);
+    currentSession.updatedAt = Date.now();
+    if (hasSessionManager()) await window.EM_CONTEXT_CHAT.saveAllSessions();
+    updateAssistantSessionUI();
     await renderChatHistory();
     regenerateAssistantSuggestions();
   } catch (err) {
     thinkingEl.remove();
     // Enregistre l'échec pour afficher la bannière d'erreur et le bouton Réessayer ce prompt
-    await EM_DB.DB.add("chat", {
+    currentSession.messages.push({
+      id: nextMessageId(),
       role: "assistant",
       text: err.message,
       isError: true,
       failedPrompt: userText,
-      date: new Date().toISOString(),
-    }, { awaitServerSync: false });
+      timestamp: Date.now(),
+    });
+    currentSession.updatedAt = Date.now();
+    if (hasSessionManager()) await window.EM_CONTEXT_CHAT.saveAllSessions();
+    updateAssistantSessionUI();
     await renderChatHistory();
   } finally {
     isSendingChat = false;
@@ -1158,8 +1478,7 @@ const FULL_ASSISTANT_SUGGESTIONS_KEY = "ai_suggestions::assistant-full";
 let suggestionsBusy = false;
 
 async function getSuggestionHistory() {
-  const all = await EM_DB.DB.getAll("chat");
-  all.sort((a, b) => a.id - b.id);
+  const all = Array.isArray(currentSession?.messages) ? currentSession.messages : [];
   return all.filter((item) => item.role === "user" && !item.isError).slice(-10).map((item) => ({ text: item.text }));
 }
 
@@ -1240,6 +1559,11 @@ async function mount() {
     const ragAllOpt = document.getElementById("ctx-rag-all-opt");
     if (ragAllOpt && sem) ragAllOpt.textContent = `🌐 Tout le ${sem.code || sem.label}`;
   }
+  clearedDisplaySessions.clear();
+  await loadAssistantSessions();
+  if (seq !== MOUNT_SEQ) return;
+  mountAssistantSessionsUI();
+  updateAssistantSessionUI();
   await renderChatHistory();
   if (seq !== MOUNT_SEQ) return;
   const initialSuggestions = await EM_DB.getSetting(FULL_ASSISTANT_SUGGESTIONS_KEY, []);
@@ -1247,12 +1571,14 @@ async function mount() {
   renderSuggestions(Array.isArray(initialSuggestions) ? initialSuggestions : []);
   if (!initialSuggestions.length) regenerateAssistantSuggestions();
 
+  const suggestionsBox = document.getElementById("ai-suggestions");
   const suggestionsToggle = document.getElementById("ai-suggestions-toggle");
   const suggestionsList = document.getElementById("ai-suggestion-list");
   const setSuggestionsExpanded = (expanded) => {
     suggestionsList.hidden = !expanded;
+    suggestionsBox?.classList.toggle("is-collapsed", !expanded);
     suggestionsToggle.setAttribute("aria-expanded", String(expanded));
-    suggestionsToggle.textContent = `${expanded ? "▾" : "▸"} Suggestions`;
+    suggestionsToggle.textContent = expanded ? "▾" : "▸";
     suggestionsToggle.title = expanded ? "Replier les suggestions" : "Déplier les suggestions";
   };
   setSuggestionsExpanded(localStorage.getItem("em_assistant_suggestions_expanded") === "1");
@@ -1344,12 +1670,25 @@ async function mount() {
     assistantDictation = window.EM_CONTEXT_CHAT.createDictation(chatInput, micBtn, langSel, voiceStatus);
   }
 
+  document.getElementById("assistant-new-from-closed")?.addEventListener("click", () => {
+    createNewAssistantSession().catch(() => {});
+  });
+
   document.getElementById("clear-chat-btn").addEventListener("click", async () => {
-    if (!confirm("Effacer tout l'historique de chat ?")) return;
-    const all = await EM_DB.DB.getAll("chat");
-    if (all.length) {
-      await EM_DB.DB.batch(all.map((m) => ({ store: "chat", key: m.id, delete: true })));
+    if (!currentSession) {
+      EM_COMMON.toast?.("Aucune session active à supprimer.");
+      return;
     }
+    if (!confirm("Supprimer la session active et ses messages ?")) return;
+    if (hasSessionManager()) {
+      await window.EM_CONTEXT_CHAT.deleteSessionById(currentSession.id);
+      clearedDisplaySessions.delete(currentSession.id);
+      currentSession = window.EM_CONTEXT_CHAT.getActiveSession(ASSISTANT_CONTEXT_KEY);
+      ensureSessionMessageIds(currentSession);
+    } else {
+      currentSession = null;
+    }
+    updateAssistantSessionUI();
     await renderChatHistory();
   });
 
@@ -1397,6 +1736,10 @@ function unmount() {
   assistantDictation?.stop?.();
   assistantDictation = null;
   pendingChatAttachments = [];
+  assistantSessionsUI?.destroy?.();
+  assistantSessionsUI = null;
+  currentSession = null;
+  clearedDisplaySessions.clear();
 }
 
 if (window.EM_ROUTER) {

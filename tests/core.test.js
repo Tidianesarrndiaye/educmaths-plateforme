@@ -323,12 +323,131 @@ assert.equal(dateCtx.EM_DATE.daysUntil('2026-09-02'), expected);
   assert.match(coursSrc, /id="transcript-include-diagrams"/);
   assert.match(coursSrc, /src="js\/diagram-renderer\.js"/);
 
+  const lecteurSrc = fs.readFileSync('lecteur.html', 'utf8');
+  assert.match(lecteurSrc, /src="js\/diagram-renderer\.js"[\s\S]*src="js\/common\.js"/);
+  const appLecteurSrc = fs.readFileSync('js/app-lecteur.js', 'utf8');
+  assert.match(appLecteurSrc, /closest\("code, pre, \.katex, \.em-diagram, button, a, \.rag-sources"\)/);
+
   const editorSrc = fs.readFileSync('js/editor-enhanced.js', 'utf8');
   assert.match(editorSrc, /data-cmd="diagram"/);
   assert.match(editorSrc, /insertDiagramTemplate/);
   assert.match(editorSrc, /replace\(\/\\\(\/g, "%28"\)/);
 
+  const itemHtmlSrc = fs.readFileSync('item.html', 'utf8');
+  assert.match(itemHtmlSrc, /src="vendor\/codemirror\/codemirror\.bundle\.js"/);
+  assert.match(itemHtmlSrc, /src="js\/editor-enhanced\.js"/);
+  assert.match(itemHtmlSrc, /src="js\/note-tools\.js"/);
+  assert.match(itemHtmlSrc, /src="js\/cours-dictation\.js"/);
+  assert.match(itemHtmlSrc, /src="js\/cours-notes\.js"/);
+  assert.match(itemHtmlSrc, /id="note-transcribe-panel"/);
+  assert.match(itemHtmlSrc, /id="notes-list"/);
+  assert.match(itemHtmlSrc, /id="note-editor-surface"/);
+  assert.match(itemHtmlSrc, /id="note-search-bar"/);
+  assert.match(itemHtmlSrc, /id="note-search-input"/);
+  assert.match(itemHtmlSrc, /id="note-search-prev-btn"/);
+  assert.match(itemHtmlSrc, /id="note-search-next-btn"/);
+  assert.match(itemHtmlSrc, /id="item-ai-suggestions"/);
+  assert.match(itemHtmlSrc, /id="item-ai-suggestions-toggle"/);
+  assert.match(itemHtmlSrc, /id="item-ai-suggestions-refine"/);
+  assert.match(itemHtmlSrc, /id="item-ai-include-files"/);
+  assert.match(itemHtmlSrc, /<textarea id="note-text" hidden aria-hidden="true"/);
+
+  const appItemSrc = fs.readFileSync('js/app-item.js', 'utf8');
+  assert.match(appItemSrc, /EM_COURS_NOTES\.initContentTab\(/);
+  assert.match(appItemSrc, /EM_COURS_DICTATION\.initTranscription\(/);
+  assert.match(appItemSrc, /migrateLegacySingleNote/);
+  assert.match(appItemSrc, /collectItemNotesContext/);
+  assert.match(appItemSrc, /collectItemFileBlocks/);
+  assert.match(appItemSrc, /autoResizeItemAiInput/);
+  assert.match(appItemSrc, /refineItemSuggestions/);
+
+  const ctxChatBarSrc = fs.readFileSync('js/context-chat.js', 'utf8');
+  assert.match(ctxChatBarSrc, /id="context-chat-quick-session-bar"/);
+  assert.match(ctxChatBarSrc, /id="context-chat-bar-close-session"/);
+  assert.match(ctxChatBarSrc, /id="context-chat-bar-new-session"/);
+
+  const appLecteurSrcCheck = fs.readFileSync('js/app-lecteur.js', 'utf8');
+  assert.match(appLecteurSrcCheck, /document\.referrer/);
+
+  const coursHtmlSrc = fs.readFileSync('cours.html', 'utf8');
+  assert.match(coursHtmlSrc, /src="js\/note-tools\.js"/);
+  assert.match(coursHtmlSrc, /id="note-search-bar"/);
+  assert.match(coursHtmlSrc, /id="resume-search-bar"/);
+
+  const noteTools = require('../js/note-tools.js');
+  const sampleMd = [
+    '# Introduction',
+    '',
+    'Texte de la section A avec dérivation et dérivée.',
+    '',
+    '## Section B : Théorème de **Stokes**',
+    '',
+    'On applique le théorème sur le domaine Omega.',
+    '',
+    '```python',
+    '# Faux titre dans code',
+    '```',
+    '',
+    '## Section C : Applications',
+    'Encore un théorème de Stokes ici.',
+  ].join('\n');
+
+  // Vérification recherche insensible aux accents et à la casse
+  const matches = noteTools.findMatchRanges(sampleMd, 'derivation');
+  assert.equal(matches.length, 1);
+  assert.equal(sampleMd.slice(matches[0][0], matches[0][1]), 'dérivation');
+  const stokesMatches = noteTools.findMatchRanges(sampleMd, 'stokes');
+  assert.equal(stokesMatches.length, 2);
+
+  // Vérification parsing des titres (ignore les faux titres dans les blocs de code)
+  const headings = noteTools.parseMarkdownHeadings(sampleMd);
+  assert.equal(headings.length, 3);
+  assert.equal(headings[1].normTitle, 'section b theoreme de stokes');
+
+  // Vérification résolution d'ancre Aperçu -> Éditeur (reste sur Section B)
+  const resolvedHeading = noteTools.resolveEditorLineForAnchor(sampleMd, {
+    heading: { level: 2, normTitle: 'section b theoreme de stokes', headingIndex: 1 },
+    ratio: 0.1,
+  });
+  assert.equal(resolvedHeading.lineIndex, 4);
+  assert.equal(resolvedHeading.matchType, 'heading');
+
+  const resolvedSnippet = noteTools.resolveEditorLineForAnchor(sampleMd, {
+    heading: null,
+    headingAbove: { level: 2, normTitle: 'section b theoreme de stokes', headingIndex: 1 },
+    textSnippet: 'on applique le theoreme sur le domaine',
+    ratio: 0.1,
+  });
+  assert.equal(resolvedSnippet.lineIndex, 6);
+  assert.equal(resolvedSnippet.matchType, 'snippet');
+
+  // Vérification sanitisation KaTeX : commande d'espacement suivie de ^ ou _
+  const commonSrc = fs.readFileSync('js/common.js', 'utf8');
+  assert.match(commonSrc, /function sanitizeLatexForKatex\(/);
+  assert.match(commonSrc, /preProcess:\s*sanitizeLatexForKatex/);
+  const katex = require('../vendor/katex/katex.min.js');
+  const sanitizeMatch = commonSrc.match(/function sanitizeLatexForKatex\(math\)\s*\{[\s\S]*?\n\}/);
+  assert.ok(sanitizeMatch, 'sanitizeLatexForKatex doit exister dans js/common.js');
+  const sanitizeFn = new Function(`${sanitizeMatch[0]}; return sanitizeLatexForKatex;`)();
+  for (const broken of ['20 \\, ^\\circ\\text{C}', '95 \\,^\\circ\\text{C}', 'a \\; _1', 'x \\quad ^2']) {
+    const fixed = sanitizeFn(broken);
+    assert.doesNotThrow(() => katex.renderToString(fixed), `KaTeX doit rendre "${fixed}"`);
+  }
+  assert.equal(sanitizeFn('a \\\\ ^b'), 'a \\\\ ^b');
+
+  const dbSrc = fs.readFileSync('js/db.js', 'utf8');
+  assert.match(dbSrc, /async function isCloudBackendActive\(\)/);
+  assert.match(dbSrc, /progress\.cloudNotes/);
+  assert.match(dbSrc, /async function saveCourseResume[\s\S]{0,120}isCloudBackendActive/);
+  assert.match(dbSrc, /async function saveCourseNote[\s\S]{0,120}isCloudBackendActive/);
+  assert.match(dbSrc, /async function uploadCourseNoteImage[\s\S]{0,120}isCloudBackendActive/);
+
+  const coursNotesSrc = fs.readFileSync('js/cours-notes.js', 'utf8');
+  assert.match(coursNotesSrc, /addEventListener\("pagehide", onPageLeave\)/);
+  assert.match(coursNotesSrc, /addEventListener\("visibilitychange", onVisibilityChange\)/);
+
   const appCoursSrc = fs.readFileSync('js/app-cours.js', 'utf8');
+  assert.match(appCoursSrc, /addEventListener\("pagehide", onResumePageLeave\)/);
   const formatSrc = fs.readFileSync('js/cours-dictation-format.js', 'utf8');
   const dictationSrc = fs.readFileSync('js/cours-dictation.js', 'utf8');
   assert.match(formatSrc, /findSafeSplitBoundary/);
@@ -404,7 +523,7 @@ assert.equal(dateCtx.EM_DATE.daysUntil('2026-09-02'), expected);
   const formSlice = reglagesSrc.slice(formStart, formEnd);
   const pwdOutside = (reglagesSrc.match(/type="password"/g) || []).length - (formSlice.match(/type="password"/g) || []).length;
   assert.equal(pwdOutside, 0, 'all password inputs in reglages.html must be inside settings-form');
-  assert.equal((formSlice.match(/type="password"/g) || []).length, 5);
+  assert.equal((formSlice.match(/type="password"/g) || []).length, 6);
   assert.match(formSlice, /id="save-settings-btn" type="button"/);
 }
 

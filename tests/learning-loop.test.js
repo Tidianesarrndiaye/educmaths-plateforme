@@ -196,15 +196,85 @@ async function run() {
   assert.equal(noTts.ok, false);
   const skipped = await voiceCtx.speak({ text: 'Test', provider: 'none' });
   assert.equal(skipped.skipped, true);
+  assert.ok(voiceCtx.TTS_PROVIDERS.some((p) => p.id === 'local-openai'));
+  assert.equal(voiceCtx.DEFAULT_LOCAL_TTS_HTTP_URL, 'http://127.0.0.1:8765/v1');
+  assert.equal(voiceCtx.DEFAULT_LOCAL_TTS_HTTP_MODEL, 'mimvox');
 
   // Parseurs interrogation orale (js/cours-oral.js)
   const oral = loadScript('js/cours-oral.js').window.EM_COURS_ORAL;
   const qParsed = oral.parseOralQuestion('```json\n{"question":"Définis coercivité.","referenceAnswer":"a(u,u)>=alpha||u||^2","hints":["Positivité"]}\n```');
   assert.equal(qParsed.question, 'Définis coercivité.');
   assert.equal(qParsed.hints.length, 1);
+  const multiParsed = oral.parseOralQuestions('```json\n{"questions":[{"question":"Q1 ?","referenceAnswer":"R1","hints":["H1"]},{"question":"Q2 ?","referenceAnswer":"R2","hints":[]},{"question":"q1 ?","referenceAnswer":"dup"}]}\n```');
+  assert.equal(multiParsed.length, 2);
+  assert.equal(multiParsed[0].question, 'Q1 ?');
+  assert.equal(multiParsed[1].question, 'Q2 ?');
+  const qPrompt = oral.buildOralQuestionPrompt({ subjectName: 'Maths', courseTitle: 'EDP', count: 3, existingQuestions: ['Ancienne Q ?'] });
+  assert.match(qPrompt.system, /exactement 3 questions/);
+  assert.match(qPrompt.user, /Ancienne Q \?/);
+  const normalizedQueue = oral.normalizeOralQueue(Array.from({ length: 35 }, (_, i) => ({
+    question: `Question ${i + 1} ?`,
+    lastScore: i === 0 ? 25 : 14.5,
+  })));
+  assert.equal(normalizedQueue.length, oral.MAX_ORAL_QUEUE);
+  assert.equal(normalizedQueue[0].lastScore, 14.5);
+
   const evParsed = oral.parseOralEvaluation('{"score":25,"feedback":"Très bien","missingPoints":["Hypothèse"],"modelAnswer":"Formule complète"}');
   assert.equal(evParsed.score, 20); // borné à 20
   assert.equal(evParsed.missingPoints[0], 'Hypothèse');
+
+  // Classement des voix navigateur, découpage en phrases, filtrage d'annulation & ordre callback S2S
+  const longSpeech = 'Première phrase assez longue sur les espaces de Hilbert. '.repeat(6);
+  const speechChunks = voiceCtx.splitSpeechChunks(longSpeech, 220);
+  assert.ok(speechChunks.length >= 2);
+  assert.ok(speechChunks.every((c) => c.length <= 220));
+  assert.equal(voiceCtx.isCancelledSpeechError({ error: 'canceled' }), true);
+  assert.equal(voiceCtx.isCancelledSpeechError({ error: 'interrupted' }), true);
+  assert.equal(voiceCtx.isCancelledSpeechError({ error: 'audio-hardware' }), false);
+
+  const voiceOrder = [];
+  const rankedVoiceCtx = loadScript('js/voice-engines.js', {
+    EM_DB: {
+      _settings: { tts_provider: 'browser' },
+      getSetting: async function (k, fb = null) { return k in this._settings ? this._settings[k] : fb; },
+    },
+    EM_AI: {
+      callAI: async () => ({ text: 'Réponse immédiate', provider: 'local', model: 'qwen3:8b' }),
+    },
+    speechSynthesis: {
+      getVoices: () => [
+        { name: 'Microsoft Hortense Desktop - French', lang: 'fr-FR', localService: true },
+        { name: 'Microsoft Denise Online (Natural) - French (France)', lang: 'fr-FR', localService: false },
+        { name: 'Google français', lang: 'fr-FR', localService: false },
+      ],
+      cancel: () => {},
+      speak: (u) => {
+        voiceOrder.push('speak');
+        if (u.onerror) u.onerror({ error: 'canceled' });
+      },
+    },
+    SpeechSynthesisUtterance: function (t) { this.text = t; },
+  }).window.EM_VOICE;
+  const frVoices = rankedVoiceCtx.listBrowserVoices('fr-FR');
+  assert.match(frVoices[0].name, /Natural/);
+  assert.match(frVoices[frVoices.length - 1].name, /Desktop/);
+  let errorFiredOnCancel = false;
+  const cancelledRes = await rankedVoiceCtx.speak({
+    text: 'Test arrêt volontaire',
+    provider: 'browser',
+    onError: () => { errorFiredOnCancel = true; },
+  });
+  assert.equal(cancelledRes.canceled, true);
+  assert.equal(errorFiredOnCancel, false);
+
+  const s2sTurnEvents = [];
+  await rankedVoiceCtx.runPipelineS2STurn({
+    transcript: 'Bonjour',
+    ttsProvider: 'browser',
+    onReplyText: (txt) => { s2sTurnEvents.push(`text:${txt}`); },
+    onStage: (st) => { s2sTurnEvents.push(`stage:${st}`); },
+  });
+  assert.ok(s2sTurnEvents.indexOf('text:Réponse immédiate') < s2sTurnEvents.indexOf('stage:tts'));
 
   // ---- EV-18 : Graphe de connaissances & chemin topologique ----
   const graphLib = loadScript('js/knowledge-graph.js', { EM_STATS: stats }).window.EM_GRAPH;
@@ -231,6 +301,14 @@ async function run() {
   const coursHtml = fs.readFileSync('cours.html', 'utf8');
   assert.match(coursHtml, /data-tab="oral"/);
   assert.match(coursHtml, /id="panel-oral"/);
+  assert.match(coursHtml, /id="oral-speak-toggle-btn"/);
+  assert.doesNotMatch(coursHtml, /id="oral-stop-speak-btn"/);
+  assert.match(coursHtml, /id="oral-browser-voice-select"/);
+  assert.match(coursHtml, /option value="local-openai"/);
+  assert.match(coursHtml, /id="oral-queue-bar"/);
+  assert.match(coursHtml, /id="oral-count-select"/);
+  assert.match(coursHtml, /id="oral-s2s-mic-btn"/);
+  assert.match(coursHtml, /id="oral-s2s-live-state"/);
   assert.match(coursHtml, /id="quiz-diagnostic-box"/);
   assert.match(coursHtml, /js\/voice-engines\.js/);
   assert.match(coursHtml, /js\/ai-local\.js/);

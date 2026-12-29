@@ -18,6 +18,7 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
 | `P1` | Prioritaire (impact fort sur le quotidien ou suite logique immédiate) |
 | `P2` | Utile (confort, révision ou productivité) |
 | `P3` | Exploration (confort avancé ou amélioration progressive) |
+| `Personnalisation` | Idées à forte valeur ajoutée / spécifiques à un déploiement établissement ou commercial (activables selon l’installation, non prioritaires pour le cœur produit) |
 
 ---
 
@@ -37,7 +38,7 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
 | `EV-08` | Transcription vocale hors ligne en local (Whisper / faster-whisper) | `À l'étude` | `P3` | `outils/serveur.py`, `js/app-cours.js` |
 | `EV-09` | Architecture multi-semestres et gestion des cycles / années (S7 → S8…) | `Livré` | `P1` | `js/workspace-config.js`, `js/db.js`, `js/common.js`, `outils/workspace_config.py`, `outils/serveur.py`, `outils/importer_cours.py` |
 | `EV-10` | Plateforme modulaire multi-niveaux et multi-établissements (profils configurables) | `Livré` | `P1` | `js/workspace-config.js`, `js/common.js`, `js/edt-import.js`, `assistant.html`, `planning.html`, `outils/regenerer_donnees.py` |
-| `EV-11` | Version hébergeable avec base de données et authentification (multi-utilisateurs / HTTPS) | `À l'étude` | `P2` | `js/db.js`, backend API / BDD, authentification, déploiement HTTPS |
+| `EV-11` | Version hébergeable avec base de données et authentification (Vercel + Supabase + Cloudflare R2) | `Livré` | `P2` | `js/cloud-adapter.js`, `js/cloud-files.js`, `api/`, `supabase/`, `docs/hebergement-cloud.md` |
 | `EV-12` | Dictée vocale en streaming temps réel via Gemini Live API (`WebSocket`) | `Livré` | `P1` | `js/ai-gemini.js`, `js/dictation-transcript.js`, `js/app-cours.js`, `cours.html`, `assistant.html`, `js/app-assistant.js` |
 | `EV-13` | RAG hybride local (SQLite FTS5 BM25 + embeddings Ollama / Gemini) | `Livré` | `P1` | `outils/rag_index.py`, `outils/serveur.py`, `js/rag-client.js`, `js/context-chat.js`, `js/app-assistant.js`, `assistant.html` |
 | `EV-14` | Routeur IA local & modèles spécialisés par tâche (Ollama → LLM experts) | `À l'étude` | `P2` | `outils/serveur.py`, `js/ai-providers.js`, `js/context-chat.js`, `js/app-assistant.js`, `assistant.html` |
@@ -51,7 +52,12 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
 | `EV-22` | Tester la validité des clés API et afficher l’état des fournisseurs IA | `À l'étude` | `P2` | `assistant.html`, `js/app-assistant.js`, `js/ai-*.js` |
 | `EV-23` | Indicateurs visuels de sauvegarde et synchronisation des autres réglages locaux | `À l'étude` | `P3` | `assistant.html`, `js/app-assistant.js`, `js/common.js`, `outils/serveur.py` |
 | `EV-24` | Diagrammes UML (`mermaid`) dans le lecteur, les notes et les retours/mises en forme IA ([étude détaillée](diagrammes-uml-graphiques.md)) | `Livré` | `P2` | `js/diagram-renderer.js`, `js/common.js`, `js/editor-enhanced.js`, `css/markdown.css`, `css/pages.css`, `js/export-doc.js`, `js/app-cours.js`, `vendor/mermaid/` |
-| `EV-25` | RAG v2 : dédoublonnage/fusion des extraits, diversité MMR, chunking parent-enfant et reranking | `À l'étude` | `P1` | `outils/rag_index.py`, `js/rag-client.js`, `js/app-assistant.js`, `js/context-chat.js` |
+| `EV-25` | Mode dossier local dans le navigateur (sans compte, `showDirectoryPicker`) & mode hybride Cloud + Local | `À l'étude` | `P3` | `js/db.js`, `js/cloud-adapter.js`, `js/cloud-files.js` |
+| `EV-26` | Application bureau installable (Tauri) autour du frontend HTML/JS/CSS existant | `À l'étude` | `P3` | Packaging desktop (`src-tauri/`), accès disque natif, multi-OS |
+| `EV-27` | RAG v2 : dédoublonnage/fusion des extraits, diversité MMR, chunking parent-enfant et reranking | `À l'étude` | `P1` | `outils/rag_index.py`, `js/rag-client.js`, `js/app-assistant.js`, `js/context-chat.js` |
+| `EV-28` | Optimisation stockage Cloud (`halfvec`, images notes R2), purge RAG des semestres archivés & archive `.zip` de semestre réimportable | `Livré` | `P2` | `supabase/migrations/`, `js/db.js`, `js/cloud-files.js`, `js/semester-archive.js`, `js/app-reglages.js` |
+| `EV-29` | Déploiement école : bibliothèque commune de promo (admin + RAG partagé) & connecteurs de stockage établissement (ex. OneDrive / Microsoft 365) | `À l'étude` | `Personnalisation` | `supabase/migrations/`, `js/cloud-adapter.js`, `js/cloud-files.js`, `api/` |
+| `EV-31` | Remplacement atomique des sources & surlignage PDF intégré (`lecteur.html`, mobile-first) | `Livré` | `P2` | `lecteur.html`, `js/pdf-annotator.js`, `js/app-lecteur.js`, `js/app-cours.js`, `js/app-item.js`, `js/app-matiere.js`, `js/db.js`, `js/cloud-files.js`, `api/r2-presign.js`, `outils/serveur.py`, `outils/rag_index.py`, `vendor/pdfjs/`, `vendor/pdf-lib/` |
 
 > [!NOTE]
 > `EV-15` à `EV-20` forment une **boucle d'apprentissage actif** complémentaire de `EV-03` (priorisation) et `EV-13` (RAG) : mesurer (`EV-19`), diagnostiquer (`EV-16`), ancrer (`EV-15`), réciter (`EV-17`) et guider (`EV-20`). `EV-21` prolonge les pistes locales `EV-07` et `EV-14`.
@@ -286,7 +292,7 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
 - **Phase ultérieure (en attente)** : Graphiques quantitatifs Chart.js (` ```chart `), traceur mathématique (` ```plot `), rendu `.md` dans `lecteur.html` et correction IA sur erreur de syntaxe.
 - **Critères de validation** : Fonctionnement 100 % hors ligne sans CDN, saisie manuelle + aperçu fonctionnels, repli lisible sur erreur Mermaid, impression PDF/mode clair/sombre validés, aucune régression sécurité XSS ni sur les pages sans diagramme.
 
-### `EV-25` — RAG v2 : dédoublonnage/fusion des extraits, diversité MMR, chunking parent-enfant et reranking
+### `EV-27` — RAG v2 : dédoublonnage/fusion des extraits, diversité MMR, chunking parent-enfant et reranking
 - **Statut** : `À l'étude` · **Priorité** : `P1`
 - **Contexte / besoin** : Dans le moteur RAG actuel (`EV-13`, `outils/rag_index.py` et `js/rag-client.js`), plusieurs sources identiques peuvent apparaître dans une même réponse (ex. deux badges `[1]` et `[5]` pointant tous deux vers `TD3_Elements de correction (p. 1)`). Cela provient de trois limites :
   1. `extract_pdf_chunks` découpe chaque page PDF en chunks de `1000` caractères (`CHUNK_OVERLAP_CHARS = 150`) partageant le même `page` et le même `sourceLabel` (`Matière — Titre (p. N)`).
@@ -310,6 +316,65 @@ Ce document regroupe les idées, chantiers à venir et pistes d’évolution tec
   - Aucun doublon `(rel_path, page)` dans `search_rag` ni dans les badges `renderSourcesElement`.
   - Tests unitaires Python (`tests/test_rag_index.py`) couvrant la fusion de chunks d’une même page, la diversité MMR, le seuil adaptatif et le nettoyage des stopwords.
   - Tests JS (`tests/assistant-rag.test.js`) sur l’alignement `[Source N]` / badges UI, et petit jeu d’évaluation local (15–20 questions réelles de cours) mesurant Recall@K et taux de doublons avant/après.
+
+---
+
+### `EV-25` — Mode dossier local dans le navigateur (sans compte) & mode hybride Cloud + Local
+- **Statut** : `À l'étude` · **Priorité** : `P3`
+- **Contexte / besoin** : Le mode Cloud (`EV-11`) apporte le multi-appareils (PC + téléphone) et l’accès instantané sur tous les navigateurs, mais reste plafonné en stockage (500 Mo par compte testeur). Sur ordinateur (Chrome/Edge), un utilisateur souhaitant garder tous ses fichiers uniquement sur son disque (sans compte ni quota) devrait pouvoir pointer son propre dossier de cours directement depuis le site en ligne.
+- **Objectif** : Permettre dès l’écran d’accueil de choisir entre **Mode Cloud** (multi-appareils, 500 Mo) et **Mode Dossier local** (stockage illimité sur disque via `window.showDirectoryPicker()`), avec bascule possible entre les deux sans perte de données, puis éventuellement un **mode hybride** combinant Cloud et dossier local partageant la même arborescence.
+- **Pistes techniques** :
+  - Adaptateur `File System Access API` (`DirectoryHandle` mémorisé dans IndexedDB) respectant la même interface de persistance que `js/cloud-adapter.js` et `js/cloud-files.js`.
+  - État sauvegardé dans un fichier JSON local (`educmaths-state.json`) à la racine du dossier choisi (compatible synchronisation OneDrive / Google Drive / iCloud Drive par l’utilisateur).
+  - Limites connues à afficher clairement : non supporté sur Safari, Firefox et mobile Android ; permission à re-valider après fermeture complète du navigateur.
+- **Critères de validation** : Sélection d’un dossier vierge ou existant sur Chrome/Edge, lecture/écriture/suppression de fichiers et bascule Cloud ↔ Local sans perte de données.
+
+### `EV-26` — Application bureau installable (Tauri)
+- **Statut** : `À l'étude` · **Priorité** : `P3`
+- **Contexte / besoin** : Pour un usage 100 % hors ligne sur ordinateur (Windows, macOS, Linux) sans installer Python ni dépendre d’un navigateur spécifique ou des limites de `showDirectoryPicker()`, une application installable offre la meilleure intégration système.
+- **Objectif** : Empaqueter le frontend HTML/JS/CSS existant (sans recodage dans un autre langage) en application bureau légère (`.exe`, `.dmg`, `.AppImage`) avec accès natif aux dossiers de cours et possibilité de basculer vers le compte Cloud existant.
+- **Pistes techniques** :
+  - Intégration **Tauri** (~5–10 Mo) autour des pages statiques actuelles, en remplaçant progressivement les appels à `outils/serveur.py` par des commandes natives Rust pour la lecture/écriture de fichiers.
+  - Option future : embarquer un moteur de recherche local (SQLite FTS5) et garder la compatibilité avec le format de sauvegarde JSON / Cloud `EV-11`.
+- **Critères de validation** : Installation autonome sans Python sur Windows/macOS/Linux, ouverture native des dossiers locaux et synchronisation optionnelle avec un compte Cloud.
+
+### `EV-28` — Optimisation stockage Cloud (`halfvec`, images notes R2), purge RAG & archive `.zip` de semestre
+- **Statut** : `Livré` · **Priorité** : `P2`
+- **Contexte / besoin** : Sur le plan gratuit Supabase (500 Mo Postgres partagés entre tous les utilisateurs), les notes/résumés JSON pèsent très peu (~1–2 Mo/étudiant/semestre), tandis que les deux vrais facteurs de saturation sont les vecteurs `rag_chunks` (`vector(768)` + index HNSW) et les images intégrées en base64 dans `progress.cloudNotes`.
+- **Objectif** : Tenir confortablement une vingtaine d’utilisateurs (et plus) sur le socle cloud gratuit, et faciliter le passage d’un semestre à l’autre (ou le partage vers la promotion suivante) via une archive `.zip` organisée et réimportable.
+- **Pistes techniques** :
+  - **Images de notes vers R2** : remplacer l’encodage `data:` base64 de `EM_DB.uploadCourseNoteImage` en mode cloud par un upload direct vers Cloudflare R2 (`courses/<slug>/<course_id>/assets/...`).
+  - **Compression RAG `halfvec(768)`** : migrer `rag_chunks.embedding` de `vector(768)` (FP32) vers `halfvec(768)` (FP16, `pgvector >= 0.7`), divisant par ~2 la taille des vecteurs et de l’index HNSW sans perte perceptible de qualité de recherche.
+  - **Purge RAG des semestres archivés** : à l’archivage d’un semestre, proposer de supprimer ses lignes `rag_chunks` dans Postgres tout en conservant les fichiers dans R2 et l’export `.zip`.
+  - **Archive `.zip` de semestre organisée & réimportable** : exporter `<Semestre>/<Matière>/{cours/<Cours>/, td-tp/<TD>/, examens/<Examen>/, complements/<Complément>/}` (supports R2/locaux + notes `.md` + résumés `.md` + métadonnées JSON) et permettre son réimport direct dans le cloud pour les promotions suivantes.
+- **Critères de validation** : Aucune image base64 dans `app_records` en mode cloud, division par ~2 de la taille de `rag_chunks` vérifiée en SQL, et export/réimport `.zip` sans perte.
+
+### `EV-29` — Déploiement école : bibliothèque commune de promo (admin + RAG partagé) & stockage établissement (OneDrive / Microsoft 365)
+- **Statut** : `À l'étude` · **Priorité** : `Personnalisation`
+- **Contexte / besoin** : Pour un déploiement multi-utilisateurs au sein d’une école ou en offre commerciale (à la manière d’une plateforme pédagogique type Edunao), tous les étudiants d’une même promotion suivent en grande partie les mêmes cours officiels. Dupliquer ces mêmes supports et leur index RAG dans un cloud commun n’a pas de sens, et de nombreuses écoles fournissent déjà des espaces de stockage importants à leurs élèves (ex. Microsoft 365 / OneDrive ~100 Go par étudiant).
+- **Objectif** : Rendre configurable, selon l’installation, la séparation entre un **socle commun de promo** (publié par un administrateur) et l’**espace personnel** de chaque étudiant, avec possibilité d’utiliser le stockage déjà fourni par l’établissement.
+- **Pistes techniques** :
+  - **Bibliothèque commune de promo (option configurable)** : espace administrateur permettant de publier les matières, supports officiels et leurs `rag_chunks` partagés (lecture seule pour tous les inscrits de la promo), chaque étudiant conservant la liberté d’ajouter, masquer ou personnaliser ses propres cours, notes et fichiers par-dessus.
+  - **Connecteurs de stockage établissement** : étudier l’intégration OAuth/API **OneDrive / Microsoft Graph** (ou Google Drive) en alternative à Cloudflare R2 pour déléguer les fichiers personnels et supports lourds au quota déjà payé par l’école.
+  - **Configuration par déploiement** : piloter l’activation (solo vs promo partagée, R2 vs OneDrive) via configuration d’instance sans alourdir la version personnelle de base.
+- **Critères de validation** : Isolation stricte entre données communes (lecture seule étudiant) et données personnelles (RLS), zéro duplication inutile de supports/vecteurs communs en mode promo, et compatibilité totale avec le mode individuel existant.
+
+### `EV-31` — Remplacement atomique des sources & surlignage PDF intégré (`lecteur.html`)
+- **Statut** : `Livré` (Phases 1 & 2) · **Priorité** : `P2`
+- **Contexte / besoin** : Lors de la lecture d’un PDF dans le navigateur (Edge/Chrome), l’utilisateur surligne des passages dans la visionneuse native puis veut enregistrer le document modifié directement à la place du fichier source sans créer de doublon dans `Téléchargements/` ni désynchroniser le RAG ou la recherche globale.
+- **Contrainte technique** : Le lecteur PDF natif de Chrome/Edge tourne dans un processus sandboxé (`chrome-extension://…`). Le JavaScript de `lecteur.html` ne peut pas intercepter ses surlignages ni court-circuiter son dialogue *Enregistrer sous…*.
+- **Phase 1 — Livrée** :
+  - **Local** : endpoint `POST /api/files/replace-source` dans `outils/serveur.py` (validation stricte du chemin, extension et en-tête `%PDF-`, écriture atomique sans `.bak`, invalidation du cache de recherche, réindexation RAG incrémentale avec préservation des embeddings inchangés et relance Ollama si nouveaux extraits).
+  - **Cloud** : `EM_CLOUD_FILES.replaceSourceFile()` + `EM_CLOUD.updateLibraryFileMetadata()` (`PATCH` sur `size_bytes`/`mime_type` sans écraser `subject_slug`/`course_id`/`category`), réindexation RAG Supabase et correction du calcul de quota dans `api/r2-presign.js` (soustraction de l’ancienne taille de la clé `r2_key`).
+  - **UI** : ouverture des PDF dans `lecteur.html` par défaut (`js/common.js`, `js/rag-client.js`, `outils/search_index.py`), bouton **« 🔄 Remplacer la source »**, glisser-déposer, modale de confirmation avec comparaison des tailles, rechargement instantané via blob mémoire, et remplacement sur place depuis `js/app-cours.js`.
+- **Phase 2 — Livrée (surlignage intégré & mobile-first)** :
+  - `pdf.js` (`pdfjs-dist@3.11.174`) et `pdf-lib` (`1.17.1`) vendorisés localement sous `vendor/pdfjs/` et `vendor/pdf-lib/` (**zéro CDN**).
+  - Nouveau module `js/pdf-annotator.js` : rendu canvas HiDPI (DPR plafonné à 2) + couche texte sélectionnable, rendu paresseux (`IntersectionObserver`), fit-width auto mobile/desktop, 4 couleurs (jaune, vert, bleu, rose), surlignage texte ET **outil Zone** (souris/tactile pour PDF scannés et équations), gomme (y compris annotations existantes) et annulation (`Ctrl+Z`).
+  - Bouton **« 💾 Enregistrer »** (avec compteur d’annotations non sauvegardées) et raccourci **`Ctrl+S`** écrivant de vraies annotations PDF `/Highlight` (avec flux d’apparence `/AP` compatible Chrome/Edge/Acrobat/iOS Preview) directement dans la source (local **et** Cloud R2) via `EM_DB.replaceSourceFile()` + réindexation automatique.
+  - Bascule **`Annoter` / `Natif`** dans `lecteur.html`, barre tactile défilable horizontalement et barre de surlignage ancrée en bas sur mobile (`<= 640 px`, `env(safe-area-inset-bottom)`).
+  - Bouton **« 🔄 » Remplacer** dupliqué sur chaque ligne de fichier de la plateforme (`js/cloud-files.js` `renderCourseFilesPanel`, `js/app-item.js`, `js/app-matiere.js`) via l’helper partagé `EM_CLOUD_FILES.promptReplaceSourceFile()`.
+- **Option complémentaire (non requise)** : surveillance disque côté `outils/serveur.py` (`mtime`/`size`) si l’utilisateur préfère parfois annoter dans une application PDF externe.
+- **Critères de validation (Phase 2)** : Surlignage + `Ctrl+S` sans boîte de dialogue ni fichier `.bak`, annotations relisibles dans Chrome/Edge/Acrobat, réindexation RAG + recherche confirmée, zéro dépendance CDN, et fonctionnement validé en local et en cloud R2.
 
 ---
 

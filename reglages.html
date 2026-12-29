@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="fr">
 <head>
 <meta charset="UTF-8" />
@@ -16,7 +16,22 @@
     <div class="page-header">
       <div>
         <h1>Réglages</h1>
-        <div class="desc">Fournisseurs IA, modèles, index RAG, semestre et sauvegardes.</div>
+        <div class="desc">Fournisseurs IA, modèles, semestre et sauvegardes.</div>
+      </div>
+    </div>
+
+    <div id="cloud-account-mount" style="display:none;"></div>
+
+    <div class="card" id="connection-status-card" style="margin-bottom:20px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+        <div>
+          <h3 style="font-size:14px; margin:0;">État de connexion</h3>
+          <div id="server-status-detail" style="font-size:12px; color:var(--muted); margin-top:3px;">Vérification de la connexion…</div>
+        </div>
+        <button type="button" class="server-status-pill is-checking" id="server-status-pill" aria-live="polite" title="Cliquer pour vérifier la connexion">
+          <span class="server-status-dot" aria-hidden="true"></span>
+          <span class="server-status-text">Vérif…</span>
+        </button>
       </div>
     </div>
 
@@ -264,6 +279,7 @@
           <select id="s-tts-provider">
             <option value="browser">Navigateur (SpeechSynthesis — gratuit, hors ligne)</option>
             <option value="local">Local serveur (Piper / Windows SAPI / espeak-ng)</option>
+            <option value="local-openai">HTTP local OpenAI — Mimvox / Kokoro (127.0.0.1)</option>
             <option value="gemini">Gemini TTS (API Google)</option>
             <option value="groq">Groq TTS (Orpheus via serveur local)</option>
           </select>
@@ -278,6 +294,22 @@
         <div class="field">
           <label class="field-label" for="s-local-tts-model">Modèle Piper local (.onnx, optionnel)</label>
           <input type="text" id="s-local-tts-model" placeholder="Ex. C:\piper\fr_FR-siwis-medium.onnx" />
+        </div>
+        <div class="field">
+          <label class="field-label" for="s-local-tts-http-url">URL TTS HTTP local (Mimvox / Kokoro)</label>
+          <input type="text" id="s-local-tts-http-url" placeholder="http://127.0.0.1:8765/v1" />
+        </div>
+        <div class="field">
+          <label class="field-label" for="s-local-tts-http-model">Modèle TTS HTTP local</label>
+          <input type="text" id="s-local-tts-http-model" placeholder="mimvox" />
+        </div>
+        <div class="field">
+          <label class="field-label" for="s-local-tts-http-voice">Voix TTS HTTP local (ex. nom cloné)</label>
+          <input type="text" id="s-local-tts-http-voice" placeholder="Ex. My voice" />
+        </div>
+        <div class="field">
+          <label class="field-label" for="s-local-tts-http-token">Token API TTS HTTP local (optionnel)</label>
+          <input type="password" id="s-local-tts-http-token" placeholder="Laisse vide si désactivé dans Mimvox" autocomplete="off" />
         </div>
         <div class="field">
           <label class="field-label" for="s-oral-asr-engine">Micro par défaut (interrogation orale)</label>
@@ -348,7 +380,7 @@
           <input type="number" id="s-td-count" min="1" max="20" />
         </div>
       </div>
-      <p style="font-size:12px; color:var(--muted); line-height:1.5;">
+      <p data-local-only="true" style="font-size:12px; color:var(--muted); line-height:1.5;">
         🔄 <strong>Synchronisation bidirectionnelle :</strong> quand tu cliques sur « Enregistrer les réglages »,
         tes clés API sont enregistrées dans la base locale du navigateur (IndexedDB) <strong>et</strong> dans
         <code>js/config.local.js</code> (ignoré par Git). Si tu modifies <code>js/config.local.js</code> sur disque,
@@ -361,26 +393,32 @@
       </div>
       <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:8px;">
         <button class="btn primary sm" id="save-settings-btn" type="button">Enregistrer les réglages</button>
-        <button class="btn sm" id="reload-all-keys-btn" type="button" title="Relire toutes les clés depuis js/config.local.js">↻ Actualiser depuis config.local.js</button>
+        <button class="btn sm" id="reload-all-keys-btn" data-local-only="true" type="button" title="Relire toutes les clés depuis js/config.local.js">↻ Actualiser depuis config.local.js</button>
       </div>
       </form>
 
       <hr class="sep" />
       <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
         <div>
-          <h3 style="font-size:14px; margin:0;">Semestres &amp; Cycles (EV-09)</h3>
+          <h3 style="font-size:14px; margin:0;">Semestres &amp; Cycles</h3>
           <p style="font-size:12px; color:var(--muted); margin:4px 0 0;">
             Crée, active, modifie ou archive tes semestres et années académiques sans perdre les données précédentes.
           </p>
         </div>
-        <button class="btn sm primary" id="ws-new-semester-btn" type="button">＋ Nouveau semestre / cycle</button>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <label class="btn sm" style="cursor:pointer;" title="Importer une archive de semestre (.zip) organisée et la charger dans l’espace actif">
+            📦 Importer archive .zip
+            <input type="file" id="ws-import-archive-input" accept=".zip" style="display:none;" />
+          </label>
+          <button class="btn sm primary" id="ws-new-semester-btn" type="button">＋ Nouveau semestre / cycle</button>
+        </div>
       </div>
       <div id="ws-semesters-list" class="workspace-list"></div>
 
       <hr class="sep" />
       <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
         <div>
-          <h3 style="font-size:14px; margin:0;">Profil d’établissement &amp; Niveau (EV-10)</h3>
+          <h3 style="font-size:14px; margin:0;">Profil d’établissement &amp; Niveau</h3>
           <p style="font-size:12px; color:var(--muted); margin:4px 0 0;">
             Adapte les libellés, les filtres d’emploi du temps et le contexte IA à ton établissement, niveau ou filière.
           </p>
@@ -455,13 +493,22 @@
         </label>
       </div>
 
+      <div>
       <hr class="sep" />
       <h3 style="font-size:14px;">Index RAG (recherche dans les cours)</h3>
-      <p style="font-size:12px; color:var(--muted); line-height:1.5;">
+      <p data-local-only="true" style="font-size:12px; color:var(--muted); line-height:1.5;">
         Recherche hybride locale (SQLite FTS5 BM25 + embeddings Ollama local ou Gemini mis en cache dans <code>data/rag_index.sqlite</code>) sur tes PDF, notes et résumés de <code id="rag-library-dir-label">dossier actif</code>. Les extraits déjà vectorisés ne sont jamais recalculés.
       </p>
+      <p data-cloud-only="true" style="display:none; font-size:12px; color:var(--muted); line-height:1.5;">
+        Indexation cloud dans <strong>Supabase</strong> (<code>rag_chunks</code> + vecteurs séparés par modèle dans <code>rag_embeddings</code>, comme en local) : fichiers <code>.md</code>, <code>.txt</code>, <code>.pdf</code>, <strong>notes</strong> et <strong>résumés</strong> cloud sont indexés automatiquement à chaque sauvegarde. La vectorisation Gemini respecte automatiquement les limites gratuites (<strong>100/min</strong>, <strong>1 000/jour</strong>) sans écraser les autres modèles (ex. Ollama ou futur backend Render).
+      </p>
       <div id="rag-status-text" style="font-size:12px; color:var(--muted); margin-bottom:8px;">Vérification de l’index RAG…</div>
-      <div class="field" style="max-width:340px; margin-bottom:8px;">
+      <div id="rag-progress-bars" class="rag-bars-wrap" hidden></div>
+      <label class="ctx-check" data-cloud-only="true" style="display:none; margin-bottom:10px; font-size:12.5px;">
+        <input type="checkbox" id="rag-auto-embed-toggle" checked />
+        <span>Vectorisation Gemini automatique en arrière-plan (pause 100/min, arrêt jusqu’au lendemain si quota jour épuisé)</span>
+      </label>
+      <div class="field" data-local-only="true" style="max-width:340px; margin-bottom:8px;">
         <label class="field-label" for="rag-embed-provider">Moteur d’embeddings</label>
         <select id="rag-embed-provider">
           <option value="ollama">Ollama local (nomic-embed-text — illimité, hors-ligne)</option>
@@ -469,18 +516,24 @@
         </select>
       </div>
       <div style="display:flex; gap:8px; flex-wrap:wrap;">
-        <button class="btn sm" id="rag-reindex-btn" type="button">↻ Réindexer les fichiers</button>
+        <button class="btn primary sm" id="rag-reindex-btn" type="button">↻ Réindexer les fichiers</button>
         <button class="btn sm" id="rag-embed-btn" type="button">✨ Calculer les embeddings manquants</button>
+        <button class="btn sm" id="cloud-migrate-note-images-btn" data-cloud-only="true" style="display:none;" type="button" title="Déplacer les anciennes images base64 des notes vers Cloudflare R2 (r2://)">🖼 Migrer images notes → R2</button>
+      </div>
       </div>
 
       <hr class="sep" />
       <h3 style="font-size:14px;">Sauvegarde de mes données</h3>
-      <p style="font-size:12px; color:var(--muted);">
+      <p data-local-only="true" style="font-size:12px; color:var(--muted);">
         Tes données (progression, résumés, TDs, corrections, résultats de tests, historique de chat) sont stockées
         localement sur ton ordinateur dans <code>data/educmaths.sqlite</code> (via <code>outils/serveur.py</code>) et
         sont donc partagées entre tous les navigateurs de cette machine. Le cache du navigateur (IndexedDB) ne sert que
         de relais hors-ligne. Exporte régulièrement une sauvegarde JSON pour conserver une archive ou transférer tes
         données vers une autre machine ou branche.
+      </p>
+      <p data-cloud-only="true" style="display:none; font-size:12px; color:var(--muted);">
+        Tes données (progression, résumés, TDs, corrections, résultats de tests, historique de chat et réglages) sont
+        synchronisées sur ton compte <strong>Supabase Cloud</strong>. Tu peux exporter une sauvegarde JSON à tout moment.
       </p>
       <div style="display:flex; gap:8px;">
         <button class="btn sm" id="export-data-btn">⬇️ Exporter une sauvegarde</button>
@@ -497,6 +550,8 @@
 <script src="js/data-subjects.js"></script>
 <script src="js/data-library.js"></script>
 <script src="js/data-quizzes.js"></script>
+<script src="js/cloud-adapter.js"></script>
+<script src="js/cloud-files.js"></script>
 <script src="js/db.js"></script>
 <script src="js/workspace-config.js"></script>
 <script src="js/date-utils.js"></script>
@@ -516,6 +571,7 @@
 <script src="js/common.js"></script>
 <script src="js/router.js"></script>
 <script src="js/global-search.js"></script>
+<script src="js/semester-archive.js"></script>
 <script src="js/rag-client.js"></script>
 <script src="js/context-chat.js"></script>
 <script src="js/app-reglages.js"></script>
