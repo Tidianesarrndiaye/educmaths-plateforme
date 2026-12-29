@@ -483,6 +483,21 @@ async function run() {
     assert.match(cloudFilesSrc, /em:rag-embed-progress/);
   }
 
+  // Mobile Back button & backdrop pour l'assistant contextuel flottant
+  {
+    const ctxSrc = fs.readFileSync('js/context-chat.js', 'utf8');
+    const ctxCss = fs.readFileSync('css/context-chat.css', 'utf8');
+    assert.match(ctxSrc, /class="context-chat-backdrop"/);
+    assert.match(ctxSrc, /emContextChat:\s*"open"/);
+    assert.match(ctxSrc, /window\.addEventListener\("popstate",\s*\(event\)\s*=>\s*\{[\s\S]*?\},\s*true\)/);
+    assert.match(ctxSrc, /event\.stopImmediatePropagation\?\.\(\)/);
+    assert.match(ctxSrc, /body\?\.classList\?\.add\("em-context-chat-open"\)/);
+    assert.match(ctxSrc, /body\?\.classList\?\.remove\("em-context-chat-open"\)/);
+    assert.match(ctxSrc, /backdrop\.addEventListener\("click"/);
+    assert.match(ctxCss, /body\.em-context-chat-open\s*\{\s*overflow:\s*hidden;\s*\}/);
+    assert.match(ctxCss, /\.context-chat-backdrop:not\(\[hidden\]\)/);
+  }
+
 }
 
 if (require.main === module) {

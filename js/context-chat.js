@@ -1085,7 +1085,8 @@
     if (document.querySelector(".context-chat-root, .context-chat")) return;
     const root = document.createElement("div");
     root.className = "context-chat context-chat-root";
-    root.innerHTML = `<button type="button" class="context-chat-launcher" aria-expanded="false" aria-controls="context-chat-panel" aria-label="Ouvrir l’assistant IA" title="Assistant IA"><svg class="context-chat-bot-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v3"/><circle cx="12" cy="3" r="1"/><rect x="4" y="7" width="16" height="12" rx="4"/><path d="M2 12h2M20 12h2"/><circle cx="9.2" cy="12.8" r="1.2" fill="currentColor" stroke="none"/><circle cx="14.8" cy="12.8" r="1.2" fill="currentColor" stroke="none"/><path d="M9.5 16h5"/></svg><span class="context-chat-sr">Assistant IA</span></button>
+    root.innerHTML = `<div class="context-chat-backdrop" hidden></div>
+      <button type="button" class="context-chat-launcher" aria-expanded="false" aria-controls="context-chat-panel" aria-label="Ouvrir l’assistant IA" title="Assistant IA"><svg class="context-chat-bot-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v3"/><circle cx="12" cy="3" r="1"/><rect x="4" y="7" width="16" height="12" rx="4"/><path d="M2 12h2M20 12h2"/><circle cx="9.2" cy="12.8" r="1.2" fill="currentColor" stroke="none"/><circle cx="14.8" cy="12.8" r="1.2" fill="currentColor" stroke="none"/><path d="M9.5 16h5"/></svg><span class="context-chat-sr">Assistant IA</span></button>
       <section class="context-chat-panel" id="context-chat-panel" aria-label="Assistant IA contextuel" hidden>
         <header class="context-chat-header">
           <div class="context-chat-header-main">
@@ -1200,6 +1201,7 @@
         </div>
       </section>`;
     document.body.appendChild(root);
+    const backdrop = root.querySelector(".context-chat-backdrop");
     const launcher = root.querySelector(".context-chat-launcher");
     const panel = root.querySelector(".context-chat-panel");
     const input = document.getElementById("context-chat-input");
@@ -1326,12 +1328,41 @@
         EM_DB.setSetting("gemini_search_grounding", webSearchEnabled).catch(() => {});
       });
     }
-    const close = () => { dictation.stop(); panel.hidden = true; root.classList.remove("is-open"); launcher.setAttribute("aria-expanded", "false"); launcher.focus(); };
+    let hasHistoryEntry = false;
+    let skipNextPopState = false;
+    const close = (opts = {}) => {
+      const fromPopState = Boolean(opts && opts.fromPopState);
+      dictation.stop();
+      panel.hidden = true;
+      if (backdrop) backdrop.hidden = true;
+      root.classList.remove("is-open");
+      document.body?.classList?.remove("em-context-chat-open");
+      launcher.setAttribute("aria-expanded", "false");
+      if (!fromPopState && hasHistoryEntry) {
+        const ownsEntry = Boolean(window.history?.state?.emContextChat === "open");
+        hasHistoryEntry = false;
+        if (ownsEntry && typeof window.history.back === "function") {
+          skipNextPopState = true;
+          try { window.history.back(); } catch (_) { skipNextPopState = false; }
+        }
+      } else if (fromPopState) {
+        hasHistoryEntry = false;
+      }
+      launcher.focus();
+    };
     const openPanel = async () => {
       if (!panel.hidden) return;
       panel.hidden = false;
+      if (backdrop) backdrop.hidden = false;
       root.classList.add("is-open");
+      document.body?.classList?.add("em-context-chat-open");
       launcher.setAttribute("aria-expanded", "true");
+      if (window.history && typeof window.history.pushState === "function" && window.history.state?.emContextChat !== "open") {
+        try {
+          window.history.pushState({ ...(window.history.state || {}), emContextChat: "open" }, "", location.href);
+          hasHistoryEntry = true;
+        } catch (_) { /* ignore */ }
+      }
       syncRagScopeControl();
       resizeInput();
       try { await selectContext(await context({ includeBlocks: false }), true); } catch (err) { document.getElementById("context-chat-status").textContent = err.message; }
@@ -1341,9 +1372,31 @@
       if (!panel.hidden) { close(); return; }
       await openPanel();
     });
+    if (backdrop) backdrop.addEventListener("click", () => close());
     window.EM_CONTEXT_CHAT.openPanel = openPanel;
     window.EM_CONTEXT_CHAT.closePanel = close;
-    root.querySelector(".context-chat-close").addEventListener("click", close);
+    root.querySelector(".context-chat-close").addEventListener("click", () => close());
+    window.addEventListener("popstate", (event) => {
+      if (skipNextPopState) {
+        skipNextPopState = false;
+        event.stopImmediatePropagation?.();
+        return;
+      }
+      if (!panel.hidden && hasHistoryEntry) {
+        event.stopImmediatePropagation?.();
+        if (sessionsDrawerOpen) {
+          closeSessionsDrawer();
+          try {
+            window.history.pushState({ ...(window.history.state || {}), emContextChat: "open" }, "", location.href);
+            hasHistoryEntry = true;
+          } catch (_) {
+            close({ fromPopState: true });
+          }
+          return;
+        }
+        close({ fromPopState: true });
+      }
+    }, true);
     document.getElementById("context-chat-regenerate").addEventListener("click", async () => {
       try { await regenerateContextSuggestions(await context()); } catch (_) { /* Les erreurs restent optionnelles. */ }
     });
@@ -1376,13 +1429,19 @@
       if (hiddenOnPage && !panel.hidden) {
         dictation.stop();
         panel.hidden = true;
+        if (backdrop) backdrop.hidden = true;
         root.classList.remove("is-open");
+        document.body?.classList?.remove("em-context-chat-open");
         launcher.setAttribute("aria-expanded", "false");
+        if (!window.history?.state?.emContextChat) hasHistoryEntry = false;
       }
     };
     syncVisibilityForPage();
     attachWeekRangeObserver();
     const refreshOnContextNavigation = async () => {
+      if (hasHistoryEntry && window.history?.state?.emContextChat !== "open") {
+        hasHistoryEntry = false;
+      }
       syncVisibilityForPage();
       attachWeekRangeObserver();
       syncRagScopeControl();
