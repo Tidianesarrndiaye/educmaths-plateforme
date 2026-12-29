@@ -662,6 +662,8 @@
       const bucket = btn.dataset.upTrigger;
       const input = mountEl.querySelector(`#item-upload-${bucket}`);
       if (!input) return;
+      const cardEl = btn.closest(".card");
+      if (cardEl) EM_COMMON.bindDropTarget?.(cardEl, input);
       btn.addEventListener("click", () => input.click());
       input.addEventListener("change", async () => {
         const selected = Array.from(input.files || []);

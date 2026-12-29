@@ -74,6 +74,7 @@ function openQuickAddCourseModal(slug, onCreated) {
   dateInput.value = typeof window.EM_DATE?.todayLocalIso === "function" ? window.EM_DATE.todayLocalIso() : "";
   if (fileInput) {
     fileInput.value = "";
+    initFileDropzone(fileInput);
     fileInput.onchange = () => {
       const f = fileInput.files?.[0];
       if (f && !titleInput.value.trim()) {
@@ -119,7 +120,10 @@ function openQuickAddCourseModal(slug, onCreated) {
     } finally {
       saveBtn.disabled = false;
       saveBtn.textContent = origText || "Ajouter";
-      if (fileInput) fileInput.value = "";
+      if (fileInput) {
+        fileInput.value = "";
+        fileInput._emSyncDropzone?.();
+      }
     }
   };
   saveBtn.onclick = submit;
@@ -2422,12 +2426,200 @@ if (typeof document !== "undefined" && typeof document.addEventListener === "fun
   });
 }
 
+/* ---------- Zone glisser-déposer réutilisable pour les champs <input type="file"> ---------- */
+
+function formatBytes(bytes) {
+  const n = Number(bytes) || 0;
+  if (n <= 0) return "";
+  if (n < 1024) return `${n} o`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1).replace(".", ",")} Ko`;
+  return `${(n / (1024 * 1024)).toFixed(2).replace(".", ",")} Mo`;
+}
+
+function matchesFileAccept(file, accept) {
+  const raw = String(accept || "").trim();
+  if (!raw || !file) return true;
+  const tokens = raw.split(",").map((t) => t.trim().toLowerCase()).filter(Boolean);
+  if (!tokens.length) return true;
+  const name = String(file.name || "").toLowerCase();
+  const mime = String(file.type || "").toLowerCase();
+  return tokens.some((tok) => {
+    if (tok.startsWith(".")) return name.endsWith(tok);
+    if (tok.endsWith("/*")) {
+      const prefix = tok.slice(0, -1);
+      return mime.startsWith(prefix);
+    }
+    return mime === tok;
+  });
+}
+
+function assignFilesToInput(inputEl, fileList, { notify = true } = {}) {
+  if (!inputEl || !fileList) return 0;
+  const all = Array.from(fileList);
+  if (!all.length) return 0;
+  const accepted = all.filter((f) => matchesFileAccept(f, inputEl.accept));
+  const rejectedCount = all.length - accepted.length;
+  if (!accepted.length) {
+    if (notify) {
+      toast(`⚠️ Format non accepté${inputEl.accept ? ` (${inputEl.accept})` : ""}.`, 4000);
+    }
+    return 0;
+  }
+  const picked = inputEl.multiple ? accepted : [accepted[0]];
+  if (typeof DataTransfer === "function") {
+    const dt = new DataTransfer();
+    for (const f of picked) dt.items.add(f);
+    inputEl.files = dt.files;
+  }
+  if (rejectedCount > 0 && notify) {
+    toast(`ℹ️ ${rejectedCount} fichier${rejectedCount > 1 ? "s" : ""} ignoré${rejectedCount > 1 ? "s" : ""} (format non accepté).`, 4000);
+  }
+  inputEl.dispatchEvent(new Event("change", { bubbles: true }));
+  return picked.length;
+}
+
+function bindDropTarget(targetEl, inputEl, { activeClass = "is-drop-target" } = {}) {
+  if (!targetEl || !inputEl || targetEl.dataset?.emDropBound === "1") return;
+  if (targetEl.dataset) targetEl.dataset.emDropBound = "1";
+  let dragDepth = 0;
+  const hasFiles = (ev) => Array.from(ev?.dataTransfer?.types || []).includes("Files");
+  targetEl.addEventListener("dragenter", (ev) => {
+    if (!hasFiles(ev)) return;
+    ev.preventDefault();
+    dragDepth += 1;
+    targetEl.classList.add(activeClass);
+  });
+  targetEl.addEventListener("dragover", (ev) => {
+    if (!hasFiles(ev)) return;
+    ev.preventDefault();
+    if (ev.dataTransfer) ev.dataTransfer.dropEffect = "copy";
+    targetEl.classList.add(activeClass);
+  });
+  targetEl.addEventListener("dragleave", (ev) => {
+    if (!hasFiles(ev)) return;
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) targetEl.classList.remove(activeClass);
+  });
+  targetEl.addEventListener("drop", (ev) => {
+    if (!hasFiles(ev)) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    dragDepth = 0;
+    targetEl.classList.remove(activeClass);
+    assignFilesToInput(inputEl, ev.dataTransfer?.files);
+  });
+}
+
+function describeAcceptHint(accept) {
+  const raw = String(accept || "").trim();
+  if (!raw) return "Tous les formats acceptés";
+  const parts = raw
+    .split(",")
+    .map((t) => t.trim())
+    .filter(Boolean)
+    .map((t) => {
+      if (t === "image/*") return "images";
+      if (t.startsWith(".")) return t.slice(1).toUpperCase();
+      return t;
+    });
+  return parts.join(", ");
+}
+
+function initFileDropzone(inputEl, options = {}) {
+  if (!inputEl || typeof document === "undefined" || !inputEl.parentNode) return null;
+  if (typeof inputEl._emSyncDropzone === "function") {
+    inputEl._emSyncDropzone();
+    return inputEl.closest?.(".file-dropzone") || null;
+  }
+  const isMultiple = Boolean(inputEl.multiple);
+  const compact = Boolean(options.compact);
+  const hint = options.hint || describeAcceptHint(inputEl.accept);
+
+  const zone = document.createElement("div");
+  zone.className = `file-dropzone${compact ? " is-compact" : ""}`;
+  zone.setAttribute("role", "button");
+  zone.setAttribute("tabindex", "0");
+  zone.setAttribute(
+    "aria-label",
+    isMultiple
+      ? "Glisser-déposer des fichiers ici ou cliquer pour en choisir"
+      : "Glisser-déposer un fichier ici ou cliquer pour en choisir"
+  );
+
+  const body = document.createElement("div");
+  body.className = "file-dropzone-body";
+  body.style.cssText = "width:100%; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px;";
+
+  inputEl.parentNode.insertBefore(zone, inputEl);
+  inputEl.classList.add("file-dropzone-input");
+  zone.appendChild(inputEl);
+  zone.appendChild(body);
+
+  const sync = () => {
+    const files = Array.from(inputEl.files || []);
+    zone.classList.toggle("has-file", files.length > 0);
+    if (!files.length) {
+      const noun = isMultiple ? "tes fichiers" : "un fichier";
+      body.innerHTML =
+        `<span class="file-dropzone-icon" aria-hidden="true">` +
+          `<svg width="${compact ? 18 : 22}" height="${compact ? 18 : 22}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">` +
+            `<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>` +
+            `<polyline points="17 8 12 3 7 8"/>` +
+            `<line x1="12" y1="3" x2="12" y2="15"/>` +
+          `</svg>` +
+        `</span>` +
+        `<span class="file-dropzone-text">Glisse ${noun} ici ou <span class="file-dropzone-action">clique pour choisir</span></span>` +
+        (hint ? `<span class="file-dropzone-hint">${escapeHtml(hint)}</span>` : "");
+      return;
+    }
+    const primaryName = files.length === 1
+      ? files[0].name
+      : `${files.length} fichiers sélectionnés`;
+    const totalBytes = files.reduce((sum, f) => sum + (Number(f.size) || 0), 0);
+    const metaText = files.length === 1
+      ? [formatBytes(totalBytes), "Cliquer ou déposer pour remplacer"].filter(Boolean).join(" · ")
+      : [files.map((f) => f.name).slice(0, 2).join(", ") + (files.length > 2 ? "…" : ""), formatBytes(totalBytes)].filter(Boolean).join(" · ");
+    body.innerHTML =
+      `<div class="file-dropzone-selected">` +
+        `<div class="file-dropzone-file-info">` +
+          `<span class="file-dropzone-file-name" title="${escapeHtml(primaryName)}">📄 ${escapeHtml(primaryName)}</span>` +
+          `<span class="file-dropzone-file-meta">${escapeHtml(metaText)}</span>` +
+        `</div>` +
+        `<button type="button" class="file-dropzone-clear" title="Retirer la sélection" aria-label="Retirer la sélection">✕</button>` +
+      `</div>`;
+    body.querySelector(".file-dropzone-clear")?.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      inputEl.value = "";
+      inputEl.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  };
+
+  zone.addEventListener("click", (ev) => {
+    if (ev.target === inputEl || ev.target?.closest?.(".file-dropzone-clear")) return;
+    inputEl.click();
+  });
+  zone.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" || ev.key === " ") {
+      ev.preventDefault();
+      inputEl.click();
+    }
+  });
+  inputEl.addEventListener("change", sync);
+  bindDropTarget(zone, inputEl, { activeClass: "is-dragover" });
+
+  inputEl._emSyncDropzone = sync;
+  sync();
+  return zone;
+}
+
 window.EM_COMMON = {
   renderSidebar, ensureSidebar, bindServerStatusControl, isPlainPrimaryClick,
   openNewSemesterModal, openProfileWizardModal, renderArchiveBanner,
   toast, fmtDate, escapeHtml, slugify, toggleTheme, renderMarkdown, sanitizeLatexForKatex, renderMath, renderAiText,
   LATEX_INSTRUCTION, READER_FORMAT_INSTRUCTION, DIAGRAM_INSTRUCTION, DIAGRAM_FORMAT_INSTRUCTION, firstUnusedColor,
   activateTab, initTabs,
+  formatBytes, matchesFileAccept, assignFilesToInput, bindDropTarget, initFileDropzone,
   fileKindFromExt, fetchLibraryFileBlock, resolveLibraryOpenUrl, openLibraryFile, buildReaderUrlForR2Key, openInNewTabOrReader, subjectInitials, courseBadge, setFavicon, resetFavicon,
   API_KEY_PROVIDERS, maskApiKey, computeApiKeyDiffs, fetchConfigLocalKeys, saveConfigLocalKeys,
   getApiKeySyncStatus, openApiKeysSyncModal, refreshApiKeysSyncBanner,

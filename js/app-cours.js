@@ -793,20 +793,26 @@ function renderTdSlots() {
     EM_COMMON.renderAiText(el, PROGRESS.tds[i].correction.text);
   });
 
-  box.querySelectorAll("[data-statement]").forEach((inp) => inp.addEventListener("change", async (e) => {
-    const i = Number(inp.dataset.statement);
-    const f = e.target.files[0]; if (!f) return;
-    PROGRESS.tds[i].statement = await fileInputToAttachment(f);
-    await EM_DB.saveProgress(PROGRESS);
-    renderTdSlots();
-  }));
-  box.querySelectorAll("[data-submission]").forEach((inp) => inp.addEventListener("change", async (e) => {
-    const i = Number(inp.dataset.submission);
-    const f = e.target.files[0]; if (!f) return;
-    PROGRESS.tds[i].submission = await fileInputToAttachment(f);
-    await EM_DB.saveProgress(PROGRESS);
-    renderTdSlots();
-  }));
+  box.querySelectorAll("[data-statement]").forEach((inp) => {
+    EM_COMMON.initFileDropzone?.(inp, { compact: true });
+    inp.addEventListener("change", async (e) => {
+      const i = Number(inp.dataset.statement);
+      const f = e.target.files[0]; if (!f) return;
+      PROGRESS.tds[i].statement = await fileInputToAttachment(f);
+      await EM_DB.saveProgress(PROGRESS);
+      renderTdSlots();
+    });
+  });
+  box.querySelectorAll("[data-submission]").forEach((inp) => {
+    EM_COMMON.initFileDropzone?.(inp, { compact: true });
+    inp.addEventListener("change", async (e) => {
+      const i = Number(inp.dataset.submission);
+      const f = e.target.files[0]; if (!f) return;
+      PROGRESS.tds[i].submission = await fileInputToAttachment(f);
+      await EM_DB.saveProgress(PROGRESS);
+      renderTdSlots();
+    });
+  });
   box.querySelectorAll("[data-clear]").forEach((b) => b.addEventListener("click", async () => {
     const i = Number(b.dataset.clear);
     if (PROGRESS.tds[i].statementLibraryFile) {

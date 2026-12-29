@@ -364,6 +364,7 @@ function openCourseModal() {
   const fileInput = document.getElementById("new-course-file");
   if (fileInput) {
     fileInput.value = "";
+    EM_COMMON.initFileDropzone?.(fileInput);
     fileInput.onchange = () => {
       const f = fileInput.files?.[0];
       const titleInput = document.getElementById("new-course-title");
@@ -418,7 +419,10 @@ async function saveNewCourse() {
       saveBtn.disabled = false;
       saveBtn.textContent = origText || "Ajouter";
     }
-    if (fileInput) fileInput.value = "";
+    if (fileInput) {
+      fileInput.value = "";
+      fileInput._emSyncDropzone?.();
+    }
   }
 }
 
@@ -572,6 +576,7 @@ function openItemModal(type) {
   const fileInput = document.getElementById("new-item-file");
   if (fileInput) {
     fileInput.value = "";
+    EM_COMMON.initFileDropzone?.(fileInput);
     fileInput.onchange = () => {
       const f = fileInput.files?.[0];
       if (f && !titleInput.value.trim()) {
@@ -630,7 +635,10 @@ async function saveNewItem() {
   } finally {
     saveBtn.disabled = false;
     saveBtn.textContent = orig || "Ajouter";
-    if (fileInput) fileInput.value = "";
+    if (fileInput) {
+      fileInput.value = "";
+      fileInput._emSyncDropzone?.();
+    }
   }
 }
 

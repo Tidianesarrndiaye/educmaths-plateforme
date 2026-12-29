@@ -2247,6 +2247,8 @@
       const input = container.querySelector("#em-cloud-file-input");
       const uploadBtn = container.querySelector("#em-cloud-upload-btn");
       if (uploadBtn && input) {
+        const cardEl = uploadBtn.closest(".card");
+        if (cardEl) root.EM_COMMON?.bindDropTarget?.(cardEl, input);
         uploadBtn.addEventListener("click", () => input.click());
         input.addEventListener("change", async () => {
           const selected = Array.from(input.files || []);
