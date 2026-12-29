@@ -15,17 +15,33 @@
   const DEFAULT_LOCAL_TTS_HTTP_MODEL = "mimvox";
   const DEFAULT_GEMINI_TTS_MODEL = "gemini-2.5-flash-preview-tts";
   const DEFAULT_GEMINI_TTS_VOICE = "Kore";
+  const GEMINI_TTS_TIMEOUT_MS = 25000;
+  const TTS_AUDIO_CACHE_MAX = 25;
+  const ttsAudioCache = new Map();
+  const GEMINI_TTS_MODELS = [
+    { id: "gemini-2.5-flash-preview-tts", label: "gemini-2.5-flash-preview-tts (standard actuel)" },
+    { id: "gemini-3.8-flash-tts", label: "gemini-3.8-flash-tts (nouvelle génération)" },
+    { id: "gemini-3.8-flash-lite-tts", label: "gemini-3.8-flash-lite-tts (léger & rapide)" },
+  ];
   const DEFAULT_GROQ_TTS_MODEL = "canopylabs/orpheus-v1-english";
   const DEFAULT_GROQ_TTS_VOICE = "autumn";
   const DEFAULT_S2S_PROVIDER = "pipeline";
   const DEFAULT_GEMINI_S2S_MODEL = "gemini-2.5-flash-native-audio-preview-12-2025";
   const DEFAULT_GEMINI_S2S_VOICE = "Aoede";
+  const GEMINI_S2S_MODELS = [
+    { id: "gemini-live-1", label: "gemini-live-1 (officiel Live S2S — recommandé, fr-FR verrouillé)" },
+    { id: "gemini-live-duplex-1", label: "gemini-live-duplex-1 (full-duplex temps réel, v1beta)" },
+    { id: "gemini-4-live", label: "gemini-4-live (Gemini 4 Live — temps réel & raisonnement)" },
+    { id: "gemini-3.8-live", label: "gemini-3.8-live (Gemini 3.8 Live)" },
+    { id: "gemini-3.1-flash-live-preview", label: "gemini-3.1-flash-live-preview (Flash Live preview)" },
+    { id: "gemini-2.5-flash-native-audio-preview-12-2025", label: "gemini-2.5-flash-native-audio-preview-12-2025 (legacy preview, 1M TPM)" },
+  ];
   const GEMINI_WS_ENDPOINT = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
 
   const TTS_PROVIDERS = [
     { id: "browser", label: "Navigateur (SpeechSynthesis — gratuit, hors ligne)" },
     { id: "local", label: "Local serveur (Piper / Windows SAPI / espeak-ng)" },
-    { id: "local-openai", label: "HTTP local OpenAI — Mimvox / Kokoro (127.0.0.1)" },
+    { id: "local-openai", label: "HTTP local OpenAI — Kokoro / Piper (127.0.0.1)" },
     { id: "gemini", label: "Gemini TTS (API Google)" },
     { id: "groq", label: "Groq TTS (Orpheus via serveur local)" },
   ];
@@ -40,6 +56,7 @@
   let activeAudioEl = null;
   let activeAudioUrl = null;
   let activeUtterance = null;
+  let activeTtsAbort = null;
   let manualStopGeneration = 0;
 
   function splitSpeechChunks(text, maxLen = 220) {
@@ -113,7 +130,11 @@
       .replace(/\\leq?/g, "inférieur ou égal à ").replace(/\\geq?/g, "supérieur ou égal à ")
       .replace(/\\neq?/g, "différent de ").replace(/\\approx/g, "environ égal à ")
       .replace(/\\to|\\rightarrow/g, "tend vers ").replace(/\\sum/g, "somme ")
-      .replace(/\\int/g, "intégrale ");
+      .replace(/\\int/g, "intégrale ")
+      .replace(/\\partial/g, "dérivée partielle ")
+      .replace(/\\nabla/g, "nabla ")
+      .replace(/\\Delta/g, "delta ")
+      .replace(/\\cdot/g, " fois ");
     // Retire les délimiteurs Markdown / LaTeX
     text = text
       .replace(/\$\$?/g, " ")
@@ -206,10 +227,19 @@
     };
   }
 
-  function buildGeminiS2SSetupMessage({ model = DEFAULT_GEMINI_S2S_MODEL, systemInstruction = "", voiceName = DEFAULT_GEMINI_S2S_VOICE }) {
-    const modelPath = String(model || DEFAULT_GEMINI_S2S_MODEL).startsWith("models/")
-      ? String(model || DEFAULT_GEMINI_S2S_MODEL)
-      : `models/${model || DEFAULT_GEMINI_S2S_MODEL}`;
+  function buildGeminiS2SSetupMessage({
+    model = DEFAULT_GEMINI_S2S_MODEL,
+    systemInstruction = "",
+    voiceName = DEFAULT_GEMINI_S2S_VOICE,
+    enableGoogleSearch = false,
+    language = "",
+  }) {
+    const modelStr = String(model || DEFAULT_GEMINI_S2S_MODEL);
+    const modelPath = modelStr.startsWith("models/") ? modelStr : `models/${modelStr}`;
+    const isLegacy25Preview = /2\.5-flash-native-audio/i.test(modelStr);
+    const inputAudioTranscription = (language && !isLegacy25Preview)
+      ? { languageCodes: [String(language).trim()] }
+      : {};
     const setup = {
       model: modelPath,
       generationConfig: {
@@ -220,9 +250,12 @@
           },
         },
       },
-      inputAudioTranscription: {},
+      inputAudioTranscription,
       outputAudioTranscription: {},
     };
+    if (enableGoogleSearch) {
+      setup.tools = [{ googleSearch: {} }];
+    }
     if (systemInstruction && String(systemInstruction).trim()) {
       setup.systemInstruction = { parts: [{ text: String(systemInstruction).trim() }] };
     }
@@ -235,11 +268,30 @@
     if (msg.setupComplete !== undefined) events.push({ type: "setupComplete" });
     const sc = msg.serverContent;
     if (!sc) return events;
+    if (sc.interimInputTranscription?.text) {
+      events.push({ type: "userInterimTranscript", text: String(sc.interimInputTranscription.text) });
+    }
     if (sc.inputTranscription?.text) {
       events.push({ type: "userTranscript", text: String(sc.inputTranscription.text) });
     }
     if (sc.outputTranscription?.text) {
       events.push({ type: "assistantText", text: String(sc.outputTranscription.text) });
+    }
+    if (sc.groundingMetadata) {
+      const grounding = typeof global.EM_GEMINI?.extractGeminiGroundingSources === "function"
+        ? global.EM_GEMINI.extractGeminiGroundingSources({ serverContent: sc })
+        : {
+            webSources: (sc.groundingMetadata.groundingChunks || [])
+              .map((ch) => ch?.web)
+              .filter((w) => w && /^https?:\/\//i.test(String(w.uri || "")))
+              .map((w) => ({ title: String(w.title || w.uri).slice(0, 120), uri: String(w.uri) })),
+            searchQueries: Array.isArray(sc.groundingMetadata.webSearchQueries)
+              ? sc.groundingMetadata.webSearchQueries.map((q) => String(q || "").trim()).filter(Boolean)
+              : [],
+          };
+      if (grounding.webSources.length) {
+        events.push({ type: "groundingSources", ...grounding });
+      }
     }
     const parts = sc.modelTurn?.parts;
     if (Array.isArray(parts)) {
@@ -264,6 +316,11 @@
   function stopSpeaking() {
     manualStopGeneration++;
     activeUtterance = null;
+    if (activeTtsAbort) {
+      const ctrl = activeTtsAbort;
+      activeTtsAbort = null;
+      try { ctrl.abort(); } catch (_) { /* ignore */ }
+    }
     try {
       if (global.speechSynthesis && typeof global.speechSynthesis.cancel === "function") {
         global.speechSynthesis.cancel();
@@ -444,15 +501,48 @@
     return { audioBase64: data.audioBase64, mimeType: data.mimeType || "audio/wav", engine: data.engine || "openai-http" };
   }
 
-  async function synthesizeGemini({ text, model = DEFAULT_GEMINI_TTS_MODEL, voiceName = DEFAULT_GEMINI_TTS_VOICE }) {
+  async function synthesizeGemini({
+    text,
+    model = DEFAULT_GEMINI_TTS_MODEL,
+    voiceName = DEFAULT_GEMINI_TTS_VOICE,
+    timeoutMs = GEMINI_TTS_TIMEOUT_MS,
+  }) {
     const apiKey = typeof global.EM_GEMINI?.geminiApiKey === "function" ? await global.EM_GEMINI.geminiApiKey() : "";
     if (!apiKey) throw new Error("Clé API Gemini requise pour Gemini TTS.");
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(buildGeminiTtsPayload({ text, voiceName })),
-    });
+    const hasAbort = typeof AbortController === "function";
+    const controller = hasAbort ? new AbortController() : null;
+    let timedOut = false;
+    if (controller) {
+      if (activeTtsAbort) {
+        try { activeTtsAbort.abort(); } catch (_) { /* ignore */ }
+      }
+      activeTtsAbort = controller;
+    }
+    const timer = controller && Number(timeoutMs) > 0
+      ? setTimeout(() => {
+          timedOut = true;
+          try { controller.abort(); } catch (_) { /* ignore */ }
+        }, timeoutMs)
+      : null;
+    let res;
+    try {
+      res = await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(buildGeminiTtsPayload({ text, voiceName })),
+        ...(controller ? { signal: controller.signal } : {}),
+      });
+    } catch (err) {
+      if (timedOut) {
+        const secs = Math.round((timeoutMs || GEMINI_TTS_TIMEOUT_MS) / 1000);
+        throw new Error(`Gemini TTS a dépassé le délai (${secs} s).`);
+      }
+      throw err;
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (activeTtsAbort === controller) activeTtsAbort = null;
+    }
     if (!res.ok) {
       const errBody = await res.text().catch(() => "");
       throw new Error(`Gemini TTS HTTP ${res.status} : ${errBody.slice(0, 220)}`);
@@ -476,16 +566,51 @@
   async function synthesizeGroq({ text, model = DEFAULT_GROQ_TTS_MODEL, voice = DEFAULT_GROQ_TTS_VOICE }) {
     const apiKey = typeof global.EM_GROQ?.groqApiKey === "function" ? await global.EM_GROQ.groqApiKey() : "";
     if (!apiKey) throw new Error("Clé API Groq requise pour Groq TTS.");
+    const maxLen = /orpheus/i.test(String(model || "")) ? 190 : 3500;
+    const payloadText = String(text || "").trim().slice(0, maxLen);
     const res = await fetch("/api/groq/tts", {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify({ model, voice, input: text, response_format: "wav" }),
+      body: JSON.stringify({ model, voice, input: payloadText, response_format: "wav" }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data?.audioBase64) {
-      throw new Error(data?.error?.message || `Groq TTS HTTP ${res.status}`);
+      const rawMsg = String(data?.error?.message || `Groq TTS HTTP ${res.status}`);
+      if (/terms acceptance/i.test(rawMsg)) {
+        throw new Error(`Accepte les conditions du modèle sur console.groq.com/playground (${model}).`);
+      }
+      throw new Error(rawMsg);
     }
     return { audioBase64: data.audioBase64, mimeType: data.mimeType || "audio/wav", engine: "groq" };
+  }
+
+  async function speakGroqChunked({ text, model, voice, onStart, onEnd, onError }) {
+    const chunks = splitSpeechChunks(text, /orpheus/i.test(String(model || "")) ? 190 : 3500);
+    if (!chunks.length) return { ok: false, engine: "groq", error: new Error("Rien à lire.") };
+    const myGen = manualStopGeneration;
+    let startedOnce = false;
+    for (let i = 0; i < chunks.length; i++) {
+      if (myGen !== manualStopGeneration) {
+        return { ok: false, engine: "groq", canceled: true };
+      }
+      const audio = await synthesizeGroq({ text: chunks[i], model, voice });
+      if (myGen !== manualStopGeneration) {
+        return { ok: false, engine: "groq", canceled: true };
+      }
+      const isLast = i === chunks.length - 1;
+      const played = await playBase64Audio(audio.audioBase64, audio.mimeType, {
+        onStart: () => {
+          if (!startedOnce) {
+            startedOnce = true;
+            onStart?.();
+          }
+        },
+        onEnd: isLast ? onEnd : undefined,
+        onError,
+      });
+      if (!played?.ok) return { ...played, engine: "groq" };
+    }
+    return { ok: true, engine: "groq" };
   }
 
   function speakBrowser({ text, lang = "fr-FR", voiceName = "", rate = 1, onStart, onEnd, onError }) {
@@ -584,6 +709,7 @@
     model = null,
     rate = 1,
     fallbackToBrowser = true,
+    onFallback = null,
     onStart,
     onEnd,
     onError,
@@ -600,6 +726,14 @@
       return speakBrowser({ text: cleanText, lang, voiceName: voice ?? cfg.voice, rate, onStart, onEnd, onError });
     }
     const mySpeakGen = preSettingsGen;
+    const cacheModel = chosen === "gemini" ? (model ?? cfg.geminiModel) : (model ?? "");
+    const cacheVoice = chosen === "gemini" ? (voice || cfg.geminiVoice) : (voice ?? cfg.voice ?? "");
+    const cacheKey = `${chosen}|${cacheModel}|${cacheVoice}|${cleanText}`;
+    if (chosen === "gemini" && ttsAudioCache.has(cacheKey)) {
+      const cached = ttsAudioCache.get(cacheKey);
+      const played = await playBase64Audio(cached.audioBase64, cached.mimeType, { onStart, onEnd, onError });
+      return { ...played, engine: cached.engine, cached: true };
+    }
     try {
       let audio;
       if (chosen === "local") {
@@ -623,11 +757,21 @@
           model: model ?? cfg.geminiModel,
           voiceName: voice || cfg.geminiVoice,
         });
+        if (audio?.audioBase64) {
+          if (ttsAudioCache.size >= TTS_AUDIO_CACHE_MAX) {
+            const firstKey = ttsAudioCache.keys().next().value;
+            if (firstKey !== undefined) ttsAudioCache.delete(firstKey);
+          }
+          ttsAudioCache.set(cacheKey, audio);
+        }
       } else if (chosen === "groq") {
-        audio = await synthesizeGroq({
+        return await speakGroqChunked({
           text: cleanText,
           model: model ?? cfg.groqModel,
           voice: voice || cfg.groqVoice,
+          onStart,
+          onEnd,
+          onError,
         });
       } else {
         return speakBrowser({ text: cleanText, lang, voiceName: voice ?? cfg.voice, rate, onStart, onEnd, onError });
@@ -642,10 +786,14 @@
         return { ok: false, engine: chosen, canceled: true };
       }
       if (fallbackToBrowser && hasBrowserTts()) {
+        onFallback?.({ from: chosen, to: "browser", error: err });
         if (typeof global.EM_COMMON?.toast === "function") {
-          global.EM_COMMON.toast(`⚠️ TTS ${chosen} indisponible → repli voix navigateur`, 3500);
+          const is429 = /429|quota|rate limit/i.test(String(err?.message || ""));
+          const reason = is429 ? " (quota 429 atteint)" : (err?.message ? ` (${String(err.message).slice(0, 90)})` : "");
+          global.EM_COMMON.toast(`⚠️ TTS ${chosen} indisponible${reason} → repli voix navigateur`, 4200);
         }
-        return speakBrowser({ text: cleanText, lang, voiceName: "", rate, onStart, onEnd, onError });
+        const fbRes = await speakBrowser({ text: cleanText, lang, voiceName: "", rate, onStart, onEnd, onError });
+        return { ...fbRes, fallbackFrom: chosen, fellBackToBrowser: true };
       }
       onError?.(err);
       return { ok: false, engine: chosen, error: err };
@@ -659,10 +807,14 @@
     model = null,
     voiceName = null,
     systemInstruction = "",
+    language = "fr-FR",
+    enableGoogleSearch = undefined,
     onSetupComplete,
     onUserTranscript,
+    onUserInterimTranscript,
     onAssistantText,
     onAssistantAudio,
+    onGroundingSources,
     onTurnComplete,
     onInterrupted,
     onError,
@@ -673,6 +825,11 @@
     const cfg = await getS2SSettings();
     const targetModel = String(model || cfg.geminiModel || DEFAULT_GEMINI_S2S_MODEL).trim();
     const targetVoice = String(voiceName || cfg.geminiVoice || DEFAULT_GEMINI_S2S_VOICE).trim();
+    const useSearch = enableGoogleSearch !== undefined
+      ? Boolean(enableGoogleSearch)
+      : Boolean(typeof global.EM_GEMINI?.geminiSearchGroundingEnabled === "function"
+          ? await global.EM_GEMINI.geminiSearchGroundingEnabled()
+          : false);
     const ws = new global.WebSocket(`${GEMINI_WS_ENDPOINT}?key=${encodeURIComponent(apiKey)}`);
     let ready = false;
     let closedByClient = false;
@@ -692,6 +849,8 @@
           model: targetModel,
           voiceName: targetVoice,
           systemInstruction,
+          enableGoogleSearch: useSearch,
+          language,
         })));
       } catch (err) {
         onError?.(err);
@@ -705,10 +864,12 @@
           if (!text) return;
           const parsed = JSON.parse(text);
           for (const ev of extractGeminiS2SEvents(parsed)) {
-            if (ev.type === "setupComplete") { ready = true; onSetupComplete?.({ model: targetModel }); }
+            if (ev.type === "setupComplete") { ready = true; onSetupComplete?.({ model: targetModel, enableGoogleSearch: useSearch }); }
+            else if (ev.type === "userInterimTranscript") onUserInterimTranscript?.(ev.text);
             else if (ev.type === "userTranscript") onUserTranscript?.(ev.text);
             else if (ev.type === "assistantText") onAssistantText?.(ev.text);
             else if (ev.type === "assistantAudio") onAssistantAudio?.(ev);
+            else if (ev.type === "groundingSources") onGroundingSources?.(ev);
             else if (ev.type === "interrupted") onInterrupted?.();
             else if (ev.type === "turnComplete") onTurnComplete?.();
           }
@@ -761,6 +922,7 @@
     maxTokens = 600,
     onStage = null,
     onReplyText = null,
+    onTtsFallback = null,
     onTtsStart = null,
     onTtsEnd = null,
     onTtsError = null,
@@ -795,6 +957,7 @@
       voice: ttsVoice,
       rate: ttsRate,
       fallbackToBrowser: true,
+      onFallback: onTtsFallback,
       onStart: onTtsStart,
       onEnd: onTtsEnd,
       onError: onTtsError,
@@ -805,6 +968,7 @@
       provider: llmRes?.provider || "",
       model: llmRes?.model || "",
       ttsEngine: ttsRes?.engine || ttsProvider || DEFAULT_TTS_PROVIDER,
+      ttsFallbackFrom: ttsRes?.fallbackFrom || null,
       ttsCanceled: Boolean(ttsRes?.canceled),
     };
   }
@@ -818,11 +982,14 @@
     DEFAULT_LOCAL_TTS_HTTP_MODEL,
     DEFAULT_GEMINI_TTS_MODEL,
     DEFAULT_GEMINI_TTS_VOICE,
+    GEMINI_TTS_MODELS,
+    GEMINI_TTS_TIMEOUT_MS,
     DEFAULT_GROQ_TTS_MODEL,
     DEFAULT_GROQ_TTS_VOICE,
     DEFAULT_S2S_PROVIDER,
     DEFAULT_GEMINI_S2S_MODEL,
     DEFAULT_GEMINI_S2S_VOICE,
+    GEMINI_S2S_MODELS,
     stripMarkdownForSpeech,
     splitSpeechChunks,
     pcm16BytesToWavBytes,

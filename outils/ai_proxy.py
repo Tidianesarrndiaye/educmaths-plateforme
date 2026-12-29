@@ -410,10 +410,11 @@ def handle_groq_tts_proxy(handler, logger):
         resp_fmt = str(body.get("response_format") or "wav").strip().lower()
         if resp_fmt not in ("wav", "mp3", "opus", "flac"):
             resp_fmt = "wav"
+        max_input = 200 if "orpheus" in model.lower() else 4000
         raw = json.dumps({
             "model": model,
             "voice": voice,
-            "input": text[:4000],
+            "input": text[:max_input],
             "response_format": resp_fmt,
         }).encode("utf-8")
     except Exception as exc:
@@ -437,6 +438,12 @@ def handle_groq_tts_proxy(handler, logger):
             ctype = resp.headers.get("Content-Type") or f"audio/{resp_fmt}"
     except urllib.error.HTTPError as exc:
         status, payload = exc.code, exc.read()
+        err_msg = ""
+        try:
+            err_msg = str(json.loads(payload.decode("utf-8", errors="ignore")).get("error", {}).get("message") or "")
+        except Exception:
+            err_msg = payload[:200].decode("utf-8", errors="ignore")
+        logger.warning(f"{handler.address_string()} - [handle_groq_tts_proxy] Groq TTS HTTP {status} : {err_msg}")
         _write_raw_json_response(handler, status, payload)
         return
     except Exception as exc:

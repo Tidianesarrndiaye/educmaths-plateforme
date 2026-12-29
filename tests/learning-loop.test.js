@@ -182,15 +182,27 @@ async function run() {
   assert.equal(Buffer.from(wavB64, 'base64').slice(0, 4).toString('ascii'), 'RIFF');
   const s2sSetup = voiceCtx.buildGeminiS2SSetupMessage({ model: 'gemini-2.5-flash-native-audio-preview-12-2025', voiceName: 'Aoede' });
   assert.deepEqual(Array.from(s2sSetup.setup.generationConfig.responseModalities), ['AUDIO']);
+  assert.equal(s2sSetup.setup.tools, undefined);
+  const s2sSetupSearch = voiceCtx.buildGeminiS2SSetupMessage({ model: 'gemini-live-1', voiceName: 'Aoede', enableGoogleSearch: true, language: 'fr-FR' });
+  assert.deepEqual(s2sSetupSearch.setup.tools, [{ googleSearch: {} }]);
+  assert.deepEqual(s2sSetupSearch.setup.inputAudioTranscription.languageCodes, ['fr-FR']);
+  const s2sSetupLegacy = voiceCtx.buildGeminiS2SSetupMessage({ model: 'gemini-2.5-flash-native-audio-preview-12-2025', voiceName: 'Aoede', language: 'fr-FR' });
+  assert.equal(s2sSetupLegacy.setup.inputAudioTranscription.languageCodes, undefined);
   const s2sEvents = voiceCtx.extractGeminiS2SEvents({
     serverContent: {
       inputTranscription: { text: 'Bonjour' },
       modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: 'AAAA' } }] },
+      groundingMetadata: {
+        webSearchQueries: ['exemple cours'],
+        groundingChunks: [{ web: { title: 'Source test', uri: 'https://example.org/cours' } }],
+      },
       turnComplete: true,
     },
   });
-  assert.equal(s2sEvents.length, 3);
-  assert.equal(s2sEvents[1].type, 'assistantAudio');
+  assert.equal(s2sEvents.length, 4);
+  assert.equal(s2sEvents[1].type, 'groundingSources');
+  assert.equal(s2sEvents[1].webSources[0].uri, 'https://example.org/cours');
+  assert.equal(s2sEvents[2].type, 'assistantAudio');
   // Repli sans speechSynthesis
   const noTts = await voiceCtx.speak({ text: 'Test', provider: 'browser' });
   assert.equal(noTts.ok, false);
@@ -209,6 +221,12 @@ async function run() {
   assert.equal(multiParsed.length, 2);
   assert.equal(multiParsed[0].question, 'Q1 ?');
   assert.equal(multiParsed[1].question, 'Q2 ?');
+  // LaTeX non échappé dans le JSON (\Omega, \frac, \nabla) ne doit plus casser le parseur
+  const latexParsed = oral.parseOralQuestions('```json\n{"questions":[{"question":"Énonce Poincaré sur $H^1_0(\\Omega)$ avec \\frac{1}{2} et \\nabla u ?","referenceAnswer":"\\|u\\| \\le C \\|\\nabla u\\|","hints":["Borné"]}]}\n```');
+  assert.equal(latexParsed.length, 1);
+  assert.ok(latexParsed[0].question.includes('\\Omega'));
+  assert.ok(latexParsed[0].question.includes('\\frac{1}{2}'));
+  assert.ok(latexParsed[0].question.includes('\\nabla'));
   const qPrompt = oral.buildOralQuestionPrompt({ subjectName: 'Maths', courseTitle: 'EDP', count: 3, existingQuestions: ['Ancienne Q ?'] });
   assert.match(qPrompt.system, /exactement 3 questions/);
   assert.match(qPrompt.user, /Ancienne Q \?/);

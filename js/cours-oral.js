@@ -6,8 +6,68 @@
 
 (function (global) {
   const MAX_ORAL_QUEUE = 30;
+  const MAX_S2S_SAVED_MSGS = 60;
+  const S2S_STORAGE_PREFIX = "em_oral_s2s_log::";
   const AUTOPLAY_STORAGE_KEY = "em_oral_autoplay";
   const RATE_STORAGE_KEY = "em_oral_rate";
+  const ORAL_PREFS_KEYS = {
+    mode: "em_oral_mode",
+    s2sEngine: "em_oral_s2s_engine",
+    ttsProvider: "em_oral_tts_provider",
+    ttsVoice: "em_oral_tts_voice",
+    asrEngine: "em_oral_asr_engine",
+    voiceEnabled: "em_oral_voice_enabled",
+    micEnabled: "em_oral_mic_enabled",
+    difficulty: "em_oral_difficulty",
+    count: "em_oral_count",
+  };
+
+  const ORAL_COOLDOWN_KEY = "em_oral_engine_cooldowns";
+  const ORAL_COOLDOWN_MS = 10 * 60 * 1000;
+
+  function readLocalPref(key) {
+    try { return localStorage.getItem(key); } catch (_) { return null; }
+  }
+
+  function writeLocalPref(key, value) {
+    try { localStorage.setItem(key, String(value)); } catch (_) { /* ignore */ }
+  }
+
+  function getOralEngineCooldown(kind, engine) {
+    if (!kind || !engine) return 0;
+    try {
+      const map = JSON.parse(localStorage.getItem(ORAL_COOLDOWN_KEY) || "{}");
+      const until = Number(map?.[`${kind}:${engine}`] || 0);
+      if (!until || Date.now() >= until) return 0;
+      return until;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  function markOralEngineCooldown(kind, engine, durationMs = ORAL_COOLDOWN_MS) {
+    if (!kind || !engine) return;
+    try {
+      const map = JSON.parse(localStorage.getItem(ORAL_COOLDOWN_KEY) || "{}");
+      const now = Date.now();
+      for (const k of Object.keys(map)) {
+        if (!map[k] || now >= Number(map[k])) delete map[k];
+      }
+      map[`${kind}:${engine}`] = now + durationMs;
+      localStorage.setItem(ORAL_COOLDOWN_KEY, JSON.stringify(map));
+    } catch (_) { /* ignore */ }
+  }
+
+  function clearOralEngineCooldown(kind, engine) {
+    if (!kind || !engine) return;
+    try {
+      const map = JSON.parse(localStorage.getItem(ORAL_COOLDOWN_KEY) || "{}");
+      if (`${kind}:${engine}` in map) {
+        delete map[`${kind}:${engine}`];
+        localStorage.setItem(ORAL_COOLDOWN_KEY, JSON.stringify(map));
+      }
+    } catch (_) { /* ignore */ }
+  }
 
   function jsonBlocks(source) {
     const blocks = [];
@@ -37,19 +97,40 @@
     return blocks;
   }
 
+  function repairLatexJsonEscapes(str) {
+    // Double les antislashs LaTeX invalides en JSON (ex. \Omega, \partial, \in, \alpha)
+    // ainsi que les commandes LaTeX commençant par b/f/n/r/t suivies d'une lettre (ex. \frac, \beta, \nabla, \theta, \rightarrow).
+    return String(str || "")
+      .replace(/\\(?!(?:["\\/]|u[0-9a-fA-F]{4}|[bfnrt](?![a-zA-Z])))/g, "\\\\");
+  }
+
   function tryParseJsonObject(raw) {
     const source = String(raw || "").replace(/<think\b[^>]*>[\s\S]*?<\/think>/gi, "").trim();
     if (!source) return null;
     const fenced = [...source.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)].map((m) => m[1]);
     const candidates = [...new Set([...fenced, source, ...jsonBlocks(source)])];
     for (const c of candidates) {
-      try {
-        const cleaned = c.replace(/,\s*([}\]])/g, "$1");
-        const val = JSON.parse(cleaned);
-        if (val && typeof val === "object") return val;
-      } catch (_) { /* next */ }
+      const cleaned = c.replace(/,\s*([}\]])/g, "$1");
+      for (const variant of [cleaned, repairLatexJsonEscapes(cleaned)]) {
+        try {
+          const val = JSON.parse(variant);
+          if (val && typeof val === "object") return val;
+        } catch (_) { /* next */ }
+      }
     }
     return null;
+  }
+
+  function extractQuestionsByRegex(raw) {
+    const source = String(raw || "").replace(/<think\b[^>]*>[\s\S]*?<\/think>/gi, "").trim();
+    const matches = [...source.matchAll(/"question"\s*:\s*"((?:[^"\\]|\\[\s\S])*?)"/g)];
+    if (!matches.length) return [];
+    return matches
+      .map((m) => {
+        const q = m[1].replace(/\\"/g, '"').replace(/\\\\/g, "\\").trim();
+        return q ? { question: q.slice(0, 800), referenceAnswer: "", hints: [] } : null;
+      })
+      .filter(Boolean);
   }
 
   function normalizeQuestionItem(obj) {
@@ -77,8 +158,13 @@
       const first = obj.map(normalizeQuestionItem).find(Boolean);
       if (first) return first;
     }
+    const regexExtracted = extractQuestionsByRegex(raw);
+    if (regexExtracted.length) return regexExtracted[0];
     const clean = String(raw || "").replace(/<think\b[^>]*>[\s\S]*?<\/think>/gi, "").trim();
     if (!clean) throw new Error("L'IA n'a renvoyé aucune question orale.");
+    if (/^\s*(?:```json\b|\{[\s\S]*"questions")/i.test(clean)) {
+      throw new Error("Réponse JSON de l'IA invalide ou tronquée — réessaie.");
+    }
     return { question: clean.slice(0, 600), referenceAnswer: "", hints: [] };
   }
 
@@ -92,6 +178,9 @@
     } else {
       const single = normalizeQuestionItem(obj);
       if (single) list = [single];
+    }
+    if (!list.length) {
+      list = extractQuestionsByRegex(raw);
     }
     if (!list.length) {
       const fallback = parseOralQuestion(raw);
@@ -185,12 +274,12 @@
     const system = qty === 1
       ? "Tu es un examinateur oral bienveillant mais rigoureux. " +
         `Pose UNE seule question orale courte et claire en français (niveau : ${diffLabel}), ` +
-        "facile à énoncer à voix haute. " +
-        'Réponds UNIQUEMENT en JSON : {"questions":[{"question":"...","referenceAnswer":"...","hints":["..."]}]}.'
+        "facile à énoncer à voix haute. Si tu mets du LaTeX dans le JSON, échappe toujours les antislashs (ex. \\\\Omega, \\\\frac). " +
+        'Réponds UNIQUEMENT en JSON valide : {"questions":[{"question":"...","referenceAnswer":"...","hints":["..."]}]}.'
       : "Tu es un examinateur oral bienveillant mais rigoureux. " +
         `Pose exactement ${qty} questions orales courtes, variées et claires en français (niveau : ${diffLabel}), ` +
-        "faciles à énoncer à voix haute, couvrant différents aspects du cours. " +
-        'Réponds UNIQUEMENT en JSON : {"questions":[{"question":"...","referenceAnswer":"...","hints":["..."]}]}.';
+        "faciles à énoncer à voix haute, couvrant différents aspects du cours. Si tu mets du LaTeX dans le JSON, échappe toujours les antislashs (ex. \\\\Omega, \\\\frac). " +
+        'Réponds UNIQUEMENT en JSON valide : {"questions":[{"question":"...","referenceAnswer":"...","hints":["..."]}]}.';
     const user = [
       `Matière : ${subjectName || ""}`,
       `Cours : ${courseTitle || ""}`,
@@ -237,6 +326,8 @@
     const onAttemptSaved = () => ctx.onAttemptSaved?.();
 
     const modeSel = document.getElementById("oral-mode-select");
+    const modeTabs = [...panel.querySelectorAll("[data-oral-mode]")];
+    const settingsSummaryText = document.getElementById("oral-settings-summary-text");
     const langSel = document.getElementById("oral-lang-select");
     const ttsSel = document.getElementById("oral-tts-select");
     const asrSel = document.getElementById("oral-asr-select");
@@ -260,9 +351,13 @@
     const deleteQBtn = document.getElementById("oral-delete-q-btn");
     const clearQueueBtn = document.getElementById("oral-clear-queue-btn");
     const questionEl = document.getElementById("oral-question-input");
+    const questionRenderEl = document.getElementById("oral-question-render");
+    const editQBtn = document.getElementById("oral-edit-q-btn");
     const speakToggleBtn = document.getElementById("oral-speak-toggle-btn");
+    const speakLabelEl = document.getElementById("oral-speak-label");
     const hintsEl = document.getElementById("oral-hints-box");
     const recordBtn = document.getElementById("oral-record-btn");
+    const recordLabelEl = document.getElementById("oral-record-label");
     const answerEl = document.getElementById("oral-answer-input");
     const evalBtn = document.getElementById("oral-eval-btn");
     const nextAfterEvalBtn = document.getElementById("oral-next-after-eval-btn");
@@ -272,10 +367,14 @@
     const qaWrap = document.getElementById("oral-qa-wrap");
     const s2sWrap = document.getElementById("oral-s2s-wrap");
     const s2sLiveStateEl = document.getElementById("oral-s2s-live-state");
+    const s2sOrbBtn = document.getElementById("oral-s2s-orb-btn");
+    const s2sStageLabelEl = document.getElementById("oral-s2s-stage-label");
     const s2sLiveTextEl = document.getElementById("oral-s2s-live-text");
     const s2sLogEl = document.getElementById("oral-s2s-log");
     const s2sStartBtn = document.getElementById("oral-s2s-start-btn");
+    const s2sPauseBtn = document.getElementById("oral-s2s-pause-btn");
     const s2sStopBtn = document.getElementById("oral-s2s-stop-btn");
+    const s2sClearBtn = document.getElementById("oral-s2s-clear-btn");
     const s2sMicBtn = document.getElementById("oral-s2s-mic-btn");
     const s2sTextInput = document.getElementById("oral-s2s-text-input");
     const s2sSendTextBtn = document.getElementById("oral-s2s-send-text-btn");
@@ -301,9 +400,11 @@
 
     // État Speech-to-Speech
     let s2sActive = false;
+    let s2sPaused = false;
     let s2sTurnSeq = 0;
     let s2sModeActive = "pipeline";
     let s2sHistory = [];
+    let s2sMessages = [];
     let s2sRecording = false;
     let s2sMediaRecorder = null;
     let s2sMediaStream = null;
@@ -317,6 +418,7 @@
     let liveS2SNextTime = 0;
     let liveS2SMuted = false;
     let liveS2SUserBuf = "";
+    let liveS2SUserInterimBuf = "";
     let liveS2SAssistantBuf = "";
     let liveS2SUserNode = null;
     let liveS2SAssistantNode = null;
@@ -333,15 +435,53 @@
       statusEl.style.color = isError ? "#dc2626" : "var(--muted)";
     };
 
+    const setSpeakLabel = (txt) => {
+      if (speakLabelEl) speakLabelEl.textContent = txt;
+      else if (speakToggleBtn) speakToggleBtn.textContent = txt;
+    };
+
+    const setRecordLabel = (txt) => {
+      if (recordLabelEl) recordLabelEl.textContent = txt;
+      else if (recordBtn) recordBtn.textContent = txt;
+    };
+
+    const updateSettingsSummary = () => {
+      if (!settingsSummaryText) return;
+      const modeLbl = modeSel?.value === "s2s" ? "Live S2S" : "Q/R";
+      const langLbl = langSel?.value || "fr-FR";
+      const ttsMap = {
+        browser: "TTS nav.",
+        local: "TTS local",
+        "local-openai": "TTS HTTP",
+        gemini: "Gemini TTS",
+        groq: "Groq TTS",
+      };
+      const asrMap = {
+        browser: "ASR nav.",
+        local: "Whisper",
+        groq: "Groq ASR",
+        gemini: "Gemini ASR",
+        nvidia: "NVIDIA",
+      };
+      const ttsLbl = ttsMap[ttsSel?.value || "browser"] || "TTS";
+      const asrLbl = asrMap[asrSel?.value || "browser"] || "ASR";
+      const rateLbl = `${rateSel?.value || "1"}×`;
+      if (modeSel?.value === "s2s" && s2sSel?.value === "gemini-live") {
+        settingsSummaryText.textContent = `Live S2S · ${langLbl} · Gemini Live (voix & micro intégrés)`;
+        return;
+      }
+      settingsSummaryText.textContent = `${modeLbl} · ${langLbl} · ${ttsLbl} · ${asrLbl} · ${rateLbl}`;
+    };
+
     const setSpeakingUi = (active) => {
       isSpeaking = Boolean(active);
       if (!speakToggleBtn) return;
       if (isSpeaking) {
-        speakToggleBtn.textContent = "⏹ Stop";
+        setSpeakLabel("Stop");
         speakToggleBtn.classList.add("is-speaking");
         speakToggleBtn.setAttribute("aria-pressed", "true");
       } else {
-        speakToggleBtn.textContent = "🔊 Écouter la question";
+        setSpeakLabel("🔊 Écouter la question");
         speakToggleBtn.classList.remove("is-speaking");
         speakToggleBtn.setAttribute("aria-pressed", "false");
       }
@@ -353,6 +493,15 @@
         if (state === "listening" || state === "thinking" || state === "speaking") {
           s2sLiveStateEl.classList.add(`is-${state}`);
         }
+      }
+      if (s2sStageLabelEl) {
+        const labels = {
+          listening: "À l'écoute",
+          speaking: "Examinateur",
+          thinking: "Réflexion…",
+          paused: "En pause",
+        };
+        s2sStageLabelEl.textContent = labels[state] || (s2sPaused ? "En pause" : s2sActive ? "Prêt" : "En attente");
       }
       if (s2sLiveTextEl) s2sLiveTextEl.textContent = text || "";
     };
@@ -367,10 +516,22 @@
       if (s2sStartBtn) {
         s2sStartBtn.disabled = s2sActive;
         s2sStartBtn.hidden = s2sActive;
+        const isLiveMode = (s2sSel?.value || "gemini-live") === "gemini-live";
+        s2sStartBtn.textContent = (isLiveMode && s2sMessages.length > 0)
+          ? "▶ Nouveau dialogue"
+          : (s2sMessages.length > 0 ? "▶ Reprendre le dialogue" : "▶ Démarrer le dialogue");
+      }
+      if (s2sPauseBtn) {
+        s2sPauseBtn.disabled = !s2sActive;
+        s2sPauseBtn.hidden = !s2sActive;
+        s2sPauseBtn.textContent = s2sPaused ? "▶ Reprendre" : "⏸ Pause";
       }
       if (s2sStopBtn) {
         s2sStopBtn.disabled = !s2sActive;
         s2sStopBtn.hidden = !s2sActive;
+      }
+      if (s2sClearBtn) {
+        s2sClearBtn.disabled = !s2sLogEl?.childElementCount && !s2sHistory.length && !s2sMessages.length;
       }
       if (s2sSel) s2sSel.disabled = s2sActive;
       if (s2sMicBtn) {
@@ -455,7 +616,6 @@
       const micAllowed = micEnabledEl ? micEnabledEl.checked : true;
       const voiceAllowed = voiceEnabledEl ? voiceEnabledEl.checked : true;
 
-      if (browserVoiceField) browserVoiceField.style.display = ttsProvider === "browser" ? "" : "none";
       if (speakToggleBtn) speakToggleBtn.disabled = !isSpeaking && (!voiceAllowed || !hasTts);
       if (recordBtn) {
         const chosenAsr = asrSel ? asrSel.value : "browser";
@@ -463,33 +623,75 @@
         recordBtn.disabled = !micAllowed || !canRec;
       }
       const mode = modeSel ? modeSel.value : "qa";
+      const isGeminiLiveSelected = mode === "s2s" && (s2sSel?.value || "gemini-live") === "gemini-live";
+      if (ttsSel) ttsSel.disabled = isGeminiLiveSelected;
+      if (asrSel) asrSel.disabled = isGeminiLiveSelected;
+      if (rateSel) rateSel.disabled = isGeminiLiveSelected;
+      if (browserVoiceField) browserVoiceField.style.display = (!isGeminiLiveSelected && ttsProvider === "browser") ? "" : "none";
+      modeTabs.forEach((btn) => {
+        const active = btn.dataset.oralMode === mode;
+        btn.classList.toggle("is-active", active);
+        btn.setAttribute("aria-selected", active ? "true" : "false");
+      });
       if (qaWrap) qaWrap.style.display = mode === "qa" ? "" : "none";
       if (s2sWrap) s2sWrap.style.display = mode === "s2s" ? "" : "none";
+      updateSettingsSummary();
       syncS2SControls();
     };
 
+    const restoreSyncOralPrefs = () => {
+      const applySelect = (el, val) => {
+        if (el && val && [...el.options].some((o) => o.value === val)) el.value = val;
+      };
+      applySelect(modeSel, readLocalPref(ORAL_PREFS_KEYS.mode));
+      applySelect(s2sSel, readLocalPref(ORAL_PREFS_KEYS.s2sEngine));
+      const savedTts = readLocalPref(ORAL_PREFS_KEYS.ttsProvider);
+      if (savedTts && savedTts !== "browser" && getOralEngineCooldown("tts", savedTts)) {
+        applySelect(ttsSel, "browser");
+      } else {
+        applySelect(ttsSel, savedTts);
+      }
+      const savedAsr = readLocalPref(ORAL_PREFS_KEYS.asrEngine);
+      if (savedAsr && getOralEngineCooldown("asr", savedAsr)) {
+        const altAsr = readLocalPref("em_oral_asr_fallback_last");
+        if (altAsr && !getOralEngineCooldown("asr", altAsr)) applySelect(asrSel, altAsr);
+      } else {
+        applySelect(asrSel, savedAsr);
+      }
+      applySelect(diffSel, readLocalPref(ORAL_PREFS_KEYS.difficulty));
+      applySelect(countSel, readLocalPref(ORAL_PREFS_KEYS.count));
+      applySelect(langSel, readLocalPref("em_dictation_lang"));
+      applySelect(rateSel, readLocalPref(RATE_STORAGE_KEY));
+      const savedVoice = readLocalPref(ORAL_PREFS_KEYS.ttsVoice);
+      if (savedVoice !== null) savedVoiceName = savedVoice;
+      const savedVoiceOn = readLocalPref(ORAL_PREFS_KEYS.voiceEnabled);
+      if (voiceEnabledEl && savedVoiceOn !== null) voiceEnabledEl.checked = savedVoiceOn !== "0";
+      const savedAuto = readLocalPref(AUTOPLAY_STORAGE_KEY);
+      if (autoplayEnabledEl && savedAuto !== null) autoplayEnabledEl.checked = savedAuto !== "0";
+      const savedMicOn = readLocalPref(ORAL_PREFS_KEYS.micEnabled);
+      if (micEnabledEl && savedMicOn !== null) micEnabledEl.checked = savedMicOn !== "0";
+    };
+
     const loadSavedVoicePrefs = async () => {
+      restoreSyncOralPrefs();
+      syncCapabilityUi();
       try {
         if (global.EM_VOICE) {
           const ttsCfg = await global.EM_VOICE.getTtsSettings();
           const s2sCfg = await global.EM_VOICE.getS2SSettings();
-          if (ttsSel && ttsCfg.provider && [...ttsSel.options].some((o) => o.value === ttsCfg.provider)) {
+          if (ttsSel && readLocalPref(ORAL_PREFS_KEYS.ttsProvider) === null && ttsCfg.provider && [...ttsSel.options].some((o) => o.value === ttsCfg.provider)) {
             ttsSel.value = ttsCfg.provider;
           }
-          savedVoiceName = ttsCfg.voice || "";
-          if (asrSel && s2sCfg.asrEngine && [...asrSel.options].some((o) => o.value === s2sCfg.asrEngine)) {
+          if (readLocalPref(ORAL_PREFS_KEYS.ttsVoice) === null) {
+            savedVoiceName = ttsCfg.voice || "";
+          }
+          if (asrSel && readLocalPref(ORAL_PREFS_KEYS.asrEngine) === null && s2sCfg.asrEngine && [...asrSel.options].some((o) => o.value === s2sCfg.asrEngine)) {
             asrSel.value = s2sCfg.asrEngine;
           }
-          if (s2sSel && s2sCfg.provider && [...s2sSel.options].some((o) => o.value === s2sCfg.provider)) {
+          if (s2sSel && readLocalPref(ORAL_PREFS_KEYS.s2sEngine) === null && s2sCfg.provider && [...s2sSel.options].some((o) => o.value === s2sCfg.provider)) {
             s2sSel.value = s2sCfg.provider;
           }
         }
-        const savedLang = localStorage.getItem("em_dictation_lang");
-        if (langSel && savedLang && [...langSel.options].some((o) => o.value === savedLang)) langSel.value = savedLang;
-        const savedAuto = localStorage.getItem(AUTOPLAY_STORAGE_KEY);
-        if (autoplayEnabledEl && savedAuto !== null) autoplayEnabledEl.checked = savedAuto !== "0";
-        const savedRate = localStorage.getItem(RATE_STORAGE_KEY);
-        if (rateSel && savedRate && [...rateSel.options].some((o) => o.value === savedRate)) rateSel.value = savedRate;
       } catch (_) { /* ignore */ }
 
       populateBrowserVoices();
@@ -499,7 +701,7 @@
       }
 
       if (!global.EM_VOICE?.hasBrowserTts?.() && ttsSel && ttsSel.value === "browser") {
-        setStatus("ℹ️ Synthèse vocale navigateur absente : mode écrit actif (ou choisis un moteur local/Gemini/Groq).");
+        setStatus("ℹ️ Synthèse vocale navigateur absente : mode écrit actif (ou choisis un moteur local/Gemini).");
       }
       syncCapabilityUi();
     };
@@ -512,6 +714,15 @@
       if (!silent) setStatus("Lecture arrêtée.");
     };
 
+    const syncTtsFallbackUi = (fallbackFrom) => {
+      if (!fallbackFrom || !ttsSel || ttsSel.value === "browser") return;
+      markOralEngineCooldown("tts", fallbackFrom, ORAL_COOLDOWN_MS);
+      ttsSel.value = "browser";
+      populateBrowserVoices();
+      syncCapabilityUi();
+      setStatus(`↻ TTS ${fallbackFrom} en pause temporaire (10 min) → Navigateur actif.`);
+    };
+
     const speakText = async (text, { force = false, statusPrefix = "🔊 Lecture en cours…" } = {}) => {
       if (!force && voiceEnabledEl && !voiceEnabledEl.checked) return;
       if (!global.EM_VOICE || !text || !text.trim()) return;
@@ -521,7 +732,7 @@
       const voice = provider === "browser" ? (browserVoiceSel?.value || "") : null;
       const rate = getRate();
       setSpeakingUi(true);
-      setStatus(statusPrefix);
+      setStatus(provider === "browser" ? statusPrefix : `⏳ Synthèse vocale (${provider}) — ne reclique pas pendant la génération…`);
       const res = await global.EM_VOICE.speak({
         text,
         lang,
@@ -529,9 +740,14 @@
         voice,
         rate,
         fallbackToBrowser: true,
+        onFallback: ({ from }) => {
+          if (mySeq !== speakSessionSeq) return;
+          syncTtsFallbackUi(from);
+        },
         onStart: () => {
           if (mySeq !== speakSessionSeq) return;
           setSpeakingUi(true);
+          setStatus(statusPrefix);
         },
         onEnd: () => {
           if (mySeq !== speakSessionSeq) return;
@@ -548,6 +764,9 @@
           setStatus("⚠️ Lecture vocale indisponible : utilise le texte affiché.");
         },
       });
+      if (mySeq === speakSessionSeq && res?.fallbackFrom) {
+        syncTtsFallbackUi(res.fallbackFrom);
+      }
       if (mySeq === speakSessionSeq && (res?.canceled || res?.skipped)) {
         setSpeakingUi(false);
         if (res?.canceled) setStatus("");
@@ -582,12 +801,45 @@
       await persistQueueNow(getProgress(), oralQueue);
     };
 
+    let editingQuestion = false;
+
+    const syncQuestionDisplay = ({ forceEdit = null } = {}) => {
+      if (forceEdit !== null) editingQuestion = Boolean(forceEdit);
+      const qText = questionEl ? questionEl.value.trim() : "";
+      if (!questionRenderEl || !questionEl) return;
+      const showEditor = editingQuestion || !qText;
+      if (showEditor) {
+        questionRenderEl.hidden = true;
+        questionEl.hidden = false;
+        if (editQBtn) {
+          editQBtn.hidden = !qText;
+          editQBtn.textContent = "✓ Aperçu LaTeX";
+        }
+      } else {
+        if (typeof global.EM_COMMON?.renderAiText === "function") {
+          global.EM_COMMON.renderAiText(questionRenderEl, qText);
+        } else {
+          questionRenderEl.textContent = qText;
+          if (typeof global.EM_COMMON?.renderMath === "function") global.EM_COMMON.renderMath(questionRenderEl);
+        }
+        questionRenderEl.hidden = false;
+        questionEl.hidden = true;
+        if (editQBtn) {
+          editQBtn.hidden = false;
+          editQBtn.textContent = "✎ Modifier";
+        }
+      }
+    };
+
     const renderHints = (hints) => {
       if (!hintsEl) return;
       const list = Array.isArray(hints) ? hints : [];
       hintsEl.innerHTML = list.length
         ? `<details><summary>💡 Indices (${list.length})</summary><ul>${list.map((h) => `<li>${EM_COMMON.escapeHtml(h)}</li>`).join("")}</ul></details>`
         : "";
+      if (list.length && typeof global.EM_COMMON?.renderMath === "function") {
+        global.EM_COMMON.renderMath(hintsEl);
+      }
     };
 
     const renderEvalCard = (evalData) => {
@@ -667,6 +919,7 @@
         currentHints = [];
         if (questionEl) questionEl.value = "";
         if (answerEl) answerEl.value = "";
+        syncQuestionDisplay({ forceEdit: true });
         renderHints([]);
         renderEvalCard(null);
         renderQueueBar();
@@ -678,6 +931,7 @@
       currentHints = Array.isArray(item.hints) ? item.hints : [];
       if (questionEl) questionEl.value = item.question || "";
       if (answerEl) answerEl.value = item.draftAnswer || "";
+      syncQuestionDisplay({ forceEdit: false });
       renderHints(currentHints);
       renderEvalCard(item.lastEval || null);
       renderQueueBar();
@@ -818,8 +1072,9 @@
         try { mediaRecorder.stop(); } catch (_) { /* ignore */ }
       }
       if (recordBtn) {
-        recordBtn.textContent = "🎙 Répondre au micro";
-        recordBtn.classList.remove("danger");
+        setRecordLabel("🎙 Répondre au micro");
+        recordBtn.classList.remove("danger", "is-recording");
+        recordBtn.setAttribute("aria-pressed", "false");
       }
     };
 
@@ -828,6 +1083,55 @@
         try { mediaStream.getTracks().forEach((t) => t.stop()); } catch (_) { /* ignore */ }
         mediaStream = null;
       }
+    };
+
+    const isAudioBlobSilent = async (blob) => {
+      const AudioCtx = global.AudioContext || global.webkitAudioContext;
+      if (!AudioCtx || !blob || typeof blob.arrayBuffer !== "function") return false;
+      let ctx = null;
+      try {
+        const buf = await blob.arrayBuffer();
+        ctx = new AudioCtx();
+        const decoded = await ctx.decodeAudioData(buf.slice(0));
+        if (!decoded || decoded.duration < 0.35) return true;
+        const data = decoded.getChannelData(0);
+        let sumSq = 0;
+        let peak = 0;
+        const step = Math.max(1, Math.floor(data.length / 20000));
+        let count = 0;
+        for (let i = 0; i < data.length; i += step) {
+          const v = Math.abs(data[i]);
+          if (v > peak) peak = v;
+          sumSq += v * v;
+          count++;
+        }
+        const rms = count ? Math.sqrt(sumSq / count) : 0;
+        return peak < 0.018 || rms < 0.004;
+      } catch (_) {
+        return false;
+      } finally {
+        if (ctx) {
+          try { await ctx.close(); } catch (_) { /* ignore */ }
+        }
+      }
+    };
+
+    const handleBrowserAsrNetworkError = async (contextLabel = "Micro") => {
+      const fallbackEngine = typeof global.EM_AI?.pickAvailableAudioEngine === "function"
+        ? await global.EM_AI.pickAvailableAudioEngine()
+        : null;
+      if (fallbackEngine && asrSel && [...asrSel.options].some((o) => o.value === fallbackEngine)) {
+        markOralEngineCooldown("asr", "browser", ORAL_COOLDOWN_MS);
+        writeLocalPref("em_oral_asr_fallback_last", fallbackEngine);
+        asrSel.value = fallbackEngine;
+        syncCapabilityUi();
+        setStatus(`⚠️ ${contextLabel} navigateur inaccessible (erreur réseau) → bascule auto sur ${fallbackEngine} (pause 10 min). Clique à nouveau pour parler.`, true);
+        if (typeof global.EM_COMMON?.toast === "function") {
+          global.EM_COMMON.toast(`⚠️ Micro navigateur (network) → bascule sur ${fallbackEngine}`, 4200);
+        }
+        return;
+      }
+      setStatus(`⚠️ ${contextLabel} navigateur bloqué (erreur réseau). Essaie dans Chrome/Edge ou choisis Gemini Audio / Groq Whisper dans Audio & voix.`, true);
     };
 
     const startAnswerRecording = async () => {
@@ -862,12 +1166,19 @@
             }
           }
         };
-        speechRec.onerror = (ev) => setStatus(`⚠️ Micro : ${ev.error}`, true);
+        speechRec.onerror = (ev) => {
+          if (ev.error === "network") {
+            handleBrowserAsrNetworkError("Micro");
+            return;
+          }
+          if (ev.error !== "aborted") setStatus(`⚠️ Micro : ${ev.error}`, true);
+        };
         speechRec.onend = () => stopAnswerRecording();
         isRecordingAnswer = true;
         if (recordBtn) {
-          recordBtn.textContent = "⏹ Stopper le micro";
-          recordBtn.classList.add("danger");
+          setRecordLabel("Stopper le micro");
+          recordBtn.classList.add("danger", "is-recording");
+          recordBtn.setAttribute("aria-pressed", "true");
         }
         setStatus("🎙 À l'écoute (navigateur)…");
         speechRec.start();
@@ -892,6 +1203,10 @@
         const blob = audioChunks.length ? new Blob(audioChunks, { type: mediaRecorder.mimeType || "audio/webm" }) : null;
         if (!blob || blob.size < 200) {
           setStatus("Enregistrement trop court.");
+          return;
+        }
+        if (await isAudioBlobSilent(blob)) {
+          setStatus("Aucune parole détectée (silence) — réessaie en parlant.");
           return;
         }
         setStatus(`⏳ Transcription (${asr})…`);
@@ -928,24 +1243,59 @@
       };
       isRecordingAnswer = true;
       if (recordBtn) {
-        recordBtn.textContent = "⏹ Stopper & transcrire";
-        recordBtn.classList.add("danger");
+        setRecordLabel("Stopper & transcrire");
+        recordBtn.classList.add("danger", "is-recording");
+        recordBtn.setAttribute("aria-pressed", "true");
       }
       setStatus(`🎙 Enregistrement (${asr})… clique pour arrêter.`);
       mediaRecorder.start();
     };
 
     // ---------------- Speech-to-Speech (pipeline & Gemini Live) ----------------
+    const getS2SStorageKey = () => {
+      const slug = getSlug() || "global";
+      const courseId = getCourseId() || "default";
+      return `${S2S_STORAGE_PREFIX}${slug}::${courseId}`;
+    };
+
+    const persistS2SMessages = () => {
+      try {
+        const key = getS2SStorageKey();
+        if (!s2sMessages.length) {
+          localStorage.removeItem(key);
+          return;
+        }
+        localStorage.setItem(key, JSON.stringify(s2sMessages.slice(-MAX_S2S_SAVED_MSGS)));
+      } catch (_) { /* ignore quota / private mode */ }
+    };
+
+    const renderS2SAssistantBody = (span, text) => {
+      if (!span) return;
+      const clean = String(text || "");
+      if (typeof global.EM_COMMON?.renderAiText === "function") {
+        span.classList.add("markdown-body");
+        global.EM_COMMON.renderAiText(span, clean);
+      } else {
+        span.textContent = clean;
+        if (typeof global.EM_COMMON?.renderMath === "function") global.EM_COMMON.renderMath(span);
+      }
+    };
+
     const createS2SLogNode = (role, initialText = "", streaming = false) => {
       if (!s2sLogEl) return null;
       const row = document.createElement("div");
       row.className = `oral-s2s-msg is-${role}${streaming ? " is-streaming" : ""}`;
+      row.dataset.rawText = String(initialText || "");
       const body = document.createElement("div");
       body.className = "oral-s2s-msg-body";
       const badge = document.createElement("strong");
       badge.textContent = role === "user" ? "Toi : " : "Examinateur : ";
       const span = document.createElement("span");
-      span.textContent = initialText;
+      if (role === "assistant") {
+        renderS2SAssistantBody(span, initialText);
+      } else {
+        span.textContent = initialText;
+      }
       body.appendChild(badge);
       body.appendChild(span);
       row.appendChild(body);
@@ -956,17 +1306,132 @@
         replayBtn.title = "Réécouter ce message";
         replayBtn.textContent = "🔊";
         replayBtn.addEventListener("click", () => {
-          const txt = span.textContent.trim();
+          const txt = String(row.dataset.rawText || span.textContent || "").trim();
           if (txt) speakText(txt, { force: true, statusPrefix: "🔊 Lecture du message…" });
         });
         row.appendChild(replayBtn);
       }
       s2sLogEl.appendChild(row);
       s2sLogEl.scrollTop = s2sLogEl.scrollHeight;
+      syncS2SControls();
       return { row, span };
     };
 
-    const appendS2SLog = (role, text) => createS2SLogNode(role, text, false);
+    const appendS2SLog = (role, text, { persist = true } = {}) => {
+      const clean = String(text || "").trim();
+      const node = createS2SLogNode(role, clean, false);
+      if (persist && clean) {
+        s2sMessages.push({ role, text: clean, ts: Date.now() });
+        if (s2sMessages.length > MAX_S2S_SAVED_MSGS) s2sMessages = s2sMessages.slice(-MAX_S2S_SAVED_MSGS);
+        persistS2SMessages();
+      }
+      return node;
+    };
+
+    const loadS2SLogFromStorage = () => {
+      s2sHistory = [];
+      s2sMessages = [];
+      liveS2SUserNode = null;
+      liveS2SAssistantNode = null;
+      liveS2SUserBuf = "";
+      liveS2SAssistantBuf = "";
+      if (s2sLogEl) s2sLogEl.innerHTML = "";
+      let parsed = [];
+      try {
+        const raw = localStorage.getItem(getS2SStorageKey());
+        if (raw) {
+          const data = JSON.parse(raw);
+          if (Array.isArray(data)) parsed = data;
+        }
+      } catch (_) {
+        parsed = [];
+      }
+      for (const item of parsed.slice(-MAX_S2S_SAVED_MSGS)) {
+        if (!item || typeof item !== "object") continue;
+        if (item.type === "grounding" && Array.isArray(item.webSources) && item.webSources.length) {
+          const webEl = global.EM_GEMINI?.renderWebSourcesElement?.(item.webSources, item.searchQueries || []);
+          if (webEl && s2sLogEl) s2sLogEl.appendChild(webEl);
+          s2sMessages.push({
+            type: "grounding",
+            webSources: item.webSources,
+            searchQueries: Array.isArray(item.searchQueries) ? item.searchQueries : [],
+          });
+          continue;
+        }
+        const role = item.role === "user" ? "user" : item.role === "assistant" ? "assistant" : "";
+        const text = String(item.text || "").trim();
+        if (!role || !text) continue;
+        s2sMessages.push({ role, text, ts: item.ts || Date.now() });
+        s2sHistory.push({ role, content: text });
+        createS2SLogNode(role, text, false);
+      }
+      syncS2SControls();
+      if (s2sMessages.length && !s2sActive) {
+        setS2SLiveState("idle", "Dialogue restauré — clique sur « Démarrer le dialogue » ou écris pour continuer.");
+      }
+    };
+
+    const updateS2SLogNode = (node, role, text) => {
+      if (!node) return;
+      node.row.dataset.rawText = String(text || "");
+      if (role === "assistant") renderS2SAssistantBody(node.span, text);
+      else node.span.textContent = String(text || "");
+      if (s2sLogEl) s2sLogEl.scrollTop = s2sLogEl.scrollHeight;
+    };
+
+    const clearS2SLog = ({ silent = false } = {}) => {
+      stopCurrentSpeech({ silent: true });
+      s2sHistory = [];
+      s2sMessages = [];
+      liveS2SUserNode = null;
+      liveS2SAssistantNode = null;
+      liveS2SUserBuf = "";
+      liveS2SAssistantBuf = "";
+      if (s2sLogEl) s2sLogEl.innerHTML = "";
+      try { localStorage.removeItem(getS2SStorageKey()); } catch (_) { /* ignore */ }
+      syncS2SControls();
+      if (!silent) {
+        setStatus("Dialogue effacé.");
+        if (!s2sActive) {
+          setS2SLiveState("idle", "Dialogue effacé — clique sur le bouton rond ou « Démarrer le dialogue ».");
+        }
+      }
+    };
+
+    const togglePauseS2S = async () => {
+      if (!s2sActive) return;
+      if (!s2sPaused) {
+        s2sPaused = true;
+        if (s2sModeActive === "gemini-live") {
+          liveS2SMuted = true;
+          if (liveS2SPlaybackCtx && typeof liveS2SPlaybackCtx.suspend === "function") {
+            try { await liveS2SPlaybackCtx.suspend(); } catch (_) { /* ignore */ }
+          }
+        } else {
+          stopS2SPipelineRecording({ discard: true });
+          stopCurrentSpeech({ silent: true });
+        }
+        syncS2SControls();
+        setS2SLiveState("paused", "Dialogue en pause — clique sur « ▶ Reprendre » ou sur le bouton rond.");
+        setStatus("⏸ Dialogue en pause.");
+      } else {
+        s2sPaused = false;
+        if (s2sModeActive === "gemini-live") {
+          liveS2SMuted = false;
+          if (liveS2SPlaybackCtx && typeof liveS2SPlaybackCtx.resume === "function") {
+            try { await liveS2SPlaybackCtx.resume(); } catch (_) { /* ignore */ }
+          }
+          setS2SLiveState(
+            liveS2SStream ? "listening" : "idle",
+            liveS2SStream ? "Dialogue repris — je t'écoute." : "Dialogue repris — écris ta réponse ci-dessous."
+          );
+        } else {
+          setS2SLiveState("idle", "Dialogue repris — clique sur « 🎙 Parler » ou écris ci-dessous.");
+        }
+        syncS2SControls();
+        setStatus("▶ Dialogue repris.");
+      }
+    };
 
     const stopS2SPipelineRecording = ({ discard = false } = {}) => {
       const wasRecording = s2sRecording;
@@ -1010,6 +1475,7 @@
     const stopS2S = ({ silent = false } = {}) => {
       s2sTurnSeq++;
       s2sActive = false;
+      s2sPaused = false;
       liveS2SMuted = false;
       stopS2SPipelineRecording({ discard: true });
       if (liveS2SSession) {
@@ -1061,11 +1527,22 @@
       liveS2SNextTime = startAt + buffer.duration;
     };
 
+    const normalizeStreamedTranscript = (raw) => String(raw || "")
+      .replace(/<noise>/gi, "")
+      .replace(/\s+/g, " ")
+      .replace(/\s+([,.;:!?])/g, "$1")
+      .replace(/(['’])\s+/g, "$1")
+      .trim();
+
+    const hasReadableSpeech = (txt) => /[\p{L}\p{N}]/u.test(String(txt || ""));
+
     const startGeminiLiveS2S = async () => {
       s2sActive = true;
+      s2sPaused = false;
       s2sModeActive = "gemini-live";
       liveS2SMuted = false;
       liveS2SUserBuf = "";
+      liveS2SUserInterimBuf = "";
       liveS2SAssistantBuf = "";
       liveS2SUserNode = null;
       liveS2SAssistantNode = null;
@@ -1074,12 +1551,16 @@
       setS2SLiveState("thinking", "Connexion à Gemini Live…");
       setStatus("Connexion Gemini Live Speech-to-Speech…");
 
+      const liveLang = langSel?.value || "fr-FR";
+      const liveLangLabel = liveLang.startsWith("en") ? "anglais" : liveLang.startsWith("ar") ? "arabe" : "français";
       const sys =
         `Tu es un examinateur oral pour la matière "${getSubject()?.name || ""}", cours "${getCourse()?.title || ""}". ` +
-        "Pose une question courte, écoute la réponse de l'étudiant, corrige brièvement et pose une question de suivi en français.";
+        `L'étudiant parle EXCLUSIVEMENT en ${liveLangLabel}. Ne bascule jamais vers une autre langue et n'interprète jamais de bruit court ou de silence comme des mots étrangers. ` +
+        `Pose une question courte, écoute la réponse de l'étudiant, corrige brièvement et pose une question de suivi en ${liveLangLabel}.`;
       try {
         const session = await global.EM_VOICE.openGeminiS2SSession({
           systemInstruction: sys,
+          language: liveLang,
           onSetupComplete: async () => {
             if (!s2sActive || mySessionSeq !== s2sTurnSeq) return;
             setStatus("⚡ Dialogue Gemini Live actif.");
@@ -1091,24 +1572,52 @@
             );
             session?.sendText("Bonjour ! Commence l'interrogation orale en me posant une première question courte sur ce cours.");
           },
+          onUserInterimTranscript: (t) => {
+            if (!s2sActive || mySessionSeq !== s2sTurnSeq) return;
+            const rawChunk = String(t || "").replace(/<noise>/gi, "");
+            if (!rawChunk) return;
+            liveS2SUserInterimBuf = rawChunk;
+            if (!hasReadableSpeech(liveS2SUserBuf)) {
+              const display = normalizeStreamedTranscript(rawChunk);
+              if (!display || !hasReadableSpeech(display)) return;
+              if (!liveS2SUserNode) liveS2SUserNode = createS2SLogNode("user", display, true);
+              else updateS2SLogNode(liveS2SUserNode, "user", display);
+            }
+          },
           onUserTranscript: (t) => {
             if (!s2sActive || mySessionSeq !== s2sTurnSeq) return;
-            liveS2SUserBuf += (liveS2SUserBuf ? " " : "") + t;
-            if (!liveS2SUserNode) liveS2SUserNode = createS2SLogNode("user", liveS2SUserBuf.trim(), true);
-            else liveS2SUserNode.span.textContent = liveS2SUserBuf.trim();
-            if (s2sLogEl) s2sLogEl.scrollTop = s2sLogEl.scrollHeight;
+            const rawChunk = String(t || "").replace(/<noise>/gi, "");
+            if (!rawChunk) return;
+            // Gemini Live envoie des sous-mots dont les espaces de début indiquent un nouveau mot :
+            // ne JAMAIS insérer un espace forcé entre chaque fragment ni faire .trim() sur un chunk.
+            liveS2SUserBuf += rawChunk;
+            const display = normalizeStreamedTranscript(liveS2SUserBuf);
+            if (!display || !hasReadableSpeech(display)) return;
+            if (!liveS2SUserNode) liveS2SUserNode = createS2SLogNode("user", display, true);
+            else updateS2SLogNode(liveS2SUserNode, "user", display);
           },
           onAssistantText: (t) => {
             if (!s2sActive || mySessionSeq !== s2sTurnSeq) return;
             liveS2SAssistantBuf += t;
             if (!liveS2SAssistantNode) liveS2SAssistantNode = createS2SLogNode("assistant", liveS2SAssistantBuf, true);
-            else liveS2SAssistantNode.span.textContent = liveS2SAssistantBuf;
-            if (s2sLogEl) s2sLogEl.scrollTop = s2sLogEl.scrollHeight;
+            else updateS2SLogNode(liveS2SAssistantNode, "assistant", liveS2SAssistantBuf);
           },
           onAssistantAudio: (ev) => {
-            if (!s2sActive || mySessionSeq !== s2sTurnSeq) return;
+            if (!s2sActive || s2sPaused || mySessionSeq !== s2sTurnSeq) return;
             setS2SLiveState("speaking", "L'examinateur parle (texte affiché en direct)…");
             if (!voiceEnabledEl || voiceEnabledEl.checked) playPcm24Chunk(ev.base64, ev.sampleRate || 24000);
+          },
+          onGroundingSources: (ev) => {
+            if (!s2sActive || mySessionSeq !== s2sTurnSeq || !s2sLogEl) return;
+            const webSources = Array.isArray(ev?.webSources) ? ev.webSources : [];
+            const searchQueries = Array.isArray(ev?.searchQueries) ? ev.searchQueries : [];
+            const webEl = global.EM_GEMINI?.renderWebSourcesElement?.(webSources, searchQueries);
+            if (webEl) {
+              s2sLogEl.appendChild(webEl);
+              s2sLogEl.scrollTop = s2sLogEl.scrollHeight;
+              s2sMessages.push({ type: "grounding", webSources, searchQueries });
+              persistS2SMessages();
+            }
           },
           onInterrupted: () => {
             if (!s2sActive || mySessionSeq !== s2sTurnSeq) return;
@@ -1117,12 +1626,36 @@
           },
           onTurnComplete: () => {
             if (!s2sActive || mySessionSeq !== s2sTurnSeq) return;
+            const rawUserFinal = normalizeStreamedTranscript(liveS2SUserBuf);
+            const rawUserInterim = normalizeStreamedTranscript(liveS2SUserInterimBuf);
+            const userFinal = hasReadableSpeech(rawUserFinal)
+              ? rawUserFinal
+              : (hasReadableSpeech(rawUserInterim) ? rawUserInterim : "");
+            const assistantFinal = liveS2SAssistantBuf.trim();
+            if (userFinal) {
+              if (liveS2SUserNode) updateS2SLogNode(liveS2SUserNode, "user", userFinal);
+              s2sMessages.push({ role: "user", text: userFinal, ts: Date.now() });
+              s2sHistory.push({ role: "user", content: userFinal });
+            } else if (liveS2SUserNode) {
+              // Retire une bulle vide ou limitée à de la ponctuation (ex. ".")
+              liveS2SUserNode.row.remove();
+            }
+            if (assistantFinal) {
+              s2sMessages.push({ role: "assistant", text: assistantFinal, ts: Date.now() });
+              s2sHistory.push({ role: "assistant", content: assistantFinal });
+            }
+            if (userFinal || assistantFinal) {
+              if (s2sMessages.length > MAX_S2S_SAVED_MSGS) s2sMessages = s2sMessages.slice(-MAX_S2S_SAVED_MSGS);
+              persistS2SMessages();
+            }
             if (liveS2SUserNode) liveS2SUserNode.row.classList.remove("is-streaming");
             if (liveS2SAssistantNode) liveS2SAssistantNode.row.classList.remove("is-streaming");
             liveS2SUserNode = null;
             liveS2SAssistantNode = null;
             liveS2SUserBuf = "";
+            liveS2SUserInterimBuf = "";
             liveS2SAssistantBuf = "";
+            syncS2SControls();
             setS2SLiveState(
               liveS2SStream && !liveS2SMuted ? "listening" : "idle",
               liveS2SStream && !liveS2SMuted
@@ -1150,7 +1683,15 @@
           const AudioCtx = global.AudioContext || global.webkitAudioContext;
           if (AudioCtx && navigator.mediaDevices?.getUserMedia && global.EM_DICTATION?.float32ToPcm16Base64) {
             try {
-              const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, sampleRate: 16000 } });
+              const stream = await navigator.mediaDevices.getUserMedia({
+                audio: {
+                  channelCount: 1,
+                  sampleRate: 16000,
+                  echoCancellation: true,
+                  noiseSuppression: true,
+                  autoGainControl: true,
+                },
+              });
               if (!s2sActive || mySessionSeq !== s2sTurnSeq) {
                 stream.getTracks().forEach((t) => t.stop());
                 return;
@@ -1189,7 +1730,8 @@
       s2sHistory.push({ role: "user", content: clean });
       const sys =
         `Tu es un examinateur oral concis en français pour "${getSubject()?.name || ""}" — "${getCourse()?.title || ""}". ` +
-        "Réponds en 2 à 4 phrases maximum, évalue la réponse de l'étudiant et pose une question courte de suivi.";
+        "Réponds en 2 à 4 phrases maximum, évalue la réponse de l'étudiant et pose une question courte de suivi. " +
+        "Pour les formules mathématiques, écris en LaTeX ($...$ ou $$...$$).";
       const ttsProvider = voiceEnabledEl?.checked === false ? "none" : (ttsSel ? ttsSel.value : "browser");
       const ttsVoice = ttsProvider === "browser" ? (browserVoiceSel?.value || "") : null;
       setS2SLiveState("thinking", "L'examinateur prépare sa question…");
@@ -1221,6 +1763,10 @@
               setStatus("🔊 Lecture de la réponse…");
             }
           },
+          onTtsFallback: ({ from }) => {
+            if (!s2sActive || mySeq !== s2sTurnSeq) return;
+            syncTtsFallbackUi(from);
+          },
           onTtsError: (err) => {
             if (!s2sActive || mySeq !== s2sTurnSeq) return;
             if (global.EM_VOICE?.isCancelledSpeechError?.(err)) return;
@@ -1229,8 +1775,9 @@
           },
         });
         if (!s2sActive || mySeq !== s2sTurnSeq) return;
+        if (turn.ttsFallbackFrom) syncTtsFallbackUi(turn.ttsFallbackFrom);
         setS2SLiveState("idle", "À toi — clique sur « 🎙 Parler » ou écris ci-dessous.");
-        if (!ttsFailed) {
+        if (!ttsFailed && !turn.ttsFallbackFrom) {
           setStatus(`✓ À toi (${turn.provider || "IA"} · TTS ${turn.ttsEngine}).`);
         }
       } catch (err) {
@@ -1271,6 +1818,10 @@
           setS2SLiveState("listening", preview ? `🎙 « ${preview} »` : "🎙 À l'écoute… clique sur Stop pour envoyer.");
         };
         rec.onerror = (ev) => {
+          if (ev.error === "network") {
+            handleBrowserAsrNetworkError("Micro S2S");
+            return;
+          }
           if (ev.error !== "aborted") setStatus(`⚠️ Micro S2S : ${ev.error}`, true);
         };
         rec.onend = () => {
@@ -1318,6 +1869,11 @@
           setS2SLiveState("idle", "Enregistrement trop court — réessaie.");
           return;
         }
+        if (await isAudioBlobSilent(blob)) {
+          setS2SLiveState("idle", "Aucune parole détectée (silence) — réessaie en parlant.");
+          setStatus("Aucune parole détectée (silence).");
+          return;
+        }
         setS2SLiveState("thinking", `Transcription (${asr})…`);
         setStatus(`⏳ Transcription (${asr})…`);
         try {
@@ -1359,17 +1915,34 @@
 
     // ---------------- Événements ----------------
     modeSel?.addEventListener("change", () => {
+      writeLocalPref(ORAL_PREFS_KEYS.mode, modeSel.value);
       if (modeSel.value !== "s2s" && s2sActive) stopS2S({ silent: true });
       syncCapabilityUi();
     });
-    langSel?.addEventListener("change", populateBrowserVoices);
+    modeTabs.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const nextMode = btn.dataset.oralMode || "qa";
+        if (modeSel && modeSel.value !== nextMode) {
+          modeSel.value = nextMode;
+          modeSel.dispatchEvent(new Event("change"));
+        }
+      });
+    });
+    langSel?.addEventListener("change", () => {
+      writeLocalPref("em_dictation_lang", langSel.value);
+      populateBrowserVoices();
+      updateSettingsSummary();
+    });
     ttsSel?.addEventListener("change", () => {
+      clearOralEngineCooldown("tts", ttsSel.value);
+      writeLocalPref(ORAL_PREFS_KEYS.ttsProvider, ttsSel.value);
       if (isSpeaking) stopCurrentSpeech({ silent: true });
       if (ttsSel.value === "browser") populateBrowserVoices();
       syncCapabilityUi();
     });
     browserVoiceSel?.addEventListener("change", async () => {
       savedVoiceName = browserVoiceSel.value || "";
+      writeLocalPref(ORAL_PREFS_KEYS.ttsVoice, savedVoiceName);
       try {
         if (global.EM_DB?.setSetting) await global.EM_DB.setSetting("tts_voice", savedVoiceName);
       } catch (_) { /* ignore */ }
@@ -1378,17 +1951,34 @@
       speakText("Bonjour, je suis ton examinateur oral EducMaths.", { force: true, statusPrefix: "🔊 Test de la voix…" });
     });
     rateSel?.addEventListener("change", () => {
-      try { localStorage.setItem(RATE_STORAGE_KEY, rateSel.value); } catch (_) { /* ignore */ }
+      writeLocalPref(RATE_STORAGE_KEY, rateSel.value);
+      updateSettingsSummary();
     });
     autoplayEnabledEl?.addEventListener("change", () => {
-      try { localStorage.setItem(AUTOPLAY_STORAGE_KEY, autoplayEnabledEl.checked ? "1" : "0"); } catch (_) { /* ignore */ }
+      writeLocalPref(AUTOPLAY_STORAGE_KEY, autoplayEnabledEl.checked ? "1" : "0");
     });
-    asrSel?.addEventListener("change", syncCapabilityUi);
+    asrSel?.addEventListener("change", () => {
+      clearOralEngineCooldown("asr", asrSel.value);
+      writeLocalPref(ORAL_PREFS_KEYS.asrEngine, asrSel.value);
+      syncCapabilityUi();
+    });
+    s2sSel?.addEventListener("change", () => {
+      writeLocalPref(ORAL_PREFS_KEYS.s2sEngine, s2sSel.value);
+      syncCapabilityUi();
+    });
+    diffSel?.addEventListener("change", () => {
+      writeLocalPref(ORAL_PREFS_KEYS.difficulty, diffSel.value);
+    });
+    countSel?.addEventListener("change", () => {
+      writeLocalPref(ORAL_PREFS_KEYS.count, countSel.value);
+    });
     voiceEnabledEl?.addEventListener("change", () => {
+      writeLocalPref(ORAL_PREFS_KEYS.voiceEnabled, voiceEnabledEl.checked ? "1" : "0");
       if (!voiceEnabledEl.checked) stopCurrentSpeech({ silent: true });
       syncCapabilityUi();
     });
     micEnabledEl?.addEventListener("change", () => {
+      writeLocalPref(ORAL_PREFS_KEYS.micEnabled, micEnabledEl.checked ? "1" : "0");
       if (!micEnabledEl.checked) {
         stopAnswerRecording();
         stopS2SPipelineRecording({ discard: true });
@@ -1426,6 +2016,25 @@
         oralQueue[currentIndex].question = questionEl.value;
         schedulePersistQueue();
       }
+    });
+    questionEl?.addEventListener("blur", () => {
+      if (questionEl.value.trim()) syncQuestionDisplay({ forceEdit: false });
+    });
+    editQBtn?.addEventListener("mousedown", (e) => {
+      // Empêche le `blur` du textarea d'inverser `editingQuestion` juste avant le `click`
+      e.preventDefault();
+    });
+    editQBtn?.addEventListener("click", () => {
+      if (!editingQuestion && questionEl?.value.trim()) {
+        syncQuestionDisplay({ forceEdit: true });
+        questionEl.focus();
+      } else {
+        syncQuestionDisplay({ forceEdit: false });
+      }
+    });
+    questionRenderEl?.addEventListener("dblclick", () => {
+      syncQuestionDisplay({ forceEdit: true });
+      questionEl?.focus();
     });
     answerEl?.addEventListener("input", () => {
       if (currentIndex >= 0 && oralQueue[currentIndex]) {
@@ -1523,18 +2132,41 @@
       } catch (_) { /* ignore */ }
       const s2sMode = s2sSel ? s2sSel.value : "pipeline";
       if (s2sMode === "gemini-live") {
+        // Nouveau dialogue Gemini Live : efface proprement l'ancien fil avant de démarrer
+        if (s2sMessages.length > 0 || s2sLogEl?.childElementCount) {
+          clearS2SLog({ silent: true });
+        }
         startGeminiLiveS2S();
       } else {
         s2sActive = true;
+        s2sPaused = false;
         s2sModeActive = "pipeline";
-        s2sHistory = [];
         syncS2SControls();
-        const opener = `Commençons un oral sur « ${getCourse()?.title || "ce cours"} ». Pose-moi une première question courte.`;
-        runPipelineS2STextTurn(opener, { showUserBubble: false });
+        if (s2sHistory.length > 0) {
+          setS2SLiveState("idle", "Dialogue repris — clique sur « 🎙 Parler » ou écris pour continuer.");
+          setStatus("Dialogue repris.");
+        } else {
+          const opener = `Commençons un oral sur « ${getCourse()?.title || "ce cours"} ». Pose-moi une première question courte.`;
+          runPipelineS2STextTurn(opener, { showUserBubble: false });
+        }
       }
     });
 
+    s2sPauseBtn?.addEventListener("click", () => { togglePauseS2S(); });
     s2sStopBtn?.addEventListener("click", () => stopS2S());
+    s2sClearBtn?.addEventListener("click", () => clearS2SLog());
+
+    s2sOrbBtn?.addEventListener("click", () => {
+      if (!s2sActive) {
+        s2sStartBtn?.click();
+        return;
+      }
+      if (s2sPaused) {
+        togglePauseS2S();
+        return;
+      }
+      if (!s2sMicBtn?.disabled) s2sMicBtn.click();
+    });
 
     s2sMicBtn?.addEventListener("click", () => {
       if (!s2sActive) return;
@@ -1565,7 +2197,6 @@
         }
         s2sActive = true;
         s2sModeActive = "pipeline";
-        s2sHistory = [];
         syncS2SControls();
       }
       if (liveS2SSession?.isReady()) {
@@ -1588,10 +2219,9 @@
       stopCurrentSpeech({ silent: true });
       stopAnswerRecording();
       stopS2S({ silent: true });
-      s2sHistory = [];
-      if (s2sLogEl) s2sLogEl.innerHTML = "";
       setStatus("");
       loadQueueFromProgress();
+      loadS2SLogFromStorage();
       renderOralHistory();
     };
 
@@ -1608,6 +2238,7 @@
 
     // Initialisation pour le cours courant
     loadQueueFromProgress();
+    loadS2SLogFromStorage();
     renderOralHistory();
     syncS2SControls();
 

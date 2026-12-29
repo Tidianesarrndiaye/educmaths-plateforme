@@ -1583,7 +1583,7 @@ label.field-label { font-size: 12.5px; font-weight: 600; color: var(--muted); di
 .oral-card {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
 }
 
 #panel-oral [hidden] {
@@ -1593,26 +1593,134 @@ label.field-label { font-size: 12.5px; font-weight: 600; color: var(--muted); di
 .oral-header {
   display: flex;
   justify-content: space-between;
-  align-items: flex-start;
+  align-items: center;
   flex-wrap: wrap;
   gap: 10px;
+}
+
+.oral-header-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.oral-mode-tabs {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  gap: 2px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.oral-mode-tab {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 11px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.oral-mode-tab:hover {
+  color: var(--text);
+}
+
+.oral-mode-tab.is-active {
+  background: var(--primary);
+  color: #fff;
 }
 
 .oral-toggles {
   display: flex;
-  gap: 12px;
+  gap: 10px;
   flex-wrap: wrap;
   align-items: center;
+  font-size: 12.5px;
+}
+
+.oral-settings-panel {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.oral-settings-summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  cursor: pointer;
+  font-size: 12.5px;
+  user-select: none;
+}
+
+.oral-settings-summary::-webkit-details-marker {
+  display: none;
+}
+
+.oral-settings-summary-title {
+  font-weight: 600;
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.oral-settings-summary-title::after {
+  content: "▾";
+  font-size: 11px;
+  color: var(--muted);
+  transition: transform 0.15s ease;
+}
+
+.oral-settings-panel[open] .oral-settings-summary-title::after {
+  transform: rotate(180deg);
+}
+
+.oral-settings-chips {
+  font-size: 11.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .oral-settings-grid {
-  gap: 10px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 8px;
+  padding: 8px 10px 10px;
+  border-top: 1px solid var(--border);
+}
+
+.oral-settings-grid .field-label {
+  font-size: 11px;
+  margin-bottom: 3px;
+}
+
+.oral-settings-grid select,
+.oral-settings-grid .btn {
+  padding: 5px 8px;
+  font-size: 12px;
+  height: 30px;
+  min-height: 30px;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .oral-status {
   font-size: 12.5px;
   color: var(--muted);
-  min-height: 18px;
+  min-height: 16px;
   line-height: 1.4;
 }
 
@@ -1713,15 +1821,154 @@ label.field-label { font-size: 12.5px; font-weight: 600; color: var(--muted); di
   margin-bottom: 6px;
 }
 
+.oral-field-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.oral-question-render {
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.55;
+  min-height: 54px;
+  cursor: text;
+}
+
+.oral-question-render p:first-child {
+  margin-top: 0;
+}
+
+.oral-question-render p:last-child {
+  margin-bottom: 0;
+}
+
+.oral-question-render .katex-display {
+  margin: 6px 0;
+  overflow-x: auto;
+}
+
+.oral-speak-btn,
+.oral-record-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.oral-speak-btn .oral-wave-bars--sm,
+.oral-record-btn .oral-wave-bars--sm {
+  display: none;
+}
+
+.oral-speak-btn.is-speaking .oral-wave-bars--sm,
+.oral-record-btn.is-recording .oral-wave-bars--sm {
+  display: inline-flex;
+}
+
 .oral-speak-btn.is-speaking {
-  border-color: var(--danger);
-  color: var(--danger);
-  background: rgba(220, 38, 38, 0.08);
+  border-color: var(--primary);
+  color: #fff;
+  background: var(--primary);
 }
 
 .oral-speak-btn.is-speaking:hover {
-  background: var(--danger);
+  filter: brightness(1.06);
   color: #fff;
+}
+
+.oral-record-btn.is-recording {
+  border-color: #e05252;
+  color: #fff;
+  background: #e05252;
+}
+
+.oral-record-btn.is-recording:hover {
+  background: #cc4444;
+  color: #fff;
+}
+
+/* Bouton rond à barres vibrantes (style Live Voice) */
+.oral-wave-orb {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: transform 0.16s ease, background 0.18s ease, border-color 0.18s ease, box-shadow 0.2s ease;
+}
+
+.oral-wave-orb:hover {
+  transform: scale(1.04);
+  border-color: var(--primary);
+}
+
+.oral-wave-orb:active {
+  transform: scale(0.97);
+}
+
+.oral-wave-bars {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 22px;
+}
+
+.oral-wave-bars > i {
+  display: block;
+  width: 4.5px;
+  height: 11px;
+  border-radius: 999px;
+  background: currentColor;
+  transition: height 0.16s ease, background 0.16s ease;
+}
+
+.oral-wave-bars--sm {
+  gap: 2px;
+  height: 12px;
+}
+
+.oral-wave-bars--sm > i {
+  width: 2.5px;
+  height: 6px;
+}
+
+@keyframes oralWaveBounce {
+  0%, 100% { transform: scaleY(0.55); opacity: 0.85; }
+  50% { transform: scaleY(1.35); opacity: 1; }
+}
+
+@keyframes oralOrbRing {
+  0%, 100% { box-shadow: 0 0 0 0 var(--orb-ring, rgba(224, 82, 82, 0.32)); }
+  50% { box-shadow: 0 0 0 9px rgba(224, 82, 82, 0); }
+}
+
+.oral-speak-btn.is-speaking .oral-wave-bars > i,
+.oral-record-btn.is-recording .oral-wave-bars > i,
+.oral-s2s-state.is-listening .oral-wave-bars > i,
+.oral-s2s-state.is-speaking .oral-wave-bars > i,
+.oral-s2s-state.is-thinking .oral-wave-bars > i {
+  animation: oralWaveBounce 0.9s ease-in-out infinite;
+  transform-origin: center;
+}
+
+.oral-wave-bars > i:nth-child(1) { animation-delay: 0s; }
+.oral-wave-bars > i:nth-child(2) { animation-delay: 0.18s; }
+.oral-wave-bars > i:nth-child(3) { animation-delay: 0.36s; }
+
+.oral-s2s-state.is-thinking .oral-wave-bars > i {
+  animation-duration: 1.25s;
 }
 
 .oral-review-block {
@@ -1794,19 +2041,45 @@ label.field-label { font-size: 12.5px; font-weight: 600; color: var(--muted); di
 .oral-s2s-state {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
+  gap: 14px;
+  padding: 12px 14px;
   margin-bottom: 10px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--surface-2);
   font-size: 12.5px;
   color: var(--muted);
+  transition: border-color 0.2s ease, background 0.2s ease;
+}
+
+.oral-s2s-stage-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+
+.oral-s2s-stage-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text);
 }
 
 .oral-s2s-state.is-listening {
-  border-color: rgba(22, 163, 74, 0.55);
+  border-color: rgba(224, 82, 82, 0.55);
   color: var(--text);
+}
+
+.oral-s2s-state.is-listening .oral-wave-orb {
+  background: #e05252;
+  border-color: #e05252;
+  color: #fff;
+  --orb-ring: rgba(224, 82, 82, 0.36);
+  animation: oralOrbRing 1.5s ease-out infinite;
 }
 
 .oral-s2s-state.is-speaking {
@@ -1814,34 +2087,60 @@ label.field-label { font-size: 12.5px; font-weight: 600; color: var(--muted); di
   color: var(--text);
 }
 
+.oral-s2s-state.is-speaking .oral-wave-orb {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+  --orb-ring: rgba(79, 109, 245, 0.34);
+  animation: oralOrbRing 1.25s ease-out infinite;
+}
+
 .oral-s2s-state.is-thinking {
   border-color: rgba(217, 119, 6, 0.55);
   color: var(--text);
 }
 
+.oral-s2s-state.is-thinking .oral-wave-orb {
+  background: #d97706;
+  border-color: #d97706;
+  color: #fff;
+  --orb-ring: rgba(217, 119, 6, 0.32);
+  animation: oralOrbRing 1.1s ease-out infinite;
+}
+
 .oral-mic-dot {
-  width: 9px;
-  height: 9px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   background: var(--muted);
   flex-shrink: 0;
 }
 
 .oral-s2s-state.is-listening .oral-mic-dot {
-  background: #16a34a;
-  box-shadow: 0 0 0 4px rgba(22, 163, 74, 0.22);
+  background: #e05252;
+  box-shadow: 0 0 0 3px rgba(224, 82, 82, 0.22);
   animation: oralPulse 1.4s infinite;
 }
 
 .oral-s2s-state.is-speaking .oral-mic-dot {
   background: var(--primary);
-  box-shadow: 0 0 0 4px rgba(79, 109, 245, 0.22);
+  box-shadow: 0 0 0 3px rgba(79, 109, 245, 0.22);
   animation: oralPulse 1.1s infinite;
 }
 
 .oral-s2s-state.is-thinking .oral-mic-dot {
   background: #d97706;
   animation: oralPulse 0.9s infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .oral-speak-btn.is-speaking .oral-wave-bars > i,
+  .oral-record-btn.is-recording .oral-wave-bars > i,
+  .oral-s2s-state .oral-wave-bars > i,
+  .oral-s2s-state .oral-wave-orb,
+  .oral-s2s-state .oral-mic-dot {
+    animation: none !important;
+  }
 }
 
 @keyframes oralPulse {
@@ -1879,6 +2178,28 @@ label.field-label { font-size: 12.5px; font-weight: 600; color: var(--muted); di
 .oral-s2s-msg-body {
   flex: 1;
   min-width: 0;
+}
+
+.oral-s2s-msg-body .markdown-body {
+  display: inline;
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: normal;
+}
+
+.oral-s2s-msg-body .markdown-body p {
+  display: inline;
+  margin: 0;
+}
+
+.oral-s2s-msg-body .markdown-body p + p {
+  display: block;
+  margin-top: 6px;
+}
+
+.oral-s2s-msg-body .markdown-body .katex-display {
+  margin: 6px 0;
+  overflow-x: auto;
 }
 
 .oral-s2s-replay-btn {
@@ -1926,6 +2247,80 @@ label.field-label { font-size: 12.5px; font-weight: 600; color: var(--muted); di
     flex: 1 1 100%;
     order: -1;
   }
+}
+
+/* ---------- Réglages : sélecteur de préset avec saisie libre ---------- */
+.settings-combo-select {
+  width: 100%;
+}
+
+.settings-combo-input {
+  margin-top: 6px;
+}
+
+.settings-combo-input[hidden] {
+  display: none !important;
+}
+
+.settings-date-input {
+  width: 100%;
+  max-width: 210px;
+  height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 13.5px;
+  color-scheme: light dark;
+}
+
+.settings-date-input:focus {
+  outline: none;
+  border-color: var(--primary);
+}
+
+.settings-date-input::-webkit-calendar-picker-indicator {
+  cursor: pointer;
+  opacity: 0.85;
+  padding: 2px;
+}
+
+.settings-date-input::-webkit-calendar-picker-indicator:hover {
+  opacity: 1;
+}
+
+.settings-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  max-width: 180px;
+}
+
+.settings-stepper-btn {
+  width: 34px;
+  height: 36px;
+  padding: 0;
+  font-size: 16px;
+  font-weight: 700;
+  flex-shrink: 0;
+  justify-content: center;
+}
+
+.settings-stepper-input {
+  text-align: center;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  height: 36px;
+  -moz-appearance: textfield;
+}
+
+.settings-stepper-input::-webkit-outer-spin-button,
+.settings-stepper-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
 }
 
 /* ---------- EV-18 : Graphe de connaissances ---------- */

@@ -15,6 +15,7 @@
 const GEMINI_DEFAULT_MODEL = "gemini-flash-lite-latest";
 const GEMINI_DEFAULT_AUDIO_MODEL = "gemini-3.1-flash-lite";
 const GEMINI_DEFAULT_HEAVY_MODEL = "gemini-3.6-flash";
+const GEMINI_DEFAULT_SEARCH_MODEL = "gemini-2.5-flash";
 const GEMINI_DEFAULT_LIVE_MODEL = "gemini-transcribe-live-1";
 const GEMINI_LIVE_FALLBACK_MODEL = "gemini-3.5-transcribe-live";
 const GEMINI_LIVE_FALLBACK_CHAIN = [
@@ -25,6 +26,12 @@ const GEMINI_LIVE_WS_URL = "wss://generativelanguage.googleapis.com/ws/google.ai
 const GEMINI_LIVE_MODELS = [
   { id: "gemini-transcribe-live-1", label: "gemini-transcribe-live-1 (50K TPM, illimité/j — recommandé)" },
   { id: "gemini-3.5-transcribe-live", label: "gemini-3.5-transcribe-live (20K TPM, illimité/j)" },
+];
+const GEMINI_AUDIO_MODELS = [
+  { id: "gemini-transcribe-1", label: "gemini-transcribe-1 (dédié transcription audio → texte)" },
+  { id: "gemini-3.1-flash-lite", label: "gemini-3.1-flash-lite (léger & multimodal)" },
+  { id: "gemini-3.5-flash-lite", label: "gemini-3.5-flash-lite (ultra-rapide)" },
+  { id: "gemini-2.5-flash", label: "gemini-2.5-flash (compatible Search Grounding 1.5K/j)" },
 ];
 const GEMINI_FALLBACK_CHAIN = [
   "gemini-3.5-flash-lite",
@@ -37,6 +44,7 @@ const GEMINI_AVAILABLE_MODELS = [
   { id: "gemini-flash-lite-latest", label: "gemini-flash-lite-latest (recommandé — ultra-rapide & faible demande)" },
   { id: "gemini-3.5-flash-lite", label: "gemini-3.5-flash-lite (ultra-rapide, 500 req/j)" },
   { id: "gemini-3.1-flash-lite", label: "gemini-3.1-flash-lite (léger & stable, 500 req/j)" },
+  { id: "gemini-2.5-flash", label: "gemini-2.5-flash (Google Search Grounding — 1.5K/j)" },
   { id: "gemini-flash-latest", label: "gemini-flash-latest (standard équilibré)" },
   { id: "gemini-3.7-flash", label: "gemini-3.7-flash (récent & multimodal)" },
   { id: "gemini-3.6-flash", label: "gemini-3.6-flash (raisonnement étendu, 20 req/j)" },
@@ -102,6 +110,78 @@ async function geminiModelForTask(task = "chat") {
 async function geminiAutoFallbackEnabled() {
   const val = await EM_DB.getSetting("gemini_auto_fallback", true);
   return val !== false;
+}
+async function geminiSearchGroundingEnabled() {
+  return Boolean(await EM_DB.getSetting("gemini_search_grounding", false));
+}
+
+function isSafeWebUrl(raw) {
+  const s = String(raw || "").trim();
+  return /^https?:\/\//i.test(s);
+}
+
+function extractGeminiGroundingSources(data) {
+  const meta = data?.candidates?.[0]?.groundingMetadata || data?.serverContent?.groundingMetadata || null;
+  if (!meta || typeof meta !== "object") return { webSources: [], searchQueries: [] };
+  const chunks = Array.isArray(meta.groundingChunks) ? meta.groundingChunks : [];
+  const seen = new Set();
+  const webSources = [];
+  for (const ch of chunks) {
+    const web = ch?.web;
+    const uri = String(web?.uri || "").trim();
+    if (!isSafeWebUrl(uri) || seen.has(uri)) continue;
+    seen.add(uri);
+    let fallbackTitle = uri;
+    try { fallbackTitle = new URL(uri).hostname.replace(/^www\./i, ""); } catch (_) { /* ignore */ }
+    webSources.push({
+      title: String(web?.title || fallbackTitle).trim().slice(0, 120),
+      uri,
+    });
+    if (webSources.length >= 8) break;
+  }
+  const searchQueries = Array.isArray(meta.webSearchQueries)
+    ? meta.webSearchQueries.map((q) => String(q || "").trim()).filter(Boolean).slice(0, 6)
+    : [];
+  return { webSources, searchQueries };
+}
+
+function renderWebSourcesElement(webSources, searchQueries = []) {
+  if (typeof document === "undefined" || !Array.isArray(webSources) || !webSources.length) return null;
+  const safeSources = webSources.filter((s) => s && isSafeWebUrl(s.uri));
+  if (!safeSources.length) return null;
+  const details = document.createElement("details");
+  details.className = "rag-sources web-grounding-sources";
+  const summary = document.createElement("summary");
+  summary.textContent = `🌐 Sources Google Search (${safeSources.length})`;
+  details.appendChild(summary);
+  if (Array.isArray(searchQueries) && searchQueries.length) {
+    const qDiv = document.createElement("div");
+    qDiv.className = "web-grounding-queries";
+    qDiv.textContent = `Requêtes : ${searchQueries.join(" · ")}`;
+    details.appendChild(qDiv);
+  }
+  const list = document.createElement("div");
+  list.className = "rag-sources-list";
+  for (const src of safeSources) {
+    const a = document.createElement("a");
+    a.className = "rag-source-chip";
+    a.href = src.uri;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    a.title = src.uri;
+    a.textContent = src.title || src.uri;
+    list.appendChild(a);
+  }
+  details.appendChild(list);
+  return details;
+}
+
+function isSearchGroundingUnsupportedOrQuotaErr(err) {
+  const status = Number(err?.status || 0);
+  const msg = String(err?.message || "");
+  if (status === 429 && /grounding|search/i.test(msg)) return true;
+  if ((status === 400 || status === 403 || status === 429) && /google[_\s]?search|grounding|tool|not supported|quota/i.test(msg)) return true;
+  return false;
 }
 
 /* Traduit un bloc de contenu (même format que pour Claude : text/image/document en
@@ -247,7 +327,15 @@ async function requestGeminiOnce(apiKey, model, body, { timeoutMs = GEMINI_REQUE
   } else {
     console.info(`[EducMaths IA] ✓ Gemini (${model}) : réponse reçue en ${elapsedSec} s (${text.length} car.)${tokenInfo}.`);
   }
-  return { text, raw: data, model, truncated: finishReason === "MAX_TOKENS" };
+  const grounding = extractGeminiGroundingSources(data);
+  return {
+    text,
+    raw: data,
+    model,
+    truncated: finishReason === "MAX_TOKENS",
+    ...(grounding.webSources.length ? { webSources: grounding.webSources } : {}),
+    ...(grounding.searchQueries.length ? { searchQueries: grounding.searchQueries } : {}),
+  };
 }
 
 function isGeminiReasoningModel(model) {
@@ -255,15 +343,25 @@ function isGeminiReasoningModel(model) {
 }
 
 /**
- * Appelle l'API Gemini (generateContent), avec routage par tâche et bascule auto sur 503/429.
+ * Appelle l'API Gemini (generateContent), avec routage par tâche, Google Search Grounding optionnel
+ * et bascule auto sur 503/429.
  */
-async function callGemini({ system, messages, maxTokens = 2048, task = "chat", modelOverride = null, timeoutMs = undefined }) {
+async function callGemini({
+  system,
+  messages,
+  maxTokens = 2048,
+  task = "chat",
+  modelOverride = null,
+  timeoutMs = undefined,
+  useSearchGrounding = false,
+}) {
   const apiKey = await geminiApiKey();
   if (!apiKey) {
     throw new Error("Aucune clé API Gemini configurée. Va dans 'Assistant IA' → Réglages pour l'ajouter.");
   }
   const primaryModel = modelOverride || await geminiModelForTask(task);
   const autoFallback = !modelOverride && await geminiAutoFallbackEnabled();
+  const wantSearch = Boolean(useSearchGrounding);
 
   const contents = messages.map((m) => ({
     role: m.role === "assistant" ? "model" : "user",
@@ -279,12 +377,44 @@ async function callGemini({ system, messages, maxTokens = 2048, task = "chat", m
     }
     return base;
   };
-  const buildBody = (model) => {
+  const buildBody = (model, withSearch = wantSearch) => {
     const b = { contents, generationConfig: { maxOutputTokens: effectiveMaxTokens(model) } };
     if (system) b.systemInstruction = { parts: [{ text: system }] };
+    if (withSearch) b.tools = [{ googleSearch: {} }];
     return b;
   };
   const reqOptsFor = (model) => ({ timeoutMs: resolveTimeoutMs(model, task, timeoutMs) });
+
+  const callWithSearchFallback = async (model) => {
+    try {
+      return await requestGeminiOnce(apiKey, model, buildBody(model, wantSearch), reqOptsFor(model));
+    } catch (err) {
+      if (!wantSearch || !isSearchGroundingUnsupportedOrQuotaErr(err)) throw err;
+      // Sur les paliers où Gemini 3+ n'a pas de quota Search Grounding (0/0), bascule sur gemini-2.5-flash (1.5K/j)
+      if (model !== GEMINI_DEFAULT_SEARCH_MODEL) {
+        console.info(`[EducMaths IA] ↻ Search Grounding indisponible sur ${model} → tentative via ${GEMINI_DEFAULT_SEARCH_MODEL}`);
+        try {
+          const searchRes = await requestGeminiOnce(
+            apiKey,
+            GEMINI_DEFAULT_SEARCH_MODEL,
+            buildBody(GEMINI_DEFAULT_SEARCH_MODEL, true),
+            reqOptsFor(GEMINI_DEFAULT_SEARCH_MODEL)
+          );
+          if (typeof window !== "undefined" && typeof window.EM_COMMON?.toast === "function") {
+            window.EM_COMMON.toast(`🌐 Search Grounding via ${GEMINI_DEFAULT_SEARCH_MODEL} (quota 1.5K/j)`, 3500);
+          }
+          return searchRes;
+        } catch (searchErr) {
+          if (!isSearchGroundingUnsupportedOrQuotaErr(searchErr) && searchErr.status !== 404) throw searchErr;
+        }
+      }
+      console.warn(`[EducMaths IA] ⚠ Search Grounding indisponible — réponse sans recherche web.`);
+      if (typeof window !== "undefined" && typeof window.EM_COMMON?.toast === "function") {
+        window.EM_COMMON.toast("⚠️ Recherche Google indisponible sur ce modèle/quota → réponse sans web", 4000);
+      }
+      return await requestGeminiOnce(apiKey, model, buildBody(model, false), reqOptsFor(model));
+    }
+  };
 
   // Disjoncteur temporaire : évite de retenter un modèle récemment saturé (double 503)
   // sur chaque bloc suivant d'une mise en forme longue.
@@ -296,7 +426,7 @@ async function callGemini({ system, messages, maxTokens = 2048, task = "chat", m
       triedCooldown.add(fallbackModel);
       console.info(`[EducMaths IA] ↻ Modèle en pause temporaire (503 récent) : ${primaryModel} → ${fallbackModel}`);
       try {
-        return await requestGeminiOnce(apiKey, fallbackModel, buildBody(fallbackModel), reqOptsFor(fallbackModel));
+        return await callWithSearchFallback(fallbackModel);
       } catch (cdErr) {
         lastCdErr = cdErr;
         if (cdErr.status === 503) markModelCooldown(fallbackModel);
@@ -309,7 +439,7 @@ async function callGemini({ system, messages, maxTokens = 2048, task = "chat", m
   }
 
   try {
-    return await requestGeminiOnce(apiKey, primaryModel, buildBody(primaryModel), reqOptsFor(primaryModel));
+    return await callWithSearchFallback(primaryModel);
   } catch (firstErr) {
     if (!autoFallback || (firstErr.status !== 503 && firstErr.status !== 429 && firstErr.status !== 408)) {
       throw firstErr;
@@ -320,7 +450,7 @@ async function callGemini({ system, messages, maxTokens = 2048, task = "chat", m
     if (firstErr.status === 503) {
       await new Promise((resolve) => setTimeout(resolve, 900));
       try {
-        return await requestGeminiOnce(apiKey, primaryModel, buildBody(primaryModel), reqOptsFor(primaryModel));
+        return await callWithSearchFallback(primaryModel);
       } catch (retryErr) {
         lastErr = retryErr;
         if (retryErr.status === 503) markModelCooldown(primaryModel);
@@ -334,7 +464,7 @@ async function callGemini({ system, messages, maxTokens = 2048, task = "chat", m
       tried.add(fallbackModel);
       console.info(`[EducMaths IA] ↻ Bascule intra-Gemini : ${primaryModel} → ${fallbackModel} (${lastErr.status})`);
       try {
-        const result = await requestGeminiOnce(apiKey, fallbackModel, buildBody(fallbackModel), reqOptsFor(fallbackModel));
+        const result = await callWithSearchFallback(fallbackModel);
         if (typeof window !== "undefined" && typeof window.EM_COMMON?.toast === "function") {
           window.EM_COMMON.toast(`⚠️ ${primaryModel} indisponible (${lastErr.status}) → réponse via ${fallbackModel}`, 4500);
         }
@@ -358,21 +488,22 @@ async function transcribeAudio({ base64, mimeType = "audio/wav", language = "fr-
   if (!base64) return { text: "", raw: null };
   const langLabel = language.startsWith("en") ? "anglais" : language.startsWith("ar") ? "arabe" : "français";
   const contextLine = subjectName || courseTitle
-    ? `Contexte : cours "${courseTitle || ""}" (${subjectName || ""}). `
+    ? `Domaine : "${courseTitle || ""}" (${subjectName || ""}). `
     : "";
   const res = await callGemini({
     task: "audio",
     timeoutMs: 60000,
     system:
-      `Tu es un transcripteur audio fidèle pour un étudiant ingénieur. ${contextLine}` +
-      `Transcris exactement l'extrait audio en ${langLabel} (garde les termes techniques ou formules prononcées ` +
+      `Tu es un transcripteur audio fidèle. ${contextLine}` +
+      `Transcris UNIQUEMENT la voix humaine réellement prononcée en ${langLabel} (garde les termes techniques ou formules prononcées ` +
       `en notation lisible comme ln(x + 2) * 45, exp(2), ax + b). ` +
-      `N'ajoute aucun commentaire, aucun préambule et n'invente rien. S'il n'y a que du silence ou du bruit, renvoie une chaîne vide.`,
+      `N'ajoute aucun commentaire, aucun préambule et n'invente JAMAIS d'exemple ni de phrase du cours si aucune voix humaine claire n'est entendue. ` +
+      `S'il n'y a que du silence, un souffle ou du bruit, renvoie STRICTEMENT une chaîne vide.`,
     messages: [{
       role: "user",
       content: [
         { type: "audio", source: { type: "base64", media_type: mimeType, data: base64 } },
-        { type: "text", text: "Transcris uniquement la parole audible dans cet extrait." },
+        { type: "text", text: "Transcris uniquement la parole audible dans cet extrait. Si c'est silencieux, ne réponds rien." },
       ],
     }],
     maxTokens: 1024,
@@ -679,10 +810,15 @@ window.EM_GEMINI = {
   geminiModel,
   geminiModelForTask,
   geminiAutoFallbackEnabled,
+  geminiSearchGroundingEnabled,
+  extractGeminiGroundingSources,
+  renderWebSourcesElement,
   DEFAULT_MODEL: GEMINI_DEFAULT_MODEL,
   DEFAULT_AUDIO_MODEL: GEMINI_DEFAULT_AUDIO_MODEL,
   DEFAULT_HEAVY_MODEL: GEMINI_DEFAULT_HEAVY_MODEL,
+  DEFAULT_SEARCH_MODEL: GEMINI_DEFAULT_SEARCH_MODEL,
   DEFAULT_LIVE_MODEL: GEMINI_DEFAULT_LIVE_MODEL,
+  AUDIO_MODELS: GEMINI_AUDIO_MODELS,
   LIGHT_TIMEOUT_MS: GEMINI_LIGHT_TIMEOUT_MS,
   REQUEST_TIMEOUT_MS: GEMINI_REQUEST_TIMEOUT_MS,
   MODEL_COOLDOWN_MS: GEMINI_MODEL_COOLDOWN_MS,
