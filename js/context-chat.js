@@ -332,6 +332,7 @@
   }
 
   async function pushSessionsBackupToServer(sessions, { allowEmpty = false } = {}) {
+    if (typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.()) return { ok: true, cloud: true };
     if (typeof fetch !== "function") return { ok: false, offline: true };
     try {
       const res = await fetch(BACKUP_API_URL, {
@@ -354,6 +355,7 @@
   }
 
   async function fetchServerBackupSessions() {
+    if (typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.()) return [];
     if (typeof fetch !== "function") return [];
     try {
       const res = await fetch(BACKUP_API_URL, { cache: "no-store" });

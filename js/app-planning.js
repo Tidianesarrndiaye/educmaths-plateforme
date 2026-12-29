@@ -88,6 +88,20 @@ async function renderWeek(idx) {
   await loadSavedPlan(CURRENT_WEEK_IDX);
 }
 
+function syncPlanBtnState(saved) {
+  const btn = document.getElementById("gen-plan-btn");
+  if (!btn || btn.disabled) return;
+  const hasPlan = Boolean(saved && saved.text && String(saved.text).trim());
+  const when = EM_COMMON.formatAiDate?.(saved?.generatedAt) || "";
+  EM_COMMON.setAiActionButtonState?.(btn, {
+    state: hasPlan ? "done" : "idle",
+    label: hasPlan ? "✓ Planning généré · Mettre à jour" : "🤖 Générer le planning",
+    stateNote: hasPlan
+      ? (when ? `Déjà généré le ${when}` : "Un planning existe déjà pour cette semaine")
+      : "",
+  });
+}
+
 async function loadSavedPlan(idx) {
   const saved = await EM_DB.getSetting(weekPlanKey(idx), null);
   const box = document.getElementById("plan-box");
@@ -97,10 +111,20 @@ async function loadSavedPlan(idx) {
   } else {
     box.innerHTML = `<span style="color:var(--muted)">Pas encore de planning généré pour cette semaine. Clique sur "Générer".</span>`;
   }
+  syncPlanBtnState(saved);
 }
 
-async function generatePlan() {
+async function generatePlan({ skipConfirm = false } = {}) {
   const btn = document.getElementById("gen-plan-btn");
+  if (!btn || btn.disabled) return;
+  const existingPlan = await EM_DB.getSetting(weekPlanKey(CURRENT_WEEK_IDX), null);
+  if (!skipConfirm && existingPlan && existingPlan.text && String(existingPlan.text).trim()) {
+    const when = EM_COMMON.formatAiDate?.(existingPlan.generatedAt);
+    const whenTxt = when ? ` le ${when}` : "";
+    if (!EM_COMMON.confirmAiRerun?.(`Un planning a déjà été généré pour cette semaine${whenTxt}.\nLe régénérer avec l’IA consommera des tokens. Continuer ?`)) {
+      return;
+    }
+  }
   btn.disabled = true;
   btn.textContent = "Génération en cours...";
   try {
@@ -165,11 +189,12 @@ async function generatePlan() {
       </div>
     `;
     document.getElementById("retry-plan-btn")?.addEventListener("click", () => {
-      document.getElementById("gen-plan-btn").click();
+      generatePlan({ skipConfirm: true });
     });
   } finally {
     btn.disabled = false;
-    btn.textContent = "Générer / mettre à jour le planning";
+    const saved = await EM_DB.getSetting(weekPlanKey(CURRENT_WEEK_IDX), null).catch(() => null);
+    syncPlanBtnState(saved);
   }
 }
 

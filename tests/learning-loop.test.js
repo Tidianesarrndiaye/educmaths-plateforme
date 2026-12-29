@@ -155,7 +155,7 @@ async function run() {
   // Enregistrement du provider local dans ai-providers.js
   const provCtx = loadScript('js/ai-providers.js', {
     EM_DB: {
-      _settings: { ai_provider: 'local', ai_auto_fallback: false },
+      _settings: { ai_provider: 'local', local_ai_enabled: true, ai_auto_fallback: false },
       getSetting: async function (k, fb = null) { return k in this._settings ? this._settings[k] : fb; },
       setSetting: async function (k, v) { this._settings[k] = v; },
     },
@@ -183,7 +183,7 @@ async function run() {
   const s2sSetup = voiceCtx.buildGeminiS2SSetupMessage({ model: 'gemini-2.5-flash-native-audio-preview-12-2025', voiceName: 'Aoede' });
   assert.deepEqual(Array.from(s2sSetup.setup.generationConfig.responseModalities), ['AUDIO']);
   assert.equal(s2sSetup.setup.tools, undefined);
-  const s2sSetupSearch = voiceCtx.buildGeminiS2SSetupMessage({ model: 'gemini-live-1', voiceName: 'Aoede', enableGoogleSearch: true, language: 'fr-FR' });
+  const s2sSetupSearch = voiceCtx.buildGeminiS2SSetupMessage({ model: 'gemini-4-live', voiceName: 'Aoede', enableGoogleSearch: true, language: 'fr-FR' });
   assert.deepEqual(s2sSetupSearch.setup.tools, [{ googleSearch: {} }]);
   assert.deepEqual(s2sSetupSearch.setup.inputAudioTranscription.languageCodes, ['fr-FR']);
   const s2sSetupLegacy = voiceCtx.buildGeminiS2SSetupMessage({ model: 'gemini-2.5-flash-native-audio-preview-12-2025', voiceName: 'Aoede', language: 'fr-FR' });

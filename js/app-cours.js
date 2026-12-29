@@ -579,6 +579,20 @@ function initResumeTab() {
     } catch (_) { /* serveur local indisponible : IndexedDB/state.json reste à jour */ }
   };
 
+  const syncResumeBtnState = () => {
+    const btn = document.getElementById("gen-resume-btn");
+    if (!btn || btn.disabled) return;
+    const hasResume = Boolean((PROGRESS?.resume?.text || textEl.value || "").trim());
+    const when = EM_COMMON.formatAiDate?.(PROGRESS?.resume?.generatedAt) || "";
+    EM_COMMON.setAiActionButtonState?.(btn, {
+      state: hasResume ? "done" : "idle",
+      label: hasResume ? "✓ Résumé généré · Régénérer" : "🤖 Générer avec l'IA",
+      stateNote: hasResume
+        ? (when ? `Déjà généré le ${when}` : "Un résumé existe déjà pour ce cours")
+        : "",
+    });
+  };
+
   const reloadForCourse = () => {
     const existingBanner = document.getElementById("resume-error-banner");
     if (existingBanner) existingBanner.remove();
@@ -589,6 +603,7 @@ function initResumeTab() {
     metaEl.textContent = PROGRESS.resume.generatedAt
       ? `Généré le ${new Date(PROGRESS.resume.generatedAt).toLocaleString("fr-FR")}` : "";
     if (textEl.value) showPreview(); else showEdit();
+    syncResumeBtnState();
 
     const targetSlug = SLUG;
     const targetCourseId = COURSE_ID;
@@ -607,6 +622,7 @@ function initResumeTab() {
             metaEl.textContent = targetProgress.resume.generatedAt
               ? `Généré le ${new Date(targetProgress.resume.generatedAt).toLocaleString("fr-FR")}` : "";
             showPreview();
+            syncResumeBtnState();
             await EM_DB.saveProgress(targetProgress);
           }
         } else if ((!disk || !disk.exists) && currentText.trim()) {
@@ -664,7 +680,17 @@ function initResumeTab() {
     EM_COMMON.toast("Résumé enregistré ✅");
   });
 
-  const triggerGenerateResume = async () => {
+  const triggerGenerateResume = async ({ skipConfirm = false } = {}) => {
+    const btn = document.getElementById("gen-resume-btn");
+    if (!btn || btn.disabled) return;
+    const existingResumeText = (PROGRESS?.resume?.text || textEl.value || "").trim();
+    if (!skipConfirm && existingResumeText) {
+      const when = EM_COMMON.formatAiDate?.(PROGRESS?.resume?.generatedAt);
+      const whenTxt = when ? ` (généré le ${when})` : "";
+      if (!EM_COMMON.confirmAiRerun?.(`Un résumé existe déjà pour ce cours${whenTxt}.\nLe régénérer avec l’IA remplacera le texte actuel et consommera des tokens. Continuer ?`)) {
+        return;
+      }
+    }
     const existingBanner = document.getElementById("resume-error-banner");
     if (existingBanner) existingBanner.remove();
 
@@ -676,7 +702,6 @@ function initResumeTab() {
     const targetProgress = PROGRESS;
     const targetSlug = SLUG;
     const targetCourseId = COURSE_ID;
-    const btn = document.getElementById("gen-resume-btn");
     btn.disabled = true; btn.textContent = "Génération...";
     try {
       const resumeIntro = window.EM_WORKSPACE?.buildAiSystemIntro
@@ -724,15 +749,16 @@ function initResumeTab() {
           </div>
         `;
         meta.insertAdjacentHTML("beforebegin", errHtml);
-        document.getElementById("retry-resume-btn")?.addEventListener("click", triggerGenerateResume);
+        document.getElementById("retry-resume-btn")?.addEventListener("click", () => triggerGenerateResume({ skipConfirm: true }));
       }
       EM_COMMON.toast("Erreur : " + err.message, 5000);
     } finally {
-      btn.disabled = false; btn.textContent = "🤖 Générer / régénérer avec l'IA";
+      btn.disabled = false;
+      syncResumeBtnState();
     }
   };
 
-  document.getElementById("gen-resume-btn").addEventListener("click", triggerGenerateResume);
+  document.getElementById("gen-resume-btn").addEventListener("click", () => triggerGenerateResume());
   const destroy = () => {
     window.removeEventListener("pagehide", onResumePageLeave);
     window.removeEventListener("beforeunload", onResumePageLeave);
@@ -781,7 +807,7 @@ function renderTdSlots() {
         </div>
       </div>
       <div style="margin-top:10px; display:flex; justify-content:flex-end;">
-        <button class="btn primary sm" data-correct="${i}" ${slot.submission ? "" : "disabled"}>🤖 Corriger avec l'IA</button>
+        <button class="btn ${slot.correction ? "is-ai-done" : "primary"} sm" data-correct="${i}" data-ai-state="${slot.correction ? "done" : "idle"}" ${slot.submission ? "" : "disabled"} title="${slot.correction ? `Déjà corrigé le ${EM_COMMON.escapeHtml(EM_COMMON.formatAiDate?.(slot.correction.date) || "")}` : "Corriger cette réponse de TD avec l'IA"}">${slot.correction ? "✓ Corrigé · Recorriger" : "🤖 Corriger avec l'IA"}</button>
       </div>
       ${slot.correction ? `<div class="correction-box markdown-body" data-correction-text="${i}"></div>
         <div style="font-size:11px; color:var(--muted); margin-top:4px;">Corrigé le ${new Date(slot.correction.date).toLocaleString("fr-FR")}</div>` : ""}
@@ -837,12 +863,19 @@ function renderTdSlots() {
   box.querySelectorAll("[data-correct]").forEach((b) => b.addEventListener("click", () => correctTd(Number(b.dataset.correct))));
 }
 
-async function correctTd(i) {
+async function correctTd(i, { skipConfirm = false } = {}) {
   const targetProgress = PROGRESS;
   const targetSlug = SLUG;
   const targetCourseId = COURSE_ID;
   const slot = targetProgress.tds[i];
   if (!slot?.submission) return;
+  if (!skipConfirm && slot.correction) {
+    const when = EM_COMMON.formatAiDate?.(slot.correction.date);
+    const whenTxt = when ? ` le ${when}` : "";
+    if (!EM_COMMON.confirmAiRerun?.(`Le TD ${i + 1} a déjà été corrigé${whenTxt}.\nRelancer une correction IA consommera des tokens. Continuer ?`)) {
+      return;
+    }
+  }
   const blocks = [];
   blocks.push({ type: "text", text: "Voici l'énoncé du TD (si fourni) puis la réponse de l'étudiant à corriger." });
   if (slot.statementLibraryFile) {
@@ -890,7 +923,8 @@ async function correctTd(i) {
   } catch (err) {
     EM_COMMON.toast("Erreur : " + err.message, 5000);
     if (SLUG === targetSlug && COURSE_ID === targetCourseId) {
-      btn.disabled = false; btn.textContent = "🤖 Corriger avec l'IA";
+      btn.disabled = false;
+      btn.textContent = slot.correction ? "✓ Corrigé · Recorriger" : "🤖 Corriger avec l'IA";
       if (slotCard) {
         const errHtml = `
           <div class="error-banner" data-td-error="${i}" style="margin-top:10px;">
@@ -899,7 +933,7 @@ async function correctTd(i) {
           </div>
         `;
         slotCard.insertAdjacentHTML("beforeend", errHtml);
-        slotCard.querySelector(`[data-retry-td="${i}"]`)?.addEventListener("click", () => correctTd(i));
+        slotCard.querySelector(`[data-retry-td="${i}"]`)?.addEventListener("click", () => correctTd(i, { skipConfirm: true }));
       }
     }
   }
@@ -1144,20 +1178,49 @@ async function renderAttemptsList() {
 }
 
 function initTestTab() {
+  let latestSavedTest = null;
+  const syncTestBtnState = () => {
+    const btn = document.getElementById("gen-test-btn");
+    if (!btn || btn.disabled) return;
+    const hasTest = Boolean(latestSavedTest && Array.isArray(latestSavedTest.questions) && latestSavedTest.questions.length);
+    const when = EM_COMMON.formatAiDate?.(latestSavedTest?.createdAt || latestSavedTest?.date) || "";
+    EM_COMMON.setAiActionButtonState?.(btn, {
+      state: hasTest ? "done" : "idle",
+      label: hasTest ? "✓ Test généré · Régénérer" : "🤖 Générer un nouveau test",
+      stateNote: hasTest
+        ? (when ? `Dernier test généré le ${when}` : "Un test existe déjà pour ce cours")
+        : "",
+    });
+  };
+
   const reloadForCourse = async (seq = NAVIGATION_SEQ) => {
+    latestSavedTest = null;
     const box = document.getElementById("quiz-box");
     if (box) box.innerHTML = "";
+    syncTestBtnState();
     await renderAttemptsList();
     if (seq !== NAVIGATION_SEQ) return;
     const t = await EM_DB.getLatestTest(SLUG, COURSE_ID);
     if (seq !== NAVIGATION_SEQ) return;
-    if (t && t.questions && t.questions.length) renderQuiz({ questions: t.questions });
+    if (t && t.questions && t.questions.length) {
+      latestSavedTest = t;
+      renderQuiz({ questions: t.questions });
+    }
+    syncTestBtnState();
   };
   reloadForCourse(NAVIGATION_SEQ);
 
-  const triggerGenerateTest = async () => {
+  const triggerGenerateTest = async ({ skipConfirm = false } = {}) => {
     const btn = document.getElementById("gen-test-btn");
-    if (btn.disabled) return;
+    if (!btn || btn.disabled) return;
+    const hasTest = Boolean(latestSavedTest && Array.isArray(latestSavedTest.questions) && latestSavedTest.questions.length);
+    if (!skipConfirm && hasTest) {
+      const when = EM_COMMON.formatAiDate?.(latestSavedTest?.createdAt || latestSavedTest?.date);
+      const whenTxt = when ? ` (le ${when})` : "";
+      if (!EM_COMMON.confirmAiRerun?.(`Un test existe déjà pour ce cours${whenTxt}.\nGénérer un nouveau test consommera des tokens IA et remplacera le test affiché. Continuer ?`)) {
+        return;
+      }
+    }
     btn.disabled = true; btn.textContent = "Génération...";
     const activeSubmit = document.getElementById("submit-quiz-btn");
     const retryBtn = document.getElementById("retry-saved-quiz-btn");
@@ -1188,8 +1251,11 @@ function initTestTab() {
         task: "heavy",
         onRepair: () => { btn.textContent = "Correction du format…"; },
       });
-      await EM_DB.saveTest(targetSlug, targetCourseId, quiz.questions);
-      if (SLUG === targetSlug && COURSE_ID === targetCourseId) renderQuiz(quiz);
+      const saved = await EM_DB.saveTest(targetSlug, targetCourseId, quiz.questions);
+      if (SLUG === targetSlug && COURSE_ID === targetCourseId) {
+        latestSavedTest = saved || { questions: quiz.questions, createdAt: new Date().toISOString() };
+        renderQuiz(quiz);
+      }
       EM_COMMON.toast("Test généré ✅");
     } catch (err) {
       EM_COMMON.toast("Erreur : " + err.message, 5000);
@@ -1202,17 +1268,18 @@ function initTestTab() {
               <button class="retry-action-btn" id="retry-quiz-btn">🔄 Réessayer la génération</button>
             </div>
           `);
-          document.getElementById("retry-quiz-btn")?.addEventListener("click", triggerGenerateTest);
+          document.getElementById("retry-quiz-btn")?.addEventListener("click", () => triggerGenerateTest({ skipConfirm: true }));
         }
       }
     } finally {
-      btn.disabled = false; btn.textContent = "🤖 Générer un nouveau test";
+      btn.disabled = false;
+      syncTestBtnState();
       if (activeSubmit?.isConnected) activeSubmit.disabled = false;
       if (retryBtn?.isConnected) retryBtn.disabled = false;
     }
   };
 
-  document.getElementById("gen-test-btn").addEventListener("click", triggerGenerateTest);
+  document.getElementById("gen-test-btn").addEventListener("click", () => triggerGenerateTest());
   return { reloadForCourse };
 }
 
@@ -1375,7 +1442,11 @@ function initAiModelTooltips() {
     if (!btn.dataset.baseTitle) btn.dataset.baseTitle = base;
     try {
       const info = await EM_AI.describeActiveModel(task);
-      btn.title = `${base}\nModèle actif : ${info.label}`;
+      btn.dataset.aiModelLabel = info.label;
+      const parts = [base];
+      if (btn.dataset.aiStateNote) parts.push(btn.dataset.aiStateNote);
+      parts.push(`Modèle actif : ${info.label}`);
+      btn.title = parts.join("\n");
     } catch (_) {
       btn.title = base;
     }

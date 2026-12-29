@@ -30,8 +30,37 @@ const GROQ_ASR_FALLBACK_CHAIN = [
 ];
 const GROQ_PROXY_URL = "/api/groq";
 const GROQ_AUDIO_PROXY_URL = "/api/groq/audio";
+const GROQ_DIRECT_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions";
+const GROQ_DIRECT_AUDIO_URL = "https://api.groq.com/openai/v1/audio/transcriptions";
 const GROQ_CHAT_TIMEOUT_MS = 90000;
 const GROQ_AUDIO_TIMEOUT_MS = 60000;
+
+function isGroqCloudMode() {
+  return Boolean(typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.());
+}
+
+function groqExtensionForMime(mimeType) {
+  const m = normalizeGroqAudioMime(mimeType);
+  if (m.includes("webm")) return "webm";
+  if (m.includes("ogg")) return "ogg";
+  if (m.includes("mp4") || m.includes("m4a")) return "m4a";
+  if (m.includes("mpeg") || m.includes("mp3")) return "mp3";
+  if (m.includes("flac")) return "flac";
+  return "wav";
+}
+
+function decodeBase64ToUint8(base64) {
+  if (typeof atob === "function") {
+    const bin = atob(base64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return bytes;
+  }
+  if (typeof Buffer !== "undefined") {
+    return new Uint8Array(Buffer.from(base64, "base64"));
+  }
+  throw new Error("Décodage audio base64 indisponible.");
+}
 
 function normalizeGroqAudioMime(mimeType) {
   const clean = String(mimeType || "audio/wav").split(";")[0].trim().toLowerCase();
@@ -143,8 +172,9 @@ function blockToGroqPart(block) {
 }
 
 async function requestGroqChatOnce(apiKey, model, outMessages, maxTokens) {
+  const endpoint = isGroqCloudMode() ? GROQ_DIRECT_CHAT_URL : GROQ_PROXY_URL;
   const res = await fetchGroqWithTimeout(
-    GROQ_PROXY_URL,
+    endpoint,
     {
       method: "POST",
       headers: { "content-type": "application/json", "authorization": `Bearer ${apiKey}` },
@@ -214,18 +244,40 @@ async function callGroq({ system, messages, maxTokens = 2048 }) {
 
 async function requestGroqAudioOnce(apiKey, model, base64, language, prompt, mimeType = "audio/wav") {
   const cleanMime = normalizeGroqAudioMime(mimeType);
-  const res = await fetchGroqWithTimeout(
-    GROQ_AUDIO_PROXY_URL,
-    {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "authorization": `Bearer ${apiKey}`,
+  let res;
+  if (isGroqCloudMode() && typeof FormData === "function" && typeof Blob === "function") {
+    const bytes = decodeBase64ToUint8(base64);
+    const ext = groqExtensionForMime(cleanMime);
+    const form = new FormData();
+    form.append("file", new Blob([bytes], { type: cleanMime }), `dictation.${ext}`);
+    form.append("model", model);
+    if (language) {
+      form.append("language", String(language).split("-")[0].toLowerCase());
+    }
+    if (prompt) form.append("prompt", prompt);
+    res = await fetchGroqWithTimeout(
+      GROQ_DIRECT_AUDIO_URL,
+      {
+        method: "POST",
+        headers: { "authorization": `Bearer ${apiKey}` },
+        body: form,
       },
-      body: JSON.stringify({ audioBase64: base64, mimeType: cleanMime, model, language, prompt }),
-    },
-    GROQ_AUDIO_TIMEOUT_MS,
-  );
+      GROQ_AUDIO_TIMEOUT_MS,
+    );
+  } else {
+    res = await fetchGroqWithTimeout(
+      GROQ_AUDIO_PROXY_URL,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "authorization": `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({ audioBase64: base64, mimeType: cleanMime, model, language, prompt }),
+      },
+      GROQ_AUDIO_TIMEOUT_MS,
+    );
+  }
 
   if (!res.ok) {
     throw await buildGroqHttpError(res);

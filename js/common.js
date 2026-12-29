@@ -1428,6 +1428,56 @@ function toast(message, ms = 3000) {
   setTimeout(() => el.remove(), ms);
 }
 
+// Empreinte déterministe légère (FNV-1a 32 bits) pour détecter si un texte a déjà
+// été traité par l'IA (mise en forme, évaluation orale, dictée) sans stocker le contenu.
+function hashAiText(text) {
+  const s = String(text ?? "").replace(/\r\n/g, "\n").trim();
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16).padStart(8, "0") + `:${s.length}`;
+}
+
+function formatAiDate(iso) {
+  if (!iso) return "";
+  try {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    return d.toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  } catch (_) {
+    return "";
+  }
+}
+
+function setAiActionButtonState(btn, { state = "idle", label = "", stateNote = "" } = {}) {
+  if (!btn) return;
+  const normalized = state === "done" || state === "modified" ? state : "idle";
+  btn.dataset.aiState = normalized;
+  btn.classList?.toggle?.("is-ai-done", normalized === "done");
+  btn.classList?.toggle?.("is-ai-modified", normalized === "modified");
+  if (label) btn.textContent = label;
+  if (stateNote !== undefined) {
+    btn.dataset.aiStateNote = String(stateNote || "");
+  }
+  const base = btn.dataset.baseTitle || "";
+  if (base) {
+    const parts = [base];
+    if (btn.dataset.aiStateNote) parts.push(btn.dataset.aiStateNote);
+    if (btn.dataset.aiModelLabel) parts.push(`Modèle actif : ${btn.dataset.aiModelLabel}`);
+    btn.title = parts.join("\n");
+  }
+}
+
+function confirmAiRerun(message) {
+  const fn = typeof window !== "undefined" && typeof window.confirm === "function"
+    ? window.confirm
+    : (typeof confirm === "function" ? confirm : null);
+  if (!fn) return true;
+  return Boolean(fn(message));
+}
+
 // Demande au serveur de rescanner le dossier du semestre actif (POST /api/importer),
 // puis applique toujours la bibliothèque fraîche.
 async function importLibraryFiles(btn) {
@@ -2825,6 +2875,7 @@ window.EM_COMMON = {
   renderSidebar, ensureSidebar, bindServerStatusControl, isPlainPrimaryClick,
   openNewSemesterModal, openProfileWizardModal, renderArchiveBanner,
   toast, fmtDate, escapeHtml, slugify, toggleTheme, renderMarkdown, sanitizeLatexForKatex, renderMath, renderAiText,
+  hashAiText, formatAiDate, setAiActionButtonState, confirmAiRerun,
   LATEX_INSTRUCTION, READER_FORMAT_INSTRUCTION, DIAGRAM_INSTRUCTION, DIAGRAM_FORMAT_INSTRUCTION, firstUnusedColor,
   activateTab, initTabs,
   formatBytes, matchesFileAccept, assignFilesToInput, bindDropTarget, initFileDropzone,

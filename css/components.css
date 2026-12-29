@@ -64,6 +64,112 @@
 
 .btn.ghost { background: transparent; border-color: transparent; }
 
+/* État visuel des boutons d'action IA déjà exécutés (anti double-consommation de tokens). */
+.btn.is-ai-done {
+  border-color: var(--success);
+  color: var(--success);
+  background: color-mix(in srgb, var(--success) 10%, var(--surface));
+}
+.btn.is-ai-done:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--success) 18%, var(--surface));
+}
+.btn.primary.is-ai-done {
+  background: color-mix(in srgb, var(--success) 20%, var(--primary));
+  color: #fff;
+}
+.btn.primary.is-ai-done:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--success) 30%, var(--primary));
+}
+.btn.is-ai-modified {
+  border-color: var(--warning, #d97706);
+  color: var(--warning, #d97706);
+  background: color-mix(in srgb, var(--warning, #d97706) 10%, var(--surface));
+}
+.btn.is-ai-modified:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--warning, #d97706) 18%, var(--surface));
+}
+
+/* ---------- Gestion des fournisseurs IA (Réglages) ---------- */
+
+.ai-providers-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.ai-provider-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 10px);
+  background: var(--surface-2, var(--surface));
+  flex-wrap: wrap;
+  transition: border-color .15s ease, opacity .15s ease, background .15s ease;
+}
+
+.ai-provider-row.is-selected {
+  border-color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 8%, var(--surface));
+}
+
+.ai-provider-row.is-disabled {
+  opacity: .68;
+  background: var(--surface);
+}
+
+.ai-provider-main {
+  min-width: 180px;
+  flex: 1;
+}
+
+.ai-provider-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.ai-provider-caps {
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.ai-provider-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  background: var(--surface);
+}
+
+.ai-provider-badge.is-primary {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 12%, var(--surface));
+}
+
+.ai-provider-badge.is-enabled {
+  border-color: var(--success);
+  color: var(--success);
+  background: color-mix(in srgb, var(--success) 10%, var(--surface));
+}
+
+.ai-provider-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
 .btn.sm { padding: 6px 11px; font-size: 12.5px; }
 .btn.sm.primary, .btn.sm.success {
   padding-right: 16px;

@@ -39,23 +39,24 @@
       <form id="settings-form" autocomplete="off" novalidate onsubmit="return false;">
       <h3 style="font-size:14px;">Réglages</h3>
       <div class="field" style="margin-top:12px;">
-        <label class="field-label">Fournisseur IA</label>
-        <select id="s-provider">
-          <option value="claude">Claude (Anthropic)</option>
+        <label class="field-label">Fournisseurs IA (plusieurs activables pour la bascule, un seul principal sélectionné)</label>
+        <div id="ai-providers-list" class="ai-providers-list" role="group" aria-label="Gestion des fournisseurs IA"></div>
+        <select id="s-provider" hidden aria-hidden="true">
           <option value="gemini">Gemini (Google)</option>
-          <option value="mistral">Mistral</option>
-          <option value="nvidia">NVIDIA NIM</option>
           <option value="groq">Groq (GPT-OSS / Qwen / Whisper)</option>
+          <option value="nvidia">NVIDIA NIM</option>
+          <option value="mistral">Mistral</option>
+          <option value="claude">Claude (Anthropic)</option>
           <option value="local">Local (Ollama / LM Studio — hors ligne)</option>
         </select>
       </div>
       <div class="field" style="margin-top:8px;">
         <label class="ctx-check">
           <input type="checkbox" id="s-ai-auto-fallback" />
-          <span>Bascule automatique inter-IA (chaîne de secours globale texte &amp; audio en cas de quota 429 / 503)</span>
+          <span>Bascule automatique inter-IA (uniquement parmi les fournisseurs <strong>activés</strong> avec clé API en cas de 429 / 503)</span>
         </label>
         <p style="font-size:11.5px; color:var(--muted); margin-top:4px; line-height:1.45;">
-          🔄 <strong>Chaîne globale :</strong> Texte : Gemini → Groq → NVIDIA → Mistral → Claude (PDF : Gemini → Mistral → Claude en priorité) · Audio : Groq Whisper (2 h/j) → Gemini Audio → NVIDIA NIM. Seuls les fournisseurs avec clé configurée sont tentés.
+          🔄 <strong>Ordre global :</strong> Texte : Gemini → Groq → NVIDIA → Mistral → Claude → Local (PDF : Gemini → Mistral → Claude en priorité) · Audio : Groq Whisper → Gemini Audio → NVIDIA NIM → Local. Seuls les fournisseurs activés ci-dessus sont utilisés.
         </p>
       </div>
 
@@ -91,14 +92,13 @@
           <input type="text" id="s-gemini-model" list="gemini-model-options" placeholder="gemini-flash-lite-latest" />
           <datalist id="gemini-model-options">
             <option value="gemini-flash-lite-latest">gemini-flash-lite-latest (recommandé — ultra-rapide &amp; faible demande)</option>
+            <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite (le plus rapide — ~0,3 s, 500 req/j)</option>
             <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (ultra-rapide, 500 req/j)</option>
-            <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite (léger &amp; stable, 500 req/j)</option>
-            <option value="gemini-2.5-flash">gemini-2.5-flash (Google Search Grounding — 1.5K/j)</option>
-            <option value="gemini-flash-latest">gemini-flash-latest (standard équilibré)</option>
+            <option value="gemini-3-flash-preview">gemini-3-flash-preview (rapide &amp; polyvalent — ~1 s)</option>
+            <option value="gemini-3.5-flash">gemini-3.5-flash (équilibré &amp; raisonnement)</option>
             <option value="gemini-3.7-flash">gemini-3.7-flash (récent &amp; multimodal)</option>
             <option value="gemini-3.6-flash">gemini-3.6-flash (raisonnement étendu, 20 req/j)</option>
             <option value="gemini-4-hydrogen">gemini-4-hydrogen (raisonnement avancé, 20 req/j)</option>
-            <option value="gemini-pro-latest">gemini-pro-latest (raisonnement maximal)</option>
           </datalist>
           <p style="font-size:11.5px; color:var(--muted); margin-top:4px;">
             💡 <strong>Conseil rapidité :</strong> Privilégie les modèles <code>flash-lite</code> (ex: <code>gemini-flash-lite-latest</code> ou <code>gemini-3.5-flash-lite</code>). Ils répondent en moins de 2 secondes et évitent les saturations <em>503 High Demand</em>.
@@ -113,7 +113,6 @@
             <option value="gemini-transcribe-1">gemini-transcribe-1 (modèle dédié transcription audio → texte)</option>
             <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite (léger &amp; multimodal)</option>
             <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (ultra-rapide)</option>
-            <option value="gemini-2.5-flash">gemini-2.5-flash (compatible Search Grounding)</option>
           </datalist>
         </div>
         <div class="field">
@@ -161,15 +160,14 @@
           <label class="field-label">Modèle</label>
           <input type="text" id="s-mistral-model" list="mistral-model-options" placeholder="mistral-large-latest" />
           <datalist id="mistral-model-options">
-            <option value="mistral-large-latest">mistral-large-latest (texte, recommandé)</option>
-            <option value="pixtral-large-latest">pixtral-large-latest (vision — nécessaire pour lire images/PDF)</option>
-            <option value="mistral-small-latest">mistral-small-latest (économique)</option>
+            <option value="mistral-large-latest">mistral-large-latest (texte, abonnement requis)</option>
+            <option value="mistral-medium-latest">mistral-medium-latest (intermédiaire, abonnement requis)</option>
+            <option value="mistral-small-latest">mistral-small-latest (économique, abonnement requis)</option>
           </datalist>
         </div>
       </div>
       <p style="font-size:12px; color:var(--muted); line-height:1.5; margin-top:10px;" data-provider-fields="mistral">
-        ⚠️ Avec Mistral, choisis un modèle "pixtral" si tu veux que la correction de TD (photos/PDF) et la lecture
-        des pièces jointes fonctionnent — un modèle texte seul (mistral-large-latest) ne sait pas lire les images.
+        ⚠️ Mistral nécessite un abonnement actif sur La Plateforme (désactivé par défaut).
       </p>
 
       <div class="grid cols-2" style="margin-top:14px;" data-provider-fields="nvidia">
@@ -182,19 +180,13 @@
         </div>
         <div class="field">
           <label class="field-label">Modèle</label>
-          <input type="text" id="s-nvidia-model" list="nvidia-model-options" placeholder="nvidia/nemotron-3-super-120b-a12b" />
+          <input type="text" id="s-nvidia-model" list="nvidia-model-options" placeholder="nvidia/nemotron-3.5-super-vl-120b-a12b" />
           <datalist id="nvidia-model-options">
-            <option value="nvidia/nemotron-3-super-120b-a12b">nvidia/nemotron-3-super-120b-a12b (texte, recommandé)</option>
-            <option value="nvidia/nemotron-3-nano-omni-30b-a3b-reasoning">nvidia/nemotron-3-nano-omni-30b-a3b-reasoning</option>
-            <option value="nvidia/nemotron-3.5-super-vl-120b-a12b">nvidia/nemotron-3.5-super-vl-120b-a12b (vision — lit les images)</option>
-            <option value="meta/llama-4-maverick-17b-128e-instruct">meta/llama-4-maverick-17b-128e-instruct (Meta Llama 4 — vision &amp; texte)</option>
-            <option value="meta/llama-4-scout-17b-16e-instruct">meta/llama-4-scout-17b-16e-instruct (Meta Llama 4 rapide — vision &amp; texte)</option>
-            <option value="meta/llama-3.3-70b-instruct">meta/llama-3.3-70b-instruct</option>
-            <option value="meta/llama-3.2-90b-vision-instruct">meta/llama-3.2-90b-vision-instruct (vision — lit les images)</option>
-            <option value="meta/llama-3.1-405b-instruct">meta/llama-3.1-405b-instruct (Meta Llama 3.1 405B)</option>
-            <option value="qwen/qwen2.5-coder-32b-instruct">qwen/qwen2.5-coder-32b-instruct</option>
-            <option value="moonshotai/kimi-k3">moonshotai/kimi-k3</option>
-            <option value="mistralai/mistral-large-2-instruct">mistralai/mistral-large-2-instruct</option>
+            <option value="nvidia/nemotron-3.5-super-vl-120b-a12b">nvidia/nemotron-3.5-super-vl-120b-a12b (recommandé — vision, texte &amp; raisonnement)</option>
+            <option value="poolside/laguna-xs-2.1">poolside/laguna-xs-2.1 (rapide &amp; réponse directe)</option>
+            <option value="nvidia/nemotron-3.5-lightning-30b-a3b">nvidia/nemotron-3.5-lightning-30b-a3b (rapide &amp; raisonnement)</option>
+            <option value="nvidia/nemotron-3-nano-omni-30b-a3b-reasoning">nvidia/nemotron-3-nano-omni-30b-a3b-reasoning (omni &amp; raisonnement)</option>
+            <option value="thinkingmachines/inkling-2-mini">thinkingmachines/inkling-2-mini (compact &amp; raisonnement)</option>
           </datalist>
         </div>
       </div>
@@ -211,7 +203,7 @@
         </p>
       </div>
       <p style="font-size:12px; color:var(--muted); line-height:1.5; margin-top:10px;" data-provider-fields="nvidia">
-        ⚠️ NVIDIA NIM passe par le serveur local : lance le site avec <code>python outils/serveur.py</code>.
+        ⚠️ En local, NVIDIA NIM passe par <code>outils/serveur.py</code>. Sur le cloud Vercel, le texte passe par le relais sécurisé <code>/api/nvidia</code> (l’audio Riva gRPC reste local uniquement).
         Les photos de TD exigent un modèle « vision » ; les PDF ne sont pas lus.
       </p>
 
@@ -243,7 +235,7 @@
         </datalist>
       </div>
       <p style="font-size:12px; color:var(--muted); line-height:1.5; margin-top:10px;" data-provider-fields="groq">
-        ⚠️ Groq (<code>api.groq.com</code>) passe par le serveur local : lance le site avec <code>python outils/serveur.py</code>.
+        💡 En local, Groq passe par <code>outils/serveur.py</code>. Sur le cloud Vercel, le navigateur appelle directement <code>api.groq.com</code> (chat, Whisper &amp; TTS).
         Utilise <code>qwen/qwen3.8-27b</code> pour les photos de TD ; les PDF ne sont pas pris en charge.
       </p>
 

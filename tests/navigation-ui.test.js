@@ -1102,6 +1102,77 @@ async function run() {
     assert.equal(changeEvents, 2);
   }
 
+  // Protection anti double-consommation IA : hash, états visuels de boutons et confirmation avant relance
+  {
+    const aiCtx = createContext();
+    let lastConfirmMsg = null;
+    let nextConfirmResult = false;
+    aiCtx.window.confirm = (msg) => { lastConfirmMsg = msg; return nextConfirmResult; };
+    aiCtx.confirm = aiCtx.window.confirm;
+    loadScript(aiCtx, 'js/common.js');
+
+    const h1 = aiCtx.EM_COMMON.hashAiText('Bonjour\r\nle monde  ');
+    const h2 = aiCtx.EM_COMMON.hashAiText('Bonjour\nle monde');
+    const h3 = aiCtx.EM_COMMON.hashAiText('Autre texte');
+    assert.equal(h1, h2);
+    assert.notEqual(h1, h3);
+
+    const makeBtn = () => {
+      const classes = new Set();
+      return {
+        textContent: '',
+        title: '',
+        dataset: { baseTitle: 'Action IA', aiModelLabel: 'Gemini · flash-lite' },
+        classList: {
+          toggle(name, on) {
+            if (on) classes.add(name);
+            else classes.delete(name);
+          },
+          contains(name) { return classes.has(name); },
+        },
+      };
+    };
+
+    const btn = makeBtn();
+    aiCtx.EM_COMMON.setAiActionButtonState(btn, { state: 'done', label: '✓ Fait · Refaire', stateNote: 'Déjà fait le 29/12' });
+    assert.equal(btn.dataset.aiState, 'done');
+    assert.equal(btn.textContent, '✓ Fait · Refaire');
+    assert.equal(btn.classList.contains('is-ai-done'), true);
+    assert.equal(btn.classList.contains('is-ai-modified'), false);
+    assert.match(btn.title, /Déjà fait le 29\/12/);
+    assert.match(btn.title, /Modèle actif : Gemini · flash-lite/);
+
+    aiCtx.EM_COMMON.setAiActionButtonState(btn, { state: 'modified', label: '↻ Refaire', stateNote: 'Modifié depuis' });
+    assert.equal(btn.dataset.aiState, 'modified');
+    assert.equal(btn.classList.contains('is-ai-done'), false);
+    assert.equal(btn.classList.contains('is-ai-modified'), true);
+
+    aiCtx.EM_COMMON.setAiActionButtonState(btn, { state: 'idle', label: '✨ Lancer', stateNote: '' });
+    assert.equal(btn.dataset.aiState, 'idle');
+    assert.equal(btn.classList.contains('is-ai-done'), false);
+    assert.equal(btn.classList.contains('is-ai-modified'), false);
+
+    nextConfirmResult = false;
+    assert.equal(aiCtx.EM_COMMON.confirmAiRerun('Relancer ?'), false);
+    assert.equal(lastConfirmMsg, 'Relancer ?');
+    nextConfirmResult = true;
+    assert.equal(aiCtx.EM_COMMON.confirmAiRerun('Relancer ?'), true);
+
+    // Vérifie que tous les déclencheurs de mise en forme / génération IA passent bien par confirmAiRerun
+    for (const file of [
+      'js/cours-notes.js',
+      'js/cours-dictation.js',
+      'js/app-cours.js',
+      'js/cours-flashcards.js',
+      'js/cours-oral.js',
+      'js/app-planning.js',
+    ]) {
+      const src = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+      assert.match(src, /confirmAiRerun/, `${file} doit demander confirmation avant relance IA`);
+      assert.match(src, /setAiActionButtonState|is-ai-done/, `${file} doit exposer un état visuel après traitement IA`);
+    }
+  }
+
 }
 
 if (require.main === module) {

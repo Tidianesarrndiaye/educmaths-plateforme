@@ -15,7 +15,7 @@
 const GEMINI_DEFAULT_MODEL = "gemini-flash-lite-latest";
 const GEMINI_DEFAULT_AUDIO_MODEL = "gemini-3.1-flash-lite";
 const GEMINI_DEFAULT_HEAVY_MODEL = "gemini-3.6-flash";
-const GEMINI_DEFAULT_SEARCH_MODEL = "gemini-2.5-flash";
+const GEMINI_DEFAULT_SEARCH_MODEL = "gemini-3.5-flash-lite";
 const GEMINI_DEFAULT_LIVE_MODEL = "gemini-transcribe-live-1";
 const GEMINI_LIVE_FALLBACK_MODEL = "gemini-3.5-transcribe-live";
 const GEMINI_LIVE_FALLBACK_CHAIN = [
@@ -31,25 +31,23 @@ const GEMINI_AUDIO_MODELS = [
   { id: "gemini-transcribe-1", label: "gemini-transcribe-1 (dédié transcription audio → texte)" },
   { id: "gemini-3.1-flash-lite", label: "gemini-3.1-flash-lite (léger & multimodal)" },
   { id: "gemini-3.5-flash-lite", label: "gemini-3.5-flash-lite (ultra-rapide)" },
-  { id: "gemini-2.5-flash", label: "gemini-2.5-flash (compatible Search Grounding 1.5K/j)" },
 ];
 const GEMINI_FALLBACK_CHAIN = [
-  "gemini-3.5-flash-lite",
   "gemini-3.1-flash-lite",
   "gemini-flash-lite-latest",
-  "gemini-flash-latest",
+  "gemini-3.5-flash-lite",
+  "gemini-3-flash-preview",
 ];
 
 const GEMINI_AVAILABLE_MODELS = [
   { id: "gemini-flash-lite-latest", label: "gemini-flash-lite-latest (recommandé — ultra-rapide & faible demande)" },
+  { id: "gemini-3.1-flash-lite", label: "gemini-3.1-flash-lite (le plus rapide — ~0,3 s, 500 req/j)" },
   { id: "gemini-3.5-flash-lite", label: "gemini-3.5-flash-lite (ultra-rapide, 500 req/j)" },
-  { id: "gemini-3.1-flash-lite", label: "gemini-3.1-flash-lite (léger & stable, 500 req/j)" },
-  { id: "gemini-2.5-flash", label: "gemini-2.5-flash (Google Search Grounding — 1.5K/j)" },
-  { id: "gemini-flash-latest", label: "gemini-flash-latest (standard équilibré)" },
+  { id: "gemini-3-flash-preview", label: "gemini-3-flash-preview (rapide & polyvalent — ~1 s)" },
+  { id: "gemini-3.5-flash", label: "gemini-3.5-flash (équilibré & raisonnement)" },
   { id: "gemini-3.7-flash", label: "gemini-3.7-flash (récent & multimodal)" },
   { id: "gemini-3.6-flash", label: "gemini-3.6-flash (raisonnement étendu, 20 req/j)" },
   { id: "gemini-4-hydrogen", label: "gemini-4-hydrogen (raisonnement avancé, 20 req/j)" },
-  { id: "gemini-pro-latest", label: "gemini-pro-latest (raisonnement maximal)" },
 ];
 
 function geminiFriendlyMessage(status, detail) {
@@ -88,9 +86,14 @@ async function geminiApiKey() {
 }
 async function geminiModel() {
   const stored = await EM_DB.getSetting("gemini_model", "");
-  // Si l'utilisateur avait l'ancien modèle par défaut (3.6-flash ou 2.0-flash), bascule
-  // automatiquement sur gemini-flash-lite-latest pour garantir réactivité et disponibilité.
-  if (!stored || stored === "gemini-3.6-flash" || stored === "gemini-2.0-flash") {
+  // Migre automatiquement les anciens modèles par défaut ou retirés (404 / EOL)
+  if (
+    !stored ||
+    stored === "gemini-3.6-flash" ||
+    stored === "gemini-2.0-flash" ||
+    stored === "gemini-2.5-flash" ||
+    stored === "gemini-2.5-flash-lite"
+  ) {
     return GEMINI_DEFAULT_MODEL;
   }
   return stored;

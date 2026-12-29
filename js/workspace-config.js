@@ -628,6 +628,7 @@
   }
 
   async function initServerSemesterDir(libraryDir, folders = []) {
+    if (typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.()) return { ok: true, cloud: true };
     if (typeof fetch !== "function") return { ok: false, skipped: true };
     if (typeof location !== "undefined" && location.protocol && !/^https?:$/.test(location.protocol)) {
       return { ok: false, skipped: true };
@@ -646,6 +647,7 @@
   }
 
   async function fetchServerLibraryForSemester(semester) {
+    if (typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.()) return null;
     if (typeof fetch !== "function") return null;
     if (typeof location !== "undefined" && location.protocol && !/^https?:$/.test(location.protocol)) {
       return null;
