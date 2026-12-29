@@ -430,7 +430,7 @@ async function run() {
     assert.match(appAsstSrc, /clear-chat-btn/);
   }
 
-  // Quota Gemini embeddings : HTTP 429 "exceeded your current quota" marque la journée épuisée
+  // Quota Gemini embeddings : remboursement sur 429/503, distinction RPM/TPM vs PerDay, et cache requête
   {
     const memStorage = new Map();
     const fakeLocalStorage = {
@@ -438,25 +438,39 @@ async function run() {
       setItem: (k, v) => memStorage.set(k, String(v)),
       removeItem: (k) => memStorage.delete(k),
     };
+    let nextResp = {
+      ok: false,
+      status: 429,
+      text: async () => '{"error":{"code":429,"message":"You exceeded your current quota, please check your plan and billing details."}}',
+    };
     const ragCtx = loadScript('js/rag-client.js', {
       localStorage: fakeLocalStorage,
-      fetch: async () => ({
-        ok: false,
-        status: 429,
-        text: async () => '{"error":{"code":429,"message":"You exceeded your current quota, please check your plan and billing details."}}',
-      }),
+      fetch: async () => nextResp,
     }).window.EM_RAG;
     ragCtx.resetGeminiEmbedQuotaForTests();
+
+    // 429 générique (TPM/RPM) -> remboursé, NON bloqué pour toute la journée
     let caught = null;
-    try {
-      await ragCtx.embedGeminiDocuments(['extrait test'], 'fake-key', { waitForMinute: false });
-    } catch (err) {
-      caught = err;
-    }
+    try { await ragCtx.embedGeminiDocuments(['extrait 1'], 'fake-key', { waitForMinute: false }); } catch (err) { caught = err; }
+    assert.equal(caught?.code, 'GEMINI_RATE_LIMIT');
+    assert.equal(ragCtx.getGeminiEmbedQuotaStatus().used, 0);
+    assert.equal(ragCtx.getGeminiEmbedQuotaStatus().exhausted, false);
+
+    // 503 -> remboursé, classé transitoire, NON bloqué
+    nextResp = { ok: false, status: 503, text: async () => 'Service unavailable' };
+    caught = null;
+    try { await ragCtx.embedGeminiDocuments(['extrait 2'], 'fake-key', { waitForMinute: false }); } catch (err) { caught = err; }
+    assert.equal(caught?.code, 'GEMINI_TRANSIENT_ERROR');
+    assert.equal(ragCtx.getGeminiEmbedQuotaStatus().used, 0);
+    assert.equal(ragCtx.getGeminiEmbedQuotaStatus().exhausted, false);
+
+    // 429 explicitement journalier (PerDay) -> marque la journée épuisée
+    nextResp = { ok: false, status: 429, text: async () => 'Quota exceeded for metric: GenerateRequestsPerDayPerProjectPerModel' };
+    caught = null;
+    try { await ragCtx.embedGeminiDocuments(['extrait 3'], 'fake-key', { waitForMinute: false }); } catch (err) { caught = err; }
     assert.equal(caught?.code, 'GEMINI_DAILY_QUOTA');
-    const st = ragCtx.getGeminiEmbedQuotaStatus();
-    assert.equal(st.exhausted, true);
-    assert.equal(st.dailyRemaining, 0);
+    assert.equal(ragCtx.getGeminiEmbedQuotaStatus().exhausted, true);
+    assert.equal(ragCtx.getGeminiEmbedQuotaStatus().dailyRemaining, 0);
 
     // Contrats UI barres & toggle auto-vectorisation cloud
     const reglagesHtml = fs.readFileSync('reglages.html', 'utf8');
@@ -464,6 +478,8 @@ async function run() {
     assert.match(reglagesHtml, /id="rag-auto-embed-toggle"/);
     const cloudFilesSrc = fs.readFileSync('js/cloud-files.js', 'utf8');
     assert.match(cloudFilesSrc, /scheduleAutoCloudEmbeddings/);
+    assert.match(cloudFilesSrc, /acquireEmbedLock/);
+    assert.match(cloudFilesSrc, /upsertRagEmbeddings/);
     assert.match(cloudFilesSrc, /em:rag-embed-progress/);
   }
 
