@@ -769,6 +769,15 @@ async function run() {
     const uiSrc = fs.readFileSync('js/cours-dictation.js', 'utf8');
     assert.match(uiSrc, /findMatchRanges\(editField\.value, searchQuery\)/);
     assert.match(uiSrc, /e\.key === "Tab" && searchQuery/);
+    // Anti-TDZ : lastFormattedTranscriptHash, isFormattingTranscript et exportSelectionOrAll
+    // doivent être déclarés AVANT le premier appel à renderTranscriptSegments().
+    const idxHash = uiSrc.indexOf('let lastFormattedTranscriptHash');
+    const idxFlag = uiSrc.indexOf('let isFormattingTranscript');
+    const idxExport = uiSrc.indexOf('const exportSelectionOrAll');
+    const idxRender = uiSrc.indexOf('const renderTranscriptSegments');
+    assert.ok(idxHash > -1 && idxHash < idxRender, 'lastFormattedTranscriptHash doit précéder renderTranscriptSegments');
+    assert.ok(idxFlag > -1 && idxFlag < idxRender, 'isFormattingTranscript doit précéder renderTranscriptSegments');
+    assert.ok(idxExport > -1 && idxExport < idxRender, 'exportSelectionOrAll doit précéder renderTranscriptSegments');
   }
 
 
