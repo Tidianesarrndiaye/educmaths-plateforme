@@ -266,6 +266,12 @@ assert.equal(dateCtx.EM_DATE.daysUntil('2026-09-02'), expected);
   const ph = diag.buildPlaceholderHtml('mermaid', 'flowchart TD\n  A-->B');
   assert.match(ph, /data-diagram-action="toggle-collapse"/);
   assert.ok(ph.indexOf('data-diagram-source') < ph.indexOf('data-diagram-stage'), 'source block must sit directly under header above diagram stage');
+  assert.equal(
+    diag.formatCopyText('mermaid', 'xychart-beta\n  x-axis [a, b]\n  line [1, 2]\n'),
+    '```mermaid\nxychart-beta\n  x-axis [a, b]\n  line [1, 2]\n```'
+  );
+  assert.equal(diag.formatCopyText('mermaid', ''), '');
+  assert.match(fs.readFileSync('js/diagram-renderer.js', 'utf8'), /formatCopyText\(lang,\s*figure\.getAttribute\("data-diagram-code"\)/);
 
   const commonWithDiag = loadScript('js/common.js', { EM_DIAGRAMS: diag }).window;
   const renderedDiag = commonWithDiag.EM_COMMON.renderMarkdown(
@@ -306,6 +312,48 @@ assert.equal(dateCtx.EM_DATE.daysUntil('2026-09-02'), expected);
   assert.match(commonWithDiag.EM_COMMON.READER_FORMAT_INSTRUCTION, /```mermaid/);
   assert.match(commonWithDiag.EM_COMMON.READER_FORMAT_INSTRUCTION, /%%\{init/);
   assert.match(commonWithDiag.EM_COMMON.READER_FORMAT_INSTRUCTION, /xychart-beta/);
+  assert.match(commonWithDiag.EM_COMMON.READER_FORMAT_INSTRUCTION, /nom de couleur/i);
+  assert.match(fs.readFileSync('js/diagram-renderer.js', 'utf8'), /plotColorPalette/);
+
+  // toggleTheme() : premier clic depuis un thème système sombre -> bascule directement vers "light"
+  {
+    const makeThemeEnv = (prefersDark) => {
+      let attr = null;
+      const events = [];
+      const store = new Map();
+      const doc = {
+        documentElement: {
+          getAttribute: (k) => (k === 'data-theme' ? attr : null),
+          setAttribute: (k, v) => { if (k === 'data-theme') attr = v; },
+        },
+        getElementById() { return null; },
+        createElement() { return { style: {}, classList: { add() {}, remove() {} }, appendChild() {}, setAttribute() {}, focus() {} }; },
+        querySelectorAll() { return []; },
+        dispatchEvent: (ev) => events.push(ev),
+        body: { appendChild() {} },
+      };
+      const env = loadScript('js/common.js', {
+        document: doc,
+        CustomEvent: function CustomEvent(type, init) { this.type = type; this.detail = init?.detail; },
+        matchMedia: () => ({ matches: prefersDark }),
+        localStorage: {
+          getItem: (k) => (store.has(k) ? store.get(k) : null),
+          setItem: (k, v) => store.set(k, String(v)),
+        },
+      });
+      return { toggleTheme: env.window.EM_COMMON.toggleTheme, getAttr: () => attr, store, events };
+    };
+    const darkSys = makeThemeEnv(true);
+    darkSys.toggleTheme();
+    assert.equal(darkSys.getAttr(), 'light', 'first toggle from unset dark system theme must switch to light');
+    assert.equal(darkSys.store.get('em_theme'), 'light');
+    darkSys.toggleTheme();
+    assert.equal(darkSys.getAttr(), 'dark', 'second toggle must switch back to dark');
+
+    const lightSys = makeThemeEnv(false);
+    lightSys.toggleTheme();
+    assert.equal(lightSys.getAttr(), 'dark', 'first toggle from unset light system theme must switch to dark');
+  }
   assert.match(commonWithDiag.EM_COMMON.READER_FORMAT_INSTRUCTION, /tableaux importants/i);
   assert.match(commonWithDiag.EM_COMMON.READER_FORMAT_INSTRUCTION, /jamais systématiquement/i);
   assert.match(commonWithDiag.EM_COMMON.READER_FORMAT_INSTRUCTION, /ne confonds jamais € avec \\in/i);
@@ -332,6 +380,10 @@ assert.equal(dateCtx.EM_DATE.daysUntil('2026-09-02'), expected);
   assert.match(editorSrc, /data-cmd="diagram"/);
   assert.match(editorSrc, /insertDiagramTemplate/);
   assert.match(editorSrc, /replace\(\/\\\(\/g, "%28"\)/);
+  for (const tplId of ['class', 'sequence', 'state', 'flowchart', 'er', 'usecase', 'xychart', 'pie', 'gantt', 'mindmap', 'timeline', 'gitgraph', 'quadrant', 'radar', 'venn', 'sankey', 'block', 'treemap', 'packet']) {
+    assert.match(editorSrc, new RegExp(`id:\\s*"${tplId}"`), `DIAGRAM_TEMPLATES missing ${tplId}`);
+  }
+  assert.match(fs.readFileSync('css/pages.css', 'utf8'), /\.editor-diagram-menu\s*\{[^}]*overflow-y:\s*auto/);
 
   const itemHtmlSrc = fs.readFileSync('item.html', 'utf8');
   assert.match(itemHtmlSrc, /src="vendor\/codemirror\/codemirror\.bundle\.js"/);
