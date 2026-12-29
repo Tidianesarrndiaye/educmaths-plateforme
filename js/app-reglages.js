@@ -665,6 +665,7 @@ async function mount() {
           if (otherVecs > 0) models.push({ name: "Autre modèle", count: otherVecs });
         }
         const exhaustedToday = Boolean(quota && (quota.exhausted || quota.dailyRemaining <= 0));
+        const autoOn = Boolean(window.EM_CLOUD_FILES?.isAutoEmbedEnabled?.() ?? true);
         lastRagSnapshot = {
           docs,
           chunks,
@@ -675,7 +676,7 @@ async function mount() {
         statusEl.textContent = "";
         statusEl.style.display = "none";
         renderRagProgressBars({
-          stateLabel: exhaustedToday ? "Quota jour atteint" : stateLabel,
+          stateLabel: exhaustedToday ? "Quota jour atteint" : (autoOn ? stateLabel : "Mode manuel"),
           stateKind: exhaustedToday ? "busy" : (docs > 0 ? "ready" : "idle"),
           docs,
           chunks,
@@ -684,17 +685,21 @@ async function mount() {
           quota,
           activeModel: "gemini-embedding-001",
           note: exhaustedToday
-            ? "Quota Gemini épuisé pour aujourd’hui : la vectorisation automatique reprendra demain sans nouvel essai inutile."
+            ? "Pause quotidienne active (tu peux la lever avec « ↺ Réessayer le quota » si AI Studio affiche encore des appels disponibles)."
             : quota
-              ? "En cloud, Gemini est le modèle actif (automatique en arrière-plan). Le quota compte les appels réservés (dont erreurs 429) ; les barres comptent les extraits enregistrés."
+              ? (autoOn
+                ? "En cloud, Gemini est le modèle actif (automatique en arrière-plan). Les erreurs 429/503 sont remboursées du compteur local."
+                : "Vectorisation automatique en pause — clique sur « ✨ Vectoriser avec Gemini » pour lancer un lot manuellement.")
               : "",
         });
         if (reindexBtn) reindexBtn.disabled = false;
+        const unlockBtn = document.getElementById("rag-quota-unlock-btn");
+        if (unlockBtn) unlockBtn.style.display = exhaustedToday ? "" : "none";
         if (embedBtn) {
           embedBtn.disabled = exhaustedToday;
           embedBtn.textContent = exhaustedToday
             ? "⏳ Reprise automatique demain"
-            : (otherVecs > 0 ? "✨ Vectoriser avec Gemini (séparé)" : "✨ Calculer les embeddings Gemini manquants");
+            : (otherVecs > 0 ? "✨ Vectoriser avec Gemini (séparé)" : "✨ Vectoriser avec Gemini");
         }
         return;
       }
@@ -780,8 +785,15 @@ async function mount() {
           : "Vectorisation Gemini automatique mise en pause.",
         3000
       );
+      refreshRagStatus();
     });
   }
+  const ragQuotaUnlockBtn = document.getElementById("rag-quota-unlock-btn");
+  ragQuotaUnlockBtn?.addEventListener("click", () => {
+    window.EM_RAG?.clearGeminiDailyQuotaLock?.();
+    EM_COMMON.toast("Verrou quotidien levé — tu peux relancer la vectorisation ✅", 3500);
+    refreshRagStatus();
+  });
   let autoRunBaseGeminiCount = null;
   document.addEventListener("em:rag-embed-progress", (ev) => {
     const info = ev?.detail;
