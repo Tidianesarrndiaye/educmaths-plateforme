@@ -42,6 +42,7 @@
         rpmWindow: [],
         exhausted: false,
         exhaustedReason: "",
+        updatedAt: "",
       };
     }
     if (!Array.isArray(_quotaState.rpmWindow)) _quotaState.rpmWindow = [];
@@ -50,6 +51,7 @@
     _quotaState.used = Math.max(0, Number(_quotaState.used) || 0);
     _quotaState.exhausted = Boolean(_quotaState.exhausted);
     _quotaState.exhaustedReason = String(_quotaState.exhaustedReason || "");
+    _quotaState.updatedAt = String(_quotaState.updatedAt || "");
     return _quotaState;
   }
 
@@ -62,6 +64,7 @@
           rpmWindow: state.rpmWindow,
           exhausted: Boolean(state.exhausted),
           exhaustedReason: state.exhaustedReason || "",
+          updatedAt: state.updatedAt || new Date().toISOString(),
         }));
       }
     } catch (_) { /* ignore */ }
@@ -74,31 +77,60 @@
       const today = todayUtcKey();
       const state = loadQuotaState();
       if (saved && saved.date === today) {
-        let changed = false;
-        if ((Number(saved.used) || 0) > state.used) {
-          state.used = Number(saved.used) || 0;
-          changed = true;
+        const savedTs = Date.parse(String(saved.updatedAt || "")) || 0;
+        const localTs = Date.parse(String(state.updatedAt || "")) || 0;
+        // Si la valeur Supabase est plus récente (ex. réalignement DB / autre appareil), elle fait foi
+        if (savedTs > localTs) {
+          state.used = Math.max(0, Number(saved.used) || 0);
+          state.exhausted = Boolean(saved.exhausted);
+          state.exhaustedReason = String(saved.exhaustedReason || "");
+          state.updatedAt = String(saved.updatedAt);
+          persistQuotaState(state);
+        } else {
+          let changed = false;
+          if ((Number(saved.used) || 0) > state.used) {
+            state.used = Number(saved.used) || 0;
+            changed = true;
+          }
+          if (saved.exhausted && !state.exhausted) {
+            state.exhausted = true;
+            state.exhaustedReason = String(saved.exhaustedReason || "daily");
+            changed = true;
+          }
+          if (changed) {
+            state.updatedAt = new Date().toISOString();
+            persistQuotaState(state);
+          }
         }
-        if (saved.exhausted && !state.exhausted) {
-          state.exhausted = true;
-          state.exhaustedReason = String(saved.exhaustedReason || "daily");
-          changed = true;
-        }
-        if (changed) persistQuotaState(state);
       }
     } catch (_) { /* ignore */ }
     return getGeminiEmbedQuotaStatus();
   }
 
   function saveQuotaToSettingsAsync(state) {
+    state.updatedAt = new Date().toISOString();
+    persistQuotaState(state);
     if (typeof window === "undefined" || !window.EM_DB?.setSetting) return;
     window.EM_DB.setSetting(GEMINI_EMBED_QUOTA_SETTING_KEY, {
       date: state.date,
       used: state.used,
       exhausted: Boolean(state.exhausted),
       exhaustedReason: state.exhaustedReason || "",
-      updatedAt: new Date().toISOString(),
+      updatedAt: state.updatedAt,
     }).catch(() => {});
+  }
+
+  function clearGeminiDailyQuotaLock({ used = null, nowMs = Date.now() } = {}) {
+    const state = loadQuotaState(nowMs);
+    state.exhausted = false;
+    state.exhaustedReason = "";
+    if (used !== null && used !== undefined && Number.isFinite(Number(used))) {
+      state.used = Math.max(0, Number(used));
+    }
+    state.updatedAt = new Date(nowMs).toISOString();
+    persistQuotaState(state);
+    saveQuotaToSettingsAsync(state);
+    return getGeminiEmbedQuotaStatus(nowMs);
   }
 
   function markGeminiDailyQuotaExhausted(reason = "daily", nowMs = Date.now()) {
@@ -863,6 +895,7 @@
     refundGeminiEmbedQuota,
     classifyGeminiEmbedError,
     markGeminiDailyQuotaExhausted,
+    clearGeminiDailyQuotaLock,
     resetGeminiEmbedQuotaForTests,
     normalizeAndRoundVector,
     invalidateCloudEmbeddingStats,
