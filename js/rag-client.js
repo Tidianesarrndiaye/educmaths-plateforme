@@ -37,12 +37,16 @@
         date: today,
         used: 0,
         rpmWindow: [],
+        exhausted: false,
+        exhaustedReason: "",
       };
     }
     if (!Array.isArray(_quotaState.rpmWindow)) _quotaState.rpmWindow = [];
     const cutoff = nowMs - 60000;
     _quotaState.rpmWindow = _quotaState.rpmWindow.filter((e) => e && Number(e.ts) > cutoff && Number(e.count) > 0);
     _quotaState.used = Math.max(0, Number(_quotaState.used) || 0);
+    _quotaState.exhausted = Boolean(_quotaState.exhausted);
+    _quotaState.exhaustedReason = String(_quotaState.exhaustedReason || "");
     return _quotaState;
   }
 
@@ -53,6 +57,8 @@
           date: state.date,
           used: state.used,
           rpmWindow: state.rpmWindow,
+          exhausted: Boolean(state.exhausted),
+          exhaustedReason: state.exhaustedReason || "",
         }));
       }
     } catch (_) { /* ignore */ }
@@ -64,9 +70,18 @@
       const saved = await window.EM_DB.getSetting(GEMINI_EMBED_QUOTA_SETTING_KEY, null);
       const today = todayUtcKey();
       const state = loadQuotaState();
-      if (saved && saved.date === today && (Number(saved.used) || 0) > state.used) {
-        state.used = Number(saved.used) || 0;
-        persistQuotaState(state);
+      if (saved && saved.date === today) {
+        let changed = false;
+        if ((Number(saved.used) || 0) > state.used) {
+          state.used = Number(saved.used) || 0;
+          changed = true;
+        }
+        if (saved.exhausted && !state.exhausted) {
+          state.exhausted = true;
+          state.exhaustedReason = String(saved.exhaustedReason || "daily");
+          changed = true;
+        }
+        if (changed) persistQuotaState(state);
       }
     } catch (_) { /* ignore */ }
     return getGeminiEmbedQuotaStatus();
@@ -77,18 +92,32 @@
     window.EM_DB.setSetting(GEMINI_EMBED_QUOTA_SETTING_KEY, {
       date: state.date,
       used: state.used,
+      exhausted: Boolean(state.exhausted),
+      exhaustedReason: state.exhaustedReason || "",
       updatedAt: new Date().toISOString(),
     }).catch(() => {});
+  }
+
+  function markGeminiDailyQuotaExhausted(reason = "daily", nowMs = Date.now()) {
+    const state = loadQuotaState(nowMs);
+    state.exhausted = true;
+    state.exhaustedReason = String(reason || "daily");
+    persistQuotaState(state);
+    saveQuotaToSettingsAsync(state);
+    return getGeminiEmbedQuotaStatus(nowMs);
   }
 
   function getGeminiEmbedQuotaStatus(nowMs = Date.now()) {
     const state = loadQuotaState(nowMs);
     const minuteUsed = state.rpmWindow.reduce((sum, e) => sum + (Number(e.count) || 0), 0);
+    const dailyRemaining = state.exhausted ? 0 : Math.max(0, GEMINI_EMBED_RPD_LIMIT - state.used);
     return {
       date: state.date,
       used: state.used,
       dailyLimit: GEMINI_EMBED_RPD_LIMIT,
-      dailyRemaining: Math.max(0, GEMINI_EMBED_RPD_LIMIT - state.used),
+      dailyRemaining,
+      exhausted: Boolean(state.exhausted || state.used >= GEMINI_EMBED_RPD_LIMIT),
+      exhaustedReason: state.exhaustedReason || (state.used >= GEMINI_EMBED_RPD_LIMIT ? "daily" : ""),
       minuteUsed,
       minuteLimit: GEMINI_EMBED_RPM_LIMIT,
       minuteRemaining: Math.max(0, GEMINI_EMBED_RPM_LIMIT - minuteUsed),
@@ -241,8 +270,13 @@
         const err = new Error(`Embeddings Gemini HTTP ${res.status}${errText ? ` (${errText.slice(0, 140)})` : ""}`);
         err.status = res.status;
         err.code = res.status === 429
-          ? (/per\s*day|daily|rpd/i.test(errText) ? "GEMINI_DAILY_QUOTA" : "GEMINI_RATE_LIMIT")
+          ? (/per\s*day|daily|\brpd\b|exceeded your current quota|plan and billing|quota exceeded for metric.*day/i.test(errText)
+            ? "GEMINI_DAILY_QUOTA"
+            : "GEMINI_RATE_LIMIT")
           : "GEMINI_HTTP_ERROR";
+        if (err.code === "GEMINI_DAILY_QUOTA") {
+          markGeminiDailyQuotaExhausted("daily", nowFn());
+        }
         throw err;
       }
       const data = await res.json();
@@ -759,6 +793,7 @@
     getGeminiEmbedQuotaStatus,
     syncQuotaFromSettings,
     reserveGeminiEmbedQuota,
+    markGeminiDailyQuotaExhausted,
     resetGeminiEmbedQuotaForTests,
     normalizeAndRoundVector,
     invalidateCloudEmbeddingStats,

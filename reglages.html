@@ -503,6 +503,11 @@
         Indexation cloud dans <strong>Supabase</strong> (<code>rag_chunks</code> + vecteurs séparés par modèle dans <code>rag_embeddings</code>, comme en local) : fichiers <code>.md</code>, <code>.txt</code>, <code>.pdf</code>, <strong>notes</strong> et <strong>résumés</strong> cloud sont indexés automatiquement à chaque sauvegarde. La vectorisation Gemini respecte automatiquement les limites gratuites (<strong>100/min</strong>, <strong>1 000/jour</strong>) sans écraser les autres modèles (ex. Ollama ou futur backend Render).
       </p>
       <div id="rag-status-text" style="font-size:12px; color:var(--muted); margin-bottom:8px;">Vérification de l’index RAG…</div>
+      <div id="rag-progress-bars" class="rag-bars-wrap" hidden></div>
+      <label class="ctx-check" data-cloud-only="true" style="display:none; margin-bottom:10px; font-size:12.5px;">
+        <input type="checkbox" id="rag-auto-embed-toggle" checked />
+        <span>Vectorisation Gemini automatique en arrière-plan (pause 100/min, arrêt jusqu’au lendemain si quota jour épuisé)</span>
+      </label>
       <div class="field" data-local-only="true" style="max-width:340px; margin-bottom:8px;">
         <label class="field-label" for="rag-embed-provider">Moteur d’embeddings</label>
         <select id="rag-embed-provider">

@@ -1291,6 +1291,7 @@ async function navigateToCourse(targetCourseId, targetSlug = SLUG, { tab = "cont
 
 async function beforeLeave() {
   await CONTENT_CTRL?.flushPendingNoteSave();
+  await ORAL_CTRL?.flushPendingQueueSave?.();
   await RESUME_CTRL?.flushPendingSave();
   TRANSCRIPTION_CTRL?.onBeforeCourseLeave();
   return true;

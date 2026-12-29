@@ -550,6 +550,7 @@
       chunks,
     });
     root.EM_RAG?.invalidateCloudEmbeddingStats?.(sem);
+    scheduleAutoCloudEmbeddings({ semesterId: sem, delayMs: 1200 });
     return count;
   }
 
@@ -608,6 +609,7 @@
       chunks,
     });
     root.EM_RAG?.invalidateCloudEmbeddingStats?.(sem);
+    scheduleAutoCloudEmbeddings({ semesterId: sem, delayMs: 1200 });
     return count;
   }
 
@@ -676,6 +678,15 @@
     }
 
     while (true) {
+      if (root.EM_RAG.getGeminiEmbedQuotaStatus) {
+        const curQ = root.EM_RAG.getGeminiEmbedQuotaStatus();
+        if (curQ.dailyRemaining <= 0) {
+          stoppedByQuota = true;
+          quotaReason = "daily";
+          errorMsg = `Limite quotidienne Gemini atteinte (${curQ.used}/${curQ.dailyLimit} embeddings aujourd’hui). Reprise automatique demain.`;
+          break;
+        }
+      }
       if (maxChunks !== null && maxChunks !== undefined && computed >= Number(maxChunks)) break;
       const curQuota = root.EM_RAG.getGeminiEmbedQuotaStatus ? root.EM_RAG.getGeminiEmbedQuotaStatus() : null;
       if (curQuota && curQuota.dailyRemaining <= 0) {
@@ -786,6 +797,220 @@
     };
   }
 
+  /* ---------- Worker automatique d'embeddings Gemini en arrière-plan (Cloud) ---------- */
+  const AUTO_EMBED_SETTING_KEY = "em_rag_auto_embed_enabled";
+  let _autoEmbedTimer = null;
+  let _autoEmbedRunning = false;
+  let _autoEmbedLastEvent = null;
+  let _autoEmbedStopFlag = false;
+  let _autoEmbedConsecutiveRateLimits = 0;
+
+  function emitRagEmbedProgress(detail) {
+    _autoEmbedLastEvent = detail ? { ...detail, ts: Date.now() } : null;
+    if (typeof document === "undefined" || typeof document.dispatchEvent !== "function") return;
+    try {
+      document.dispatchEvent(new CustomEvent("em:rag-embed-progress", { detail: _autoEmbedLastEvent }));
+    } catch (_) { /* ignore */ }
+  }
+
+  function isAutoEmbedEnabled() {
+    try {
+      const raw = root.localStorage?.getItem(AUTO_EMBED_SETTING_KEY);
+      if (raw === "0" || raw === "false") return false;
+      if (raw === "1" || raw === "true") return true;
+    } catch (_) { /* ignore */ }
+    return true;
+  }
+
+  function setAutoEmbedEnabled(enabled) {
+    const val = Boolean(enabled);
+    try {
+      root.localStorage?.setItem(AUTO_EMBED_SETTING_KEY, val ? "1" : "0");
+    } catch (_) { /* ignore */ }
+    if (!val) {
+      stopAutoCloudEmbeddings();
+    } else {
+      scheduleAutoCloudEmbeddings({ delayMs: 800 });
+    }
+    return val;
+  }
+
+  function getAutoEmbedState() {
+    return {
+      enabled: isAutoEmbedEnabled(),
+      running: _autoEmbedRunning,
+      lastEvent: _autoEmbedLastEvent,
+    };
+  }
+
+  function stopAutoCloudEmbeddings() {
+    _autoEmbedStopFlag = true;
+    if (_autoEmbedTimer) {
+      clearTimeout(_autoEmbedTimer);
+      _autoEmbedTimer = null;
+    }
+    if (!_autoEmbedRunning) {
+      emitRagEmbedProgress({ running: false, phase: "idle" });
+    }
+  }
+
+  function scheduleAutoCloudEmbeddings({ semesterId = null, delayMs = 2500 } = {}) {
+    if (!isAutoEmbedEnabled()) return;
+    if (_autoEmbedRunning) return;
+    if (_autoEmbedTimer) clearTimeout(_autoEmbedTimer);
+    _autoEmbedTimer = setTimeout(() => {
+      _autoEmbedTimer = null;
+      startAutoCloudEmbeddings({ semesterId }).catch(() => {});
+    }, Math.max(200, Number(delayMs) || 2500));
+  }
+
+  async function startAutoCloudEmbeddings({ semesterId = null, force = false } = {}) {
+    if (_autoEmbedRunning) return { skipped: true, reason: "already_running" };
+    if (!force && !isAutoEmbedEnabled()) return { skipped: true, reason: "disabled" };
+    if (!(await isCloudMode()) && !root.EM_CLOUD?.isEnabled?.()) {
+      return { skipped: true, reason: "local_mode" };
+    }
+    if (!root.EM_CLOUD?.getSession?.()?.access_token) {
+      return { skipped: true, reason: "not_authenticated" };
+    }
+    let key = "";
+    try {
+      if (root.EM_GEMINI?.geminiApiKey) key = String((await root.EM_GEMINI.geminiApiKey()) || "").trim();
+    } catch (_) { /* ignore */ }
+    if (!key) return { skipped: true, reason: "no_api_key" };
+
+    const sem = semesterId || root.EM_WORKSPACE?.getActiveSemesterSync?.()?.id || "s7-2026-2027";
+    const model = root.EM_RAG?.GEMINI_EMBEDDING_MODEL || "gemini-embedding-001";
+    const quota = root.EM_RAG?.syncQuotaFromSettings
+      ? await root.EM_RAG.syncQuotaFromSettings()
+      : root.EM_RAG?.getGeminiEmbedQuotaStatus?.();
+    if (quota && (quota.exhausted || quota.dailyRemaining <= 0)) {
+      emitRagEmbedProgress({
+        running: false,
+        phase: "daily_exhausted",
+        dailyUsed: quota.used,
+        dailyLimit: quota.dailyLimit,
+        model,
+      });
+      return { skipped: true, reason: "daily_quota", quota };
+    }
+
+    const stats = root.EM_CLOUD?.getRagEmbeddingModelStats
+      ? await root.EM_CLOUD.getRagEmbeddingModelStats(sem, model).catch(() => null)
+      : null;
+    if (!stats || !(Number(stats.pendingCount) > 0)) {
+      emitRagEmbedProgress({ running: false, phase: "complete", remaining: 0, model });
+      return { skipped: true, reason: "nothing_pending" };
+    }
+
+    _autoEmbedRunning = true;
+    _autoEmbedStopFlag = false;
+    let totalComputed = 0;
+    let totalFailed = 0;
+    try {
+      while (!_autoEmbedStopFlag) {
+        const curQuota = root.EM_RAG?.getGeminiEmbedQuotaStatus?.();
+        if (curQuota && (curQuota.exhausted || curQuota.dailyRemaining <= 0)) {
+          emitRagEmbedProgress({
+            running: false,
+            phase: "daily_exhausted",
+            computed: totalComputed,
+            failed: totalFailed,
+            dailyUsed: curQuota.used,
+            dailyLimit: curQuota.dailyLimit,
+            model,
+          });
+          break;
+        }
+        const batchRes = await computeMissingCloudEmbeddings({
+          semesterId: sem,
+          apiKey: key,
+          maxChunks: 100,
+          onProgress: (info) => {
+            emitRagEmbedProgress({
+              running: true,
+              ...info,
+              computed: totalComputed + (Number(info.computed) || 0),
+              failed: totalFailed + (Number(info.failed) || 0),
+            });
+          },
+        });
+        totalComputed += Number(batchRes.computed) || 0;
+        totalFailed += Number(batchRes.failed) || 0;
+
+        if (batchRes.stoppedByQuota) {
+          if (batchRes.quotaReason === "daily") {
+            root.EM_RAG?.markGeminiDailyQuotaExhausted?.("daily");
+            emitRagEmbedProgress({
+              running: false,
+              phase: "daily_exhausted",
+              computed: totalComputed,
+              failed: totalFailed,
+              remaining: batchRes.remaining,
+              dailyUsed: batchRes.quota?.used,
+              dailyLimit: batchRes.quota?.dailyLimit,
+              error: batchRes.error,
+              model,
+            });
+            break;
+          }
+          // Erreur 429 transitoire (RPM ou TPM) : une seule pause de 65s, puis arrêt jour si elle se répète
+          _autoEmbedConsecutiveRateLimits++;
+          if (_autoEmbedConsecutiveRateLimits >= 2) {
+            root.EM_RAG?.markGeminiDailyQuotaExhausted?.("rate_limit_persistent");
+            emitRagEmbedProgress({
+              running: false,
+              phase: "daily_exhausted",
+              computed: totalComputed,
+              failed: totalFailed,
+              remaining: batchRes.remaining,
+              dailyUsed: batchRes.quota?.used,
+              dailyLimit: batchRes.quota?.dailyLimit,
+              error: "Quota Gemini temporairement saturé — reprise automatique demain.",
+              model,
+            });
+            break;
+          }
+          emitRagEmbedProgress({
+            running: true,
+            phase: "wait",
+            waitMs: 65000,
+            computed: totalComputed,
+            failed: totalFailed,
+            dailyUsed: batchRes.quota?.used,
+            dailyLimit: batchRes.quota?.dailyLimit,
+            minuteUsed: batchRes.quota?.minuteUsed,
+            minuteLimit: batchRes.quota?.minuteLimit,
+            model,
+          });
+          await new Promise((r) => setTimeout(r, 65000));
+          continue;
+        }
+
+        _autoEmbedConsecutiveRateLimits = 0;
+        if (batchRes.error || !(Number(batchRes.remaining) > 0)) {
+          emitRagEmbedProgress({
+            running: false,
+            phase: batchRes.error ? "error" : "complete",
+            computed: totalComputed,
+            failed: totalFailed,
+            remaining: batchRes.remaining,
+            dailyUsed: batchRes.quota?.used,
+            dailyLimit: batchRes.quota?.dailyLimit,
+            error: batchRes.error || "",
+            model,
+          });
+          break;
+        }
+        // Petite respiration entre séries de 100
+        await new Promise((r) => setTimeout(r, 800));
+      }
+      return { ok: true, computed: totalComputed, failed: totalFailed };
+    } finally {
+      _autoEmbedRunning = false;
+    }
+  }
+
   async function indexUploadedFileIntoRag({ semesterId, subjectSlug, courseId, relPath, file }) {
     if (!root.EM_CLOUD?.upsertRagChunks || !file) return 0;
     const ext = getFileExt(file.name);
@@ -832,6 +1057,7 @@
       chunks,
     });
     root.EM_RAG?.invalidateCloudEmbeddingStats?.(semesterId);
+    scheduleAutoCloudEmbeddings({ semesterId, delayMs: 1200 });
     return count;
   }
 
@@ -1002,6 +1228,7 @@
     }
 
     root.EM_RAG?.invalidateCloudEmbeddingStats?.(sem);
+    scheduleAutoCloudEmbeddings({ semesterId: sem, delayMs: 1200 });
     return {
       cloud: true,
       sync: { indexed, skipped, failed, notesIndexed, resumesIndexed, totalChunks, totalFiles: total },
@@ -1972,6 +2199,7 @@
       renderAccountCard(accountEl).catch(() => {});
     }
     mountCoursePanel();
+    scheduleAutoCloudEmbeddings({ delayMs: 2500 });
   }
 
   if (typeof document !== "undefined") {
@@ -2025,6 +2253,12 @@
     deleteCloudNoteFromRag,
     indexCloudResume,
     computeMissingCloudEmbeddings,
+    isAutoEmbedEnabled,
+    setAutoEmbedEnabled,
+    getAutoEmbedState,
+    scheduleAutoCloudEmbeddings,
+    startAutoCloudEmbeddings,
+    stopAutoCloudEmbeddings,
     indexUploadedFileIntoRag,
     reindexAllCloudFiles,
     renderAccountCard,
