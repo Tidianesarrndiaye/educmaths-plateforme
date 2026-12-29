@@ -639,7 +639,9 @@ label.field-label { font-size: 12.5px; font-weight: 600; color: var(--muted); di
   top: calc(100% + 4px);
   left: 0;
   z-index: 40;
-  min-width: 170px;
+  min-width: 210px;
+  max-height: min(320px, 60vh);
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   padding: 4px;
@@ -662,6 +664,8 @@ label.field-label { font-size: 12.5px; font-weight: 600; color: var(--muted); di
   padding: 6px 10px;
   border-radius: 6px;
   cursor: pointer;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .editor-diagram-item:hover,

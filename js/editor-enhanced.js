@@ -249,6 +249,162 @@
         "  ETUDIANT ||--o{ INSCRIPTION : \"effectue\"\n" +
         "  COURS ||--o{ INSCRIPTION : \"concerne\"",
     },
+    {
+      id: "usecase",
+      label: "Cas d’utilisation UML",
+      code:
+        "usecase-beta\n" +
+        "  direction LR\n" +
+        "  actor Etudiant[\"Étudiant\"]\n" +
+        "  systemBoundary Plateforme[\"Plateforme\"]\n" +
+        "    UC1(\"Consulter un cours\")\n" +
+        "    UC2(\"Prendre des notes\")\n" +
+        "  end\n" +
+        "  Etudiant --> UC1\n" +
+        "  Etudiant --> UC2",
+    },
+    {
+      id: "xychart",
+      label: "Graphique XY",
+      code:
+        "xychart-beta\n" +
+        "  title \"Titre du graphique\"\n" +
+        "  x-axis \"x\" [0, 1, 2, 3, 4]\n" +
+        "  y-axis \"f(x)\" 0 --> 10\n" +
+        "  line \"Courbe\" [1, 4, 3, 7, 9]",
+    },
+    {
+      id: "pie",
+      label: "Secteurs (camembert)",
+      code:
+        "pie title Répartition\n" +
+        "  \"Catégorie A\" : 45\n" +
+        "  \"Catégorie B\" : 35\n" +
+        "  \"Catégorie C\" : 20",
+    },
+    {
+      id: "gantt",
+      label: "Diagramme de Gantt",
+      code:
+        "gantt\n" +
+        "  title Planning de révision\n" +
+        "  dateFormat YYYY-MM-DD\n" +
+        "  section Semaine 1\n" +
+        "    Chapitre 1 :a1, 2026-10-01, 3d\n" +
+        "    Exercices  :after a1, 2d",
+    },
+    {
+      id: "mindmap",
+      label: "Carte mentale",
+      code:
+        "mindmap\n" +
+        "  root((\"Sujet principal\"))\n" +
+        "    Branche A\n" +
+        "      Idée 1\n" +
+        "      Idée 2\n" +
+        "    Branche B\n" +
+        "      Idée 3",
+    },
+    {
+      id: "timeline",
+      label: "Frise chronologique",
+      code:
+        "timeline\n" +
+        "  title Évolution\n" +
+        "  2024 : Étape 1\n" +
+        "  2025 : Étape 2\n" +
+        "  2026 : Étape 3",
+    },
+    {
+      id: "gitgraph",
+      label: "Graphe Git",
+      code:
+        "gitGraph\n" +
+        "  commit id: \"init\"\n" +
+        "  branch feat\n" +
+        "  checkout feat\n" +
+        "  commit id: \"ajout\"\n" +
+        "  checkout main\n" +
+        "  merge feat",
+    },
+    {
+      id: "quadrant",
+      label: "Quadrant",
+      code:
+        "quadrantChart\n" +
+        "  title Priorités\n" +
+        "  x-axis \"Faible effort\" --> \"Fort effort\"\n" +
+        "  y-axis \"Faible impact\" --> \"Fort impact\"\n" +
+        "  quadrant-1 Projets majeurs\n" +
+        "  quadrant-2 Gains rapides\n" +
+        "  quadrant-3 Secondaire\n" +
+        "  quadrant-4 À déléguer\n" +
+        "  \"Tâche A\": [0.3, 0.8]\n" +
+        "  \"Tâche B\": [0.7, 0.4]",
+    },
+    {
+      id: "radar",
+      label: "Radar",
+      code:
+        "radar-beta\n" +
+        "  title Compétences\n" +
+        "  axis a[\"Maths\"], b[\"Algo\"], c[\"Physique\"], d[\"Réseaux\"], e[\"Anglais\"]\n" +
+        "  curve p[\"Profil\"]{4, 3, 5, 3, 4}\n" +
+        "  max 5\n" +
+        "  min 0",
+    },
+    {
+      id: "venn",
+      label: "Diagramme de Venn",
+      code:
+        "venn-beta\n" +
+        "  title Ensembles\n" +
+        "  set A[\"Ensemble A\"]: 10\n" +
+        "  set B[\"Ensemble B\"]: 10\n" +
+        "  union A,B[\"A ∩ B\"]: 3",
+    },
+    {
+      id: "sankey",
+      label: "Flux (Sankey)",
+      code:
+        "sankey-beta\n" +
+        "  Source,Branche A,60\n" +
+        "  Source,Branche B,40\n" +
+        "  Branche A,Sortie,60\n" +
+        "  Branche B,Sortie,40",
+    },
+    {
+      id: "block",
+      label: "Schéma blocs",
+      code:
+        "block-beta\n" +
+        "  columns 3\n" +
+        "  A[\"Entrée\"] B[\"Traitement\"] C[\"Sortie\"]\n" +
+        "  A --> B\n" +
+        "  B --> C",
+    },
+    {
+      id: "treemap",
+      label: "Treemap",
+      code:
+        "treemap-beta\n" +
+        "  \"Budget\"\n" +
+        "    \"Fixe\"\n" +
+        "      \"Loyer\": 500\n" +
+        "      \"Assurance\": 100\n" +
+        "    \"Variable\"\n" +
+        "      \"Repas\": 250\n" +
+        "      \"Loisirs\": 150",
+    },
+    {
+      id: "packet",
+      label: "Paquet réseau",
+      code:
+        "packet-beta\n" +
+        "  0-15: \"Port source\"\n" +
+        "  16-31: \"Port destination\"\n" +
+        "  32-63: \"Numéro de séquence\"",
+    },
   ];
 
   // ---------- Snippets déclenchés par Tab (moteur de champs natif de CodeMirror : Tab/Shift-Tab

@@ -1413,7 +1413,9 @@ function initTheme() {
 }
 function toggleTheme() {
   const current = document.documentElement.getAttribute("data-theme");
-  const next = current === "dark" ? "light" : "dark";
+  const prefersDark = Boolean(window.matchMedia?.("(prefers-color-scheme: dark)")?.matches);
+  const isDark = current === "dark" || (!current && prefersDark);
+  const next = isDark ? "light" : "dark";
   document.documentElement.setAttribute("data-theme", next);
   localStorage.setItem("em_theme", next);
   document.dispatchEvent(new CustomEvent("em:themechange", { detail: { theme: next } }));
@@ -2212,6 +2214,7 @@ const READER_FORMAT_INSTRUCTION =
   "Blocs ```mermaid pris en charge si besoin (flowchart, classDiagram, sequenceDiagram, stateDiagram-v2, usecase, erDiagram, gantt, mindmap, xychart-beta, pie, quadrantChart) : " +
   "n'ajoute un diagramme ou un graphique que lorsqu'il est vraiment indispensable à la compréhension ou explicitement demandé, jamais systématiquement. " +
   "Si tu en écris un, mets entre guillemets tout libellé contenant parenthèses, crochets ou deux-points en un seul libellé par nœud (ex. A[\"Titre — Détail\"], jamais A[\"a\" | \"b\"]), sans balise HTML, sans directive %%{init:...}%% ni callback. " +
+  "Pour xychart-beta, n'écris JAMAIS de nom de couleur (bleu, vert, rouge, orange, etc.) dans les légendes de séries ni dans le texte qui les décrit, car Mermaid attribue les couleurs automatiquement selon l'ordre des séries. " +
   "Pour une figure importante trop complexe dans une source, indique plutôt un repère structuré (titre/légende, page si connue, axes/unités et valeurs clés).";
 
 // Alias conservé pour compatibilité ; préférer READER_FORMAT_INSTRUCTION (consigne unique).

@@ -139,7 +139,7 @@
       `</div>` +
       `<div class="em-diagram-actions">` +
       `<button type="button" class="em-diagram-btn" data-diagram-action="toggle-code" aria-expanded="true" title="Afficher ou masquer le code source">Code</button>` +
-      `<button type="button" class="em-diagram-btn" data-diagram-action="copy" title="Copier le code source">Copier</button>` +
+      `<button type="button" class="em-diagram-btn" data-diagram-action="copy" title="Copier le bloc Mermaid prêt à coller">Copier</button>` +
       `<button type="button" class="em-diagram-btn" data-diagram-action="expand" title="Agrandir le diagramme" hidden>⤢</button>` +
       `<button type="button" class="em-diagram-btn" data-diagram-action="download-svg" title="Télécharger en SVG" hidden>SVG</button>` +
       `</div>` +
@@ -194,10 +194,18 @@
   function ensureMermaidConfigured(mermaid, theme) {
     const mode = theme === "dark" ? "dark" : "light";
     if (initializedTheme === mode) return;
+    const xyPalette = mode === "dark"
+      ? "#60a5fa, #fb923c, #4ade80, #c084fc, #f87171, #22d3ee"
+      : "#2563eb, #ea580c, #16a34a, #9333ea, #dc2626, #0891b2";
     mermaid.initialize({
       startOnLoad: false,
       securityLevel: "strict",
       theme: mode === "dark" ? "dark" : "default",
+      themeVariables: {
+        xyChart: {
+          plotColorPalette: xyPalette,
+        },
+      },
       fontFamily: "var(--font, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif)",
       flowchart: { useMaxWidth: true, htmlLabels: false },
       sequence: { useMaxWidth: true },
@@ -434,8 +442,16 @@
     }
   }
 
+  function formatCopyText(lang, rawCode) {
+    const kind = normalizeLang(lang) || "mermaid";
+    const code = String(rawCode ?? "").replace(/\r\n/g, "\n").replace(/\n+$/, "");
+    if (!code) return "";
+    return `\`\`\`${kind}\n${code}\n\`\`\``;
+  }
+
   async function copySource(btn, figure) {
-    const code = figure.getAttribute("data-diagram-code") ?? "";
+    const lang = figure.getAttribute("data-diagram-lang") || "mermaid";
+    const code = formatCopyText(lang, figure.getAttribute("data-diagram-code") ?? "");
     const orig = btn.textContent;
     try {
       if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
@@ -588,6 +604,7 @@
     isDiagramLang,
     detectDiagramLabel,
     sanitizeMermaidSource,
+    formatCopyText,
     buildPlaceholderHtml,
     buildStandaloneSvgMarkup,
     enhance,
