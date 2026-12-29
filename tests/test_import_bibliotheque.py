@@ -180,6 +180,39 @@ class TestSyncLibrary(unittest.TestCase):
             [(None, folder + "Phy Stat correction TDs.pdf")],
         )
 
+    def test_ignores_optional_data_and_random_report_folders(self):
+        prefix = "S7-2026-2027/Modelisation/"
+        touch(self.repo, prefix + "Cours1.pdf")
+        touch(self.repo, prefix + "TD/TD1_Officiel.pdf")
+        touch(self.repo, prefix + "TD/donnees-facultatives/TD1_brouillon.pdf")
+        touch(self.repo, prefix + "Données facultatives/TD2_secret.pdf")
+        touch(self.repo, prefix + "data-tp/resultats_TP2.md")
+        touch(self.repo, prefix + "Rapport_TD4_TP2/01_Consignes/Sujet_TD4_TP2.pdf")
+        touch(self.repo, prefix + "Rapport_TD4_TP2/01_Consignes/Plan_realisation_TD4_TP2.pdf")
+        entry = self.sync()["library"]["modelisation"]
+        self.assertEqual(
+            [td["file"] for td in entry["tdStatements"]],
+            [prefix + "TD/TD1_Officiel.pdf"],
+        )
+        self.assertEqual(entry["correctionStatements"], [])
+
+    def test_deduplicates_identical_files_within_same_subject(self):
+        prefix = "S7-2026-2027/Optimisation Stochastique/"
+        for rel, content in (
+            ("TD1-Gradient.pdf", b"%PDF-1.4 same-content-td1"),
+            ("TD1-Gradient_.pdf", b"%PDF-1.4 same-content-td1"),
+            ("TD2-Online.pdf", b"%PDF-1.4 different-content-td2"),
+        ):
+            full = os.path.join(self.repo, *(prefix + rel).split("/"))
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, "wb") as f:
+                f.write(content)
+        entry = self.sync()["library"]["optim-stochastique"]
+        self.assertEqual(
+            [td["file"] for td in entry["tdStatements"]],
+            [prefix + "TD1-Gradient.pdf", prefix + "TD2-Online.pdf"],
+        )
+
 
 class TestImportEndpoint(unittest.TestCase):
     def test_saved_subject_creates_a_folder_and_import_retains_its_identity(self):

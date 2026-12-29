@@ -568,12 +568,15 @@ function renderSidebar(activeId, options = {}) {
   const effectiveActiveId = activeId === "assistant" && params.get("tab") === "reglages" ? "settings" : activeId;
   const collapsed = activeId === "matiere" || localStorage.getItem("em_sidebar_collapsed") === "1";
   const mobile = window.matchMedia("(max-width: 980px)");
+  const isItemPage = /\/item\.html$/i.test(location.pathname || "");
   let currentSlug = activeId === "matiere" ? (options.slug || params.get("slug")) : null;
-  let currentCourseId = options.courseId !== undefined ? options.courseId : params.get("id");
+  let currentCourseId = options.courseId !== undefined ? options.courseId : (isItemPage ? null : params.get("id"));
+  let currentItemId = options.itemId !== undefined ? options.itemId : (isItemPage ? params.get("id") : null);
   let activeTab = options.tab || params.get("tab") || "cours";
   let cachedSubjects = [];
   let loadSeq = 0;
   let renderedSubjectSlug = null;
+  let renderedSubjectData = null;
   mount.classList.toggle("navigation-collapsed", collapsed);
   mount.classList.remove("navigation-open", "has-subject-panel");
   const brandMeta = getWorkspaceBrandMeta();
@@ -837,18 +840,192 @@ function renderSidebar(activeId, options = {}) {
   updateMenuState();
 
   const SUBJECT_SECTION_IDS = new Set(["cours", "tds", "examens", "complements"]);
+  const buildSubjectSectionModel = (subject, library, tab) => {
+    const safeTab = SUBJECT_SECTION_IDS.has(tab) ? tab : "cours";
+    const courses = (subject.courses || []).slice().sort((a, b) => (a.order || 0) - (b.order || 0));
+    const excludedTd = new Set(subject.excludedTdFiles || []);
+    const excludedCorr = new Set(subject.excludedCorrectionFiles || []);
+    const excludedExam = new Set(subject.excludedExamFiles || []);
+    const excludedComp = new Set(subject.excludedComplementFiles || []);
+
+    if (safeTab === "tds") {
+      const customTds = Array.isArray(subject.tdItems) ? subject.tdItems : [];
+      const statements = (library.tdStatements || [])
+        .filter((file) => !excludedTd.has(file.file))
+        .slice()
+        .sort((a, b) => (a.number ?? Infinity) - (b.number ?? Infinity) || (a.label || "TD").localeCompare(b.label || "TD"));
+      const hasGeneralCorr = (library.correctionStatements || []).some((file) => !excludedCorr.has(file.file) && file.number == null);
+      const items = [
+        ...customTds.map((item) => ({
+          id: item.id,
+          title: item.title || item.id,
+          href: `item.html?type=td&slug=${encodeURIComponent(subject.slug)}&id=${encodeURIComponent(item.id)}`,
+          isActive: Boolean(currentItemId) && String(currentItemId) === String(item.id),
+          kind: "item",
+        })),
+        ...statements.map((td) => {
+          const tdId = slugify(td.title || td.file);
+          return {
+            id: tdId,
+            title: td.title || `${td.label || "TD"}${td.number == null ? "" : " " + td.number}`,
+            href: `item.html?type=td&slug=${encodeURIComponent(subject.slug)}&id=${encodeURIComponent(tdId)}`,
+            isActive: Boolean(currentItemId) && String(currentItemId) === String(tdId),
+            kind: "item",
+          };
+        }),
+        ...(hasGeneralCorr ? [{
+          id: "corrections-generales",
+          title: "Corrections générales",
+          href: `item.html?type=td&slug=${encodeURIComponent(subject.slug)}&id=corrections-generales`,
+          isActive: Boolean(currentItemId) && String(currentItemId) === "corrections-generales",
+          kind: "item",
+        }] : []),
+      ];
+      return {
+        heading: "TD / TP",
+        addLabel: "Ajouter un TD/TP",
+        addAction: "td",
+        ariaLabel: "TD et TP de la matière",
+        emptyText: "Aucun TD/TP pour le moment.",
+        items,
+      };
+    }
+
+    if (safeTab === "examens") {
+      const customExams = Array.isArray(subject.examItems) ? subject.examItems : [];
+      const libExams = (library.examStatements || []).filter((file) => !excludedExam.has(file.file));
+      const items = [
+        ...customExams.map((item) => ({
+          id: item.id,
+          title: item.title || item.id,
+          href: `item.html?type=exam&slug=${encodeURIComponent(subject.slug)}&id=${encodeURIComponent(item.id)}`,
+          isActive: Boolean(currentItemId) && String(currentItemId) === String(item.id),
+          kind: "item",
+        })),
+        ...libExams.map((doc) => ({
+          id: doc.id || slugify(doc.title || doc.file),
+          title: doc.title || String(doc.file || "").split("/").pop() || "Examen",
+          href: resolveLibraryOpenUrl ? resolveLibraryOpenUrl(doc.file, doc.title, { slug: subject.slug }) : doc.file,
+          isActive: false,
+          external: true,
+          kind: "item",
+        })),
+      ];
+      return {
+        heading: "Examens",
+        addLabel: "Ajouter un examen",
+        addAction: "exam",
+        ariaLabel: "Examens de la matière",
+        emptyText: "Aucun examen pour le moment.",
+        items,
+      };
+    }
+
+    if (safeTab === "complements") {
+      const customComps = Array.isArray(subject.complementItems) ? subject.complementItems : [];
+      const libComps = (library.complements || [])
+        .filter((file) => !excludedComp.has(file.file))
+        .slice()
+        .sort((a, b) => (a.title || "").localeCompare(b.title || ""));
+      const items = [
+        ...customComps.map((item) => ({
+          id: item.id,
+          title: item.title || item.id,
+          href: `item.html?type=complement&slug=${encodeURIComponent(subject.slug)}&id=${encodeURIComponent(item.id)}`,
+          isActive: Boolean(currentItemId) && String(currentItemId) === String(item.id),
+          kind: "item",
+        })),
+        ...libComps.map((doc) => {
+          const compId = doc.id || slugify(doc.title || doc.file);
+          return {
+            id: compId,
+            title: doc.title || String(doc.file || "").split("/").pop() || "Complément",
+            href: `item.html?type=complement&slug=${encodeURIComponent(subject.slug)}&id=${encodeURIComponent(compId)}`,
+            isActive: Boolean(currentItemId) && String(currentItemId) === String(compId),
+            kind: "item",
+          };
+        }),
+      ];
+      return {
+        heading: "Compléments",
+        addLabel: "Ajouter un complément",
+        addAction: "complement",
+        ariaLabel: "Compléments de la matière",
+        emptyText: "Aucun complément pour le moment.",
+        items,
+      };
+    }
+
+    return {
+      heading: "Chapitres",
+      addLabel: "Ajouter un cours",
+      addAction: "cours",
+      ariaLabel: "Cours de la matière",
+      emptyText: "Aucun cours pour le moment.",
+      items: courses.map((course) => ({
+        id: course.id,
+        title: course.title,
+        href: `cours.html?slug=${encodeURIComponent(subject.slug)}&id=${encodeURIComponent(course.id)}`,
+        isActive: Boolean(currentCourseId) && course.id === currentCourseId,
+        kind: "course",
+      })),
+    };
+  };
+
+  const renderSubjectItemsHtml = (subject, library, tab) => {
+    const model = buildSubjectSectionModel(subject, library, tab);
+    const linksHtml = model.items.map((item) => {
+      if (item.kind === "course") {
+        return `<a class="course-link ${item.isActive ? "active" : ""}" data-course-id="${escapeHtml(item.id)}" data-course-slug="${escapeHtml(subject.slug)}" href="${escapeHtml(item.href)}" title="${escapeHtml(item.title)}" ${item.isActive ? 'aria-current="page"' : ""}>${escapeHtml(item.title)}</a>`;
+      }
+      const extraAttrs = item.external ? ' target="_blank" rel="noopener noreferrer" data-no-spa="true"' : "";
+      return `<a class="course-link ${item.isActive ? "active" : ""}" data-item-id="${escapeHtml(item.id)}" data-item-slug="${escapeHtml(subject.slug)}" href="${escapeHtml(item.href)}" title="${escapeHtml(item.title)}"${extraAttrs}${item.isActive ? ' aria-current="page"' : ""}>${escapeHtml(item.title)}</a>`;
+    }).join("") || `<p class="navigation-empty">${escapeHtml(model.emptyText)}</p>`;
+    return `<div class="subject-course-heading"><span>${escapeHtml(model.heading)}</span><button type="button" class="add-course-link" data-add-course-slug="${escapeHtml(subject.slug)}" data-add-section-action="${escapeHtml(model.addAction)}" aria-label="${escapeHtml(model.addLabel)}" title="${escapeHtml(model.addLabel)}">＋</button></div><nav class="subject-courses" aria-label="${escapeHtml(model.ariaLabel)}">${linksHtml}</nav>`;
+  };
+
   const updateSection = (tab) => {
-    if (tab && SUBJECT_SECTION_IDS.has(tab)) {
+    const prevTab = activeTab;
+    const isValidSection = Boolean(tab && SUBJECT_SECTION_IDS.has(tab));
+    if (isValidSection) {
       activeTab = tab;
     } else if (!SUBJECT_SECTION_IDS.has(activeTab)) {
       activeTab = "cours";
     }
+    const displayTab = currentCourseId ? "cours" : activeTab;
     mount.querySelectorAll("[data-subject-section]").forEach((link) => {
-      const active = link.dataset.subjectSection === (currentCourseId ? "cours" : activeTab);
+      const active = link.dataset.subjectSection === displayTab;
       link.classList.toggle("active", active);
       if (active) link.setAttribute("aria-current", "page");
       else link.removeAttribute("aria-current");
     });
+    if (isValidSection && prevTab !== activeTab && renderedSubjectData && subjectPanel && !subjectPanel.hidden) {
+      const library = EM_DB.getSubjectLibrary?.(renderedSubjectData.slug) || window.COURSE_LIBRARY?.[renderedSubjectData.slug] || {};
+      const headingEl = subjectPanel.querySelector?.(".subject-course-heading");
+      const navEl = subjectPanel.querySelector?.(".subject-courses");
+      if (headingEl && navEl && typeof headingEl.outerHTML === "string") {
+        const model = buildSubjectSectionModel(renderedSubjectData, library, displayTab);
+        const titleSpan = headingEl.querySelector?.("span");
+        if (titleSpan) titleSpan.textContent = model.heading;
+        const addBtn = headingEl.querySelector?.("button.add-course-link");
+        if (addBtn) {
+          addBtn.dataset.addSectionAction = model.addAction;
+          addBtn.setAttribute("aria-label", model.addLabel);
+          addBtn.title = model.addLabel;
+        }
+        navEl.setAttribute("aria-label", model.ariaLabel);
+        navEl.innerHTML = model.items.map((item) => {
+          if (item.kind === "course") {
+            return `<a class="course-link ${item.isActive ? "active" : ""}" data-course-id="${escapeHtml(item.id)}" data-course-slug="${escapeHtml(renderedSubjectData.slug)}" href="${escapeHtml(item.href)}" title="${escapeHtml(item.title)}" ${item.isActive ? 'aria-current="page"' : ""}>${escapeHtml(item.title)}</a>`;
+          }
+          const extraAttrs = item.external ? ' target="_blank" rel="noopener noreferrer" data-no-spa="true"' : "";
+          return `<a class="course-link ${item.isActive ? "active" : ""}" data-item-id="${escapeHtml(item.id)}" data-item-slug="${escapeHtml(renderedSubjectData.slug)}" href="${escapeHtml(item.href)}" title="${escapeHtml(item.title)}"${extraAttrs}${item.isActive ? ' aria-current="page"' : ""}>${escapeHtml(item.title)}</a>`;
+        }).join("") || `<p class="navigation-empty">${escapeHtml(model.emptyText)}</p>`;
+        navEl.scrollTop = 0;
+      } else {
+        renderSubjectPanel(renderedSubjectData, { resetScroll: false });
+      }
+    }
   };
   const updateCourse = (courseId, { ensureActiveVisible = false } = {}) => {
     currentCourseId = courseId || null;
@@ -912,9 +1089,11 @@ function renderSidebar(activeId, options = {}) {
       { id: "examens", label: "Examens", icon: "◈", count: examCount },
       { id: "complements", label: "Compléments", icon: "⌁", count: compCount },
     ];
+    const displayTab = currentCourseId ? "cours" : (SUBJECT_SECTION_IDS.has(activeTab) ? activeTab : "cours");
+    renderedSubjectData = subject;
     subjectPanel.innerHTML = `<div class="subject-panel-heading"><span class="eyebrow">Ma matière</span><h2>${escapeHtml(subject.shortName || subject.name)}</h2>${subject.prof ? `<p>${escapeHtml(subject.prof)}</p>` : ""}</div>
       <nav class="subject-sections" id="subject-sections" aria-label="Sections de ${escapeHtml(subject.shortName || subject.name)}">${sections.map((section) => `<a class="section-link" data-subject-section="${section.id}" href="matiere.html?slug=${encodeURIComponent(subject.slug)}&tab=${section.id}"><span class="section-icon" aria-hidden="true">${section.icon}</span><span>${section.label}</span><span class="section-count">${section.count}</span></a>`).join("")}</nav>
-      <div class="subject-course-heading"><span>Chapitres</span><button type="button" class="add-course-link" data-add-course-slug="${escapeHtml(subject.slug)}" aria-label="Ajouter un cours" title="Ajouter un cours">＋</button></div><nav class="subject-courses" aria-label="Cours de la matière">${courses.map((course) => `<a class="course-link ${course.id === currentCourseId ? "active" : ""}" data-course-id="${escapeHtml(course.id)}" data-course-slug="${escapeHtml(subject.slug)}" href="cours.html?slug=${encodeURIComponent(subject.slug)}&id=${encodeURIComponent(course.id)}" title="${escapeHtml(course.title)}" ${course.id === currentCourseId ? 'aria-current="page"' : ""}>${escapeHtml(course.title)}</a>`).join("") || '<p class="navigation-empty">Aucun cours pour le moment.</p>'}</nav>`;
+      ${renderSubjectItemsHtml(subject, library, displayTab)}`;
     subjectPanel.hidden = false;
     mount.classList.add("has-subject-panel");
     const isSubjectCollapsed = localStorage.getItem("em_subject_panel_collapsed") === "1";
@@ -955,6 +1134,24 @@ function renderSidebar(activeId, options = {}) {
         event.preventDefault();
         if (mobile.matches) closeMobileSidebar();
         const targetSlug = addCourseBtn.dataset.addCourseSlug;
+        const action = addCourseBtn.dataset.addSectionAction || "cours";
+        if (action !== "cours") {
+          const triggerId = action === "td" ? "tab-add-td-btn"
+            : (action === "exam" ? "tab-add-exam-btn" : "tab-add-complement-btn");
+          const pageBtn = document.getElementById(triggerId);
+          if (pageBtn && typeof pageBtn.click === "function") {
+            pageBtn.click();
+          } else {
+            const tabName = action === "td" ? "tds" : (action === "exam" ? "examens" : "complements");
+            const targetUrl = `matiere.html?slug=${encodeURIComponent(targetSlug)}&tab=${tabName}`;
+            if (window.EM_ROUTER) {
+              window.EM_ROUTER.navigate(targetUrl, { historyMode: "push" });
+            } else {
+              location.href = targetUrl;
+            }
+          }
+          return;
+        }
         openQuickAddCourseModal(targetSlug, async (newCourse) => {
           await loadAndRender({ reloadSubjects: true });
           const targetUrl = `cours.html?slug=${encodeURIComponent(targetSlug)}&id=${encodeURIComponent(newCourse.id)}`;
@@ -1057,12 +1254,15 @@ function renderSidebar(activeId, options = {}) {
       callbacks.onCourseSelect = typeof nextOptions.onCourseSelect === "function" ? nextOptions.onCourseSelect : null;
 
       const nextParams = new URLSearchParams(location.search);
+      const nextIsItem = /\/item\.html$/i.test(location.pathname || "");
       const nextSlug = nextActiveId === "matiere" ? (nextOptions.slug || nextParams.get("slug")) : null;
-      const nextCourseId = nextOptions.courseId !== undefined ? nextOptions.courseId : nextParams.get("id");
+      const nextCourseId = nextOptions.courseId !== undefined ? nextOptions.courseId : (nextIsItem ? null : nextParams.get("id"));
+      const nextItemId = nextOptions.itemId !== undefined ? nextOptions.itemId : (nextIsItem ? nextParams.get("id") : null);
       const nextTab = nextOptions.tab || nextParams.get("tab") || "cours";
       const prevSlug = currentSlug;
       currentSlug = nextSlug;
       currentCourseId = nextCourseId || null;
+      currentItemId = nextItemId || null;
       activeTab = nextTab;
 
       const nextCollapsed = nextActiveId === "matiere" || localStorage.getItem("em_sidebar_collapsed") === "1";
@@ -1088,11 +1288,13 @@ function renderSidebar(activeId, options = {}) {
     async reloadSubjects() {
       await loadAndRender({ reloadSubjects: true, centerActive: false, ensureActiveVisible: false, resetPanelScroll: false });
     },
-    async syncSubject(slug, tab, { reloadSubjects = false, ensureActiveVisible = false } = {}) {
+    async syncSubject(slug, tab, { reloadSubjects = false, ensureActiveVisible = false, itemId = undefined, courseId = undefined } = {}) {
       const resolved = EM_DB.resolveSubjectSlug?.(slug) || slug;
       const changed = resolved !== currentSlug;
       currentSlug = resolved;
       if (tab) activeTab = tab;
+      if (itemId !== undefined) currentItemId = itemId || null;
+      if (courseId !== undefined) currentCourseId = courseId || null;
       await loadAndRender({
         reloadSubjects,
         centerActive: false,

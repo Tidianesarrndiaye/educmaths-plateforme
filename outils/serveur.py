@@ -977,6 +977,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if parsed.path == "/api/files/replace-source":
             self._handle_replace_source()
             return
+        if parsed.path == "/api/files/delete-source":
+            self._handle_delete_source()
+            return
         if parsed.path == "/api/subject/delete":
             self._handle_delete_subject()
             return
@@ -1597,6 +1600,67 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             "mtime": stat.st_mtime,
             "updatedAt": datetime.datetime.fromtimestamp(stat.st_mtime, tz=datetime.timezone.utc).isoformat(),
             "rag": rag_info,
+        })
+
+    def _handle_delete_source(self):
+        """Supprime un fichier source autorisé sur le disque, nettoie RAG/recherche et resynchronise la bibliothèque."""
+        try:
+            body = self._read_json_body()
+            rel_path = str(body.get("relPath") or "").strip()
+            if not rel_path:
+                raise ValueError("Chemin source (relPath) manquant.")
+            target_path, norm_rel, in_library = _resolve_allowed_source_file(rel_path)
+        except ValueError as exc:
+            logger.warning(f"{self.address_string()} - [_handle_delete_source] Requête refusée : {exc}")
+            self._send_json(400, {"ok": False, "error": str(exc)})
+            return
+        except Exception as exc:
+            logger.warning(f"{self.address_string()} - [_handle_delete_source] Corps invalide : {exc}")
+            self._send_json(400, {"ok": False, "error": f"Corps invalide : {exc}"})
+            return
+
+        deleted_from_disk = False
+        already_missing = not os.path.exists(target_path)
+        if not already_missing:
+            if os.path.isdir(target_path):
+                self._send_json(400, {"ok": False, "error": "La cible est un dossier, pas un fichier."})
+                return
+            try:
+                os.remove(target_path)
+                deleted_from_disk = True
+            except OSError as exc:
+                logger.error(f"{self.address_string()} - [_handle_delete_source] Suppression impossible pour {norm_rel} : {exc}")
+                self._send_json(500, {"ok": False, "error": f"Impossible de supprimer le fichier : {exc}"})
+                return
+
+        invalidate_search_cache()
+        rag_removed = False
+        if in_library:
+            try:
+                rag_removed = bool(rag_index.remove_single_file(REPO_ROOT, _get_rag_db_path(), target_path))
+            except Exception as exc:
+                logger.warning(f"{self.address_string()} - [_handle_delete_source] Nettoyage RAG échoué pour {norm_rel} : {exc}")
+
+        library_synced = False
+        if in_library:
+            lib_dir = norm_rel.split("/", 1)[0] if "/" in norm_rel else LIBRARY_DIR_NAME
+            try:
+                importer_cours.sync_library(REPO_ROOT, log=lambda _m: None, library_dir=lib_dir, allow_empty=True)
+                library_synced = True
+            except Exception as exc:
+                logger.warning(f"{self.address_string()} - [_handle_delete_source] Resynchro bibliothèque échouée : {exc}")
+
+        logger.info(
+            f"{self.address_string()} - Source supprimée : {norm_rel} "
+            f"(deleted={deleted_from_disk}, already_missing={already_missing}, rag_removed={rag_removed}, synced={library_synced})"
+        )
+        self._send_json(200, {
+            "ok": True,
+            "file": norm_rel,
+            "deletedFromDisk": deleted_from_disk,
+            "alreadyMissing": already_missing,
+            "ragRemoved": rag_removed,
+            "librarySynced": library_synced,
         })
 
     def _handle_get_config_keys(self):

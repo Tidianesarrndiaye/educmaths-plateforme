@@ -753,12 +753,13 @@ function ensureLibrarySynced() {
           const existing = subject.courses.find((item) => item.id === id);
           const oldProgress = rows.progress.get(progressKey(duplicate.slug, id));
           const newProgress = rows.progress.get(progressKey(targetSlug, id));
+          const sameLibraryFile = Boolean(existing && course && existing.libraryFile && course.libraryFile === existing.libraryFile);
           const differentCourse = existing && course && (
             (existing.libraryFile || course.libraryFile) ? existing.libraryFile !== course.libraryFile : existing.title !== course.title);
           const duplicateNotesFolder = course?.sourceFolder || libraryFolder(course?.libraryFile) || duplicateFolder;
           const differentNotesFolder = existing && duplicateNotesFolder && existing.sourceFolder &&
-            duplicateNotesFolder !== existing.sourceFolder;
-          const conflictingNotes = hasProgressContent(oldProgress) && hasProgressContent(newProgress) &&
+            duplicateNotesFolder !== existing.sourceFolder && !sameLibraryFile;
+          const conflictingNotes = !sameLibraryFile && hasProgressContent(oldProgress) && hasProgressContent(newProgress) &&
             JSON.stringify({ ...oldProgress, key: null, slug: null }) !== JSON.stringify({ ...newProgress, key: null, slug: null });
           let targetId = id;
           if (differentCourse || differentNotesFolder || conflictingNotes) {
@@ -785,7 +786,23 @@ function ensureLibrarySynced() {
               rows.progress.delete(key);
               record.key = progressKey(targetSlug, record.courseId);
               const existing = rows.progress.get(record.key);
-              if (!existing || (!hasProgressContent(existing) && hasProgressContent(record))) rows.progress.set(record.key, record);
+              if (!existing || (!hasProgressContent(existing) && hasProgressContent(record))) {
+                rows.progress.set(record.key, record);
+              } else if (existing && hasProgressContent(record)) {
+                const mergedCompleted = Boolean(existing.completed || record.completed);
+                const existingText = String(existing.content?.text || "").trim();
+                const incomingText = String(record.content?.text || "").trim();
+                const existingResume = String(existing.resume?.text || "").trim();
+                const incomingResume = String(record.resume?.text || "").trim();
+                existing.completed = mergedCompleted;
+                if (!existing.completedAt && record.completedAt) existing.completedAt = record.completedAt;
+                if (!existingText && incomingText) existing.content = { ...(existing.content || {}), text: record.content.text };
+                else if (existingText && incomingText && incomingText !== existingText) {
+                  existing.content = { ...(existing.content || {}), text: `${existing.content.text}\n\n---\n\n${record.content.text}` };
+                }
+                if (!existingResume && incomingResume) existing.resume = { ...(existing.resume || {}), text: record.resume.text };
+                rows.progress.set(record.key, existing);
+              }
             } else rows[store].set(key, record);
           }
         }

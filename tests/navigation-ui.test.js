@@ -239,7 +239,7 @@ async function run() {
   sidebarCtrl.setRoute('matiere', { slug: 'acsp', tab: 'examens', courseId: null });
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(sectionLinkStubs.find((s) => s.dataset.subjectSection === 'examens').classList.contains('active'), true);
-  assert.equal(courseLinkStubs.find((c) => c.dataset.courseId === 'c1').classList.contains('active'), false);
+  assert.equal(Boolean(courseLinkStubs.find((c) => c.dataset.courseId === 'c1')?.classList?.contains('active')), false);
   navLocation.href = 'http://localhost:8743/matiere.html?slug=acsp&tab=examens';
   navLocation.search = '?slug=acsp&tab=examens';
   sidebarCtrl.setRoute('matiere', {
@@ -300,10 +300,14 @@ async function run() {
   // syncSubject met à jour le panneau de droite et la section active sans recharger les matières
   await sidebarCtrl.syncSubject('edp', 'tds', { reloadSubjects: false });
   assert.match(subjectSidebarEl.innerHTML, /<h2>EDP<\/h2>/);
-  assert.match(subjectSidebarEl.innerHTML, /Intro EDP/);
+  assert.match(subjectSidebarEl.innerHTML, /<span>TD \/ TP<\/span>/);
+  assert.doesNotMatch(subjectSidebarEl.innerHTML, /Intro EDP/);
   assert.equal(sectionLinkStubs.find((s) => s.dataset.subjectSection === 'tds').classList.contains('active'), true);
 
-  // Les liens de chapitres portent data-course-id et data-course-slug, et ne sont pas interceptés sur matiere.html (sans onCourseSelect)
+  // Sur l'onglet Cours, les liens de chapitres portent data-course-id et data-course-slug, et ne sont pas interceptés sur matiere.html (sans onCourseSelect)
+  await sidebarCtrl.syncSubject('edp', 'cours', { reloadSubjects: false });
+  assert.match(subjectSidebarEl.innerHTML, /<span>Chapitres<\/span>/);
+  assert.match(subjectSidebarEl.innerHTML, /Intro EDP/);
   assert.match(subjectSidebarEl.innerHTML, /data-course-id="e1" data-course-slug="edp"/);
   let courseOnMatierePrevented = false;
   subjectSidebarEl.dispatch('click', {

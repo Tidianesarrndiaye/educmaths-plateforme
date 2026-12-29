@@ -94,6 +94,7 @@
   let ITEM_UPLOADED_FILES = { primary: [], correction: [], isCloud: false };
   let ITEM_FILE_BLOCKS_CACHE = { key: "", blocks: [] };
   let MOUNT_SEQ = 0;
+  let SIDEBAR = null;
 
   const MAX_ATTACH_BYTES = 18 * 1024 * 1024;
 
@@ -443,16 +444,46 @@
     return TYPE_META[TYPE] || TYPE_META.td;
   }
 
+  function excludedItemFilesForCurrent() {
+    const map = SUBJECT?.excludedItemFiles;
+    if (!map || typeof map !== "object") return new Set();
+    const list = map[`${TYPE}::${ITEM_ID}`];
+    return new Set(Array.isArray(list) ? list : []);
+  }
+
+  function isCorrectionSharedAcrossTds(filePath) {
+    if (!filePath || TYPE !== "td") return false;
+    const lib = EM_DB.getSubjectLibrary(SLUG) || {};
+    const excludedTd = new Set(SUBJECT?.excludedTdFiles || []);
+    const tds = (Array.isArray(lib.tdStatements) ? lib.tdStatements : []).filter((d) => !excludedTd.has(d.file));
+    const corrs = Array.isArray(lib.correctionStatements) ? lib.correctionStatements : [];
+    const corr = corrs.find((c) => c.file === filePath);
+    if (!corr || corr.number == null) return false;
+    let count = 0;
+    for (const td of tds) {
+      if (td.number !== corr.number) continue;
+      const tdKey = `td::${EM_COMMON.slugify(td.title || td.file)}`;
+      const hidden = new Set(SUBJECT?.excludedItemFiles?.[tdKey] || []);
+      if (!hidden.has(filePath)) count += 1;
+    }
+    return count > 1;
+  }
+
   function resolveItemFromSubjectAndLibrary() {
     const key = subjectItemsKey(TYPE);
     const list = Array.isArray(SUBJECT?.[key]) ? SUBJECT[key] : [];
     const custom = list.find((it) => String(it.id) === String(ITEM_ID));
     if (custom) return { item: custom, isCustom: true };
 
+    const hiddenForItem = excludedItemFilesForCurrent();
     const lib = EM_DB.getSubjectLibrary(SLUG) || {};
     if (TYPE === "td") {
-      const tds = Array.isArray(lib.tdStatements) ? lib.tdStatements : [];
-      const corrs = Array.isArray(lib.correctionStatements) ? lib.correctionStatements : [];
+      const excludedTd = new Set(SUBJECT?.excludedTdFiles || []);
+      const excludedCorr = new Set(SUBJECT?.excludedCorrectionFiles || []);
+      const tds = (Array.isArray(lib.tdStatements) ? lib.tdStatements : [])
+        .filter((d) => !excludedTd.has(d.file));
+      const corrs = (Array.isArray(lib.correctionStatements) ? lib.correctionStatements : [])
+        .filter((c) => !excludedCorr.has(c.file) && !hiddenForItem.has(c.file));
       const match = tds.find((d) => EM_COMMON.slugify(d.title || d.file) === ITEM_ID);
       if (match) {
         const linkedCorrs = corrs.filter((c) => (
@@ -465,7 +496,9 @@
             title: match.title || (match.number != null ? `${match.label || "TD"} ${match.number}` : match.file.split("/").pop()),
             number: match.number ?? null,
             label: match.label || "TD",
-            primaryFiles: [{ title: match.title || match.file.split("/").pop(), file: match.file }],
+            primaryFiles: hiddenForItem.has(match.file)
+              ? []
+              : [{ title: match.title || match.file.split("/").pop(), file: match.file }],
             correctionFiles: linkedCorrs.map((c) => ({ title: c.title || c.file.split("/").pop(), file: c.file })),
           },
         };
@@ -483,7 +516,9 @@
         };
       }
     } else if (TYPE === "complement") {
-      const comps = Array.isArray(lib.complements) ? lib.complements : [];
+      const excludedComp = new Set(SUBJECT?.excludedComplementFiles || []);
+      const comps = (Array.isArray(lib.complements) ? lib.complements : [])
+        .filter((d) => !excludedComp.has(d.file) && !hiddenForItem.has(d.file));
       const match = comps.find((d) => (d.id || EM_COMMON.slugify(d.title || d.file)) === ITEM_ID);
       if (match) {
         return {
@@ -498,6 +533,123 @@
       }
     }
     return { item: null, isCustom: false };
+  }
+
+  async function askSharedFileDeleteChoice(fileLabel) {
+    return new Promise((resolve) => {
+      const existing = document.getElementById("em-shared-delete-modal");
+      if (existing) existing.remove();
+      const backdrop = document.createElement("div");
+      backdrop.id = "em-shared-delete-modal";
+      backdrop.className = "modal-backdrop";
+      backdrop.style.display = "flex";
+      backdrop.innerHTML = `
+        <div class="modal" style="max-width:440px;">
+          <h3>Retirer ou supprimer ce corrigé ?</h3>
+          <p style="font-size:13px; color:var(--muted); margin:8px 0 16px;">
+            <strong>${EM_COMMON.escapeHtml(fileLabel)}</strong> est aussi rattaché à un autre TD/TP portant le même numéro.
+          </p>
+          <div style="display:flex; flex-direction:column; gap:8px;">
+            <button type="button" class="btn primary" data-choice="detach">Retirer uniquement de ce TD/TP</button>
+            <button type="button" class="btn danger" data-choice="global">Supprimer définitivement (partout + stockage)</button>
+            <button type="button" class="btn ghost" data-choice="cancel">Annuler</button>
+          </div>
+        </div>
+      `;
+      const finish = (val) => {
+        backdrop.remove();
+        resolve(val);
+      };
+      backdrop.addEventListener("click", (e) => {
+        if (e.target === backdrop) finish("cancel");
+        const choice = e.target?.closest?.("[data-choice]")?.dataset?.choice;
+        if (choice) finish(choice);
+      });
+      document.body.appendChild(backdrop);
+    });
+  }
+
+  async function removeLibraryDocument(bucket, doc, { isCloud }) {
+    if (!doc?.file) return false;
+    const relPath = doc.file;
+    const fileLabel = doc.title || relPath.split("/").pop() || relPath;
+    const isCorr = bucket === "correction";
+    const shared = isCorr && isCorrectionSharedAcrossTds(relPath);
+
+    let mode = "global";
+    if (shared) {
+      mode = await askSharedFileDeleteChoice(fileLabel);
+      if (mode === "cancel") return false;
+    } else {
+      const ok = confirm(
+        `Supprimer « ${fileLabel} » ?\n\nLe fichier sera retiré de la plateforme, exclu de la base et supprimé du stockage s'il y est présent.`
+      );
+      if (!ok) return false;
+    }
+
+    const fresh = await EM_DB.getSubject(SLUG);
+    if (!fresh) return false;
+
+    if (mode === "detach") {
+      const itemKey = `${TYPE}::${ITEM_ID}`;
+      fresh.excludedItemFiles = fresh.excludedItemFiles && typeof fresh.excludedItemFiles === "object"
+        ? { ...fresh.excludedItemFiles }
+        : {};
+      const list = Array.isArray(fresh.excludedItemFiles[itemKey]) ? fresh.excludedItemFiles[itemKey] : [];
+      fresh.excludedItemFiles[itemKey] = Array.from(new Set([...list, relPath]));
+      await EM_DB.saveSubject(fresh);
+      SUBJECT = fresh;
+      SIDEBAR?.syncSubject?.(SUBJECT.slug || SLUG, meta().sectionTab, { reloadSubjects: true, itemId: ITEM_ID, courseId: null });
+      EM_COMMON.toast("Corrigé retiré de ce TD/TP ✅");
+      return true;
+    }
+
+    const excludedField = isCorr
+      ? "excludedCorrectionFiles"
+      : (TYPE === "complement" ? "excludedComplementFiles" : (TYPE === "exam" ? "excludedExamFiles" : "excludedTdFiles"));
+    fresh[excludedField] = Array.from(new Set([...(fresh[excludedField] || []), relPath]));
+    await EM_DB.saveSubject(fresh);
+    SUBJECT = fresh;
+
+    if (isCloud) {
+      // Tente aussi de supprimer le fichier correspondant dans R2 / Supabase + RAG
+      try {
+        const semId = window.EM_WORKSPACE?.getActiveSemesterSync?.()?.id || "s7-2026-2027";
+        const cleanRel = String(relPath).replace(/^\/+/, "").replace(/\\/g, "/");
+        if (window.EM_CLOUD?.deleteRagChunksForFile) {
+          await window.EM_CLOUD.deleteRagChunksForFile({ semesterId: semId, relPath: cleanRel }).catch(() => {});
+        }
+        if (window.EM_CLOUD?.listLibraryFiles && window.EM_CLOUD_FILES?.deleteCourseFile) {
+          const allFiles = await window.EM_CLOUD.listLibraryFiles(semId).catch(() => []);
+          const targetRow = (allFiles || []).find((f) => String(f.rel_path || "").replace(/^\/+/, "") === cleanRel);
+          if (targetRow) await window.EM_CLOUD_FILES.deleteCourseFile(targetRow).catch(() => {});
+        }
+      } catch (_) { /* best-effort */ }
+    } else {
+      try {
+        const res = await fetch("/api/files/delete-source", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ relPath }),
+        });
+        if (res.ok) {
+          const data = await res.json().catch(() => null);
+          if (data?.librarySynced && typeof EM_DB.syncLibrary === "function") {
+            const libRes = await fetch("/api/library", { cache: "no-store" }).catch(() => null);
+            const libData = libRes?.ok ? await libRes.json().catch(() => null) : null;
+            if (libData?.library) await EM_DB.syncLibrary(libData.library).catch(() => {});
+          }
+        } else {
+          console.warn("Suppression disque non effectuée :", res.status);
+        }
+      } catch (err) {
+        console.warn("Serveur local injoignable pour la suppression disque :", err);
+      }
+    }
+
+    SIDEBAR?.syncSubject?.(SUBJECT.slug || SLUG, meta().sectionTab, { reloadSubjects: true, itemId: ITEM_ID, courseId: null });
+    EM_COMMON.toast("Fichier supprimé 🗑");
+    return true;
   }
 
   function courseIdForBucket(bucket) {
@@ -529,7 +681,7 @@
     updateItemFilesCheckboxLabel();
 
     const buildSection = (bucket, title, subtitle, btnLabel, libDocs, uploads) => {
-      const libHtml = (libDocs || []).map((doc) => {
+      const libHtml = (libDocs || []).map((doc, idx) => {
         const href = EM_COMMON.resolveLibraryOpenUrl
           ? EM_COMMON.resolveLibraryOpenUrl(doc.file, doc.title, { slug: SLUG })
           : doc.file;
@@ -543,6 +695,7 @@
           <div style="display:flex; gap:6px; flex-shrink:0; align-items:center;">
             <a class="btn primary sm" href="${safeHref}" target="_blank" rel="noopener noreferrer" data-no-spa="true">▶ Lire</a>
             <button type="button" class="btn sm ghost" data-lib-replace="${EM_COMMON.escapeHtml(doc.file)}" data-lib-label="${EM_COMMON.escapeHtml(doc.title || doc.file.split("/").pop())}" title="Remplacer ce fichier source et réindexer" aria-label="Remplacer">🔄</button>
+            <button type="button" class="btn sm danger" data-lib-del="${bucket}:${idx}" title="Supprimer ou retirer ce fichier" aria-label="Supprimer">🗑</button>
           </div>
         </div>
       `;
@@ -622,6 +775,32 @@
           buttonEl: btn,
           onDone: () => renderFiles(seq),
         });
+      });
+    });
+
+    mountEl.querySelectorAll("[data-lib-del]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const [bucket, idxStr] = btn.dataset.libDel.split(":");
+        const idx = Number(idxStr);
+        const list = bucket === "correction" ? (ITEM.correctionFiles || []) : (ITEM.primaryFiles || []);
+        const doc = list[idx];
+        if (!doc) return;
+        btn.disabled = true;
+        try {
+          const removed = await removeLibraryDocument(bucket, doc, { isCloud });
+          if (!removed) return;
+          const resolved = resolveItemFromSubjectAndLibrary();
+          if (!resolved.item) {
+            location.href = `matiere.html?slug=${encodeURIComponent(SLUG)}&tab=${m.sectionTab}`;
+            return;
+          }
+          ITEM = resolved.item;
+          await renderFiles(seq);
+        } catch (err) {
+          EM_COMMON.toast(`⚠️ ${err?.message || "Suppression impossible."}`);
+        } finally {
+          btn.disabled = false;
+        }
       });
     });
 
@@ -1170,10 +1349,11 @@
     ITEM_ID = qs("id");
 
     const m = meta();
-    const sidebar = EM_COMMON.ensureSidebar("matiere", {
+    SIDEBAR = EM_COMMON.ensureSidebar("matiere", {
       slug: SLUG,
       tab: m.sectionTab,
       courseId: null,
+      itemId: ITEM_ID,
     });
     await EM_DB.ensureLibrarySynced();
     if (seq !== MOUNT_SEQ) return;
@@ -1190,7 +1370,7 @@
       location.href = `matiere.html?slug=${encodeURIComponent(SLUG)}&tab=${m.sectionTab}`;
       return;
     }
-    sidebar?.syncSubject?.(SUBJECT.slug || SLUG, m.sectionTab, { reloadSubjects: true });
+    SIDEBAR?.syncSubject?.(SUBJECT.slug || SLUG, m.sectionTab, { reloadSubjects: true, itemId: ITEM_ID, courseId: null });
 
     document.title = `EducMaths — ${ITEM.title}`;
     document.getElementById("bc-subject").href = `matiere.html?slug=${encodeURIComponent(SLUG)}`;
@@ -1245,6 +1425,7 @@
     ITEM_CLEARED_DISPLAY.clear();
     ITEM_UPLOADED_FILES = { primary: [], correction: [], isCloud: false };
     ITEM_FILE_BLOCKS_CACHE = { key: "", blocks: [] };
+    SIDEBAR = null;
   }
 
   if (window.EM_ROUTER) {

@@ -31,6 +31,7 @@ S7-2026-2027/Forum/
 | TD/TP | Énoncés PDF, texte ou Markdown reconnus par leur nom ou leur emplacement, y compris les ateliers sans numéro dans un dossier de TD ou de TP. Les images et les ressources des sous-dossiers techniques sont écartées. |
 | Corrections | Corrigés d’exercices reconnus par leur nom ou par leur dossier. Un corrigé peut couvrir plusieurs TD. |
 | Compléments | Documents annexes dans les dossiers reconnus comme `Annexes/`, `Compléments/` ou `Ressources/`. Les fichiers bureautiques peuvent être téléchargés. Les archives ZIP sont ignorées. |
+| Données facultatives (ignorées) | Tout dossier nommé `donnees-facultatives/` (ainsi que `data-tp/`, `rapport/`, `rapports/`, `archives/`, `backups/`, `brouillons/`, `divers/`, `projets/`) est **complètement ignoré** par l’importeur et par l’index RAG — tu peux y stocker librement des PDF de travail, Excel de TP, brouillons Markdown ou exports sans qu’ils apparaissent dans la plateforme. |
 
 Après avoir déposé les fichiers, clique sur **Importer les fichiers** dans le menu latéral. Le serveur analyse aussi la bibliothèque au démarrage. Un dossier de matière encore vide peut être reconnu. Plusieurs dossiers identifiés comme la même matière peuvent alimenter une seule page. Les notes existantes gardent leur emplacement associé.
 

@@ -135,6 +135,13 @@ EXERCISE_ASSET_DIRS = {
     "figure", "figures", "capture", "captures", "screenshot", "screenshots",
     "data", "donnees", "dataset", "datasets", "node_modules", "__pycache__",
 }
+# Dossiers de données facultatives / archives / rapports : jamais scannés ni indexés
+# (même s'ils contiennent des PDF, Markdown ou Excel).
+IGNORED_OPTIONAL_DIRS = {
+    "donnees-facultatives", "donnee-facultative", "optional-data", "data-tp",
+    "rapport", "rapports", "archive", "archives", "backup", "backups",
+    "brouillon", "brouillons", "divers", "projet", "projets",
+}
 
 # Sous-dossiers/fichiers à ignorer : ce n'est pas du contenu de "cours" (chapitres),
 # mais des TD/TP/QCM/examens/corrections/rendus qui ont leur place ailleurs dans la
@@ -198,40 +205,85 @@ def looks_like_excluded(filename):
     return any(s in norm for s in EXCLUDE_SUBSTRINGS)
 
 
+def is_ignored_optional_dir(dirname):
+    norm = re.sub(r"[\s_-]+", "-", normalize_ascii(dirname).strip()).strip("-")
+    return norm in IGNORED_OPTIONAL_DIRS or norm.startswith("rapport-")
+
+
 def is_td_directory(dirname):
     norm = normalize_ascii(dirname).strip()
     return norm in TD_SUBDIR_NAMES or EXCLUDE_TD_TP_RE.match(norm) is not None
 
 
+def _is_recognized_correction_dir(dirname):
+    return CORRECTION_DIR_RE.match(normalize_ascii(dirname).strip()) is not None
+
+
 def iter_td_files(subject_dir):
-    """Parcourt les fichiers situés dans une branche TD/TP ou nommés TD/TP<num>."""
-    for current, dirnames, filenames in os.walk(subject_dir):
-        dirnames[:] = [name for name in dirnames
-                       if not name.startswith(".") and normalize_ascii(name).strip() not in EXERCISE_ASSET_DIRS]
-        relative_parts = os.path.relpath(current, subject_dir).split(os.sep)
-        normalized_parts = [normalize_ascii(part).strip() for part in relative_parts]
-        in_td_branch = any(is_td_directory(part) for part in normalized_parts)
-        in_correction_branch = any(CORRECTION_DIR_RE.match(part) for part in normalized_parts)
-        if in_correction_branch:
-            dirnames[:] = []
+    """Parcourt les fichiers situés à la racine ou dans une branche TD/TP reconnue (hors données facultatives)."""
+    if not os.path.isdir(subject_dir):
+        return
+    # 1. Fichiers directement à la racine de la matière
+    for entry in sorted(os.listdir(subject_dir)):
+        full = os.path.join(subject_dir, entry)
+        if os.path.isfile(full) and EXCLUDE_TD_TP_RE.search(normalize_ascii(entry)):
+            yield full
+    # 2. Sous-dossiers TD/TP reconnus uniquement (évite Rapport_*, data-tp/, donnees-facultatives/, etc.)
+    for top in sorted(os.listdir(subject_dir)):
+        top_full = os.path.join(subject_dir, top)
+        if not os.path.isdir(top_full) or top.startswith("."):
             continue
-        for entry in sorted(filenames):
-            if in_td_branch or EXCLUDE_TD_TP_RE.search(normalize_ascii(entry)):
+        if is_ignored_optional_dir(top) or normalize_ascii(top).strip() in EXERCISE_ASSET_DIRS:
+            continue
+        if not is_td_directory(top) or _is_recognized_correction_dir(top):
+            continue
+        for current, dirnames, filenames in os.walk(top_full):
+            dirnames[:] = [
+                name for name in sorted(dirnames)
+                if not name.startswith(".")
+                and not is_ignored_optional_dir(name)
+                and normalize_ascii(name).strip() not in EXERCISE_ASSET_DIRS
+                and not _is_recognized_correction_dir(name)
+            ]
+            for entry in sorted(filenames):
                 yield os.path.join(current, entry)
 
 
 def iter_correction_files(subject_dir):
-    """Parcourt les corrections dans les branches dédiées ou dans les noms de fichiers."""
-    for current, dirnames, filenames in os.walk(subject_dir):
-        dirnames[:] = [name for name in dirnames
-                       if not name.startswith(".") and normalize_ascii(name).strip() not in EXERCISE_ASSET_DIRS]
-        relative_parts = os.path.relpath(current, subject_dir).split(os.sep)
-        normalized_parts = [normalize_ascii(part).strip() for part in relative_parts]
-        in_correction_branch = any(CORRECTION_DIR_RE.match(part) for part in normalized_parts)
-        for entry in sorted(filenames):
-            norm = normalize_ascii(entry)
-            if in_correction_branch or CORRECTION_RE.search(norm) or PLAN_REALISATION_RE.search(norm):
-                yield os.path.join(current, entry)
+    """Parcourt les corrections à la racine ou dans une branche TD/TP / Corrections reconnue."""
+    if not os.path.isdir(subject_dir):
+        return
+    # 1. Fichiers directement à la racine de la matière
+    for entry in sorted(os.listdir(subject_dir)):
+        full = os.path.join(subject_dir, entry)
+        if not os.path.isfile(full):
+            continue
+        norm = normalize_ascii(entry)
+        if CORRECTION_RE.search(norm) or PLAN_REALISATION_RE.search(norm):
+            yield full
+    # 2. Sous-dossiers reconnus (Corrections/, TD/, TP/, etc.) uniquement
+    for top in sorted(os.listdir(subject_dir)):
+        top_full = os.path.join(subject_dir, top)
+        if not os.path.isdir(top_full) or top.startswith("."):
+            continue
+        if is_ignored_optional_dir(top) or normalize_ascii(top).strip() in EXERCISE_ASSET_DIRS:
+            continue
+        top_is_corr = _is_recognized_correction_dir(top)
+        if not (top_is_corr or is_td_directory(top)):
+            continue
+        for current, dirnames, filenames in os.walk(top_full):
+            dirnames[:] = [
+                name for name in sorted(dirnames)
+                if not name.startswith(".")
+                and not is_ignored_optional_dir(name)
+                and normalize_ascii(name).strip() not in EXERCISE_ASSET_DIRS
+            ]
+            relative_parts = os.path.relpath(current, subject_dir).split(os.sep)
+            in_correction_branch = any(_is_recognized_correction_dir(part) for part in relative_parts)
+            for entry in sorted(filenames):
+                norm = normalize_ascii(entry)
+                if in_correction_branch or CORRECTION_RE.search(norm) or PLAN_REALISATION_RE.search(norm):
+                    yield os.path.join(current, entry)
 
 
 def detect_known_subject(folder_name, use_legacy_ecc=True, custom_patterns=None):
@@ -406,7 +458,13 @@ def collect_complementary_files(subject_dir):
 
     files = []
     for d in complement_dirs:
-        for current, _dirnames, filenames in os.walk(d):
+        for current, dirnames, filenames in os.walk(d):
+            dirnames[:] = [
+                name for name in sorted(dirnames)
+                if not name.startswith(".")
+                and not is_ignored_optional_dir(name)
+                and normalize_ascii(name).strip() not in EXERCISE_ASSET_DIRS
+            ]
             for entry in sorted(filenames):
                 if looks_like_excluded(entry):
                     continue
@@ -541,6 +599,48 @@ def to_repo_relative(src, repo_root):
     return rel_path
 
 
+def _file_sha256_if_nonempty(full_path):
+    try:
+        if not os.path.isfile(full_path) or os.path.getsize(full_path) == 0:
+            return None
+        digest = hashlib.sha256()
+        with open(full_path, "rb") as f:
+            for chunk in iter(lambda: f.read(65536), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
+    except OSError:
+        return None
+
+
+def _preferred_duplicate_rank(rel_path):
+    """Score plus faible = nom plus propre (sans suffixe '_' avant extension, plus court)."""
+    base = os.path.basename(rel_path)
+    stem, _ext = os.path.splitext(base)
+    has_trailing_underscore = 1 if stem.endswith("_") or re.search(r"\s*\(\d+\)$", stem) else 0
+    return (has_trailing_underscore, rel_path.count("/"), len(base), rel_path.casefold())
+
+
+def _dedupe_records_by_hash(records, repo_root):
+    """Écarte les doublons binaires stricts (SHA-256 identique, taille > 0) au sein d'une section."""
+    by_hash = {}
+    output = []
+    for record in records:
+        full_path = os.path.join(repo_root, record["file"])
+        digest = _file_sha256_if_nonempty(full_path)
+        if not digest:
+            output.append(record)
+            continue
+        if digest not in by_hash:
+            by_hash[digest] = len(output)
+            output.append(record)
+            continue
+        prev_idx = by_hash[digest]
+        prev = output[prev_idx]
+        if _preferred_duplicate_rank(record["file"]) < _preferred_duplicate_rank(prev["file"]):
+            output[prev_idx] = record
+    return output
+
+
 def import_subject(subject_dir, slug, meta, repo_root, library, log=print, library_dir=None):
     log(f"-> {meta.get('name', slug)} ({slug})")
     files = collect_eligible_files(subject_dir, log)
@@ -609,6 +709,11 @@ def import_subject(subject_dir, slug, meta, repo_root, library, log=print, libra
 
     if not chapters and not td_statements and not td_corrections and not complements:
         log("    aucun fichier éligible trouvé (matière tout de même enregistrée, sans contenu).")
+
+    chapters = _dedupe_records_by_hash(chapters, repo_root)
+    td_statements = _dedupe_records_by_hash(td_statements, repo_root)
+    td_corrections = _dedupe_records_by_hash(td_corrections, repo_root)
+    complements = _dedupe_records_by_hash(complements, repo_root)
 
     folder = os.path.basename(subject_dir)
     incoming = {

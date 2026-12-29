@@ -331,7 +331,12 @@ def _load_existing_subjects(repo_root):
 
 def _should_skip_dir(dirname):
     low = dirname.lower()
-    return low.startswith(".") or low in importer_cours.EXERCISE_ASSET_DIRS or low in {"__pycache__", ".git", "node_modules"}
+    return (
+        low.startswith(".")
+        or low in importer_cours.EXERCISE_ASSET_DIRS
+        or importer_cours.is_ignored_optional_dir(dirname)
+        or low in {"__pycache__", ".git", "node_modules"}
+    )
 
 
 def _resolve_effective_library_and_semester(repo_root, library_dir=None, semester_id=None):

@@ -159,7 +159,10 @@ function renderTds() {
 
   const libHtml = statements.map((td) => {
     const tdId = EM_COMMON.slugify(td.title || td.file);
-    const linkedCount = td.number != null ? libCorrs.filter((c) => c.number === td.number).length : 0;
+    const hiddenForTd = new Set(CURRENT_SUBJECT.excludedItemFiles?.[`td::${tdId}`] || []);
+    const linkedCount = td.number != null
+      ? libCorrs.filter((c) => c.number === td.number && !hiddenForTd.has(c.file)).length
+      : 0;
     const href = `item.html?type=td&slug=${encodeURIComponent(CURRENT_SLUG)}&id=${encodeURIComponent(tdId)}`;
     return `
       <div class="card doc-row-card" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
@@ -268,9 +271,10 @@ async function renderExams() {
   tabBtn.hidden = false;
 
   const customExams = Array.isArray(CURRENT_SUBJECT.examItems) ? CURRENT_SUBJECT.examItems : [];
-  const libExams = Array.isArray(EM_DB.getSubjectLibrary(CURRENT_SLUG)?.examStatements)
+  const excludedExam = new Set(CURRENT_SUBJECT.excludedExamFiles || []);
+  const libExams = (Array.isArray(EM_DB.getSubjectLibrary(CURRENT_SLUG)?.examStatements)
     ? EM_DB.getSubjectLibrary(CURRENT_SLUG).examStatements
-    : [];
+    : []).filter((doc) => !excludedExam.has(doc.file));
 
   if (!customExams.length && !libExams.length) {
     list.innerHTML = '<div class="empty-state">Aucun examen pour cette matière. Clique sur « ＋ Ajouter un examen » ci-dessus pour créer un examen avec sujets, corrigés, notes et espace IA dédié.</div>';
@@ -301,6 +305,7 @@ async function renderExams() {
       <div style="display:flex; gap:6px; flex-shrink:0; align-items:center;">
         <a class="btn sm ghost" href="${safeHref}" target="_blank" rel="noopener noreferrer" data-no-spa="true">▶ Lire</a>
         <button type="button" class="btn sm ghost" data-exam-lib-replace="${EM_COMMON.escapeHtml(doc.file)}" data-exam-lib-label="${EM_COMMON.escapeHtml(doc.title || doc.file.split("/").pop())}" title="Remplacer ce fichier source et réindexer" aria-label="Remplacer">🔄</button>
+        <button type="button" class="btn sm ghost" data-exclude-exam="${EM_COMMON.escapeHtml(doc.file)}" title="Exclure ce document">🗑</button>
       </div>
     </div>
   `;
@@ -318,6 +323,14 @@ async function renderExams() {
         label: btn.dataset.examLibLabel || btn.dataset.examLibReplace,
         buttonEl: btn,
       });
+    });
+  });
+  list.querySelectorAll("[data-exclude-exam]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!confirm("Exclure définitivement ce document de la liste des examens ? Il ne réapparaîtra plus, même après une nouvelle synchronisation.")) return;
+      await EM_DB.excludeLibraryFile(CURRENT_SLUG, "excludedExamFiles", btn.dataset.excludeExam);
+      await refreshAll();
+      EM_COMMON.toast("Document exclu ✅");
     });
   });
 }
