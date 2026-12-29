@@ -564,9 +564,9 @@ function renderSidebar(activeId, options = {}) {
   const effectiveActiveId = activeId === "assistant" && params.get("tab") === "reglages" ? "settings" : activeId;
   const collapsed = activeId === "matiere" || localStorage.getItem("em_sidebar_collapsed") === "1";
   const mobile = window.matchMedia("(max-width: 980px)");
-  let currentSlug = activeId === "matiere" ? params.get("slug") : null;
-  let currentCourseId = params.get("id");
-  let activeTab = params.get("tab") || "cours";
+  let currentSlug = activeId === "matiere" ? (options.slug || params.get("slug")) : null;
+  let currentCourseId = options.courseId !== undefined ? options.courseId : params.get("id");
+  let activeTab = options.tab || params.get("tab") || "cours";
   let cachedSubjects = [];
   let loadSeq = 0;
   let renderedSubjectSlug = null;
@@ -832,8 +832,13 @@ function renderSidebar(activeId, options = {}) {
   mobile.addEventListener("change", closeMobileSidebar);
   updateMenuState();
 
+  const SUBJECT_SECTION_IDS = new Set(["cours", "tds", "examens", "complements"]);
   const updateSection = (tab) => {
-    activeTab = tab || "cours";
+    if (tab && SUBJECT_SECTION_IDS.has(tab)) {
+      activeTab = tab;
+    } else if (!SUBJECT_SECTION_IDS.has(activeTab)) {
+      activeTab = "cours";
+    }
     mount.querySelectorAll("[data-subject-section]").forEach((link) => {
       const active = link.dataset.subjectSection === (currentCourseId ? "cours" : activeTab);
       link.classList.toggle("active", active);
@@ -886,12 +891,22 @@ function renderSidebar(activeId, options = {}) {
     const prevCoursesScrollTop = sameRenderedSubject ? (subjectPanel.querySelector?.(".subject-courses")?.scrollTop || 0) : 0;
     const library = EM_DB.getSubjectLibrary?.(subject.slug) || window.COURSE_LIBRARY?.[subject.slug] || {};
     const courses = (subject.courses || []).slice().sort((a, b) => (a.order || 0) - (b.order || 0));
-    const countFiles = (key, excludedKey) => (library[key] || []).filter((file) => !(subject[excludedKey] || []).includes(file.file)).length;
+    const excludedTd = new Set(subject.excludedTdFiles || []);
+    const excludedCorr = new Set(subject.excludedCorrectionFiles || []);
+    const excludedExam = new Set(subject.excludedExamFiles || []);
+    const excludedComp = new Set(subject.excludedComplementFiles || []);
+    const tdCount = (library.tdStatements || []).filter((file) => !excludedTd.has(file.file)).length
+      + (Array.isArray(subject.tdItems) ? subject.tdItems.length : 0)
+      + ((library.correctionStatements || []).some((file) => !excludedCorr.has(file.file) && file.number == null) ? 1 : 0);
+    const examCount = (library.examStatements || []).filter((file) => !excludedExam.has(file.file)).length
+      + (Array.isArray(subject.examItems) ? subject.examItems.length : 0);
+    const compCount = (library.complements || []).filter((file) => !excludedComp.has(file.file)).length
+      + (Array.isArray(subject.complementItems) ? subject.complementItems.length : 0);
     const sections = [
       { id: "cours", label: "Cours", icon: "▤", count: courses.length },
-      { id: "tds", label: "TD / TP", icon: "✎", count: countFiles("tdStatements", "excludedTdFiles") },
-      { id: "corrections", label: "Corrections", icon: "✓", count: countFiles("correctionStatements", "excludedCorrectionFiles") },
-      { id: "complements", label: "Compléments", icon: "⌁", count: countFiles("complements", "excludedComplementFiles") },
+      { id: "tds", label: "TD / TP", icon: "✎", count: tdCount },
+      { id: "examens", label: "Examens", icon: "◈", count: examCount },
+      { id: "complements", label: "Compléments", icon: "⌁", count: compCount },
     ];
     subjectPanel.innerHTML = `<div class="subject-panel-heading"><span class="eyebrow">Ma matière</span><h2>${escapeHtml(subject.shortName || subject.name)}</h2>${subject.prof ? `<p>${escapeHtml(subject.prof)}</p>` : ""}</div>
       <nav class="subject-sections" id="subject-sections" aria-label="Sections de ${escapeHtml(subject.shortName || subject.name)}">${sections.map((section) => `<a class="section-link" data-subject-section="${section.id}" href="matiere.html?slug=${encodeURIComponent(subject.slug)}&tab=${section.id}"><span class="section-icon" aria-hidden="true">${section.icon}</span><span>${section.label}</span><span class="section-count">${section.count}</span></a>`).join("")}</nav>
@@ -1038,9 +1053,9 @@ function renderSidebar(activeId, options = {}) {
       callbacks.onCourseSelect = typeof nextOptions.onCourseSelect === "function" ? nextOptions.onCourseSelect : null;
 
       const nextParams = new URLSearchParams(location.search);
-      const nextSlug = nextActiveId === "matiere" ? nextParams.get("slug") : null;
-      const nextCourseId = nextParams.get("id");
-      const nextTab = nextParams.get("tab") || "cours";
+      const nextSlug = nextActiveId === "matiere" ? (nextOptions.slug || nextParams.get("slug")) : null;
+      const nextCourseId = nextOptions.courseId !== undefined ? nextOptions.courseId : nextParams.get("id");
+      const nextTab = nextOptions.tab || nextParams.get("tab") || "cours";
       const prevSlug = currentSlug;
       currentSlug = nextSlug;
       currentCourseId = nextCourseId || null;

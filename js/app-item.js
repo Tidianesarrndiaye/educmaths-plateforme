@@ -1167,7 +1167,12 @@
     TYPE = TYPE_META[qs("type")] ? qs("type") : "td";
     ITEM_ID = qs("id");
 
-    await EM_COMMON.ensureSidebar("subject", { slug: SLUG });
+    const m = meta();
+    const sidebar = EM_COMMON.ensureSidebar("matiere", {
+      slug: SLUG,
+      tab: m.sectionTab,
+      courseId: null,
+    });
     await EM_DB.ensureLibrarySynced();
     if (seq !== MOUNT_SEQ) return;
 
@@ -1180,11 +1185,11 @@
     const resolved = resolveItemFromSubjectAndLibrary();
     ITEM = resolved.item;
     if (!ITEM) {
-      location.href = `matiere.html?slug=${encodeURIComponent(SLUG)}&tab=${meta().sectionTab}`;
+      location.href = `matiere.html?slug=${encodeURIComponent(SLUG)}&tab=${m.sectionTab}`;
       return;
     }
+    sidebar?.syncSubject?.(SUBJECT.slug || SLUG, m.sectionTab, { reloadSubjects: true });
 
-    const m = meta();
     document.title = `EducMaths — ${ITEM.title}`;
     document.getElementById("bc-subject").href = `matiere.html?slug=${encodeURIComponent(SLUG)}`;
     document.getElementById("bc-subject-text").textContent = SUBJECT.shortName || SUBJECT.name;

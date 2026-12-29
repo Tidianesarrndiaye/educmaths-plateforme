@@ -42,12 +42,12 @@ async function run() {
     };
   };
 
-  const tabBtns = ['cours', 'tds', 'corrections', 'complements'].map((tab) => {
+  const tabBtns = ['cours', 'tds', 'examens', 'complements'].map((tab) => {
     const btn = makeStubEl(`tab-${tab}`, { tab });
     if (tab === 'cours') btn.classList.add('active');
     return btn;
   });
-  const tabPanels = ['cours', 'tds', 'corrections', 'complements'].map((tab) => {
+  const tabPanels = ['cours', 'tds', 'examens', 'complements'].map((tab) => {
     const panel = makeStubEl(`panel-${tab}`);
     if (tab === 'cours') panel.classList.add('active');
     return panel;
@@ -113,7 +113,7 @@ async function run() {
     'subject-sidebar': subjectSidebarEl,
     'panel-cours': tabPanels[0],
     'panel-tds': tabPanels[1],
-    'panel-corrections': tabPanels[2],
+    'panel-examens': tabPanels[2],
     'panel-complements': tabPanels[3],
   };
 
@@ -125,7 +125,17 @@ async function run() {
     search: '?slug=acsp',
   };
   const stubSubjects = [
-    { slug: 'acsp', name: 'ACSP Full', shortName: 'ACSP', prof: 'F. Riane', color: '#4f6df5', courses: [{ id: 'c1', title: 'Cours 1' }] },
+    {
+      slug: 'acsp',
+      name: 'ACSP Full',
+      shortName: 'ACSP',
+      prof: 'F. Riane',
+      color: '#4f6df5',
+      courses: [{ id: 'c1', title: 'Cours 1' }],
+      tdItems: [{ id: 'td-custom-1', title: 'TD Perso' }],
+      examItems: [{ id: 'ex-1', title: 'Partiel 2026' }],
+      complementItems: [{ id: 'comp-1', title: 'Formulaire' }],
+    },
     { slug: 'edp', name: 'Équations aux dérivées partielles', shortName: 'EDP', prof: 'A. Prof', color: '#0ea5a3', courses: [{ id: 'e1', title: 'Intro EDP' }, { id: 'e2', title: 'Laplacien' }] },
   ];
 
@@ -146,7 +156,14 @@ async function run() {
     EM_DB: {
       getAllSubjects: async () => stubSubjects,
       resolveSubjectSlug: (slug) => slug,
-      getSubjectLibrary: () => ({ tdStatements: [], correctionStatements: [], complements: [] }),
+      getSubjectLibrary: (slug) => (slug === 'acsp'
+        ? {
+            tdStatements: [{ file: 'td1.pdf', number: 1 }, { file: 'td2.pdf', number: 2 }],
+            correctionStatements: [{ file: 'corr1.pdf', number: 1 }, { file: 'corr-all.pdf', number: null }],
+            examStatements: [{ file: 'annale.pdf' }],
+            complements: [{ file: 'annexe.pdf' }],
+          }
+        : { tdStatements: [], correctionStatements: [], complements: [] }),
     },
     document: {
       documentElement: { getAttribute() { return 'dark'; }, setAttribute() {} },
@@ -171,15 +188,15 @@ async function run() {
   }).window;
 
   navCtx.EM_COMMON.initTabs();
-  assert.equal(navCtx.EM_COMMON.activateTab('corrections', { updateUrl: true }), true);
+  assert.equal(navCtx.EM_COMMON.activateTab('examens', { updateUrl: true }), true);
   assert.equal(tabBtns[2].classList.contains('active'), true);
   assert.equal(tabBtns[2].getAttribute('aria-selected'), 'true');
   assert.equal(tabBtns[0].classList.contains('active'), false);
   assert.equal(tabPanels[2].classList.contains('active'), true);
   assert.equal(tabPanels[0].classList.contains('active'), false);
-  assert.match(historyCalls.at(-1), /slug=acsp&tab=corrections/);
+  assert.match(historyCalls.at(-1), /slug=acsp&tab=examens/);
   assert.equal(dispatchedEvents.at(-1).type, 'em:sectionchange');
-  assert.equal(dispatchedEvents.at(-1).detail.tab, 'corrections');
+  assert.equal(dispatchedEvents.at(-1).detail.tab, 'examens');
 
   const selectedSections = [];
   const selectedSubjects = [];
@@ -192,7 +209,44 @@ async function run() {
   assert.match(subjectsNavEl.innerHTML, /data-subject-slug="acsp"/);
   assert.match(subjectsNavEl.innerHTML, /data-subject-slug="edp"/);
   assert.match(subjectSidebarEl.innerHTML, /<h2>ACSP<\/h2>/);
-  assert.equal(sectionLinkStubs.find((s) => s.dataset.subjectSection === 'corrections').classList.contains('active'), true);
+  assert.deepStrictEqual(
+    sectionLinkStubs.map((s) => s.dataset.subjectSection),
+    ['cours', 'tds', 'examens', 'complements']
+  );
+  assert.doesNotMatch(subjectSidebarEl.innerHTML, /data-subject-section="corrections"/);
+  assert.match(subjectSidebarEl.innerHTML, /data-subject-section="tds"[^>]*>.*?<span>TD \/ TP<\/span><span class="section-count">4<\/span>/);
+  assert.match(subjectSidebarEl.innerHTML, /data-subject-section="examens"[^>]*>.*?<span>Examens<\/span><span class="section-count">2<\/span>/);
+  assert.match(subjectSidebarEl.innerHTML, /data-subject-section="complements"[^>]*>.*?<span>Compléments<\/span><span class="section-count">2<\/span>/);
+  assert.equal(sectionLinkStubs.find((s) => s.dataset.subjectSection === 'examens').classList.contains('active'), true);
+
+  // Un événement em:sectionchange pour un onglet interne (ex. notes/fichiers sur item.html)
+  // ne doit pas effacer la section active de la matière dans la barre latérale.
+  navCtx.document.dispatchEvent(new navCtx.CustomEvent('em:sectionchange', { detail: { tab: 'notes' } }));
+  assert.equal(sectionLinkStubs.find((s) => s.dataset.subjectSection === 'examens').classList.contains('active'), true);
+
+  // Un ancien lien ?tab=corrections retombe proprement sur la section Cours.
+  sidebarCtrl.setRoute('matiere', { slug: 'acsp', tab: 'corrections', courseId: null });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(sectionLinkStubs.find((s) => s.dataset.subjectSection === 'cours').classList.contains('active'), true);
+  sidebarCtrl.setRoute('matiere', { slug: 'acsp', tab: 'examens', courseId: null });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(sectionLinkStubs.find((s) => s.dataset.subjectSection === 'examens').classList.contains('active'), true);
+
+  // Sur item.html, le paramètre ?id=... désigne l'élément et non un chapitre de cours :
+  // courseId: null préserve la surbrillance de la section (tds/examens/complements).
+  navLocation.href = 'http://localhost:8743/item.html?type=exam&slug=acsp&id=c1';
+  navLocation.search = '?type=exam&slug=acsp&id=c1';
+  sidebarCtrl.setRoute('matiere', { slug: 'acsp', tab: 'examens', courseId: null });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(sectionLinkStubs.find((s) => s.dataset.subjectSection === 'examens').classList.contains('active'), true);
+  assert.equal(courseLinkStubs.find((c) => c.dataset.courseId === 'c1').classList.contains('active'), false);
+  navLocation.href = 'http://localhost:8743/matiere.html?slug=acsp&tab=examens';
+  navLocation.search = '?slug=acsp&tab=examens';
+  sidebarCtrl.setRoute('matiere', {
+    onSectionSelect: (sec) => selectedSections.push(sec),
+    onSubjectSelect: (slug) => selectedSubjects.push(slug),
+  });
+  await new Promise((resolve) => setImmediate(resolve));
 
   // Clic gauche simple sur une section : intercepté, pas de rechargement
   let prevented = false;
@@ -204,10 +258,10 @@ async function run() {
     shiftKey: false,
     altKey: false,
     preventDefault() { prevented = true; },
-    target: { closest: (sel) => (sel === 'a.section-link[data-subject-section]' ? { dataset: { subjectSection: 'corrections' } } : null) },
+    target: { closest: (sel) => (sel === 'a.section-link[data-subject-section]' ? { dataset: { subjectSection: 'examens' } } : null) },
   });
   assert.equal(prevented, true);
-  assert.deepStrictEqual(selectedSections, ['corrections']);
+  assert.deepStrictEqual(selectedSections, ['examens']);
 
   // Clic gauche simple sur une matière : intercepté, pas de rechargement
   prevented = false;
