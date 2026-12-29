@@ -430,6 +430,43 @@ async function run() {
     assert.match(appAsstSrc, /clear-chat-btn/);
   }
 
+  // Quota Gemini embeddings : HTTP 429 "exceeded your current quota" marque la journée épuisée
+  {
+    const memStorage = new Map();
+    const fakeLocalStorage = {
+      getItem: (k) => (memStorage.has(k) ? memStorage.get(k) : null),
+      setItem: (k, v) => memStorage.set(k, String(v)),
+      removeItem: (k) => memStorage.delete(k),
+    };
+    const ragCtx = loadScript('js/rag-client.js', {
+      localStorage: fakeLocalStorage,
+      fetch: async () => ({
+        ok: false,
+        status: 429,
+        text: async () => '{"error":{"code":429,"message":"You exceeded your current quota, please check your plan and billing details."}}',
+      }),
+    }).window.EM_RAG;
+    ragCtx.resetGeminiEmbedQuotaForTests();
+    let caught = null;
+    try {
+      await ragCtx.embedGeminiDocuments(['extrait test'], 'fake-key', { waitForMinute: false });
+    } catch (err) {
+      caught = err;
+    }
+    assert.equal(caught?.code, 'GEMINI_DAILY_QUOTA');
+    const st = ragCtx.getGeminiEmbedQuotaStatus();
+    assert.equal(st.exhausted, true);
+    assert.equal(st.dailyRemaining, 0);
+
+    // Contrats UI barres & toggle auto-vectorisation cloud
+    const reglagesHtml = fs.readFileSync('reglages.html', 'utf8');
+    assert.match(reglagesHtml, /id="rag-progress-bars"/);
+    assert.match(reglagesHtml, /id="rag-auto-embed-toggle"/);
+    const cloudFilesSrc = fs.readFileSync('js/cloud-files.js', 'utf8');
+    assert.match(cloudFilesSrc, /scheduleAutoCloudEmbeddings/);
+    assert.match(cloudFilesSrc, /em:rag-embed-progress/);
+  }
+
 }
 
 if (require.main === module) {

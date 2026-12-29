@@ -549,8 +549,88 @@ async function mount() {
     }, 10000);
   };
 
+  let lastRagSnapshot = null;
+
+  function formatRagInt(n) {
+    return (Number(n) || 0).toLocaleString("fr-FR");
+  }
+
+  function ragBarFillClass(key) {
+    const k = String(key || "").toLowerCase();
+    if (k.includes("ollama") || k.includes("nomic")) return "is-ollama";
+    if (k.includes("gemini")) return "is-gemini";
+    return "is-other";
+  }
+
+  function renderRagProgressBars({
+    stateLabel = "Prêt",
+    stateKind = "ready",
+    docs = 0,
+    chunks = 0,
+    models = [],
+    separateEmbeddings = false,
+    quota = null,
+    activeModel = "",
+    minuteInfo = null,
+    note = "",
+  } = {}) {
+    const wrap = document.getElementById("rag-progress-bars");
+    if (!wrap) return;
+    const esc = EM_COMMON.escapeHtml;
+    const badgeClass = stateKind === "busy" ? "is-busy" : (stateKind === "ready" ? "is-ready" : "");
+    const safeChunks = Math.max(0, Number(chunks) || 0);
+
+    const summaryParts = [
+      `<span class="rag-state-badge ${badgeClass}">${esc(stateLabel)}</span>`,
+      `<span><strong>${formatRagInt(docs)}</strong> document(s)</span>`,
+      `<span><strong>${formatRagInt(safeChunks)}</strong> extrait(s)</span>`,
+    ];
+    if (separateEmbeddings) summaryParts.push(`<span>table <code>rag_embeddings</code> séparée</span>`);
+
+    const modelRows = (models || []).map((entry) => {
+      const count = Math.max(0, Number(entry.count) || 0);
+      const pct = safeChunks > 0 ? Math.min(100, (count / safeChunks) * 100) : 0;
+      const pctLabel = pct > 0 && pct < 1 ? pct.toFixed(1) : (pct >= 99.5 && count < safeChunks ? pct.toFixed(1) : String(Math.round(pct * 10) / 10));
+      const isAct = activeModel && entry.name === activeModel;
+      return `<div class="rag-bar-row">
+        <div class="rag-bar-head">
+          <span class="rag-bar-label">${esc(entry.name)}${isAct ? ` <span class="rag-bar-active-tag">actif</span>` : ""}</span>
+          <span class="rag-bar-meta"><strong>${formatRagInt(count)}</strong> / ${formatRagInt(safeChunks)} (${esc(pctLabel)} %)</span>
+        </div>
+        <div class="rag-bar-track" role="progressbar" aria-label="${esc(entry.name)}" aria-valuenow="${count}" aria-valuemin="0" aria-valuemax="${safeChunks}">
+          <div class="rag-bar-fill ${ragBarFillClass(entry.name)}" style="width:${pct.toFixed(2)}%"></div>
+        </div>
+      </div>`;
+    }).join("");
+
+    let quotaRow = "";
+    if (quota && Number(quota.dailyLimit) > 0) {
+      const used = Math.max(0, Number(quota.used) || 0);
+      const limit = Number(quota.dailyLimit) || 1000;
+      const pct = Math.min(100, (used / limit) * 100);
+      const tone = pct >= 100 ? "is-danger" : (pct >= 75 ? "is-warn" : "");
+      const minText = minuteInfo
+        ? ` · ${formatRagInt(minuteInfo.used)}/${formatRagInt(minuteInfo.limit)}/min`
+        : " · 100/min";
+      quotaRow = `<div class="rag-bar-row">
+        <div class="rag-bar-head">
+          <span class="rag-bar-label">Quota Gemini (jour)</span>
+          <span class="rag-bar-meta"><strong>${formatRagInt(used)}</strong> / ${formatRagInt(limit)} (${(Math.round(pct * 10) / 10)} %${esc(minText)})</span>
+        </div>
+        <div class="rag-bar-track" role="progressbar" aria-label="Quota Gemini jour" aria-valuenow="${used}" aria-valuemin="0" aria-valuemax="${limit}">
+          <div class="rag-bar-fill is-quota ${tone}" style="width:${pct.toFixed(2)}%"></div>
+        </div>
+      </div>`;
+    }
+
+    const noteHtml = note ? `<div class="rag-bars-note">${esc(note)}</div>` : "";
+    wrap.innerHTML = `<div class="rag-bars-summary">${summaryParts.join("<span>·</span>")}</div>${modelRows}${quotaRow}${noteHtml}`;
+    wrap.hidden = false;
+  }
+
   async function refreshRagStatus() {
     const statusEl = document.getElementById("rag-status-text");
+    const barsEl = document.getElementById("rag-progress-bars");
     const providerSel = document.getElementById("rag-embed-provider");
     const embedBtn = document.getElementById("rag-embed-btn");
     const reindexBtn = document.getElementById("rag-reindex-btn");
@@ -566,44 +646,93 @@ async function mount() {
         const otherVecs = Number(st.otherEmbeddedCount ?? 0);
         const byModel = st.embeddedByModel && typeof st.embeddedByModel === "object" ? st.embeddedByModel : null;
         const quota = st.geminiQuota || null;
-        const stateTag = docs > 0 ? "Prêt (Cloud)" : "Non indexé (Cloud)";
-        const embPct = chunks ? Math.round((geminiVecs / chunks) * 100) : 0;
-        let vecDetail = "";
+        const stateLabel = docs > 0 ? "Prêt (Cloud)" : "Non indexé (Cloud)";
+        const models = [];
         if (byModel && Object.keys(byModel).length > 0) {
-          vecDetail = Object.entries(byModel)
-            .map(([m, c]) => `${m}: ${c}`)
-            .join(" · ");
-        } else if (otherVecs > 0) {
-          vecDetail = `${geminiVecs} Gemini (${embPct} %) · ${otherVecs} autre modèle (séparable avec la migration 0010)`;
+          Object.entries(byModel)
+            .sort(([nameA, countA], [nameB, countB]) => {
+              const aGemini = nameA.toLowerCase().includes("gemini") ? 0 : 1;
+              const bGemini = nameB.toLowerCase().includes("gemini") ? 0 : 1;
+              if (aGemini !== bGemini) return aGemini - bGemini;
+              return Number(countB) - Number(countA);
+            })
+            .forEach(([name, count]) => models.push({ name, count: Number(count) || 0 }));
+          if (!models.some((m) => m.name.toLowerCase().includes("gemini"))) {
+            models.unshift({ name: "gemini-embedding-001", count: geminiVecs });
+          }
         } else {
-          vecDetail = `${geminiVecs || vecs} vecteur(s) Gemini (${chunks ? Math.round(((geminiVecs || vecs) / chunks) * 100) : 0} %)`;
+          models.push({ name: "gemini-embedding-001", count: geminiVecs || vecs });
+          if (otherVecs > 0) models.push({ name: "Autre modèle", count: otherVecs });
         }
-        const sepTag = st.separateEmbeddings ? " · table rag_embeddings séparée" : "";
-        const quotaTag = quota ? ` · Quota Gemini jour : ${quota.used}/${quota.dailyLimit} (100/min)` : "";
-        statusEl.textContent = `${stateTag} — ${docs} document(s) · ${chunks} extrait(s) · ${vecDetail}${sepTag}${quotaTag}.`;
+        const exhaustedToday = Boolean(quota && (quota.exhausted || quota.dailyRemaining <= 0));
+        lastRagSnapshot = {
+          docs,
+          chunks,
+          models,
+          separateEmbeddings: Boolean(st.separateEmbeddings),
+          quota,
+        };
+        statusEl.textContent = "";
+        statusEl.style.display = "none";
+        renderRagProgressBars({
+          stateLabel: exhaustedToday ? "Quota jour atteint" : stateLabel,
+          stateKind: exhaustedToday ? "busy" : (docs > 0 ? "ready" : "idle"),
+          docs,
+          chunks,
+          models,
+          separateEmbeddings: Boolean(st.separateEmbeddings),
+          quota,
+          activeModel: "gemini-embedding-001",
+          note: exhaustedToday
+            ? "Quota Gemini épuisé pour aujourd’hui : la vectorisation automatique reprendra demain sans nouvel essai inutile."
+            : quota
+              ? "En cloud, Gemini est le modèle actif (automatique en arrière-plan). Le quota compte les appels réservés (dont erreurs 429) ; les barres comptent les extraits enregistrés."
+              : "",
+        });
         if (reindexBtn) reindexBtn.disabled = false;
         if (embedBtn) {
-          embedBtn.disabled = Boolean(quota && quota.dailyRemaining <= 0);
-          embedBtn.textContent = (quota && quota.dailyRemaining <= 0)
-            ? "⏳ Quota Gemini atteint (1000/j)"
+          embedBtn.disabled = exhaustedToday;
+          embedBtn.textContent = exhaustedToday
+            ? "⏳ Reprise automatique demain"
             : (otherVecs > 0 ? "✨ Vectoriser avec Gemini (séparé)" : "✨ Calculer les embeddings Gemini manquants");
         }
         return;
       }
       const byModel = st.embeddedByModel || {};
-      const ollamaCount = byModel[`ollama:${st.ollamaModel || "nomic-embed-text"}`] || 0;
-      const geminiCount = byModel[st.embeddingModel || "gemini-embedding-001"] || 0;
+      const ollamaModelName = `ollama:${st.ollamaModel || "nomic-embed-text"}`;
+      const geminiModelName = st.embeddingModel || "gemini-embedding-001";
+      const ollamaCount = byModel[ollamaModelName] || 0;
+      const geminiCount = byModel[geminiModelName] || 0;
       if (providerSel && !providerSel.dataset.userChanged) {
         providerSel.value = st.ollamaAvailable ? "ollama" : "gemini";
       }
       const selected = providerSel ? providerSel.value : (st.ollamaAvailable ? "ollama" : "gemini");
       const activeCount = selected === "ollama" ? ollamaCount : geminiCount;
       const embPct = st.totalChunks ? Math.round((activeCount / st.totalChunks) * 100) : 0;
-      const stateTag = st.indexing ? "Indexation en cours…" : st.embedding ? "Calcul des embeddings en arrière-plan…" : st.ready ? "Prêt" : "Non indexé";
+      const stateTag = st.indexing ? "Indexation en cours…" : st.embedding ? "Vectorisation en cours…" : st.ready ? "Prêt" : "Non indexé";
       const ollamaTag = st.ollamaAvailable
         ? (st.ollamaHasModel ? "Ollama prêt (nomic-embed-text)" : "Ollama détecté (modèle nomic-embed-text à télécharger)")
         : "Ollama non détecté";
-      statusEl.textContent = `${stateTag} — ${st.indexedFiles} fichier(s) · ${st.totalChunks} extrait(s) · ${activeCount} vecteur(s) ${selected === "ollama" ? "Ollama" : "Gemini"} (${embPct} %) · ${ollamaTag}.`;
+      const models = [
+        { name: ollamaModelName, count: ollamaCount },
+        { name: geminiModelName, count: geminiCount },
+      ];
+      Object.entries(byModel).forEach(([name, count]) => {
+        if (name !== ollamaModelName && name !== geminiModelName) {
+          models.push({ name, count: Number(count) || 0 });
+        }
+      });
+      statusEl.textContent = "";
+      statusEl.style.display = "none";
+      renderRagProgressBars({
+        stateLabel: stateTag,
+        stateKind: (st.embedding || st.indexing) ? "busy" : (st.ready ? "ready" : "idle"),
+        docs: st.indexedFiles || 0,
+        chunks: st.totalChunks || 0,
+        models,
+        activeModel: selected === "ollama" ? ollamaModelName : geminiModelName,
+        note: ollamaTag,
+      });
 
       if (st.embedding || st.indexing) {
         if (embedBtn) {
@@ -627,6 +756,8 @@ async function mount() {
       }
     } catch (err) {
       stopRagPolling();
+      if (barsEl) barsEl.hidden = true;
+      statusEl.style.display = "";
       statusEl.textContent = (typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.())
         ? `Index RAG cloud indisponible (${err?.message || "erreur réseau"}).`
         : "Index RAG indisponible (lance python outils/serveur.py).";
@@ -637,6 +768,54 @@ async function mount() {
   ragProviderSel?.addEventListener("change", () => {
     ragProviderSel.dataset.userChanged = "1";
     refreshRagStatus();
+  });
+  const ragAutoEmbedToggle = document.getElementById("rag-auto-embed-toggle");
+  if (ragAutoEmbedToggle && window.EM_CLOUD_FILES?.isAutoEmbedEnabled) {
+    ragAutoEmbedToggle.checked = window.EM_CLOUD_FILES.isAutoEmbedEnabled();
+    ragAutoEmbedToggle.addEventListener("change", () => {
+      const enabled = window.EM_CLOUD_FILES.setAutoEmbedEnabled(ragAutoEmbedToggle.checked);
+      EM_COMMON.toast(
+        enabled
+          ? "Vectorisation Gemini automatique activée ✅"
+          : "Vectorisation Gemini automatique mise en pause.",
+        3000
+      );
+    });
+  }
+  let autoRunBaseGeminiCount = null;
+  document.addEventListener("em:rag-embed-progress", (ev) => {
+    const info = ev?.detail;
+    if (!info || !lastRagSnapshot) return;
+    if (info.phase === "daily_exhausted" || info.phase === "complete" || info.phase === "error" || info.phase === "idle") {
+      autoRunBaseGeminiCount = null;
+      refreshRagStatus();
+      return;
+    }
+    if (autoRunBaseGeminiCount === null) {
+      autoRunBaseGeminiCount = lastRagSnapshot.models.find((m) => m.name.toLowerCase().includes("gemini"))?.count || 0;
+    }
+    const liveModels = lastRagSnapshot.models.map((m) => (
+      m.name.toLowerCase().includes("gemini")
+        ? { ...m, count: autoRunBaseGeminiCount + (Number(info.computed) || 0) }
+        : m
+    ));
+    const liveQuota = info.dailyLimit
+      ? { used: Number(info.dailyUsed) || 0, dailyLimit: Number(info.dailyLimit), exhausted: false }
+      : lastRagSnapshot.quota;
+    renderRagProgressBars({
+      stateLabel: info.phase === "wait" ? "Pause limite Gemini…" : "Vectorisation auto…",
+      stateKind: "busy",
+      docs: lastRagSnapshot.docs,
+      chunks: lastRagSnapshot.chunks,
+      models: liveModels,
+      separateEmbeddings: lastRagSnapshot.separateEmbeddings,
+      quota: liveQuota,
+      activeModel: "gemini-embedding-001",
+      minuteInfo: info.minuteLimit ? { used: Number(info.minuteUsed) || 0, limit: Number(info.minuteLimit) } : null,
+      note: info.phase === "wait"
+        ? `Pause automatique (${info.minuteUsed}/${info.minuteLimit}/min) : reprise dans ~${Math.max(1, Math.ceil((Number(info.waitMs) || 1000) / 1000))} s…`
+        : `Vectorisation Gemini en arrière-plan : +${info.computed || 0} enregistré(s)${info.failed ? ` · ${info.failed} erreur(s)` : ""}.`,
+    });
   });
   refreshRagStatus();
 
@@ -691,7 +870,10 @@ async function mount() {
     const statusEl = document.getElementById("rag-status-text");
     ragReindexBtn.disabled = true;
     if (ragEmbedBtn) ragEmbedBtn.disabled = true;
-    if (statusEl) statusEl.textContent = "Réindexation des fichiers en cours…";
+    if (statusEl) {
+      statusEl.style.display = "";
+      statusEl.textContent = "Réindexation des fichiers en cours…";
+    }
     try {
       const res = await window.EM_RAG.reindex({
         force: false,
@@ -725,14 +907,49 @@ async function mount() {
       ragEmbedBtn.disabled = true;
       ragEmbedBtn.textContent = "⏳ Vectorisation Gemini…";
       if (ragReindexBtn) ragReindexBtn.disabled = true;
-      if (statusEl) statusEl.textContent = "Vectorisation cloud Gemini en cours depuis le navigateur…";
+      const baseSnapshot = lastRagSnapshot ? {
+        ...lastRagSnapshot,
+        models: lastRagSnapshot.models.map((m) => ({ ...m })),
+      } : null;
+      const baseGeminiCount = baseSnapshot
+        ? (baseSnapshot.models.find((m) => m.name.toLowerCase().includes("gemini"))?.count || 0)
+        : 0;
+      if (statusEl) {
+        statusEl.style.display = "";
+        statusEl.textContent = "Vectorisation cloud Gemini en cours depuis le navigateur…";
+      }
       try {
         const res = await window.EM_RAG.reindex({
           force: false,
           embed: true,
           embeddingProvider: "gemini",
           onProgress: (info) => {
-            if (!statusEl || !info) return;
+            if (!info) return;
+            if (baseSnapshot) {
+              const liveModels = baseSnapshot.models.map((m) => (
+                m.name.toLowerCase().includes("gemini")
+                  ? { ...m, count: baseGeminiCount + (Number(info.computed) || 0) }
+                  : m
+              ));
+              const liveQuota = info.dailyLimit
+                ? { used: Number(info.dailyUsed) || 0, dailyLimit: Number(info.dailyLimit) }
+                : baseSnapshot.quota;
+              renderRagProgressBars({
+                stateLabel: info.phase === "wait" ? "Pause limite Gemini…" : "Vectorisation Gemini…",
+                stateKind: "busy",
+                docs: baseSnapshot.docs,
+                chunks: baseSnapshot.chunks,
+                models: liveModels,
+                separateEmbeddings: baseSnapshot.separateEmbeddings,
+                quota: liveQuota,
+                activeModel: "gemini-embedding-001",
+                minuteInfo: info.minuteLimit ? { used: Number(info.minuteUsed) || 0, limit: Number(info.minuteLimit) } : null,
+                note: info.phase === "wait"
+                  ? `Pause automatique (${info.minuteUsed}/${info.minuteLimit}/min) : reprise dans ~${Math.max(1, Math.ceil((Number(info.waitMs) || 1000) / 1000))} s…`
+                  : `${info.computed || 0} calculé(s)${info.failed ? ` · ${info.failed} erreur(s)` : ""} sur cette session.`,
+              });
+            }
+            if (!statusEl) return;
             if (info.phase === "wait") {
               const secs = Math.max(1, Math.ceil((Number(info.waitMs) || 1000) / 1000));
               statusEl.textContent = `Pause limite Gemini (${info.minuteUsed}/${info.minuteLimit}/min) : reprise dans ~${secs} s (${info.computed} calculé(s), jour ${info.dailyUsed}/${info.dailyLimit})…`;
@@ -762,6 +979,7 @@ async function mount() {
     ragEmbedBtn.textContent = "⏳ Démarrage…";
     if (ragReindexBtn) ragReindexBtn.disabled = true;
     if (statusEl) {
+      statusEl.style.display = "";
       statusEl.textContent = provider === "ollama"
         ? "Lancement de la vectorisation Ollama en arrière-plan (continue même si tu quittes les Réglages)…"
         : "Lancement de la vectorisation Gemini en arrière-plan (continue même si tu quittes les Réglages)…";

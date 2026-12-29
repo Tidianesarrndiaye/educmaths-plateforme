@@ -25,6 +25,8 @@ Desktop.ini
 *.tmp
 *.bak
 tmp/
+.temp/
+supabase/.temp/
 output/
 
 # Local test or scratch artifacts

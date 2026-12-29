@@ -39,6 +39,62 @@
 
   let activeAudioEl = null;
   let activeAudioUrl = null;
+  let activeUtterance = null;
+  let manualStopGeneration = 0;
+
+  function splitSpeechChunks(text, maxLen = 220) {
+    const clean = String(text || "").replace(/\s+/g, " ").trim();
+    if (!clean) return [];
+    if (clean.length <= maxLen) return [clean];
+    const sentences = clean.match(/[^.!?;:\n]+[.!?;:\n]*/g) || [clean];
+    const chunks = [];
+    let current = "";
+    for (const rawPart of sentences) {
+      const part = rawPart.trim();
+      if (!part) continue;
+      if (part.length > maxLen) {
+        if (current) { chunks.push(current); current = ""; }
+        const words = part.split(" ");
+        for (const w of words) {
+          if (!current) current = w;
+          else if ((current.length + 1 + w.length) <= maxLen) current += ` ${w}`;
+          else { chunks.push(current); current = w; }
+        }
+        continue;
+      }
+      if (!current) current = part;
+      else if ((current.length + 1 + part.length) <= maxLen) current += ` ${part}`;
+      else { chunks.push(current); current = part; }
+    }
+    if (current) chunks.push(current);
+    return chunks;
+  }
+
+  function isCancelledSpeechError(err) {
+    const code = String(err?.error || err?.name || err?.message || "").toLowerCase();
+    return code === "canceled" || code === "cancelled" || code === "interrupted" || code === "abort";
+  }
+
+  function scoreBrowserVoice(voice, lang = "") {
+    if (!voice) return -1;
+    const name = String(voice.name || "").toLowerCase();
+    const vLang = String(voice.lang || "").toLowerCase();
+    const prefix = String(lang || "").split("-")[0].toLowerCase();
+    let score = 0;
+    if (lang && vLang === String(lang).toLowerCase()) score += 40;
+    else if (prefix && vLang.startsWith(prefix)) score += 25;
+    if (/natural|neural|multilingual|hd|enhanced|premium/.test(name)) score += 50;
+    if (/online/.test(name)) score += 35;
+    if (/google/.test(name)) score += 30;
+    if (voice.localService === false) score += 20;
+    if (/desktop|espeak|festival|mbrola/.test(name)) score -= 25;
+    return score;
+  }
+
+  function isRecommendedBrowserVoice(voice) {
+    const name = String(voice?.name || "").toLowerCase();
+    return /natural|neural|online|google|multilingual|enhanced|premium/.test(name) || voice?.localService === false;
+  }
 
   function stripMarkdownForSpeech(input) {
     let text = String(input || "");
@@ -206,14 +262,23 @@
   }
 
   function stopSpeaking() {
+    manualStopGeneration++;
+    activeUtterance = null;
     try {
       if (global.speechSynthesis && typeof global.speechSynthesis.cancel === "function") {
         global.speechSynthesis.cancel();
       }
     } catch (_) { /* ignore */ }
     if (activeAudioEl) {
-      try { activeAudioEl.pause(); activeAudioEl.currentTime = 0; } catch (_) { /* ignore */ }
+      const el = activeAudioEl;
       activeAudioEl = null;
+      try {
+        el.onplay = null;
+        el.onended = null;
+        el.onerror = null;
+        el.pause();
+        el.currentTime = 0;
+      } catch (_) { /* ignore */ }
     }
     if (activeAudioUrl && typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
       try { URL.revokeObjectURL(activeAudioUrl); } catch (_) { /* ignore */ }
@@ -223,6 +288,7 @@
 
   function playBase64Audio(base64, mimeType = "audio/wav", { onStart, onEnd, onError } = {}) {
     stopSpeaking();
+    const myGen = manualStopGeneration;
     const bytes = base64ToUint8(base64);
     const blob = new Blob([bytes], { type: mimeType || "audio/wav" });
     const url = URL.createObjectURL(blob);
@@ -237,12 +303,32 @@
           activeAudioUrl = null;
         }
       };
-      audio.onplay = () => { onStart?.(); };
-      audio.onended = () => { cleanup(); onEnd?.(); resolve({ ok: true }); };
-      audio.onerror = (err) => { cleanup(); onError?.(err); resolve({ ok: false, error: err }); };
+      audio.onplay = () => { if (myGen === manualStopGeneration) onStart?.(); };
+      audio.onended = () => {
+        cleanup();
+        if (myGen === manualStopGeneration) onEnd?.();
+        resolve({ ok: true });
+      };
+      audio.onerror = (err) => {
+        cleanup();
+        if (myGen !== manualStopGeneration) {
+          resolve({ ok: false, canceled: true });
+          return;
+        }
+        onError?.(err);
+        resolve({ ok: false, error: err });
+      };
       const p = audio.play();
       if (p && typeof p.catch === "function") {
-        p.catch((err) => { cleanup(); onError?.(err); resolve({ ok: false, error: err }); });
+        p.catch((err) => {
+          cleanup();
+          if (myGen !== manualStopGeneration) {
+            resolve({ ok: false, canceled: true });
+            return;
+          }
+          onError?.(err);
+          resolve({ ok: false, error: err });
+        });
       }
     });
   }
@@ -253,10 +339,15 @@
 
   function listBrowserVoices(lang = "") {
     if (!hasBrowserTts()) return [];
-    const voices = global.speechSynthesis.getVoices?.() || [];
-    if (!lang) return voices;
-    const prefix = String(lang).split("-")[0].toLowerCase();
-    return voices.filter((v) => String(v.lang || "").toLowerCase().startsWith(prefix));
+    const voices = Array.from(global.speechSynthesis.getVoices?.() || []);
+    const filtered = lang
+      ? voices.filter((v) => String(v.lang || "").toLowerCase().startsWith(String(lang).split("-")[0].toLowerCase()))
+      : voices;
+    return filtered.sort((a, b) => {
+      const diff = scoreBrowserVoice(b, lang) - scoreBrowserVoice(a, lang);
+      if (diff !== 0) return diff;
+      return String(a.name || "").localeCompare(String(b.name || ""), "fr");
+    });
   }
 
   async function getVoiceStatus() {
@@ -403,23 +494,85 @@
       onError?.(err);
       return Promise.resolve({ ok: false, engine: "browser", error: err });
     }
+    const chunks = splitSpeechChunks(text, 220);
+    if (!chunks.length) {
+      return Promise.resolve({ ok: false, engine: "browser", error: new Error("Rien à lire.") });
+    }
+    const wasActive = Boolean(global.speechSynthesis.speaking || global.speechSynthesis.pending);
     stopSpeaking();
+    const myGen = manualStopGeneration;
+    const numRate = Number(rate);
+    const safeRate = Number.isFinite(numRate) && numRate >= 0.5 && numRate <= 2 ? numRate : 1;
+    const voices = Array.from(global.speechSynthesis.getVoices?.() || []);
+    let chosenVoice = null;
+    if (voiceName) chosenVoice = voices.find((v) => v.name === voiceName) || null;
+    if (!chosenVoice) {
+      const matching = listBrowserVoices(lang);
+      if (matching.length) chosenVoice = matching[0];
+    }
+
     return new Promise((resolve) => {
-      const utter = new global.SpeechSynthesisUtterance(text);
-      utter.lang = lang || "fr-FR";
-      utter.rate = rate;
-      const voices = global.speechSynthesis.getVoices?.() || [];
-      if (voiceName) {
-        const found = voices.find((v) => v.name === voiceName);
-        if (found) utter.voice = found;
+      let settled = false;
+      let startedOnce = false;
+      let index = 0;
+
+      const finish = (result) => {
+        if (settled) return;
+        settled = true;
+        if (activeUtterance && myGen === manualStopGeneration) activeUtterance = null;
+        resolve(result);
+      };
+
+      const speakNext = () => {
+        if (settled) return;
+        if (myGen !== manualStopGeneration) {
+          finish({ ok: false, engine: "browser", canceled: true });
+          return;
+        }
+        if (index >= chunks.length) {
+          onEnd?.();
+          finish({ ok: true, engine: "browser" });
+          return;
+        }
+        const utter = new global.SpeechSynthesisUtterance(chunks[index++]);
+        utter.lang = lang || "fr-FR";
+        utter.rate = safeRate;
+        if (chosenVoice) utter.voice = chosenVoice;
+        activeUtterance = utter;
+        utter.onstart = () => {
+          if (myGen !== manualStopGeneration) return;
+          if (!startedOnce) {
+            startedOnce = true;
+            onStart?.();
+          }
+        };
+        utter.onend = () => {
+          if (myGen !== manualStopGeneration) {
+            finish({ ok: false, engine: "browser", canceled: true });
+            return;
+          }
+          speakNext();
+        };
+        utter.onerror = (ev) => {
+          if (myGen !== manualStopGeneration || isCancelledSpeechError(ev)) {
+            finish({ ok: false, engine: "browser", canceled: true });
+            return;
+          }
+          onError?.(ev);
+          finish({ ok: false, engine: "browser", error: ev });
+        };
+        try {
+          if (typeof global.speechSynthesis.resume === "function") global.speechSynthesis.resume();
+        } catch (_) { /* ignore */ }
+        global.speechSynthesis.speak(utter);
+      };
+
+      // Évite le bug Chromium où cancel() + speak() sur le même tick bloque silencieusement la synthèse
+      if (wasActive) {
+        setTimeout(speakNext, 60);
       } else {
-        const matching = listBrowserVoices(lang);
-        if (matching.length) utter.voice = matching[0];
+        speakNext();
       }
-      utter.onstart = () => onStart?.();
-      utter.onend = () => { onEnd?.(); resolve({ ok: true, engine: "browser" }); };
-      utter.onerror = (ev) => { onError?.(ev); resolve({ ok: false, engine: "browser", error: ev }); };
-      global.speechSynthesis.speak(utter);
     });
   }
 
@@ -429,6 +582,7 @@
     provider = null,
     voice = null,
     model = null,
+    rate = 1,
     fallbackToBrowser = true,
     onStart,
     onEnd,
@@ -441,10 +595,11 @@
     if (chosen === "none") {
       return { ok: true, engine: "none", skipped: true };
     }
-
+    const preSettingsGen = manualStopGeneration;
     if (chosen === "browser") {
-      return speakBrowser({ text: cleanText, lang, voiceName: voice ?? cfg.voice, onStart, onEnd, onError });
+      return speakBrowser({ text: cleanText, lang, voiceName: voice ?? cfg.voice, rate, onStart, onEnd, onError });
     }
+    const mySpeakGen = preSettingsGen;
     try {
       let audio;
       if (chosen === "local") {
@@ -475,16 +630,22 @@
           voice: voice || cfg.groqVoice,
         });
       } else {
-        return speakBrowser({ text: cleanText, lang, voiceName: voice ?? cfg.voice, onStart, onEnd, onError });
+        return speakBrowser({ text: cleanText, lang, voiceName: voice ?? cfg.voice, rate, onStart, onEnd, onError });
+      }
+      if (mySpeakGen !== manualStopGeneration) {
+        return { ok: false, engine: audio.engine || chosen, canceled: true };
       }
       const played = await playBase64Audio(audio.audioBase64, audio.mimeType, { onStart, onEnd, onError });
       return { ...played, engine: audio.engine };
     } catch (err) {
+      if (mySpeakGen !== manualStopGeneration) {
+        return { ok: false, engine: chosen, canceled: true };
+      }
       if (fallbackToBrowser && hasBrowserTts()) {
         if (typeof global.EM_COMMON?.toast === "function") {
           global.EM_COMMON.toast(`⚠️ TTS ${chosen} indisponible → repli voix navigateur`, 3500);
         }
-        return speakBrowser({ text: cleanText, lang, voiceName: "", onStart, onEnd, onError });
+        return speakBrowser({ text: cleanText, lang, voiceName: "", rate, onStart, onEnd, onError });
       }
       onError?.(err);
       return { ok: false, engine: chosen, error: err };
@@ -503,6 +664,7 @@
     onAssistantText,
     onAssistantAudio,
     onTurnComplete,
+    onInterrupted,
     onError,
     onClose,
   } = {}) {
@@ -547,6 +709,7 @@
             else if (ev.type === "userTranscript") onUserTranscript?.(ev.text);
             else if (ev.type === "assistantText") onAssistantText?.(ev.text);
             else if (ev.type === "assistantAudio") onAssistantAudio?.(ev);
+            else if (ev.type === "interrupted") onInterrupted?.();
             else if (ev.type === "turnComplete") onTurnComplete?.();
           }
         } catch (err) {
@@ -591,11 +754,16 @@
     asrEngine = "groq",
     ttsProvider = null,
     ttsVoice = null,
+    ttsRate = 1,
     lang = "fr-FR",
     systemPrompt = "",
     messages = null,
     maxTokens = 600,
     onStage = null,
+    onReplyText = null,
+    onTtsStart = null,
+    onTtsEnd = null,
+    onTtsError = null,
   }) {
     let userText = String(transcript || "").trim();
     if (!userText && audioBase64) {
@@ -617,14 +785,27 @@
       task: "chat",
     });
     const replyText = String(llmRes?.text || "").trim();
+    // Affiche le texte immédiatement AVANT le démarrage de la lecture vocale
+    onReplyText?.(replyText, { userText, model: llmRes?.model || "", provider: llmRes?.provider || "" });
     onStage?.("tts", { userText, replyText, model: llmRes?.model || "", provider: llmRes?.provider || "" });
-    const ttsRes = await speak({ text: replyText, lang, provider: ttsProvider, voice: ttsVoice, fallbackToBrowser: true });
+    const ttsRes = await speak({
+      text: replyText,
+      lang,
+      provider: ttsProvider,
+      voice: ttsVoice,
+      rate: ttsRate,
+      fallbackToBrowser: true,
+      onStart: onTtsStart,
+      onEnd: onTtsEnd,
+      onError: onTtsError,
+    });
     return {
       userText,
       replyText,
       provider: llmRes?.provider || "",
       model: llmRes?.model || "",
       ttsEngine: ttsRes?.engine || ttsProvider || DEFAULT_TTS_PROVIDER,
+      ttsCanceled: Boolean(ttsRes?.canceled),
     };
   }
 
@@ -643,11 +824,15 @@
     DEFAULT_GEMINI_S2S_MODEL,
     DEFAULT_GEMINI_S2S_VOICE,
     stripMarkdownForSpeech,
+    splitSpeechChunks,
     pcm16BytesToWavBytes,
     pcm16Base64ToWavBase64,
     buildGeminiTtsPayload,
     buildGeminiS2SSetupMessage,
     extractGeminiS2SEvents,
+    isCancelledSpeechError,
+    scoreBrowserVoice,
+    isRecommendedBrowserVoice,
     hasBrowserTts,
     listBrowserVoices,
     getVoiceStatus,
