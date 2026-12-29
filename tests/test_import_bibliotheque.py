@@ -213,6 +213,22 @@ class TestSyncLibrary(unittest.TestCase):
             [prefix + "TD1-Gradient.pdf", prefix + "TD2-Online.pdf"],
         )
 
+    def test_per_item_subfolders_assign_explicit_groups(self):
+        prefix = "S7-2026-2027/Modelisation/"
+        touch(self.repo, prefix + "Cours/0-sommaire/0. Sommaire.pdf")
+        touch(self.repo, prefix + "TDs/td1-gradient/enonces/TD1.pdf")
+        touch(self.repo, prefix + "TDs/td1-gradient/corriges/Solution.pdf")
+        touch(self.repo, prefix + "TDs/tp1-sgd/enonces/TP1.pdf")
+        touch(self.repo, prefix + "Compléments/formulaire/Formulaire.pdf")
+        touch(self.repo, prefix + "donnees-facultatives/brouillon/TD1_copy.pdf")
+        entry = self.sync()["library"]["modelisation"]
+        self.assertEqual(entry["chapters"][0]["group"], "0-sommaire")
+        groups_by_td = {os.path.basename(td["file"]): td.get("group") for td in entry["tdStatements"]}
+        self.assertEqual(groups_by_td, {"TD1.pdf": "td1-gradient", "TP1.pdf": "tp1-sgd"})
+        self.assertEqual(len(entry["correctionStatements"]), 1)
+        self.assertEqual(entry["correctionStatements"][0]["group"], "td1-gradient")
+        self.assertEqual(entry["complements"][0]["group"], "formulaire")
+
 
 class TestImportEndpoint(unittest.TestCase):
     def test_saved_subject_creates_a_folder_and_import_retains_its_identity(self):

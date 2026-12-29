@@ -17,12 +17,22 @@ La page présente le niveau global, les cours terminés, la moyenne aux tests et
 Exemple pour la matière **Forum** :
 
 ```text
-S7-2026-2027/Forum/
-  Cours/Intervention.pdf
-  TPs/Atelier.md
-  TPs/Corrections/Solution.pdf
-  Annexes/Programme.docx
-  notes/Conférences — Ouverture.md
+S7-2026-2027/<Matière>/
+├── Cours/
+│   └── <slug-du-cours>/          # un dossier par cours (regroupe .pdf, .pptx, etc.)
+├── TDs/
+│   └── <slug-du-td-ou-tp>/
+│       ├── enonces/              # énoncé(s) et consignes de ce TD/TP
+│       └── corriges/             # corrigé(s) rattachés uniquement à ce TD/TP
+├── Examens/
+│   └── <slug-de-l-examen>/
+│       ├── sujets/
+│       └── corriges/
+├── Compléments/
+│   └── <slug-du-complement>/     # un dossier par ressource complémentaire
+├── notes/                        # inchangé
+├── resumes/                      # inchangé
+└── donnees-facultatives/         # LOCAL UNIQUEMENT (ignoré par importeur, RAG & Cloud)
 ```
 
 | Section | Fichiers reconnus |

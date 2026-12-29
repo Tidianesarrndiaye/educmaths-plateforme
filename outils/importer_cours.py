@@ -414,28 +414,49 @@ def course_title(slug, filename, stem):
 
 
 def collect_eligible_files(subject_dir, log=print):
-    """Retourne la liste des fichiers de cours éligibles pour une matière (chemins absolus)."""
+    """Retourne la liste des fichiers de cours éligibles pour une matière (chemins absolus).
+    Supporte à la fois les fichiers directs dans Cours/ (ou à la racine) et les sous-dossiers
+    dédiés Cours/<id-du-cours>/."""
     content_dirs = []
     for entry in sorted(os.listdir(subject_dir)):
         full = os.path.join(subject_dir, entry)
-        if os.path.isdir(full) and entry.strip().lower() in CONTENT_SUBDIR_NAMES:
+        if os.path.isdir(full) and normalize_ascii(entry).strip() in CONTENT_SUBDIR_NAMES:
             content_dirs.append(full)
 
     search_dirs = content_dirs if content_dirs else [subject_dir]
     files = []
     for d in search_dirs:
-        for entry in sorted(os.listdir(d)):
-            full = os.path.join(d, entry)
-            if os.path.isdir(full):
-                continue
-            ext = entry.rsplit(".", 1)[-1].lower() if "." in entry else ""
-            if ext not in PREVIEWABLE_EXT:
-                log(f"    ignoré (format non prévisualisable) : {entry}")
-                continue
-            if looks_like_excluded(entry):
-                log(f"    ignoré (TD/TP/QCM/examen/correction) : {entry}")
-                continue
-            files.append(full)
+        if d in content_dirs:
+            for current, dirnames, filenames in os.walk(d):
+                dirnames[:] = [
+                    name for name in sorted(dirnames)
+                    if not name.startswith(".")
+                    and not is_ignored_optional_dir(name)
+                    and normalize_ascii(name).strip() not in EXERCISE_ASSET_DIRS
+                ]
+                for entry in sorted(filenames):
+                    full = os.path.join(current, entry)
+                    ext = entry.rsplit(".", 1)[-1].lower() if "." in entry else ""
+                    if ext not in PREVIEWABLE_EXT:
+                        log(f"    ignoré (format non prévisualisable) : {entry}")
+                        continue
+                    if looks_like_excluded(entry):
+                        log(f"    ignoré (TD/TP/QCM/examen/correction) : {entry}")
+                        continue
+                    files.append(full)
+        else:
+            for entry in sorted(os.listdir(d)):
+                full = os.path.join(d, entry)
+                if os.path.isdir(full):
+                    continue
+                ext = entry.rsplit(".", 1)[-1].lower() if "." in entry else ""
+                if ext not in PREVIEWABLE_EXT:
+                    log(f"    ignoré (format non prévisualisable) : {entry}")
+                    continue
+                if looks_like_excluded(entry):
+                    log(f"    ignoré (TD/TP/QCM/examen/correction) : {entry}")
+                    continue
+                files.append(full)
     return files
 
 
@@ -641,6 +662,17 @@ def _dedupe_records_by_hash(records, repo_root):
     return output
 
 
+def _infer_container_group(rel_path_from_subject, top_matcher):
+    """Si le fichier est rangé dans <TopDir>/<group-slug>/..., retourne <group-slug>, sinon None."""
+    parts = rel_path_from_subject.replace("\\", "/").split("/")
+    if len(parts) >= 3 and top_matcher(parts[0]):
+        candidate = parts[1].strip()
+        cand_norm = normalize_ascii(candidate)
+        if candidate and not _is_recognized_correction_dir(candidate) and cand_norm not in {"enonces", "enonce", "sujets", "sujet", "corriges", "corrige", "corrections", "correction"}:
+            return candidate
+    return None
+
+
 def import_subject(subject_dir, slug, meta, repo_root, library, log=print, library_dir=None):
     log(f"-> {meta.get('name', slug)} ({slug})")
     files = collect_eligible_files(subject_dir, log)
@@ -648,16 +680,21 @@ def import_subject(subject_dir, slug, meta, repo_root, library, log=print, libra
     chapters = []
     for i, src in enumerate(files):
         rel_path = to_repo_relative(src, repo_root)
+        rel_from_subj = os.path.relpath(src, subject_dir).replace(os.sep, "/")
         filename = os.path.basename(src)
         stem = filename.rsplit(".", 1)[0]
         ext = filename.rsplit(".", 1)[-1].lower()
-        chapters.append({
+        group = _infer_container_group(rel_from_subj, lambda p: normalize_ascii(p).strip() in CONTENT_SUBDIR_NAMES)
+        rec = {
             "id": "doc-" + slugify(stem),
             "title": course_title(slug, filename, stem),
             "file": rel_path,
             "kind": PREVIEWABLE_EXT[ext],
             "order": chapter_order(filename) * 100 + i,
-        })
+        }
+        if group:
+            rec["group"] = group
+        chapters.append(rec)
         log(f"    connecté : {filename}")
     chapters.sort(key=lambda c: c["order"])
     log(f"    {len(chapters)} chapitre(s) connecté(s).")
@@ -665,13 +702,18 @@ def import_subject(subject_dir, slug, meta, repo_root, library, log=print, libra
     td_statements = []
     for td in collect_td_statements(subject_dir):
         rel_path = to_repo_relative(td["path"], repo_root)
-        td_statements.append({
+        rel_from_subj = os.path.relpath(td["path"], subject_dir).replace(os.sep, "/")
+        group = _infer_container_group(rel_from_subj, is_td_directory)
+        rec = {
             "number": td["number"],
             "label": td["label"],
             "title": prettify_title(os.path.splitext(os.path.basename(td["path"]))[0]),
             "file": rel_path,
             "kind": PREVIEWABLE_EXT[td["ext"]],
-        })
+        }
+        if group:
+            rec["group"] = group
+        td_statements.append(rec)
         log(f"    énoncé {td['label']}{td['number'] if td['number'] is not None else ''} connecté : {os.path.basename(td['path'])}")
     if td_statements:
         log(f"    {len(td_statements)} énoncé(s) de TD/TP connecté(s) (associés au cours du même numéro s'il existe pour les TD).")
@@ -679,13 +721,18 @@ def import_subject(subject_dir, slug, meta, repo_root, library, log=print, libra
     td_corrections = []
     for correction in collect_td_corrections(subject_dir):
         rel_path = to_repo_relative(correction["path"], repo_root)
-        td_corrections.append({
+        rel_from_subj = os.path.relpath(correction["path"], subject_dir).replace(os.sep, "/")
+        group = _infer_container_group(rel_from_subj, is_td_directory)
+        rec = {
             "number": correction["number"],
             "label": correction["label"],
             "title": prettify_title(os.path.splitext(os.path.basename(correction["path"]))[0]),
             "file": rel_path,
             "kind": PREVIEWABLE_EXT[correction["ext"]],
-        })
+        }
+        if group:
+            rec["group"] = group
+        td_corrections.append(rec)
         cible = "de tous les TD" if correction["number"] is None else f"{correction['label']}{correction['number']}"
         log(f"    correction {cible} connectée : {os.path.basename(correction['path'])}")
     if td_corrections:
@@ -694,15 +741,20 @@ def import_subject(subject_dir, slug, meta, repo_root, library, log=print, libra
     complements = []
     for src in collect_complementary_files(subject_dir):
         rel_path = to_repo_relative(src, repo_root)
+        rel_from_subj = os.path.relpath(src, subject_dir).replace(os.sep, "/")
         filename = os.path.basename(src)
         stem = filename.rsplit(".", 1)[0]
         ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
-        complements.append({
+        group = _infer_container_group(rel_from_subj, lambda p: normalize_ascii(p).strip() in COMPLEMENT_SUBDIR_NAMES)
+        rec = {
             "id": "doc-" + slugify(stem),
             "title": prettify_title(stem),
             "file": rel_path,
             "kind": PREVIEWABLE_EXT.get(ext, "file"),
-        })
+        }
+        if group:
+            rec["group"] = group
+        complements.append(rec)
         log(f"    complément connecté : {filename}")
     if complements:
         log(f"    {len(complements)} complément(s) connecté(s).")
