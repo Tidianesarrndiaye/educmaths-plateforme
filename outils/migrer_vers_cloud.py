@@ -71,13 +71,19 @@ def sha256_file(path):
 
 
 def scan_library_files(library_dir, max_file_bytes=DEFAULT_MAX_FILE_BYTES):
-    """Sépare les fichiers à inclure (PDF, MD, images) des fichiers exclus."""
+    """Sépare les fichiers à inclure (PDF, MD, images) des fichiers exclus.
+    Les dossiers `donnees-facultatives/` restent strictement locaux (jamais envoyés en cloud)."""
     included = []
     excluded = []
     if not os.path.isdir(library_dir):
         raise FileNotFoundError(f"Dossier introuvable : {library_dir}")
 
-    for root, _, files in os.walk(library_dir):
+    def _is_local_only_dir(name):
+        norm = re.sub(r"[\s_-]+", "-", unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode("ascii").lower()).strip("-")
+        return norm in {"donnees-facultatives", "donnee-facultative", "optional-data", "data-tp", "rapport", "rapports", "projets", "projet"}
+
+    for root, dirs, files in os.walk(library_dir):
+        dirs[:] = [d for d in sorted(dirs) if not d.startswith(".") and not _is_local_only_dir(d)]
         for name in sorted(files):
             full_path = os.path.join(root, name)
             rel_path = os.path.relpath(full_path, library_dir).replace("\\", "/")

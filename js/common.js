@@ -847,6 +847,9 @@ function renderSidebar(activeId, options = {}) {
     const excludedCorr = new Set(subject.excludedCorrectionFiles || []);
     const excludedExam = new Set(subject.excludedExamFiles || []);
     const excludedComp = new Set(subject.excludedComplementFiles || []);
+    const titleOverrides = subject.itemTitleOverrides && typeof subject.itemTitleOverrides === "object"
+      ? subject.itemTitleOverrides
+      : {};
 
     if (safeTab === "tds") {
       const customTds = Array.isArray(subject.tdItems) ? subject.tdItems : [];
@@ -867,7 +870,7 @@ function renderSidebar(activeId, options = {}) {
           const tdId = slugify(td.title || td.file);
           return {
             id: tdId,
-            title: td.title || `${td.label || "TD"}${td.number == null ? "" : " " + td.number}`,
+            title: titleOverrides[`td::${tdId}`] || td.title || `${td.label || "TD"}${td.number == null ? "" : " " + td.number}`,
             href: `item.html?type=td&slug=${encodeURIComponent(subject.slug)}&id=${encodeURIComponent(tdId)}`,
             isActive: Boolean(currentItemId) && String(currentItemId) === String(tdId),
             kind: "item",
@@ -875,7 +878,7 @@ function renderSidebar(activeId, options = {}) {
         }),
         ...(hasGeneralCorr ? [{
           id: "corrections-generales",
-          title: "Corrections générales",
+          title: titleOverrides["td::corrections-generales"] || "Corrections générales",
           href: `item.html?type=td&slug=${encodeURIComponent(subject.slug)}&id=corrections-generales`,
           isActive: Boolean(currentItemId) && String(currentItemId) === "corrections-generales",
           kind: "item",
@@ -939,7 +942,7 @@ function renderSidebar(activeId, options = {}) {
           const compId = doc.id || slugify(doc.title || doc.file);
           return {
             id: compId,
-            title: doc.title || String(doc.file || "").split("/").pop() || "Complément",
+            title: titleOverrides[`complement::${compId}`] || doc.title || String(doc.file || "").split("/").pop() || "Complément",
             href: `item.html?type=complement&slug=${encodeURIComponent(subject.slug)}&id=${encodeURIComponent(compId)}`,
             isActive: Boolean(currentItemId) && String(currentItemId) === String(compId),
             kind: "item",
@@ -1076,6 +1079,9 @@ function renderSidebar(activeId, options = {}) {
     const excludedCorr = new Set(subject.excludedCorrectionFiles || []);
     const excludedExam = new Set(subject.excludedExamFiles || []);
     const excludedComp = new Set(subject.excludedComplementFiles || []);
+    const titleOverrides = subject.itemTitleOverrides && typeof subject.itemTitleOverrides === "object"
+      ? subject.itemTitleOverrides
+      : {};
     const tdCount = (library.tdStatements || []).filter((file) => !excludedTd.has(file.file)).length
       + (Array.isArray(subject.tdItems) ? subject.tdItems.length : 0)
       + ((library.correctionStatements || []).some((file) => !excludedCorr.has(file.file) && file.number == null) ? 1 : 0);

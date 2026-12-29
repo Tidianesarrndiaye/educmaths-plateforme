@@ -1633,6 +1633,25 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 self._send_json(500, {"ok": False, "error": f"Impossible de supprimer le fichier : {exc}"})
                 return
 
+        pruned_dirs = []
+        if in_library:
+            parts = norm_rel.split("/")
+            # Ne remonte jamais plus haut que <lib_dir>/<matière>/<section>/ (ex. TDs/, Cours/, Examens/, Compléments/)
+            if len(parts) >= 5:
+                section_root = os.path.realpath(os.path.join(REPO_ROOT, parts[0], parts[1], parts[2]))
+                cur_dir = os.path.realpath(os.path.dirname(target_path))
+                while cur_dir != section_root:
+                    try:
+                        if os.path.commonpath([cur_dir, section_root]) != section_root:
+                            break
+                        if not os.path.isdir(cur_dir) or os.listdir(cur_dir):
+                            break
+                        os.rmdir(cur_dir)
+                        pruned_dirs.append(os.path.relpath(cur_dir, os.path.realpath(REPO_ROOT)).replace("\\", "/"))
+                        cur_dir = os.path.dirname(cur_dir)
+                    except OSError:
+                        break
+
         invalidate_search_cache()
         rag_removed = False
         if in_library:
@@ -1652,13 +1671,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
         logger.info(
             f"{self.address_string()} - Source supprimée : {norm_rel} "
-            f"(deleted={deleted_from_disk}, already_missing={already_missing}, rag_removed={rag_removed}, synced={library_synced})"
+            f"(deleted={deleted_from_disk}, already_missing={already_missing}, pruned_dirs={len(pruned_dirs)}, "
+            f"rag_removed={rag_removed}, synced={library_synced})"
         )
         self._send_json(200, {
             "ok": True,
             "file": norm_rel,
             "deletedFromDisk": deleted_from_disk,
             "alreadyMissing": already_missing,
+            "prunedDirs": pruned_dirs,
             "ragRemoved": rag_removed,
             "librarySynced": library_synced,
         })

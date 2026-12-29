@@ -157,17 +157,21 @@ function renderTds() {
     </div>
   `).join("");
 
+  const titleOverrides = CURRENT_SUBJECT.itemTitleOverrides || {};
   const libHtml = statements.map((td) => {
     const tdId = EM_COMMON.slugify(td.title || td.file);
+    const displayTitle = titleOverrides[`td::${tdId}`] || td.title || `${td.label || "TD"}${td.number == null ? "" : " " + td.number}`;
     const hiddenForTd = new Set(CURRENT_SUBJECT.excludedItemFiles?.[`td::${tdId}`] || []);
-    const linkedCount = td.number != null
-      ? libCorrs.filter((c) => c.number === td.number && !hiddenForTd.has(c.file)).length
-      : 0;
+    const linkedCount = libCorrs.filter((c) => {
+      if (hiddenForTd.has(c.file)) return false;
+      if (td.group && c.group) return c.group === td.group;
+      return td.number != null && c.number === td.number;
+    }).length;
     const href = `item.html?type=td&slug=${encodeURIComponent(CURRENT_SLUG)}&id=${encodeURIComponent(tdId)}`;
     return `
       <div class="card doc-row-card" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
         <a href="${href}" style="flex:1; min-width:0; text-decoration:none; color:inherit;">
-          <div style="font-weight:600; font-size:14px;">${EM_COMMON.escapeHtml(td.title || `${td.label || "TD"}${td.number == null ? "" : " " + td.number}`)}</div>
+          <div style="font-weight:600; font-size:14px;">${EM_COMMON.escapeHtml(displayTitle)}</div>
           <div style="font-size:12px; color:var(--muted); margin-top:2px;">${EM_COMMON.escapeHtml(td.file.split("/").pop())}${linkedCount ? ` · ✅ ${linkedCount} corrigé(s)` : ""}</div>
         </a>
         <div style="display:flex; gap:8px; align-items:center; flex-shrink:0;">
@@ -227,13 +231,15 @@ function renderComplements() {
     </div>
   `).join("");
 
+  const compTitleOverrides = CURRENT_SUBJECT.itemTitleOverrides || {};
   const libHtml = docs.map((doc) => {
     const compId = doc.id || EM_COMMON.slugify(doc.title || doc.file);
+    const displayTitle = compTitleOverrides[`complement::${compId}`] || doc.title;
     const href = `item.html?type=complement&slug=${encodeURIComponent(CURRENT_SLUG)}&id=${encodeURIComponent(compId)}`;
     return `
       <div class="card doc-row-card" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
         <a href="${href}" style="flex:1; min-width:0; text-decoration:none; color:inherit;">
-          <div style="font-weight:600; font-size:14px;">${EM_COMMON.escapeHtml(doc.title)}</div>
+          <div style="font-weight:600; font-size:14px;">${EM_COMMON.escapeHtml(displayTitle)}</div>
           <div style="font-size:12px; color:var(--muted); margin-top:2px;">${EM_COMMON.escapeHtml(doc.file.split("/").pop())}</div>
         </a>
         <div style="display:flex; gap:8px; align-items:center; flex-shrink:0;">

@@ -451,6 +451,12 @@
     return new Set(Array.isArray(list) ? list : []);
   }
 
+  function isCorrectionLinkedToTd(corr, td) {
+    if (!corr || !td) return false;
+    if (td.group && corr.group) return corr.group === td.group;
+    return td.number != null && corr.number === td.number;
+  }
+
   function isCorrectionSharedAcrossTds(filePath) {
     if (!filePath || TYPE !== "td") return false;
     const lib = EM_DB.getSubjectLibrary(SLUG) || {};
@@ -458,10 +464,10 @@
     const tds = (Array.isArray(lib.tdStatements) ? lib.tdStatements : []).filter((d) => !excludedTd.has(d.file));
     const corrs = Array.isArray(lib.correctionStatements) ? lib.correctionStatements : [];
     const corr = corrs.find((c) => c.file === filePath);
-    if (!corr || corr.number == null) return false;
+    if (!corr || (corr.number == null && !corr.group)) return false;
     let count = 0;
     for (const td of tds) {
-      if (td.number !== corr.number) continue;
+      if (!isCorrectionLinkedToTd(corr, td)) continue;
       const tdKey = `td::${EM_COMMON.slugify(td.title || td.file)}`;
       const hidden = new Set(SUBJECT?.excludedItemFiles?.[tdKey] || []);
       if (!hidden.has(filePath)) count += 1;
@@ -476,6 +482,10 @@
     if (custom) return { item: custom, isCustom: true };
 
     const hiddenForItem = excludedItemFilesForCurrent();
+    const titleOverrides = SUBJECT?.itemTitleOverrides && typeof SUBJECT.itemTitleOverrides === "object"
+      ? SUBJECT.itemTitleOverrides
+      : {};
+    const overrideTitle = titleOverrides[`${TYPE}::${ITEM_ID}`];
     const lib = EM_DB.getSubjectLibrary(SLUG) || {};
     if (TYPE === "td") {
       const excludedTd = new Set(SUBJECT?.excludedTdFiles || []);
@@ -486,14 +496,12 @@
         .filter((c) => !excludedCorr.has(c.file) && !hiddenForItem.has(c.file));
       const match = tds.find((d) => EM_COMMON.slugify(d.title || d.file) === ITEM_ID);
       if (match) {
-        const linkedCorrs = corrs.filter((c) => (
-          match.number != null && c.number === match.number
-        ));
+        const linkedCorrs = corrs.filter((c) => isCorrectionLinkedToTd(c, match));
         return {
           isCustom: false,
           item: {
             id: ITEM_ID,
-            title: match.title || (match.number != null ? `${match.label || "TD"} ${match.number}` : match.file.split("/").pop()),
+            title: overrideTitle || match.title || (match.number != null ? `${match.label || "TD"} ${match.number}` : match.file.split("/").pop()),
             number: match.number ?? null,
             label: match.label || "TD",
             primaryFiles: hiddenForItem.has(match.file)
@@ -509,7 +517,7 @@
           isCustom: false,
           item: {
             id: ITEM_ID,
-            title: "Corrections générales",
+            title: overrideTitle || "Corrections générales",
             primaryFiles: [],
             correctionFiles: general.map((c) => ({ title: c.title || c.file.split("/").pop(), file: c.file })),
           },
@@ -525,7 +533,7 @@
           isCustom: false,
           item: {
             id: ITEM_ID,
-            title: match.title || match.file.split("/").pop(),
+            title: overrideTitle || match.title || match.file.split("/").pop(),
             primaryFiles: [{ title: match.title || match.file.split("/").pop(), file: match.file }],
             correctionFiles: [],
           },
@@ -1246,39 +1254,102 @@
     const isCustom = Array.isArray(SUBJECT?.[key]) && SUBJECT[key].some((it) => String(it.id) === String(ITEM_ID));
 
     if (renameBtn) {
-      renameBtn.style.display = isCustom ? "" : "none";
+      renameBtn.style.display = "";
       renameBtn.onclick = async () => {
         const nextTitle = prompt("Nouveau titre :", ITEM?.title || "");
         if (!nextTitle || !nextTitle.trim()) return;
+        const trimmed = nextTitle.trim();
         const fresh = await EM_DB.getSubject(SLUG);
-        const list = Array.isArray(fresh?.[key]) ? fresh[key] : [];
-        const target = list.find((it) => String(it.id) === String(ITEM_ID));
-        if (!target) return;
-        target.title = nextTitle.trim();
+        if (!fresh) return;
+        if (isCustom) {
+          const list = Array.isArray(fresh[key]) ? fresh[key] : [];
+          const target = list.find((it) => String(it.id) === String(ITEM_ID));
+          if (!target) return;
+          target.title = trimmed;
+        } else {
+          fresh.itemTitleOverrides = fresh.itemTitleOverrides && typeof fresh.itemTitleOverrides === "object"
+            ? { ...fresh.itemTitleOverrides }
+            : {};
+          fresh.itemTitleOverrides[`${TYPE}::${ITEM_ID}`] = trimmed;
+        }
         await EM_DB.saveSubject(fresh);
-        ITEM.title = target.title;
-        document.getElementById("item-title").textContent = target.title;
-        document.getElementById("bc-item").textContent = target.title;
-        document.title = `EducMaths — ${target.title}`;
+        SUBJECT = fresh;
+        ITEM.title = trimmed;
+        document.getElementById("item-title").textContent = `${meta().icon} ${trimmed}`;
+        document.getElementById("bc-item").textContent = trimmed;
+        document.title = `EducMaths — ${trimmed}`;
+        SIDEBAR?.syncSubject?.(SUBJECT.slug || SLUG, meta().sectionTab, { reloadSubjects: true, itemId: ITEM_ID, courseId: null });
         EM_COMMON.toast("Renommé ✅");
       };
     }
 
     if (deleteBtn) {
-      deleteBtn.style.display = isCustom ? "" : "none";
+      deleteBtn.style.display = "";
       deleteBtn.onclick = async () => {
         if (!confirm(`Supprimer « ${ITEM?.title || ""} » et ses fichiers associés ?`)) return;
+        const isCloud = Boolean(window.EM_CLOUD_FILES?.isCloudMode && (await window.EM_CLOUD_FILES.isCloudMode()));
         const fresh = await EM_DB.getSubject(SLUG);
-        fresh[key] = (fresh[key] || []).filter((it) => String(it.id) !== String(ITEM_ID));
+        if (!fresh) return;
+        if (isCustom) {
+          fresh[key] = (fresh[key] || []).filter((it) => String(it.id) !== String(ITEM_ID));
+        } else {
+          const excludedField = TYPE === "complement"
+            ? "excludedComplementFiles"
+            : (TYPE === "exam" ? "excludedExamFiles" : "excludedTdFiles");
+          const primaryToDelete = ITEM_ID === "corrections-generales"
+            ? []
+            : (ITEM?.primaryFiles || []).map((d) => d.file).filter(Boolean);
+          const corrsToDelete = (ITEM?.correctionFiles || [])
+            .map((d) => d.file)
+            .filter((f) => f && (ITEM_ID === "corrections-generales" || !isCorrectionSharedAcrossTds(f)));
+          if (primaryToDelete.length) {
+            fresh[excludedField] = Array.from(new Set([...(fresh[excludedField] || []), ...primaryToDelete]));
+          }
+          if (corrsToDelete.length) {
+            fresh.excludedCorrectionFiles = Array.from(new Set([...(fresh.excludedCorrectionFiles || []), ...corrsToDelete]));
+          }
+          const filesToDelete = Array.from(new Set([...primaryToDelete, ...corrsToDelete]));
+          if (fresh.itemTitleOverrides && typeof fresh.itemTitleOverrides === "object") {
+            delete fresh.itemTitleOverrides[`${TYPE}::${ITEM_ID}`];
+          }
+          const semId = window.EM_WORKSPACE?.getActiveSemesterSync?.()?.id || "s7-2026-2027";
+          const cloudLibRows = isCloud && window.EM_CLOUD?.listLibraryFiles
+            ? await window.EM_CLOUD.listLibraryFiles(semId).catch(() => [])
+            : [];
+          for (const relPath of filesToDelete) {
+            if (isCloud) {
+              try {
+                const cleanRel = String(relPath).replace(/^\/+/, "").replace(/\\/g, "/");
+                if (window.EM_CLOUD?.deleteRagChunksForFile) {
+                  await window.EM_CLOUD.deleteRagChunksForFile({ semesterId: semId, relPath: cleanRel }).catch(() => {});
+                }
+                if (window.EM_CLOUD_FILES?.deleteCourseFile) {
+                  const targetRow = (cloudLibRows || []).find((f) => String(f.rel_path || "").replace(/^\/+/, "") === cleanRel);
+                  if (targetRow) await window.EM_CLOUD_FILES.deleteCourseFile(targetRow).catch(() => {});
+                }
+              } catch (_) { /* best-effort */ }
+            } else {
+              await fetch("/api/files/delete-source", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ relPath }),
+              }).catch(() => {});
+            }
+          }
+        }
         await EM_DB.saveSubject(fresh);
         await EM_DB.DB.delete("progress", progressKey(SLUG, TYPE, ITEM_ID)).catch(() => {});
+        // Nettoie aussi les fichiers uploadés localement dans les buckets primary/correction de cet élément
+        for (const bucket of ["primary", "correction"]) {
+          await EM_DB.DB.delete("progress", `${SLUG}::${courseIdForBucket(bucket)}`).catch(() => {});
+        }
         // Supprime aussi les notes multiples associées à cet élément
         if (window.EM_DB?.listCourseNotes && window.EM_DB?.deleteCourseNote) {
           const cid = itemCourseId();
           const notes = await EM_DB.listCourseNotes(SLUG, cid).catch(() => []);
           for (const n of notes || []) await EM_DB.deleteCourseNote(SLUG, cid, n.name).catch(() => {});
         }
-        // Supprime aussi les fichiers cloud rattachés
+        // Supprime aussi les fichiers cloud rattachés (uploadés dans cet élément)
         if (window.EM_CLOUD?.isEnabled?.() && window.EM_CLOUD_FILES?.deleteCourseFile) {
           for (const bucket of ["primary", "correction"]) {
             const files = await window.EM_CLOUD.listCourseFiles(SLUG, courseIdForBucket(bucket)).catch(() => []);
