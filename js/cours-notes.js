@@ -603,15 +603,21 @@ function initContentTab(ctx) {
   };
   reloadForCourse(getNavigationSeq(), { preferredNoteName: qsc("note") });
 
-  document.getElementById("attach-input")?.addEventListener("change", async (e) => {
-    const files = Array.from(e.target.files || []);
-    if (!getProgress().content.attachments) getProgress().content.attachments = [];
-    for (const f of files) getProgress().content.attachments.push(await fileInputToAttachment(f));
-    await EM_DB.saveProgress(getProgress());
-    e.target.value = "";
-    renderAttachments();
-    EM_COMMON.toast("Pièce(s) jointe(s) ajoutée(s) ✅");
-  });
+  const attachInput = document.getElementById("attach-input");
+  if (attachInput) {
+    EM_COMMON.initFileDropzone?.(attachInput, { hint: "PDF, images, TXT", compact: true });
+    attachInput.addEventListener("change", async (e) => {
+      const files = Array.from(e.target.files || []);
+      if (!files.length) return;
+      if (!getProgress().content.attachments) getProgress().content.attachments = [];
+      for (const f of files) getProgress().content.attachments.push(await fileInputToAttachment(f));
+      await EM_DB.saveProgress(getProgress());
+      e.target.value = "";
+      attachInput._emSyncDropzone?.();
+      renderAttachments();
+      EM_COMMON.toast("Pièce(s) jointe(s) ajoutée(s) ✅");
+    });
+  }
 
   const destroy = () => {
     window.removeEventListener("pagehide", onPageLeave);

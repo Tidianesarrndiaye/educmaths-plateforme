@@ -18,6 +18,23 @@ const MAX_INLINE_PDF_BYTES = 14 * 1024 * 1024;
 const MAX_INLINE_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_TEXT_CONTEXT_CHARS = 40000;
 
+const PDF_MODE_STORAGE_KEY = "em_reader_pdf_mode";
+
+function loadSavedPdfMode() {
+  try {
+    const saved = localStorage.getItem(PDF_MODE_STORAGE_KEY);
+    if (saved === "native" || saved === "annotate") return saved;
+  } catch (_) { /* ignore */ }
+  return "native";
+}
+
+function savePdfMode(mode) {
+  if (mode !== "native" && mode !== "annotate") return;
+  try {
+    localStorage.setItem(PDF_MODE_STORAGE_KEY, mode);
+  } catch (_) { /* ignore */ }
+}
+
 const _createdBlobUrls = [];
 const READER_DOC = {
   name: "Document",
@@ -40,7 +57,7 @@ const READER_DOC = {
   initialPage: null,
   initialLine: null,
   viewMode: "preview", // "preview" | "source"
-  pdfMode: "annotate", // "annotate" | "native"
+  pdfMode: loadSavedPdfMode(), // "native" | "annotate"
   activeSheetIndex: 0,
 };
 
@@ -442,17 +459,19 @@ async function renderCurrentPdfMode(box, name, safeName) {
   const hasAnnotator = Boolean(window.EM_PDF_ANNOTATOR?.mount);
 
   const modes = hasAnnotator
-    ? [{ id: "annotate", label: "Annoter" }, { id: "native", label: "Natif" }]
+    ? [{ id: "native", label: "Natif" }, { id: "annotate", label: "Annoter" }]
     : [];
-  setModeToggle(modes, READER_DOC.pdfMode, (nextMode) => {
+  const handlePdfModeChange = (nextMode) => {
     if (nextMode === READER_DOC.pdfMode) return;
     const inst = window.EM_PDF_ANNOTATOR?.getActiveInstance?.();
     if (inst && inst.getDirtyCount() > 0) {
       if (!confirm("Tu as des surlignages non enregistrés. Changer de mode sans enregistrer ?")) return;
     }
     READER_DOC.pdfMode = nextMode;
+    savePdfMode(nextMode);
     renderCurrentPdfMode(box, name, safeName);
-  });
+  };
+  setModeToggle(modes, READER_DOC.pdfMode, handlePdfModeChange);
 
   if (READER_DOC.pdfMode === "annotate" && hasAnnotator && READER_DOC.blob) {
     try {
@@ -494,11 +513,7 @@ async function renderCurrentPdfMode(box, name, safeName) {
       console.warn("Repli lecteur PDF natif :", err);
       EM_COMMON.toast("⚠️ Mode Annoter indisponible pour ce PDF, bascule en lecteur natif.");
       READER_DOC.pdfMode = "native";
-      setModeToggle(modes, "native", (nextMode) => {
-        if (nextMode === READER_DOC.pdfMode) return;
-        READER_DOC.pdfMode = nextMode;
-        renderCurrentPdfMode(box, name, safeName);
-      });
+      setModeToggle(modes, "native", handlePdfModeChange);
     }
   }
 

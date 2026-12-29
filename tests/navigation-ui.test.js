@@ -42,12 +42,12 @@ async function run() {
     };
   };
 
-  const tabBtns = ['cours', 'tds', 'corrections', 'complements'].map((tab) => {
+  const tabBtns = ['cours', 'tds', 'examens', 'complements'].map((tab) => {
     const btn = makeStubEl(`tab-${tab}`, { tab });
     if (tab === 'cours') btn.classList.add('active');
     return btn;
   });
-  const tabPanels = ['cours', 'tds', 'corrections', 'complements'].map((tab) => {
+  const tabPanels = ['cours', 'tds', 'examens', 'complements'].map((tab) => {
     const panel = makeStubEl(`panel-${tab}`);
     if (tab === 'cours') panel.classList.add('active');
     return panel;
@@ -113,7 +113,7 @@ async function run() {
     'subject-sidebar': subjectSidebarEl,
     'panel-cours': tabPanels[0],
     'panel-tds': tabPanels[1],
-    'panel-corrections': tabPanels[2],
+    'panel-examens': tabPanels[2],
     'panel-complements': tabPanels[3],
   };
 
@@ -125,7 +125,17 @@ async function run() {
     search: '?slug=acsp',
   };
   const stubSubjects = [
-    { slug: 'acsp', name: 'ACSP Full', shortName: 'ACSP', prof: 'F. Riane', color: '#4f6df5', courses: [{ id: 'c1', title: 'Cours 1' }] },
+    {
+      slug: 'acsp',
+      name: 'ACSP Full',
+      shortName: 'ACSP',
+      prof: 'F. Riane',
+      color: '#4f6df5',
+      courses: [{ id: 'c1', title: 'Cours 1' }],
+      tdItems: [{ id: 'td-custom-1', title: 'TD Perso' }],
+      examItems: [{ id: 'ex-1', title: 'Partiel 2026' }],
+      complementItems: [{ id: 'comp-1', title: 'Formulaire' }],
+    },
     { slug: 'edp', name: 'Équations aux dérivées partielles', shortName: 'EDP', prof: 'A. Prof', color: '#0ea5a3', courses: [{ id: 'e1', title: 'Intro EDP' }, { id: 'e2', title: 'Laplacien' }] },
   ];
 
@@ -146,7 +156,14 @@ async function run() {
     EM_DB: {
       getAllSubjects: async () => stubSubjects,
       resolveSubjectSlug: (slug) => slug,
-      getSubjectLibrary: () => ({ tdStatements: [], correctionStatements: [], complements: [] }),
+      getSubjectLibrary: (slug) => (slug === 'acsp'
+        ? {
+            tdStatements: [{ file: 'td1.pdf', number: 1 }, { file: 'td2.pdf', number: 2 }],
+            correctionStatements: [{ file: 'corr1.pdf', number: 1 }, { file: 'corr-all.pdf', number: null }],
+            examStatements: [{ file: 'annale.pdf' }],
+            complements: [{ file: 'annexe.pdf' }],
+          }
+        : { tdStatements: [], correctionStatements: [], complements: [] }),
     },
     document: {
       documentElement: { getAttribute() { return 'dark'; }, setAttribute() {} },
@@ -171,15 +188,15 @@ async function run() {
   }).window;
 
   navCtx.EM_COMMON.initTabs();
-  assert.equal(navCtx.EM_COMMON.activateTab('corrections', { updateUrl: true }), true);
+  assert.equal(navCtx.EM_COMMON.activateTab('examens', { updateUrl: true }), true);
   assert.equal(tabBtns[2].classList.contains('active'), true);
   assert.equal(tabBtns[2].getAttribute('aria-selected'), 'true');
   assert.equal(tabBtns[0].classList.contains('active'), false);
   assert.equal(tabPanels[2].classList.contains('active'), true);
   assert.equal(tabPanels[0].classList.contains('active'), false);
-  assert.match(historyCalls.at(-1), /slug=acsp&tab=corrections/);
+  assert.match(historyCalls.at(-1), /slug=acsp&tab=examens/);
   assert.equal(dispatchedEvents.at(-1).type, 'em:sectionchange');
-  assert.equal(dispatchedEvents.at(-1).detail.tab, 'corrections');
+  assert.equal(dispatchedEvents.at(-1).detail.tab, 'examens');
 
   const selectedSections = [];
   const selectedSubjects = [];
@@ -192,7 +209,44 @@ async function run() {
   assert.match(subjectsNavEl.innerHTML, /data-subject-slug="acsp"/);
   assert.match(subjectsNavEl.innerHTML, /data-subject-slug="edp"/);
   assert.match(subjectSidebarEl.innerHTML, /<h2>ACSP<\/h2>/);
-  assert.equal(sectionLinkStubs.find((s) => s.dataset.subjectSection === 'corrections').classList.contains('active'), true);
+  assert.deepStrictEqual(
+    sectionLinkStubs.map((s) => s.dataset.subjectSection),
+    ['cours', 'tds', 'examens', 'complements']
+  );
+  assert.doesNotMatch(subjectSidebarEl.innerHTML, /data-subject-section="corrections"/);
+  assert.match(subjectSidebarEl.innerHTML, /data-subject-section="tds"[^>]*>.*?<span>TD \/ TP<\/span><span class="section-count">4<\/span>/);
+  assert.match(subjectSidebarEl.innerHTML, /data-subject-section="examens"[^>]*>.*?<span>Examens<\/span><span class="section-count">2<\/span>/);
+  assert.match(subjectSidebarEl.innerHTML, /data-subject-section="complements"[^>]*>.*?<span>Compléments<\/span><span class="section-count">2<\/span>/);
+  assert.equal(sectionLinkStubs.find((s) => s.dataset.subjectSection === 'examens').classList.contains('active'), true);
+
+  // Un événement em:sectionchange pour un onglet interne (ex. notes/fichiers sur item.html)
+  // ne doit pas effacer la section active de la matière dans la barre latérale.
+  navCtx.document.dispatchEvent(new navCtx.CustomEvent('em:sectionchange', { detail: { tab: 'notes' } }));
+  assert.equal(sectionLinkStubs.find((s) => s.dataset.subjectSection === 'examens').classList.contains('active'), true);
+
+  // Un ancien lien ?tab=corrections retombe proprement sur la section Cours.
+  sidebarCtrl.setRoute('matiere', { slug: 'acsp', tab: 'corrections', courseId: null });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(sectionLinkStubs.find((s) => s.dataset.subjectSection === 'cours').classList.contains('active'), true);
+  sidebarCtrl.setRoute('matiere', { slug: 'acsp', tab: 'examens', courseId: null });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(sectionLinkStubs.find((s) => s.dataset.subjectSection === 'examens').classList.contains('active'), true);
+
+  // Sur item.html, le paramètre ?id=... désigne l'élément et non un chapitre de cours :
+  // courseId: null préserve la surbrillance de la section (tds/examens/complements).
+  navLocation.href = 'http://localhost:8743/item.html?type=exam&slug=acsp&id=c1';
+  navLocation.search = '?type=exam&slug=acsp&id=c1';
+  sidebarCtrl.setRoute('matiere', { slug: 'acsp', tab: 'examens', courseId: null });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(sectionLinkStubs.find((s) => s.dataset.subjectSection === 'examens').classList.contains('active'), true);
+  assert.equal(courseLinkStubs.find((c) => c.dataset.courseId === 'c1').classList.contains('active'), false);
+  navLocation.href = 'http://localhost:8743/matiere.html?slug=acsp&tab=examens';
+  navLocation.search = '?slug=acsp&tab=examens';
+  sidebarCtrl.setRoute('matiere', {
+    onSectionSelect: (sec) => selectedSections.push(sec),
+    onSubjectSelect: (slug) => selectedSubjects.push(slug),
+  });
+  await new Promise((resolve) => setImmediate(resolve));
 
   // Clic gauche simple sur une section : intercepté, pas de rechargement
   let prevented = false;
@@ -204,10 +258,10 @@ async function run() {
     shiftKey: false,
     altKey: false,
     preventDefault() { prevented = true; },
-    target: { closest: (sel) => (sel === 'a.section-link[data-subject-section]' ? { dataset: { subjectSection: 'corrections' } } : null) },
+    target: { closest: (sel) => (sel === 'a.section-link[data-subject-section]' ? { dataset: { subjectSection: 'examens' } } : null) },
   });
   assert.equal(prevented, true);
-  assert.deepStrictEqual(selectedSections, ['corrections']);
+  assert.deepStrictEqual(selectedSections, ['examens']);
 
   // Clic gauche simple sur une matière : intercepté, pas de rechargement
   prevented = false;
@@ -921,6 +975,128 @@ async function run() {
     assert.match(cssSrc, /\.markdown-body \.katex-display/);
   }
 
+  // Lecteur PDF : mode Natif par défaut, ordre des boutons et persistance dans localStorage
+  {
+    const lecteurSrc = fs.readFileSync('js/app-lecteur.js', 'utf8');
+    assert.match(lecteurSrc, /const PDF_MODE_STORAGE_KEY = "em_reader_pdf_mode";/);
+    assert.match(lecteurSrc, /pdfMode:\s*loadSavedPdfMode\(\)/);
+    assert.match(lecteurSrc, /\[\{\s*id:\s*"native",\s*label:\s*"Natif"\s*\},\s*\{\s*id:\s*"annotate",\s*label:\s*"Annoter"\s*\}\]/);
+    assert.match(lecteurSrc, /savePdfMode\(nextMode\);/);
+    assert.doesNotMatch(lecteurSrc, /pdfMode:\s*"annotate"/);
+    // Vérification comportementale directe des helpers loadSavedPdfMode / savePdfMode
+    const vm = require('vm');
+    const storage = new Map();
+    const sandbox = {
+      localStorage: {
+        getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+        setItem: (k, v) => storage.set(k, String(v)),
+      },
+    };
+    const helperMatch = lecteurSrc.match(/const PDF_MODE_STORAGE_KEY[\s\S]*?function savePdfMode\(mode\)\s*\{[\s\S]*?\n\}/);
+    assert.ok(helperMatch, 'Helpers loadSavedPdfMode / savePdfMode introuvables');
+    vm.runInNewContext(helperMatch[0], sandbox);
+    assert.equal(sandbox.loadSavedPdfMode(), 'native');
+    storage.set('em_reader_pdf_mode', 'invalide');
+    assert.equal(sandbox.loadSavedPdfMode(), 'native');
+    sandbox.savePdfMode('annotate');
+    assert.equal(storage.get('em_reader_pdf_mode'), 'annotate');
+    assert.equal(sandbox.loadSavedPdfMode(), 'annotate');
+    sandbox.savePdfMode('native');
+    assert.equal(storage.get('em_reader_pdf_mode'), 'native');
+    assert.equal(sandbox.loadSavedPdfMode(), 'native');
+    sandbox.savePdfMode('bogus');
+    assert.equal(storage.get('em_reader_pdf_mode'), 'native');
+  }
+
+  // Zone drag & drop réutilisable : validation d'extensions, assignation via DataTransfer, export EM_COMMON
+  {
+    assert.equal(typeof common.formatBytes, 'function');
+    assert.equal(typeof common.matchesFileAccept, 'function');
+    assert.equal(typeof common.assignFilesToInput, 'function');
+    assert.equal(typeof common.bindDropTarget, 'function');
+    assert.equal(typeof common.initFileDropzone, 'function');
+
+    assert.equal(common.formatBytes(512), '512 o');
+    assert.equal(common.formatBytes(2048), '2,0 Ko');
+    assert.equal(common.formatBytes(2 * 1024 * 1024), '2,00 Mo');
+
+    assert.equal(common.matchesFileAccept({ name: 'cours.PDF', type: 'application/pdf' }, '.pdf,.md,image/*'), true);
+    assert.equal(common.matchesFileAccept({ name: 'notes.md', type: 'text/markdown' }, '.pdf,.md,image/*'), true);
+    assert.equal(common.matchesFileAccept({ name: 'schema.webp', type: 'image/webp' }, '.pdf,.md,image/*'), true);
+    assert.equal(common.matchesFileAccept({ name: 'virus.exe', type: 'application/octet-stream' }, '.pdf,.md,image/*'), false);
+    assert.equal(common.matchesFileAccept({ name: 'nimporte.zip', type: 'application/zip' }, ''), true);
+
+    const dropzoneCss = readCssBundle('css/style.css');
+    assert.match(dropzoneCss, /\.file-dropzone\b/);
+    assert.match(dropzoneCss, /\.file-dropzone\.is-dragover\b/);
+    assert.match(dropzoneCss, /\.is-drop-target\b/);
+
+    // Vérifier que les modales et sections d'upload branchent bien le drag & drop
+    assert.match(fs.readFileSync('js/common.js', 'utf8'), /initFileDropzone\(fileInput\)/);
+    assert.match(fs.readFileSync('js/app-matiere.js', 'utf8'), /initFileDropzone\?\.\(fileInput\)/);
+    assert.match(fs.readFileSync('js/cours-notes.js', 'utf8'), /initFileDropzone\?\.\(attachInput/);
+    assert.match(fs.readFileSync('js/app-cours.js', 'utf8'), /initFileDropzone\?\.\(inp/);
+    assert.match(fs.readFileSync('js/app-item.js', 'utf8'), /bindDropTarget\?\.\(cardEl,\s*input\)/);
+    assert.match(fs.readFileSync('js/cloud-files.js', 'utf8'), /bindDropTarget\?\.\(cardEl,\s*input\)/);
+
+    // Tester assignFilesToInput avec DataTransfer simulé (single vs multiple et filtrage)
+    const dtCalls = [];
+    const dtCtx = loadScript('js/common.js', {
+      DataTransfer: function DataTransfer() {
+        const items = [];
+        this.items = { add: (f) => items.push(f) };
+        Object.defineProperty(this, 'files', { get: () => items });
+      },
+      Event: function Event(type, opts) { this.type = type; this.bubbles = Boolean(opts?.bubbles); },
+    }).window;
+    let changeEvents = 0;
+    const singleInput = {
+      accept: '.pdf,.md',
+      multiple: false,
+      files: [],
+      dispatchEvent(ev) { dtCalls.push(ev.type); changeEvents += 1; },
+    };
+    const count1 = dtCtx.EM_COMMON.assignFilesToInput(
+      singleInput,
+      [
+        { name: 'bad.exe', type: 'application/octet-stream' },
+        { name: 'ch1.pdf', type: 'application/pdf' },
+        { name: 'ch2.md', type: 'text/markdown' },
+      ],
+      { notify: false }
+    );
+    assert.equal(count1, 1);
+    assert.equal(singleInput.files.length, 1);
+    assert.equal(singleInput.files[0].name, 'ch1.pdf');
+    assert.equal(changeEvents, 1);
+
+    const multiInput = {
+      accept: '.pdf,.md',
+      multiple: true,
+      files: [],
+      dispatchEvent() { changeEvents += 1; },
+    };
+    const count2 = dtCtx.EM_COMMON.assignFilesToInput(
+      multiInput,
+      [
+        { name: 'bad.exe', type: 'application/octet-stream' },
+        { name: 'ch1.pdf', type: 'application/pdf' },
+        { name: 'ch2.md', type: 'text/markdown' },
+      ],
+      { notify: false }
+    );
+    assert.equal(count2, 2);
+    assert.equal(multiInput.files.length, 2);
+    assert.equal(changeEvents, 2);
+
+    const countRejected = dtCtx.EM_COMMON.assignFilesToInput(
+      multiInput,
+      [{ name: 'bad.exe', type: 'application/octet-stream' }],
+      { notify: false }
+    );
+    assert.equal(countRejected, 0);
+    assert.equal(changeEvents, 2);
+  }
 
 }
 
