@@ -118,9 +118,15 @@ const providerCtx = loadScript('js/ai-providers.js', {
   }
 
   assert.strictEqual((await providerCtx.EM_AI.callAI({ messages: [] })).text, 'gemini'); // fournisseur par défaut
-  await providerCtx.EM_AI.setAIProvider('gemini');
-  assert.strictEqual((await providerCtx.EM_AI.callAI({ messages: [] })).text, 'gemini');
+  // Par défaut, mistral et claude sont désactivés : sélectionner mistral bascule vers un fournisseur activé
+  assert.strictEqual(await providerCtx.EM_AI.isProviderEnabled('gemini'), true);
+  assert.strictEqual(await providerCtx.EM_AI.isProviderEnabled('groq'), true);
+  assert.strictEqual(await providerCtx.EM_AI.isProviderEnabled('nvidia'), true);
+  assert.strictEqual(await providerCtx.EM_AI.isProviderEnabled('mistral'), false);
+  assert.strictEqual(await providerCtx.EM_AI.isProviderEnabled('claude'), false);
   await providerCtx.EM_AI.setAIProvider('mistral');
+  assert.strictEqual((await providerCtx.EM_AI.callAI({ messages: [] })).text, 'gemini');
+  await providerCtx.EM_AI.setProviderEnabled('mistral', true);
   assert.strictEqual((await providerCtx.EM_AI.callAI({ messages: [] })).text, 'mistral');
   await providerCtx.EM_AI.setAIProvider('groq');
   assert.strictEqual((await providerCtx.EM_AI.callAI({ messages: [] })).text, 'groq');
@@ -233,7 +239,15 @@ const providerCtx = loadScript('js/ai-providers.js', {
   assert.strictEqual(crossText.provider, 'groq');
   assert.strictEqual(crossText.fallbackFrom, 'gemini');
 
-  // Document PDF : Gemini (429) → Mistral (prioritaire car supporte les PDF)
+  // Document PDF : si Mistral est désactivé (défaut), la bascule le saute ; une fois activé, il est prioritaire
+  chainCalls.length = 0;
+  const crossPdfSkipped = await chainCtx.callAI({
+    messages: [{ role: 'user', content: [{ type: 'document', source: { media_type: 'application/pdf', data: 'UERGAQ==' } }] }],
+  });
+  assert.strictEqual(crossPdfSkipped.provider, 'groq');
+  assert.deepStrictEqual(chainCalls, ['gemini', 'groq']);
+
+  await chainCtx.setProviderEnabled('mistral', true);
   chainCalls.length = 0;
   const crossPdf = await chainCtx.callAI({
     messages: [{ role: 'user', content: [{ type: 'document', source: { media_type: 'application/pdf', data: 'UERGAQ==' } }] }],
@@ -361,27 +375,27 @@ const providerCtx = loadScript('js/ai-providers.js', {
   assert.equal((await geminiRoutingCtx.callGemini({ messages: [{ role: 'user', content: 'hi' }], task: 'audio' })).text, 'ok:gemini-3.1-flash-lite');
   assert.equal((await geminiRoutingCtx.callGemini({ messages: [{ role: 'user', content: 'hi' }], task: 'heavy' })).text, 'ok:gemini-3.6-flash');
 
-  // 429 sur gemini-3.6-flash -> bascule immédiate sur gemini-3.5-flash-lite (sans retry sur 3.6)
+  // 429 sur gemini-3.6-flash -> bascule immédiate sur gemini-3.1-flash-lite (sans retry sur 3.6)
   geminiTaskCalls.length = 0;
   nextGeminiStatuses = [429, 200];
   const after429 = await geminiRoutingCtx.callGemini({ messages: [{ role: 'user', content: 'hi' }], task: 'heavy' });
-  assert.equal(after429.text, 'ok:gemini-3.5-flash-lite');
-  assert.deepStrictEqual(geminiTaskCalls, ['gemini-3.6-flash', 'gemini-3.5-flash-lite']);
+  assert.equal(after429.text, 'ok:gemini-3.1-flash-lite');
+  assert.deepStrictEqual(geminiTaskCalls, ['gemini-3.6-flash', 'gemini-3.1-flash-lite']);
 
-  // 503 sur gemini-3.6-flash -> 1 retry sur le même modèle, puis bascule sur gemini-3.5-flash-lite
+  // 503 sur gemini-3.6-flash -> 1 retry sur le même modèle, puis bascule sur gemini-3.1-flash-lite
   geminiTaskCalls.length = 0;
   nextGeminiStatuses = [503, 503, 200];
   const after503 = await geminiRoutingCtx.callGemini({ messages: [{ role: 'user', content: 'hi' }], task: 'heavy' });
-  assert.equal(after503.text, 'ok:gemini-3.5-flash-lite');
-  assert.deepStrictEqual(geminiTaskCalls, ['gemini-3.6-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite']);
+  assert.equal(after503.text, 'ok:gemini-3.1-flash-lite');
+  assert.deepStrictEqual(geminiTaskCalls, ['gemini-3.6-flash', 'gemini-3.6-flash', 'gemini-3.1-flash-lite']);
 
   // Disjoncteur (cooldown 503) : l'appel suivant saute immédiatement gemini-3.6-flash
   assert.equal(geminiRoutingCtx.isModelInCooldown('gemini-3.6-flash'), true);
   geminiTaskCalls.length = 0;
   nextGeminiStatuses = [200];
   const duringCooldown = await geminiRoutingCtx.callGemini({ messages: [{ role: 'user', content: 'hi' }], task: 'heavy' });
-  assert.equal(duringCooldown.text, 'ok:gemini-3.5-flash-lite');
-  assert.deepStrictEqual(geminiTaskCalls, ['gemini-3.5-flash-lite']);
+  assert.equal(duringCooldown.text, 'ok:gemini-3.1-flash-lite');
+  assert.deepStrictEqual(geminiTaskCalls, ['gemini-3.1-flash-lite']);
   geminiRoutingCtx.clearModelCooldowns();
   assert.equal(geminiRoutingCtx.isModelInCooldown('gemini-3.6-flash'), false);
 
@@ -422,7 +436,7 @@ const providerCtx = loadScript('js/ai-providers.js', {
     /limite de tokens/i
   );
 
-  // Google Search Grounding : extraction sécurisée, envoi `tools: [{ googleSearch: {} }]` et bascule vers gemini-2.5-flash
+  // Google Search Grounding : extraction sécurisée, envoi `tools: [{ googleSearch: {} }]` et bascule vers gemini-3.5-flash-lite
   const groundingCalls = [];
   const geminiGroundingCtx = loadScript('js/ai-gemini.js', {
     setTimeout: (fn) => { fn(); return 0; },
@@ -430,7 +444,7 @@ const providerCtx = loadScript('js/ai-providers.js', {
     EM_DB: {
       getSetting: async (key, fallback = null) => {
         if (key === 'gemini_api_key') return 'AIza-test';
-        if (key === 'gemini_model') return 'gemini-3.5-flash-lite';
+        if (key === 'gemini_model') return 'gemini-3.1-flash-lite';
         return fallback;
       },
     },
@@ -439,7 +453,7 @@ const providerCtx = loadScript('js/ai-providers.js', {
       const modelUsed = m ? decodeURIComponent(m[1]) : '';
       const body = JSON.parse(init.body || '{}');
       groundingCalls.push({ modelUsed, hasSearchTool: Boolean(body.tools?.some((t) => t.googleSearch !== undefined)) });
-      if (modelUsed === 'gemini-3.5-flash-lite' && body.tools) {
+      if (modelUsed === 'gemini-3.1-flash-lite' && body.tools) {
         return { ok: false, status: 429, text: async () => JSON.stringify({ error: { message: 'Quota exceeded for googleSearch grounding' } }) };
       }
       return {
@@ -465,14 +479,40 @@ const providerCtx = loadScript('js/ai-providers.js', {
     messages: [{ role: 'user', content: 'Détaille Lax-Milgram' }],
     useSearchGrounding: true,
   });
-  assert.equal(groundedRes.model, 'gemini-2.5-flash');
+  assert.equal(groundedRes.model, 'gemini-3.5-flash-lite');
   assert.deepStrictEqual(groundingCalls, [
+    { modelUsed: 'gemini-3.1-flash-lite', hasSearchTool: true },
     { modelUsed: 'gemini-3.5-flash-lite', hasSearchTool: true },
-    { modelUsed: 'gemini-2.5-flash', hasSearchTool: true },
   ]);
   assert.equal(groundedRes.webSources.length, 1);
   assert.equal(groundedRes.webSources[0].uri, 'https://fr.wikipedia.org/wiki/Lax-Milgram');
   assert.deepStrictEqual(groundedRes.searchQueries, ['théorème lax milgram']);
+
+  // NVIDIA NIM : migration auto des modèles EOL (410) et bascule intra-NVIDIA
+  const nvidiaCalls = [];
+  const nvidiaDb = {
+    _settings: { nvidia_api_key: 'nvapi_test', nvidia_model: 'nvidia/nemotron-3-super-120b-a12b' },
+    getSetting: async (k, def) => (k in nvidiaDb._settings ? nvidiaDb._settings[k] : def),
+    setSetting: async (k, v) => { nvidiaDb._settings[k] = v; },
+  };
+  const nvidiaCtx = loadScript('js/ai-nvidia.js', {
+    EM_DB: nvidiaDb,
+    EM_COMMON: { toast() {} },
+    fetch: async (_url, init) => {
+      const payload = JSON.parse(init.body);
+      nvidiaCalls.push(payload.model);
+      if (payload.model === 'nvidia/nemotron-3.5-super-vl-120b-a12b') {
+        return { ok: false, status: 503, text: async () => '{"error":{"message":"unavailable"}}' };
+      }
+      return { ok: true, json: async () => ({ choices: [{ message: { content: 'ok-laguna' }, finish_reason: 'stop' }] }) };
+    },
+  }).window.EM_NVIDIA;
+  assert.equal(nvidiaCtx.DEFAULT_MODEL, 'nvidia/nemotron-3.5-super-vl-120b-a12b');
+  assert.equal(await nvidiaCtx.nvidiaModel(), 'nvidia/nemotron-3.5-super-vl-120b-a12b');
+  const nvRes = await nvidiaCtx.callNvidia({ messages: [{ role: 'user', content: 'Salut' }] });
+  assert.equal(nvRes.text, 'ok-laguna');
+  assert.equal(nvRes.model, 'poolside/laguna-xs-2.1');
+  assert.deepStrictEqual(nvidiaCalls, ['nvidia/nemotron-3.5-super-vl-120b-a12b', 'poolside/laguna-xs-2.1']);
 
 
   // Infobulle modèle actif & notification détaillée de bascule auto (EM_AI.describeActiveModel / callAI)
@@ -622,6 +662,134 @@ const providerCtx = loadScript('js/ai-providers.js', {
     assert.match(assistantSrc, /saveConfigLocalKeys/);
     assert.match(assistantSrc, /fetchConfigLocalKeys/);
     assert.match(assistantSrc, /em:apikeyschange/);
+  }
+
+  // Mode Cloud (Option A) : Groq direct HTTPS, NVIDIA chat via /api/nvidia avec JWT Supabase + x-nvidia-api-key,
+  // et désactivation propre des API locales (local LLM/ASR, NVIDIA Audio Riva).
+  {
+    const cloudGroqCalls = [];
+    const cloudGroqCtx = loadScript('js/ai-groq.js', {
+      EM_CLOUD: { isEnabled: () => true },
+      EM_DB: {
+        getSetting: async (k, def) => (k === 'groq_api_key' ? 'gsk_cloud_test' : def),
+      },
+      FormData,
+      Blob,
+      atob,
+      fetch: async (url, init) => {
+        cloudGroqCalls.push({ url, init });
+        if (String(url).includes('/audio/transcriptions')) {
+          return { ok: true, json: async () => ({ text: 'ok-cloud-whisper' }) };
+        }
+        return { ok: true, json: async () => ({ choices: [{ message: { content: 'ok-cloud-groq' }, finish_reason: 'stop' }] }) };
+      },
+    }).window.EM_GROQ;
+
+    const cgChat = await cloudGroqCtx.callGroq({ messages: [{ role: 'user', content: 'Ping' }] });
+    assert.equal(cgChat.text, 'ok-cloud-groq');
+    assert.equal(cloudGroqCalls[0].url, 'https://api.groq.com/openai/v1/chat/completions');
+    assert.equal(cloudGroqCalls[0].init.headers.authorization, 'Bearer gsk_cloud_test');
+
+    const cgAudio = await cloudGroqCtx.transcribeAudio({ base64: 'GkXfoQ==', mimeType: 'audio/webm;codecs=opus', language: 'fr-FR' });
+    assert.equal(cgAudio.text, 'ok-cloud-whisper');
+    assert.equal(cloudGroqCalls[1].url, 'https://api.groq.com/openai/v1/audio/transcriptions');
+    assert.ok(cloudGroqCalls[1].init.body instanceof FormData);
+
+    const cloudNvCalls = [];
+    const cloudNvCtx = loadScript('js/ai-nvidia.js', {
+      EM_CLOUD: {
+        isEnabled: () => true,
+        refreshSessionIfNeeded: async () => ({ access_token: 'sb_jwt_123' }),
+      },
+      EM_DB: { getSetting: async (k, def) => (k === 'nvidia_api_key' ? 'nvapi_cloud' : def) },
+      fetch: async (url, init) => {
+        cloudNvCalls.push({ url, init });
+        return { ok: true, json: async () => ({ choices: [{ message: { content: 'ok-cloud-nv' }, finish_reason: 'stop' }] }) };
+      },
+    }).window.EM_NVIDIA;
+
+    const cnvRes = await cloudNvCtx.callNvidia({ messages: [{ role: 'user', content: 'Ping' }] });
+    assert.equal(cnvRes.text, 'ok-cloud-nv');
+    assert.equal(cloudNvCalls[0].url, '/api/nvidia');
+    assert.equal(cloudNvCalls[0].init.headers.authorization, 'Bearer sb_jwt_123');
+    assert.equal(cloudNvCalls[0].init.headers['x-nvidia-api-key'], 'nvapi_cloud');
+    await assert.rejects(() => cloudNvCtx.transcribeAudio({ base64: 'UklGRg==' }), /local/i);
+
+    const cloudLocalCtx = loadScript('js/ai-local.js', {
+      EM_CLOUD: { isEnabled: () => true },
+      EM_DB: { getSetting: async (k, def) => (k === 'local_ai_model' ? 'qwen3:8b' : (k === 'local_ai_enabled' || k === 'local_asr_enabled' ? true : def)) },
+      fetch: async () => { throw new Error('ne doit jamais appeler le réseau local'); },
+    }).window.EM_LOCAL;
+    assert.equal(await cloudLocalCtx.isLocalConfigured(), false);
+    assert.equal(await cloudLocalCtx.isLocalAsrEnabled(), false);
+    await assert.rejects(() => cloudLocalCtx.callLocal({ messages: [] }), /cloud/i);
+
+    const cloudProvCtx = loadScript('js/ai-providers.js', {
+      EM_CLOUD: { isEnabled: () => true },
+      EM_NVIDIA: { nvidiaApiKey: async () => 'nvapi_cloud' },
+      EM_LOCAL: cloudLocalCtx,
+      EM_DB: { getSetting: async (k, def) => def },
+    }).window.EM_AI;
+    assert.equal((await cloudProvCtx.getEnabledProviders()).local, false);
+    assert.equal(await cloudProvCtx.AUDIO_ENGINES.nvidia.hasKey(), false);
+    assert.equal(await cloudProvCtx.AUDIO_ENGINES.local.hasKey(), false);
+    assert.equal(await cloudProvCtx.PROVIDERS.local.hasKey(), false);
+
+    // Vérifie le handler serverless Vercel api/nvidia.js
+    const nvHandler = require('../api/nvidia');
+    const makeMockRes = () => {
+      const r = { statusCode: 200, headers: {}, body: null };
+      r.setHeader = (k, v) => { r.headers[k] = v; };
+      r.status = (code) => { r.statusCode = code; return r; };
+      r.json = (obj) => { r.body = obj; return r; };
+      r.send = (txt) => { r.body = txt; return r; };
+      return r;
+    };
+    const r405 = makeMockRes();
+    await nvHandler({ method: 'GET', headers: {} }, r405);
+    assert.equal(r405.statusCode, 405);
+
+    const origFetch = global.fetch;
+    const origEnv = { ...process.env };
+    try {
+      process.env.EDUC_MATHS_CLOUD_MODE = 'true';
+      process.env.SUPABASE_URL = 'https://example.supabase.co';
+      process.env.SUPABASE_ANON_KEY = 'anon_key';
+      delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+      delete process.env.ALLOWED_EMAILS;
+      const r401 = makeMockRes();
+      await nvHandler({ method: 'POST', headers: {}, body: {} }, r401);
+      assert.equal(r401.statusCode, 401);
+
+      global.fetch = async (url, init) => {
+        if (String(url).includes('/auth/v1/user')) {
+          return { ok: true, json: async () => ({ id: 'u1', email: 'user@example.com' }) };
+        }
+        assert.equal(url, 'https://integrate.api.nvidia.com/v1/chat/completions');
+        assert.equal(init.headers.authorization, 'Bearer nvapi_secret');
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => 'application/json' },
+          text: async () => '{"choices":[{"message":{"content":"ok"}}]}',
+        };
+      };
+      const r400 = makeMockRes();
+      await nvHandler({ method: 'POST', headers: { authorization: 'Bearer jwt_ok' }, body: { model: 'm', messages: [] } }, r400);
+      assert.equal(r400.statusCode, 400);
+
+      const r200 = makeMockRes();
+      await nvHandler({
+        method: 'POST',
+        headers: { authorization: 'Bearer jwt_ok', 'x-nvidia-api-key': 'nvapi_secret' },
+        body: { model: 'nvidia/nemotron-3.5-super-vl-120b-a12b', messages: [{ role: 'user', content: 'Hi' }], max_tokens: 32 },
+      }, r200);
+      assert.equal(r200.statusCode, 200);
+      assert.match(String(r200.body), /"ok"/);
+    } finally {
+      global.fetch = origFetch;
+      process.env = origEnv;
+    }
   }
 
 

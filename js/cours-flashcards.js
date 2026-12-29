@@ -324,6 +324,17 @@ function initFlashcardsTab(ctx) {
     }));
   };
 
+  const syncGenFlashcardsBtnState = () => {
+    const genBtn = document.getElementById("gen-flashcards-btn");
+    if (!genBtn || genBtn.disabled) return;
+    const count = deckCards.length;
+    EM_COMMON.setAiActionButtonState?.(genBtn, {
+      state: count > 0 ? "done" : "idle",
+      label: count > 0 ? `✓ ${count} carte(s) · Générer plus` : "🤖 Générer des cartes",
+      stateNote: count > 0 ? `Ce cours contient déjà ${count} carte(s) mémoire` : "",
+    });
+  };
+
   const renderList = async () => {
     const cards = await EM_DB.getFlashcardsForCourse(getSlug(), getCourseId());
     deckCards = EM_FLASHCARDS.sortForReview(cards);
@@ -335,6 +346,7 @@ function initFlashcardsTab(ctx) {
       : "Aucune carte pour ce cours. Génère-les depuis le résumé ou les notes.";
     if (shuffleBtn) shuffleBtn.disabled = deckCards.length < 2;
     if (reviewBtn) reviewBtn.disabled = !deckCards.length;
+    syncGenFlashcardsBtnState();
     renderDeck();
     renderManageList();
     return deckCards;
@@ -385,6 +397,12 @@ function initFlashcardsTab(ctx) {
 
   document.getElementById("gen-flashcards-btn").addEventListener("click", async () => {
     const btn = document.getElementById("gen-flashcards-btn");
+    if (!btn || btn.disabled) return;
+    if (deckCards.length > 0) {
+      if (!EM_COMMON.confirmAiRerun?.(`Ce cours contient déjà ${deckCards.length} flashcard(s).\nGénérer de nouvelles cartes avec l’IA consommera des tokens. Continuer ?`)) {
+        return;
+      }
+    }
     btn.disabled = true;
     btn.textContent = "Génération...";
     try {
@@ -407,7 +425,7 @@ function initFlashcardsTab(ctx) {
       EM_COMMON.toast("Erreur : " + (err?.message || err), 5000);
     } finally {
       btn.disabled = false;
-      btn.textContent = "🤖 Générer des cartes";
+      syncGenFlashcardsBtnState();
     }
   });
 

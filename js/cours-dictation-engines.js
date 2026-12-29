@@ -108,8 +108,10 @@ function createEngines(ctx) {
 
   const makeChunkId = () => `chunk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
 
+  const isDictationCloudMode = () => Boolean(typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.());
+
   const saveChunkToDisk = async ({ id, base64, mimeType, slug, courseId, offsetSec, iso, engine, lang }) => {
-    if (typeof fetch !== "function" || !base64) return null;
+    if (isDictationCloudMode() || typeof fetch !== "function" || !base64) return null;
     try {
       const res = await fetch("/api/dictation/chunks/save", {
         method: "POST",
@@ -124,7 +126,7 @@ function createEngines(ctx) {
   };
 
   const updateChunkStatusOnDisk = async (id, attempts, lastError) => {
-    if (typeof fetch !== "function" || !id) return;
+    if (isDictationCloudMode() || typeof fetch !== "function" || !id) return;
     try {
       await fetch("/api/dictation/chunks/status", {
         method: "POST",
@@ -135,7 +137,7 @@ function createEngines(ctx) {
   };
 
   const deleteChunkFromDisk = async (id) => {
-    if (typeof fetch !== "function" || !id) return;
+    if (isDictationCloudMode() || typeof fetch !== "function" || !id) return;
     try {
       await fetch("/api/dictation/chunks/delete", {
         method: "POST",
@@ -146,7 +148,7 @@ function createEngines(ctx) {
   };
 
   const listPendingChunksFromDisk = async () => {
-    if (typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.()) return [];
+    if (isDictationCloudMode()) return [];
     if (typeof fetch !== "function") return [];
     const subj = getSubject();
     const course = getCourse();
@@ -163,7 +165,7 @@ function createEngines(ctx) {
   };
 
   const readChunkFromDisk = async (id) => {
-    if (typeof fetch !== "function" || !id) return null;
+    if (isDictationCloudMode() || typeof fetch !== "function" || !id) return null;
     try {
       const res = await fetch(`/api/dictation/chunks/read?id=${encodeURIComponent(id)}`);
       if (!res.ok) return null;

@@ -40,7 +40,12 @@
     return String(val || LOCAL_DEFAULT_ASR_MODEL).trim();
   }
 
+  function isCloudModeActive() {
+    return Boolean(typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.());
+  }
+
   async function isLocalConfigured() {
+    if (isCloudModeActive()) return false;
     const model = await localModel();
     const enabled = await EM_DB.getSetting("local_ai_enabled", false);
     const activeProvider = await EM_DB.getSetting("ai_provider", "");
@@ -48,6 +53,7 @@
   }
 
   async function isLocalAsrEnabled() {
+    if (isCloudModeActive()) return false;
     return Boolean(await EM_DB.getSetting("local_asr_enabled", false));
   }
 
@@ -115,6 +121,9 @@
   }
 
   async function listModels(baseUrlOverride = null) {
+    if (isCloudModeActive()) {
+      throw new Error("Les modèles locaux (Ollama / LM Studio) sont désactivés en mode cloud.");
+    }
     const baseUrl = String(baseUrlOverride || (await localBaseUrl())).trim();
     const apiKey = await localApiKey();
     const headers = {};
@@ -135,6 +144,12 @@
   }
 
   async function callLocal({ system, messages, maxTokens = 2048, temperature = null, model: modelOverride = null, baseUrl: urlOverride = null }) {
+    if (isCloudModeActive()) {
+      const err = new Error("Les modèles locaux (Ollama / LM Studio) sont indisponibles en mode cloud.");
+      err.status = 501;
+      err.isRetryable = false;
+      throw err;
+    }
     const baseUrl = String(urlOverride || (await localBaseUrl())).trim();
     const model = String(modelOverride || (await localModel()) || LOCAL_DEFAULT_MODEL).trim();
     if (!model) {
@@ -185,6 +200,12 @@
 
   async function transcribeAudioLocal({ base64, mimeType = "audio/wav", language = "fr-FR", model: modelOverride = null }) {
     if (!base64) return { text: "", raw: null };
+    if (isCloudModeActive()) {
+      const err = new Error("Whisper local est indisponible en mode cloud.");
+      err.status = 501;
+      err.isRetryable = false;
+      throw err;
+    }
     const model = String(modelOverride || (await localAsrModel()) || LOCAL_DEFAULT_ASR_MODEL).trim();
     const cleanMime = String(mimeType || "audio/wav").split(";")[0].trim().toLowerCase() || "audio/wav";
     const res = await fetchWithTimeout(

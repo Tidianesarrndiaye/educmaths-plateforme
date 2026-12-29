@@ -70,8 +70,66 @@ let noteEditor = null;
 let noteSearchCtrl = null;
 let saveCurrentNoteFn = null;
 let clearNoteFormatUndoFn = null;
+let syncFormatNoteBtnFn = null;
 let lastSavedNoteText = "";
 let lastSavedNoteTitle = "";
+
+const NOTE_FORMAT_HISTORY_KEY = "ai_format_history";
+const NOTE_FORMAT_HISTORY_MAX = 300;
+let noteFormatHistoryCache = null;
+
+function noteFormatKey(slug, courseId, noteName) {
+  if (!slug || !courseId || !noteName) return "";
+  return `${slug}::${courseId}::${noteName}`;
+}
+
+async function loadNoteFormatHistory() {
+  if (noteFormatHistoryCache) return noteFormatHistoryCache;
+  try {
+    const raw = await EM_DB.getSetting(NOTE_FORMAT_HISTORY_KEY, {});
+    noteFormatHistoryCache = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  } catch (_) {
+    noteFormatHistoryCache = {};
+  }
+  return noteFormatHistoryCache;
+}
+
+async function saveNoteFormatEntry(slug, courseId, noteName, text) {
+  const key = noteFormatKey(slug, courseId, noteName);
+  if (!key || typeof EM_COMMON.hashAiText !== "function") return null;
+  const map = await loadNoteFormatHistory();
+  const entry = { formattedAt: new Date().toISOString(), hash: EM_COMMON.hashAiText(text) };
+  map[key] = entry;
+  const keys = Object.keys(map);
+  if (keys.length > NOTE_FORMAT_HISTORY_MAX) {
+    keys
+      .sort((a, b) => String(map[a]?.formattedAt || "").localeCompare(String(map[b]?.formattedAt || "")))
+      .slice(0, keys.length - NOTE_FORMAT_HISTORY_MAX)
+      .forEach((k) => { delete map[k]; });
+  }
+  try {
+    await EM_DB.setSetting(NOTE_FORMAT_HISTORY_KEY, map);
+  } catch (_) { /* ignore */ }
+  return entry;
+}
+
+async function clearNoteFormatEntry(slug, courseId, noteName) {
+  const key = noteFormatKey(slug, courseId, noteName);
+  if (!key) return;
+  const map = await loadNoteFormatHistory();
+  if (key in map) {
+    delete map[key];
+    try {
+      await EM_DB.setSetting(NOTE_FORMAT_HISTORY_KEY, map);
+    } catch (_) { /* ignore */ }
+  }
+}
+
+function getNoteFormatEntrySync(slug, courseId, noteName) {
+  const key = noteFormatKey(slug, courseId, noteName);
+  if (!key || !noteFormatHistoryCache) return null;
+  return noteFormatHistoryCache[key] || null;
+}
 
 function fmtNoteDate(iso) {
   try { return new Date(iso).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }); }
@@ -109,6 +167,7 @@ function showEmptyNoteState() {
   if (editor) editor.style.display = "none";
   if (emptyState) emptyState.style.display = "";
   updateTranscriptTargetSelectLabel();
+  syncFormatNoteBtnFn?.();
 }
 
 function lockNoteCardHeightBriefly() {
@@ -236,6 +295,8 @@ async function openNote(name, seq = getNavigationSeq()) {
   metaEl.textContent = "";
   if (textEl.value) showNotePreview(); else showNoteEdit();
   updateTranscriptTargetSelectLabel();
+  await loadNoteFormatHistory();
+  syncFormatNoteBtnFn?.();
   await refreshNotesList(currentNoteName);
   if (seq !== getNavigationSeq() || getSlug() !== targetSlug || getCourseId() !== targetCourseId) return;
   if (!name) titleInput.focus();
@@ -420,6 +481,7 @@ function initContentTab(ctx) {
     clearTimeout(autosaveTimer);
     if (autosaveMeta) autosaveMeta.textContent = "Modifications non enregistrées (auto-save dans 15 s)…";
     if (noteSearchCtrl?.getQuery?.()) noteSearchCtrl.refresh({ scroll: false, preserveIndex: true });
+    syncFormatNoteBtnFn?.();
     autosaveTimer = setTimeout(() => doSaveNote().catch((err) => EM_COMMON.toast(`⚠️ ${err.message}`)), NOTE_AUTOSAVE_DELAY_MS);
   });
 
@@ -429,6 +491,31 @@ function initContentTab(ctx) {
     lastFormattedNoteBackup = null;
     const undoBtn = document.getElementById("undo-format-note-btn");
     if (undoBtn) undoBtn.style.display = "none";
+  };
+
+  syncFormatNoteBtnFn = () => {
+    const btn = document.getElementById("format-note-btn");
+    if (!btn || isFormattingNote) return;
+    const textEl = document.getElementById("note-text");
+    const entry = getNoteFormatEntrySync(getSlug(), getCourseId(), currentNoteName);
+    if (!entry || !entry.formattedAt) {
+      EM_COMMON.setAiActionButtonState?.(btn, {
+        state: "idle",
+        label: "✨ Mettre en forme IA",
+        stateNote: "",
+      });
+      return;
+    }
+    const when = EM_COMMON.formatAiDate?.(entry.formattedAt) || "";
+    const curHash = typeof EM_COMMON.hashAiText === "function" ? EM_COMMON.hashAiText(textEl?.value || "") : "";
+    const unchanged = Boolean(entry.hash && curHash === entry.hash);
+    EM_COMMON.setAiActionButtonState?.(btn, {
+      state: unchanged ? "done" : "modified",
+      label: unchanged ? "✓ Mis en forme · Refaire" : "↻ Remettre en forme IA",
+      stateNote: when
+        ? (unchanged ? `Déjà mis en forme le ${when}` : `Dernière mise en forme le ${when} (modifiée depuis)`)
+        : (unchanged ? "Déjà mis en forme" : "Modifiée depuis la dernière mise en forme"),
+    });
   };
 
   document.getElementById("save-note-btn").addEventListener("click", async () => {
@@ -458,7 +545,9 @@ function initContentTab(ctx) {
     syncNoteEditor(previousText);
     clearNoteFormatUndoFn?.();
     try {
+      await clearNoteFormatEntry(lastFormattedNoteBackup?.slug || getSlug(), lastFormattedNoteBackup?.courseId || getCourseId(), currentNoteName);
       await doSaveNote();
+      syncFormatNoteBtnFn?.();
       if (document.getElementById("note-render").style.display !== "none") showNotePreview({ preserveScroll: true });
       EM_COMMON.toast("Contenu original restauré ↩");
     } catch (err) {
@@ -475,6 +564,19 @@ function initContentTab(ctx) {
     if (!textEl || !textEl.value.trim()) {
       EM_COMMON.toast("La note est vide : rien à mettre en forme.");
       return;
+    }
+
+    await loadNoteFormatHistory();
+    const existingFormat = getNoteFormatEntrySync(getSubject()?.slug, getCourse()?.id, currentNoteName);
+    if (existingFormat && existingFormat.formattedAt) {
+      const when = EM_COMMON.formatAiDate?.(existingFormat.formattedAt);
+      const whenTxt = when ? ` le ${when}` : "";
+      const curHash = typeof EM_COMMON.hashAiText === "function" ? EM_COMMON.hashAiText(textEl.value) : "";
+      const unchanged = Boolean(existingFormat.hash && curHash === existingFormat.hash);
+      const msg = unchanged
+        ? `Cette note a déjà été mise en forme${whenTxt} et n’a pas été modifiée depuis.\nRelancer une mise en forme IA (consomme des tokens) ?`
+        : `Cette note a déjà été mise en forme${whenTxt}.\nRelancer une mise en forme IA sur la version modifiée (consomme des tokens) ?`;
+      if (!EM_COMMON.confirmAiRerun?.(msg)) return;
     }
 
     isFormattingNote = true;
@@ -521,6 +623,7 @@ function initContentTab(ctx) {
         autosaveTimer = null;
         syncNoteEditor(formatted);
         await doSaveNote();
+        await saveNoteFormatEntry(targetSlug, targetCourseId, currentNoteName, formatted);
         lastFormattedNoteBackup = {
           slug: targetSlug,
           courseId: targetCourseId,
@@ -531,23 +634,25 @@ function initContentTab(ctx) {
         showNotePreview();
         EM_COMMON.toast(`Note mise en forme par l'IA ✨${modelSuffix}`, formatMeta.didFallback ? 5500 : 3500);
       } else if (sameActiveNote) {
-        await EM_DB.saveCourseNote(
+        const savedCopy = await EM_DB.saveCourseNote(
           targetSlug,
           targetCourseId,
           null,
           `${targetTitle} (mise en forme IA)`,
           formatted,
         );
+        if (savedCopy?.name) await saveNoteFormatEntry(targetSlug, targetCourseId, savedCopy.name, formatted);
         await refreshNotesList(currentNoteName);
         EM_COMMON.toast("Note modifiée pendant le traitement : version mise en forme enregistrée dans une nouvelle note ✅");
       } else {
-        await EM_DB.saveCourseNote(
+        const savedBg = await EM_DB.saveCourseNote(
           targetSlug,
           targetCourseId,
           targetNoteName,
           targetTitle,
           formatted,
         );
+        await saveNoteFormatEntry(targetSlug, targetCourseId, savedBg?.name || targetNoteName, formatted);
         if (getSlug() === targetSlug && getCourseId() === targetCourseId) {
           await refreshNotesList(currentNoteName);
         }
@@ -559,6 +664,7 @@ function initContentTab(ctx) {
       isFormattingNote = false;
       formatNoteBtn.disabled = false;
       formatNoteBtn.textContent = "✨ Mettre en forme IA";
+      syncFormatNoteBtnFn?.();
     }
   });
 
@@ -626,6 +732,7 @@ function initContentTab(ctx) {
     clearTimeout(autosaveTimer);
     autosaveTimer = null;
     clearNoteFormatUndoFn = null;
+    syncFormatNoteBtnFn = null;
     noteSearchCtrl?.destroy?.();
     noteSearchCtrl = null;
     if (noteEditor) {

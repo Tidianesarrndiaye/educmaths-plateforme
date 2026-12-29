@@ -7,6 +7,129 @@ let MOUNT_SEQ = 0;
 
 let serverStatusCleanup = null;
 
+let draftEnabledProviders = null;
+
+function getProviderOrderForUI() {
+  const order = Array.isArray(window.EM_AI?.FALLBACK_ORDER)
+    ? window.EM_AI.FALLBACK_ORDER
+    : ["gemini", "groq", "nvidia", "mistral", "claude", "local"];
+  const providers = window.EM_AI?.PROVIDERS || {};
+  const isCloud = Boolean(window.EM_CLOUD?.isEnabled?.());
+  return order.filter((id) => Boolean(providers[id]) && !(isCloud && id === "local"));
+}
+
+function getEffectiveDraftEnabled() {
+  if (draftEnabledProviders && typeof draftEnabledProviders === "object") return draftEnabledProviders;
+  const defaults = window.EM_AI?.DEFAULT_ENABLED_PROVIDERS || {
+    gemini: true,
+    groq: true,
+    nvidia: true,
+    mistral: false,
+    claude: false,
+    local: false,
+  };
+  return { ...defaults };
+}
+
+function renderProvidersManagerUI() {
+  const box = document.getElementById("ai-providers-list");
+  const providerSel = document.getElementById("s-provider");
+  if (!box || !providerSel) return;
+  const providers = window.EM_AI?.PROVIDERS || {};
+  const enabledMap = getEffectiveDraftEnabled();
+  const order = getProviderOrderForUI();
+  let selectedId = providerSel.value;
+  if (!providers[selectedId] || !enabledMap[selectedId]) {
+    const firstEnabled = order.find((id) => enabledMap[id]);
+    if (firstEnabled) {
+      selectedId = firstEnabled;
+      providerSel.value = firstEnabled;
+    }
+  }
+
+  // Synchronise le <select> caché pour compatibilité.
+  [...providerSel.options].forEach((opt) => {
+    opt.disabled = !enabledMap[opt.value];
+  });
+
+  const isCloud = Boolean(window.EM_CLOUD?.isEnabled?.());
+  if (isCloud && selectedId === "local") {
+    const firstEnabled = order.find((id) => enabledMap[id]);
+    if (firstEnabled) {
+      selectedId = firstEnabled;
+      providerSel.value = firstEnabled;
+    }
+  }
+  box.innerHTML = order.map((id) => {
+    const p = providers[id];
+    const isEnabled = Boolean(enabledMap[id]);
+    const isSelected = isEnabled && id === selectedId;
+    const badgeHtml = isSelected
+      ? `<span class="ai-provider-badge is-primary">Sélectionné</span>`
+      : isEnabled
+        ? `<span class="ai-provider-badge is-enabled">Activé (secours)</span>`
+        : `<span class="ai-provider-badge">Désactivé</span>`;
+    const caps = p.capabilities || (p.supportsPdf ? "Texte · PDF · Images" : "Texte");
+    return `
+      <div class="ai-provider-row ${isSelected ? "is-selected" : ""} ${isEnabled ? "" : "is-disabled"}" data-ai-provider-row="${EM_COMMON.escapeHtml(id)}">
+        <div class="ai-provider-main">
+          <div class="ai-provider-title">
+            <span>${EM_COMMON.escapeHtml(p.label || id)}</span>
+            ${badgeHtml}
+          </div>
+          <div class="ai-provider-caps">${EM_COMMON.escapeHtml(caps)}</div>
+        </div>
+        <div class="ai-provider-actions">
+          <button type="button" class="btn sm ${isSelected ? "primary" : ""}" data-select-provider="${EM_COMMON.escapeHtml(id)}" ${isEnabled ? "" : "disabled"} title="${isEnabled ? "Utiliser comme fournisseur principal" : "Active d’abord ce fournisseur"}">
+            ${isSelected ? "✓ Sélectionné" : "Sélectionner"}
+          </button>
+          <button type="button" class="btn sm ${isEnabled ? "is-ai-done" : "ghost"}" data-toggle-provider="${EM_COMMON.escapeHtml(id)}" aria-pressed="${isEnabled ? "true" : "false"}" title="${isEnabled ? "Désactiver ce fournisseur (exclu de la bascule)" : "Activer ce fournisseur"}">
+            ${isEnabled ? "Activé" : "Désactivé"}
+          </button>
+        </div>
+      </div>
+    `;
+  }).join("");
+
+  box.querySelectorAll("[data-select-provider]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = btn.dataset.selectProvider;
+      if (!enabledMap[id]) return;
+      providerSel.value = id;
+      renderProvidersManagerUI();
+      updateProviderFieldsVisibility();
+    });
+  });
+
+  box.querySelectorAll("[data-toggle-provider]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = btn.dataset.toggleProvider;
+      const nextVal = !enabledMap[id];
+      if (!nextVal) {
+        const remainingEnabled = order.filter((k) => k !== id && enabledMap[k]);
+        if (!remainingEnabled.length) {
+          EM_COMMON.toast("⚠️ Garde au moins un fournisseur IA activé.");
+          return;
+        }
+        enabledMap[id] = false;
+        if (providerSel.value === id) {
+          providerSel.value = remainingEnabled[0];
+          EM_COMMON.toast(`${providers[id]?.label || id} désactivé — principal basculé sur ${providers[remainingEnabled[0]]?.label || remainingEnabled[0]}.`);
+        }
+      } else {
+        enabledMap[id] = true;
+      }
+      draftEnabledProviders = { ...enabledMap };
+      if (id === "local") {
+        const localChk = document.getElementById("s-local-enabled");
+        if (localChk) localChk.checked = nextVal;
+      }
+      renderProvidersManagerUI();
+      updateProviderFieldsVisibility();
+    });
+  });
+}
+
 function updateProviderFieldsVisibility() {
   const provider = document.getElementById("s-provider")?.value;
   if (!provider) return;
@@ -256,8 +379,6 @@ const GROQ_TTS_VOICES_BY_MODEL = {
   ],
 };
 const GEMINI_S2S_MODEL_PRESETS = [
-  { value: "gemini-live-1", label: "gemini-live-1 (officiel Live S2S — recommandé, fr-FR verrouillé)" },
-  { value: "gemini-live-duplex-1", label: "gemini-live-duplex-1 (full-duplex temps réel, v1beta)" },
   { value: "gemini-4-live", label: "gemini-4-live (Gemini 4 Live — temps réel & raisonnement)" },
   { value: "gemini-3.8-live", label: "gemini-3.8-live (Gemini 3.8 Live)" },
   { value: "gemini-3.1-flash-live-preview", label: "gemini-3.1-flash-live-preview (Flash Live preview)" },
@@ -425,7 +546,11 @@ function syncVoicePresetCombos() {
 }
 
 async function loadSettings() {
+  draftEnabledProviders = typeof EM_AI.getEnabledProviders === "function"
+    ? await EM_AI.getEnabledProviders()
+    : { gemini: true, groq: true, nvidia: true, mistral: false, claude: false, local: false };
   document.getElementById("s-provider").value = await EM_AI.getAIProvider();
+  renderProvidersManagerUI();
   const aiAutoFallback = document.getElementById("s-ai-auto-fallback");
   if (aiAutoFallback && typeof EM_AI.getAutoFallbackEnabled === "function") {
     aiAutoFallback.checked = await EM_AI.getAutoFallbackEnabled();
@@ -488,7 +613,7 @@ async function loadSettings() {
   }
   const localEnabledEl = document.getElementById("s-local-enabled");
   if (localEnabledEl) {
-    localEnabledEl.checked = Boolean(await EM_DB.getSetting("local_ai_enabled", false));
+    localEnabledEl.checked = Boolean(draftEnabledProviders?.local ?? (await EM_DB.getSetting("local_ai_enabled", false)));
   }
   const localAsrModelEl = document.getElementById("s-local-asr-model");
   if (localAsrModelEl && window.EM_LOCAL) {
@@ -596,10 +721,13 @@ async function saveSettings() {
     if (localModelInput) {
       entries.local_ai_model = localModelInput.value.trim();
     }
+    const enabledProvidersSnapshot = getEffectiveDraftEnabled();
     const localEnabledEl = document.getElementById("s-local-enabled");
     if (localEnabledEl) {
+      enabledProvidersSnapshot.local = Boolean(localEnabledEl.checked);
       entries.local_ai_enabled = Boolean(localEnabledEl.checked);
     }
+    entries.ai_enabled_providers = { ...enabledProvidersSnapshot };
     const localAsrModelEl = document.getElementById("s-local-asr-model");
     if (localAsrModelEl && window.EM_LOCAL) {
       entries.local_asr_model = localAsrModelEl.value.trim() || EM_LOCAL.DEFAULT_ASR_MODEL;
@@ -1274,7 +1402,16 @@ async function mount() {
   document.getElementById("settings-regenerate-suggestions-btn")?.addEventListener("click", () => {
     regenerateAssistantSuggestions(document.getElementById("settings-suggestions-status"));
   });
-  document.getElementById("s-provider").addEventListener("change", updateProviderFieldsVisibility);
+  document.getElementById("s-provider").addEventListener("change", () => {
+    renderProvidersManagerUI();
+    updateProviderFieldsVisibility();
+  });
+  document.getElementById("s-local-enabled")?.addEventListener("change", (e) => {
+    const map = getEffectiveDraftEnabled();
+    map.local = Boolean(e.target?.checked);
+    draftEnabledProviders = { ...map };
+    renderProvidersManagerUI();
+  });
   document.getElementById("s-local-preset-ollama")?.addEventListener("click", () => {
     const el = document.getElementById("s-local-url");
     if (el && window.EM_LOCAL) el.value = EM_LOCAL.DEFAULT_URL;

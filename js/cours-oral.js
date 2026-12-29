@@ -249,6 +249,7 @@
             : [],
           modelAnswer: String(raw.lastEval.modelAnswer || "").slice(0, 1500),
           date: raw.lastEval.date || null,
+          answerHash: raw.lastEval.answerHash ? String(raw.lastEval.answerHash) : "",
         } : null,
         createdAt: raw.createdAt || new Date().toISOString(),
       });
@@ -872,7 +873,53 @@
       });
     };
 
+    const syncOralGenBtnState = () => {
+      if (!genQBtn || genQBtn.disabled) return;
+      const count = oralQueue.length;
+      global.EM_COMMON?.setAiActionButtonState?.(genQBtn, {
+        state: count > 0 ? "done" : "idle",
+        label: count > 0 ? "✓ Série prête · Régénérer" : "🎲 Générer",
+        stateNote: count > 0 ? `Une série de ${count} question(s) orale(s) existe déjà` : "",
+      });
+    };
+
+    const syncOralEvalBtnState = () => {
+      if (!evalBtn || evalBtn.disabled) return;
+      const item = currentIndex >= 0 ? oralQueue[currentIndex] : null;
+      const hasEval = Boolean(item?.lastEval);
+      const curAns = (answerEl?.value || "").trim();
+      const curHash = typeof global.EM_COMMON?.hashAiText === "function" ? global.EM_COMMON.hashAiText(curAns) : curAns;
+      const evalHash = item?.lastEval?.answerHash || (
+        item?.draftAnswer && typeof global.EM_COMMON?.hashAiText === "function"
+          ? global.EM_COMMON.hashAiText(item.draftAnswer)
+          : String(item?.draftAnswer || "").trim()
+      );
+      const sameAnswer = hasEval && Boolean(curAns) && curHash === evalHash;
+      const when = global.EM_COMMON?.formatAiDate?.(item?.lastEval?.date) || "";
+      if (sameAnswer) {
+        global.EM_COMMON?.setAiActionButtonState?.(evalBtn, {
+          state: "done",
+          label: "✓ Évaluée · Réévaluer",
+          stateNote: when ? `Déjà évaluée le ${when} (${item.lastEval.score}/20)` : `Déjà évaluée (${item.lastEval.score}/20)`,
+        });
+      } else if (hasEval) {
+        global.EM_COMMON?.setAiActionButtonState?.(evalBtn, {
+          state: "modified",
+          label: "↻ Réévaluer ma réponse",
+          stateNote: "Réponse modifiée depuis la dernière évaluation",
+        });
+      } else {
+        global.EM_COMMON?.setAiActionButtonState?.(evalBtn, {
+          state: "idle",
+          label: "✅ Évaluer ma réponse",
+          stateNote: "",
+        });
+      }
+    };
+
     const renderQueueBar = () => {
+      syncOralGenBtnState();
+      syncOralEvalBtnState();
       if (!queueBar || !queuePillsEl) return;
       if (!oralQueue.length) {
         queueBar.hidden = true;
@@ -1004,7 +1051,11 @@
     };
 
     const runQuestionGeneration = async ({ append = false, forcedCount = null } = {}) => {
-      if (!genQBtn) return;
+      if (!genQBtn || genQBtn.disabled) return;
+      if (!append && oralQueue.length > 0) {
+        const msg = `Une série de ${oralQueue.length} question(s) orale(s) existe déjà pour ce cours.\nLa remplacer par une nouvelle génération IA consommera des tokens. Continuer ?`;
+        if (!global.EM_COMMON?.confirmAiRerun?.(msg)) return;
+      }
       const qty = forcedCount || Number(countSel?.value || 3);
       const difficulty = diffSel ? diffSel.value : "standard";
       genQBtn.disabled = true;
@@ -1058,6 +1109,7 @@
       } finally {
         genQBtn.disabled = false;
         if (addQBtn) addQBtn.disabled = false;
+        syncOralGenBtnState();
       }
     };
 
@@ -2041,6 +2093,7 @@
         oralQueue[currentIndex].draftAnswer = answerEl.value;
         schedulePersistQueue();
       }
+      syncOralEvalBtnState();
     });
 
     speakToggleBtn?.addEventListener("click", () => {
@@ -2059,10 +2112,20 @@
     });
 
     evalBtn?.addEventListener("click", async () => {
+      if (evalBtn.disabled) return;
       const question = questionEl ? questionEl.value.trim() : "";
       const transcript = answerEl ? answerEl.value.trim() : "";
       if (!question) { setStatus("Pose ou génère d'abord une question.", true); return; }
       if (!transcript) { setStatus("Réponds au micro ou tape ta réponse avant d'évaluer.", true); return; }
+      const activeItem = currentIndex >= 0 ? oralQueue[currentIndex] : null;
+      if (activeItem?.lastEval) {
+        const scoreTxt = activeItem.lastEval.score !== undefined ? ` (${activeItem.lastEval.score}/20)` : "";
+        const sameAnswer = transcript === String(activeItem.draftAnswer || "").trim() && evalBtn.dataset.aiState === "done";
+        const msg = sameAnswer
+          ? `Cette réponse a déjà été évaluée par l’IA${scoreTxt} et n’a pas été modifiée.\nRelancer une évaluation (consomme des tokens) ?`
+          : `Cette question a déjà été évaluée par l’IA${scoreTxt}.\nLancer une nouvelle évaluation sur ta réponse modifiée (consomme des tokens) ?`;
+        if (!global.EM_COMMON?.confirmAiRerun?.(msg)) return;
+      }
       evalBtn.disabled = true;
       setStatus("🧠 Évaluation IA en cours…");
       try {
@@ -2105,6 +2168,7 @@
             missingPoints: evalRes.missingPoints,
             modelAnswer: evalRes.modelAnswer,
             date: attempt.date,
+            answerHash: typeof global.EM_COMMON?.hashAiText === "function" ? global.EM_COMMON.hashAiText(transcript) : transcript,
           };
           renderQueueBar();
           await persistQueueNow(getProgress(), oralQueue);
@@ -2121,6 +2185,7 @@
         setStatus(`⚠️ Évaluation échouée : ${err.message}`, true);
       } finally {
         evalBtn.disabled = false;
+        syncOralEvalBtnState();
       }
     });
 

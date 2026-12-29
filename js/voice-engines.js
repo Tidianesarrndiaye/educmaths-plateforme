@@ -29,8 +29,6 @@
   const DEFAULT_GEMINI_S2S_MODEL = "gemini-2.5-flash-native-audio-preview-12-2025";
   const DEFAULT_GEMINI_S2S_VOICE = "Aoede";
   const GEMINI_S2S_MODELS = [
-    { id: "gemini-live-1", label: "gemini-live-1 (officiel Live S2S — recommandé, fr-FR verrouillé)" },
-    { id: "gemini-live-duplex-1", label: "gemini-live-duplex-1 (full-duplex temps réel, v1beta)" },
     { id: "gemini-4-live", label: "gemini-4-live (Gemini 4 Live — temps réel & raisonnement)" },
     { id: "gemini-3.8-live", label: "gemini-3.8-live (Gemini 3.8 Live)" },
     { id: "gemini-3.1-flash-live-preview", label: "gemini-3.1-flash-live-preview (Flash Live preview)" },
@@ -459,7 +457,14 @@
     return { provider, geminiModel, geminiVoice, asrEngine };
   }
 
+  function isVoiceCloudMode() {
+    return Boolean(typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.());
+  }
+
   async function synthesizeLocal({ text, lang = "fr-FR", voice = "", model = "", engine = "auto" }) {
+    if (isVoiceCloudMode()) {
+      throw new Error("TTS serveur local indisponible en mode cloud (utilise Navigateur, Gemini TTS ou Groq TTS).");
+    }
     const res = await fetch("/api/tts/local", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -479,6 +484,9 @@
     voice = "",
     token = "",
   }) {
+    if (isVoiceCloudMode()) {
+      throw new Error("TTS HTTP local (127.0.0.1) indisponible en mode cloud.");
+    }
     const headers = { "content-type": "application/json" };
     if (token && String(token).trim()) {
       headers.authorization = `Bearer ${String(token).trim()}`;
@@ -568,6 +576,28 @@
     if (!apiKey) throw new Error("Clé API Groq requise pour Groq TTS.");
     const maxLen = /orpheus/i.test(String(model || "")) ? 190 : 3500;
     const payloadText = String(text || "").trim().slice(0, maxLen);
+    if (isVoiceCloudMode()) {
+      const res = await fetch("https://api.groq.com/openai/v1/audio/speech", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
+        body: JSON.stringify({ model, voice, input: payloadText, response_format: "wav" }),
+      });
+      if (!res.ok) {
+        const errText = await res.text().catch(() => "");
+        let rawMsg = `Groq TTS HTTP ${res.status}`;
+        try { const j = JSON.parse(errText); rawMsg = j?.error?.message || rawMsg; } catch (_) {}
+        if (/terms acceptance/i.test(rawMsg)) {
+          throw new Error(`Accepte les conditions du modèle sur console.groq.com/playground (${model}).`);
+        }
+        throw new Error(rawMsg);
+      }
+      const buf = await res.arrayBuffer();
+      return {
+        audioBase64: uint8ToBase64(new Uint8Array(buf)),
+        mimeType: res.headers?.get?.("content-type") || "audio/wav",
+        engine: "groq",
+      };
+    }
     const res = await fetch("/api/groq/tts", {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
