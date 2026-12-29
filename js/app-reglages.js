@@ -611,7 +611,7 @@ async function mount() {
       const tone = pct >= 100 ? "is-danger" : (pct >= 75 ? "is-warn" : "");
       const minText = minuteInfo
         ? ` · ${formatRagInt(minuteInfo.used)}/${formatRagInt(minuteInfo.limit)}/min`
-        : " · 100/min";
+        : ` · ${formatRagInt(quota.minuteLimit || 75)}/min`;
       quotaRow = `<div class="rag-bar-row">
         <div class="rag-bar-head">
           <span class="rag-bar-label">Quota Gemini (jour)</span>
@@ -790,8 +790,8 @@ async function mount() {
   }
   const ragQuotaUnlockBtn = document.getElementById("rag-quota-unlock-btn");
   ragQuotaUnlockBtn?.addEventListener("click", () => {
-    window.EM_RAG?.clearGeminiDailyQuotaLock?.();
-    EM_COMMON.toast("Verrou quotidien levé — tu peux relancer la vectorisation ✅", 3500);
+    window.EM_RAG?.clearGeminiDailyQuotaLock?.({ used: 0 });
+    EM_COMMON.toast("Compteur local remis à 0 et verrou levé — Google AI Studio contrôle la vraie limite ✅", 4000);
     refreshRagStatus();
   });
   let autoRunBaseGeminiCount = null;

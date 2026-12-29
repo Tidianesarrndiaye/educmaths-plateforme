@@ -20,12 +20,32 @@
   const _queryEmbedCache = new Map();
   let _quotaState = null;
 
-  function todayUtcKey(nowMs = Date.now()) {
-    return new Date(nowMs).toISOString().slice(0, 10);
+  function todayQuotaKey(nowMs = Date.now()) {
+    // Google AI Studio réinitialise les quotas journaliers (RPD) à minuit heure du Pacifique.
+    try {
+      return new Intl.DateTimeFormat("en-CA", {
+        timeZone: "America/Los_Angeles",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).format(new Date(nowMs));
+    } catch (_) {
+      return new Date(nowMs).toISOString().slice(0, 10);
+    }
+  }
+
+  function isSameQuotaDay(record, todayKey) {
+    if (!record || typeof record !== "object") return false;
+    if (record.date !== todayKey) return false;
+    if (record.updatedAt) {
+      const ts = Date.parse(String(record.updatedAt));
+      if (Number.isFinite(ts) && todayQuotaKey(ts) !== todayKey) return false;
+    }
+    return true;
   }
 
   function loadQuotaState(nowMs = Date.now()) {
-    const today = todayUtcKey(nowMs);
+    const today = todayQuotaKey(nowMs);
     if (!_quotaState) {
       try {
         const raw = typeof localStorage !== "undefined" ? localStorage.getItem(GEMINI_EMBED_QUOTA_STORAGE_KEY) : null;
@@ -35,7 +55,7 @@
         }
       } catch (_) { /* ignore */ }
     }
-    if (!_quotaState || _quotaState.date !== today) {
+    if (!_quotaState || !isSameQuotaDay(_quotaState, today)) {
       _quotaState = {
         date: today,
         used: 0,
@@ -74,9 +94,9 @@
     if (typeof window === "undefined" || !window.EM_DB?.getSetting) return getGeminiEmbedQuotaStatus();
     try {
       const saved = await window.EM_DB.getSetting(GEMINI_EMBED_QUOTA_SETTING_KEY, null);
-      const today = todayUtcKey();
+      const today = todayQuotaKey();
       const state = loadQuotaState();
-      if (saved && saved.date === today) {
+      if (saved && isSameQuotaDay(saved, today)) {
         const savedTs = Date.parse(String(saved.updatedAt || "")) || 0;
         const localTs = Date.parse(String(state.updatedAt || "")) || 0;
         // Si la valeur Supabase est plus récente (ex. réalignement DB / autre appareil), elle fait foi
@@ -890,6 +910,7 @@
     embedGeminiQuery,
     embedGeminiDocuments,
     getGeminiEmbedQuotaStatus,
+    todayQuotaKey,
     syncQuotaFromSettings,
     reserveGeminiEmbedQuota,
     refundGeminiEmbedQuota,
