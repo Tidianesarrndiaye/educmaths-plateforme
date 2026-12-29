@@ -1589,7 +1589,7 @@
     if (logoutBtn) {
       logoutBtn.addEventListener("click", async () => {
         await root.EM_CLOUD.signOut();
-        root.location.reload();
+        root.location.href = "presentation.html";
       });
     }
   }

@@ -22,6 +22,19 @@
 
     <div id="cloud-account-mount" style="display:none;"></div>
 
+    <div class="card" id="connection-status-card" style="margin-bottom:20px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+        <div>
+          <h3 style="font-size:14px; margin:0;">État de connexion</h3>
+          <div id="server-status-detail" style="font-size:12px; color:var(--muted); margin-top:3px;">Vérification de la connexion…</div>
+        </div>
+        <button type="button" class="server-status-pill is-checking" id="server-status-pill" aria-live="polite" title="Cliquer pour vérifier la connexion">
+          <span class="server-status-dot" aria-hidden="true"></span>
+          <span class="server-status-text">Vérif…</span>
+        </button>
+      </div>
+    </div>
+
     <div class="card" id="settings-card" style="margin-bottom:20px;">
       <form id="settings-form" autocomplete="off" novalidate onsubmit="return false;">
       <h3 style="font-size:14px;">Réglages</h3>

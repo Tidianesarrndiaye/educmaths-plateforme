@@ -220,6 +220,39 @@
 
 /* ---------- Indicateur d'état du serveur local & lisibilité fenêtre étroite (EV-05) ---------- */
 
+.topbar-logout-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 11px;
+  margin-left: 4px;
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background .15s ease, border-color .15s ease, color .15s ease;
+}
+.topbar-logout-btn:hover {
+  background: color-mix(in srgb, var(--danger) 10%, var(--surface));
+  border-color: color-mix(in srgb, var(--danger) 40%, var(--border));
+  color: var(--danger);
+}
+.topbar-logout-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.topbar-logout-btn:disabled {
+  opacity: .6;
+  cursor: wait;
+}
+
 .server-status-pill {
   display: inline-flex;
   align-items: center;
@@ -421,17 +454,16 @@
   .app-topbar .topbar-link > span:last-child {
     display: none;
   }
-  .app-topbar > .server-status-pill {
-    width: 24px;
-    min-width: 24px;
-    height: 24px;
+  .app-topbar > .topbar-logout-btn {
+    width: 32px;
+    min-width: 32px;
+    height: 32px;
     margin: 0;
     padding: 0;
     justify-content: center;
-    overflow: hidden;
     flex-shrink: 0;
   }
-  .app-topbar .server-status-text {
+  .app-topbar .topbar-logout-text {
     display: none;
   }
   .sidebar-semester-row {
@@ -499,12 +531,12 @@
   }
   .app-topbar .topbar-search-label,
   .app-topbar .topbar-search-kbd,
-  .app-topbar .server-status-text {
+  .app-topbar .topbar-logout-text {
     display: none;
   }
-  .app-topbar .server-status-pill {
-    width: 28px;
-    min-width: 28px;
+  .app-topbar .topbar-logout-btn {
+    width: 36px;
+    min-width: 36px;
     padding: 0;
     justify-content: center;
   }

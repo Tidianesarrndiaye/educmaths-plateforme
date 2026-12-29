@@ -591,9 +591,9 @@ function renderSidebar(activeId, options = {}) {
       <nav class="topbar-links" aria-label="Outils">
         ${NAV_ITEMS.map((item) => `<a class="topbar-link ${item.id === effectiveActiveId ? "active" : ""}" data-nav-id="${item.id}" href="${item.href}" aria-label="${item.label}" title="${item.label}" ${item.id === effectiveActiveId ? 'aria-current="page"' : ""}><span aria-hidden="true">${item.icon}</span><span>${item.label}</span></a>`).join("")}
       </nav>
-      <button type="button" class="server-status-pill is-checking" id="server-status-pill" aria-live="polite" title="Vérification du serveur local (127.0.0.1)…">
-        <span class="server-status-dot" aria-hidden="true"></span>
-        <span class="server-status-text">Local</span>
+      <button type="button" class="topbar-logout-btn" id="topbar-logout-btn" aria-label="Se déconnecter" title="Se déconnecter">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+        <span class="topbar-logout-text">Se déconnecter</span>
       </button>
     </header>
     <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
@@ -714,48 +714,27 @@ function renderSidebar(activeId, options = {}) {
     window.EM_SEARCH?.open?.();
   });
 
-  // Indicateur discret d'état du serveur local (EV-05)
-  const serverStatusPill = document.getElementById("server-status-pill");
-  const serverStatusText = serverStatusPill?.querySelector(".server-status-text");
+  // Bouton Se déconnecter dans la barre du haut : déconnecte la session Cloud et renvoie sur la page de présentation
+  const logoutBtn = document.getElementById("topbar-logout-btn");
+  logoutBtn?.addEventListener("click", async () => {
+    logoutBtn.disabled = true;
+    try {
+      if (window.EM_CLOUD?.isEnabled?.() && typeof window.EM_CLOUD.signOut === "function") {
+        await window.EM_CLOUD.signOut();
+      }
+    } catch (_) { /* ignore */ }
+    location.href = "presentation.html";
+  });
+
+  // Reconnexion automatique discrète au retour de focus (l'indicateur visuel est dans Réglages)
   let recheckInFlight = false;
-  const applyServerStatus = (status) => {
-    if (!serverStatusPill) return;
-    const isCloud = Boolean(typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.());
-    const state = status?.state || "checking";
-    const pendingSync = Boolean(status?.pendingSync);
-    serverStatusPill.classList.toggle("is-online", state === "online");
-    serverStatusPill.classList.toggle("is-offline", state === "offline");
-    serverStatusPill.classList.toggle("is-checking", state === "checking");
-    if (state === "offline") {
-      if (serverStatusText) serverStatusText.textContent = pendingSync ? "Hors ligne · en attente" : "Hors ligne";
-      const detail = status?.lastError ? ` (${status.lastError})` : "";
-      const tip = isCloud
-        ? `Cloud hors ligne${detail} — lecture/écriture locale IndexedDB active. Cliquer pour retester.`
-        : `Serveur local (127.0.0.1) hors ligne${detail} — lecture/écriture locale IndexedDB active. Cliquer pour retester.`;
-      serverStatusPill.title = tip;
-      serverStatusPill.setAttribute("aria-label", tip);
-    } else if (state === "online") {
-      if (serverStatusText) serverStatusText.textContent = isCloud ? "Cloud" : "Local";
-      const tip = isCloud
-        ? "Supabase Cloud connecté — cliquer pour vérifier"
-        : "Serveur local connecté (127.0.0.1) — cliquer pour vérifier";
-      serverStatusPill.title = tip;
-      serverStatusPill.setAttribute("aria-label", tip);
-    } else {
-      if (serverStatusText) serverStatusText.textContent = "Vérif…";
-      serverStatusPill.title = isCloud ? "Vérification de Supabase Cloud…" : "Vérification du serveur local (127.0.0.1)…";
-      serverStatusPill.setAttribute("aria-label", isCloud ? "Vérification de Supabase Cloud" : "Vérification du serveur local");
-    }
-  };
   const triggerServerRecheck = async ({ notify = false } = {}) => {
     if (recheckInFlight || !window.EM_DB?.checkServerConnection) return;
     const isCloud = Boolean(typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.());
     const wasPending = Boolean(window.EM_DB.getServerStatus?.().pendingSync);
     recheckInFlight = true;
-    applyServerStatus({ state: "checking" });
     try {
       const ok = await window.EM_DB.checkServerConnection({ syncIfPending: true });
-      applyServerStatus(window.EM_DB.getServerStatus?.() || { state: ok ? "online" : "offline" });
       if (notify) {
         if (ok) {
           toast(isCloud
@@ -771,20 +750,14 @@ function renderSidebar(activeId, options = {}) {
       recheckInFlight = false;
     }
   };
-  const handleServerStatusEvent = (event) => applyServerStatus(event.detail);
   const handleAutoReconnect = () => {
     if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
     if (window.EM_DB?.getServerStatus?.().state === "offline") {
       triggerServerRecheck({ notify: false });
     }
   };
-  serverStatusPill?.addEventListener("click", () => triggerServerRecheck({ notify: true }));
-  document.addEventListener("em:serverstatus", handleServerStatusEvent);
   window.addEventListener?.("focus", handleAutoReconnect);
   document.addEventListener("visibilitychange", handleAutoReconnect);
-  if (window.EM_DB?.getServerStatus) {
-    applyServerStatus(window.EM_DB.getServerStatus());
-  }
 
   const panels = document.getElementById("navigation-panels");
   const topbarToggleBtn = document.getElementById("topbar-toggle");
@@ -888,7 +861,6 @@ function renderSidebar(activeId, options = {}) {
   mount.cleanupNavigation = () => {
     document.removeEventListener("keydown", handleMenuKeys);
     document.removeEventListener("em:sectionchange", handleSectionChange);
-    document.removeEventListener("em:serverstatus", handleServerStatusEvent);
     document.removeEventListener("em:workspacechange", handleWorkspaceChange);
     document.removeEventListener("em:semesterchange", handleWorkspaceChange);
     document.removeEventListener("visibilitychange", handleAutoReconnect);
@@ -1139,6 +1111,73 @@ function ensureSidebar(activeId, options = {}) {
     return mount._sidebarCtrl;
   }
   return renderSidebar(activeId, options);
+}
+
+function bindServerStatusControl(pillEl, detailEl) {
+  if (!pillEl) return () => {};
+  const textEl = pillEl.querySelector(".server-status-text");
+  let checking = false;
+  const apply = (status) => {
+    const isCloud = Boolean(typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.());
+    const state = status?.state || "checking";
+    const pendingSync = Boolean(status?.pendingSync);
+    pillEl.classList.toggle("is-online", state === "online");
+    pillEl.classList.toggle("is-offline", state === "offline");
+    pillEl.classList.toggle("is-checking", state === "checking");
+    if (state === "offline") {
+      if (textEl) textEl.textContent = pendingSync ? "Hors ligne · en attente" : "Hors ligne";
+      const detail = status?.lastError ? ` (${status.lastError})` : "";
+      const tip = isCloud
+        ? `Cloud hors ligne${detail} — lecture/écriture locale IndexedDB active. Cliquer pour retester.`
+        : `Serveur local (127.0.0.1) hors ligne${detail} — lecture/écriture locale IndexedDB active. Cliquer pour retester.`;
+      pillEl.title = tip;
+      pillEl.setAttribute("aria-label", tip);
+      if (detailEl) detailEl.textContent = isCloud ? `Cloud hors ligne${detail} — mode local IndexedDB actif.` : `Serveur local hors ligne${detail} — mode local IndexedDB actif.`;
+    } else if (state === "online") {
+      if (textEl) textEl.textContent = isCloud ? "Cloud" : "Local";
+      const tip = isCloud
+        ? "Supabase Cloud connecté — cliquer pour vérifier"
+        : "Serveur local connecté (127.0.0.1) — cliquer pour vérifier";
+      pillEl.title = tip;
+      pillEl.setAttribute("aria-label", tip);
+      if (detailEl) detailEl.textContent = isCloud ? "Supabase Cloud connecté et synchronisé. Clique sur le badge pour vérifier." : "Serveur local connecté (127.0.0.1). Clique sur le badge pour vérifier.";
+    } else {
+      if (textEl) textEl.textContent = "Vérif…";
+      pillEl.title = isCloud ? "Vérification de Supabase Cloud…" : "Vérification du serveur local (127.0.0.1)…";
+      pillEl.setAttribute("aria-label", isCloud ? "Vérification de Supabase Cloud" : "Vérification du serveur local");
+      if (detailEl) detailEl.textContent = isCloud ? "Vérification de Supabase Cloud…" : "Vérification du serveur local (127.0.0.1)…";
+    }
+  };
+  const onEvent = (event) => apply(event.detail);
+  const onClick = async () => {
+    if (checking || !window.EM_DB?.checkServerConnection) return;
+    const isCloud = Boolean(typeof window !== "undefined" && window.EM_CLOUD?.isEnabled?.());
+    const wasPending = Boolean(window.EM_DB.getServerStatus?.().pendingSync);
+    checking = true;
+    apply({ state: "checking" });
+    try {
+      const ok = await window.EM_DB.checkServerConnection({ syncIfPending: true });
+      apply(window.EM_DB.getServerStatus?.() || { state: ok ? "online" : "offline" });
+      if (ok) {
+        toast(isCloud
+          ? (wasPending ? "✅ Cloud reconnecté et données synchronisées" : "✅ Supabase Cloud connecté")
+          : (wasPending ? "✅ Serveur local reconnecté et données synchronisées" : "✅ Serveur local connecté (127.0.0.1)"));
+      } else {
+        toast(isCloud
+          ? "⚠️ Cloud inaccessible (mode IndexedDB actif). Vérifie ta connexion."
+          : "⚠️ Serveur local injoignable (mode IndexedDB actif). Lance python outils/serveur.py.", 4500);
+      }
+    } finally {
+      checking = false;
+    }
+  };
+  pillEl.addEventListener("click", onClick);
+  document.addEventListener("em:serverstatus", onEvent);
+  if (window.EM_DB?.getServerStatus) apply(window.EM_DB.getServerStatus());
+  return () => {
+    pillEl.removeEventListener("click", onClick);
+    document.removeEventListener("em:serverstatus", onEvent);
+  };
 }
 
 function initTheme() {
@@ -2369,7 +2408,7 @@ if (typeof document !== "undefined" && typeof document.addEventListener === "fun
 }
 
 window.EM_COMMON = {
-  renderSidebar, ensureSidebar, isPlainPrimaryClick,
+  renderSidebar, ensureSidebar, bindServerStatusControl, isPlainPrimaryClick,
   openNewSemesterModal, openProfileWizardModal, renderArchiveBanner,
   toast, fmtDate, escapeHtml, slugify, toggleTheme, renderMarkdown, sanitizeLatexForKatex, renderMath, renderAiText,
   LATEX_INSTRUCTION, READER_FORMAT_INSTRUCTION, DIAGRAM_INSTRUCTION, DIAGRAM_FORMAT_INSTRUCTION, firstUnusedColor,
