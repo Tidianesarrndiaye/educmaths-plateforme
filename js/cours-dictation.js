@@ -208,6 +208,55 @@ function initTranscription(ctx) {
   let engines = null;
   const getPendingCount = () => (engines ? engines.getPendingCount() : 0);
 
+  let lastFormattedTranscriptHash = "";
+  let lastFormattedTranscriptAt = "";
+  let isFormattingTranscript = false;
+
+  const exportSelectionOrAll = ({ includeTimestamps }) => {
+    const segments = sessionStore.getSegments();
+    const useSelection = selectedSegmentIds.size > 0;
+    const exportedIds = useSelection
+      ? [...selectedSegmentIds]
+      : sessionStore.getUninsertedSegments().map((seg) => seg.id);
+    const raw = EM_DICTATION.buildExportText(segments, {
+      selectedIds: useSelection ? selectedSegmentIds : null,
+      onlyUninserted: !useSelection,
+      includeTimestamps,
+    });
+    return { raw, segments, exportedIds, useSelection };
+  };
+
+  function syncFormatBtnState() {
+    if (!formatBtn || isFormattingTranscript) return;
+    const includeTs = Boolean(includeTimestampsEl && includeTimestampsEl.checked);
+    const { raw, segments, exportedIds, useSelection } = exportSelectionOrAll({ includeTimestamps: includeTs });
+    const curHash = raw && typeof EM_COMMON.hashAiText === "function" ? EM_COMMON.hashAiText(raw) : "";
+    const allSelectedAlreadyInserted = useSelection && exportedIds.length > 0 && exportedIds.every((id) => {
+      const seg = segments.find((s) => s.id === id);
+      return Boolean(seg?.inserted);
+    });
+    const when = EM_COMMON.formatAiDate?.(lastFormattedTranscriptAt) || "";
+    if ((segments.length > 0 && !useSelection && !raw) || (raw && lastFormattedTranscriptHash && curHash === lastFormattedTranscriptHash)) {
+      EM_COMMON.setAiActionButtonState?.(formatBtn, {
+        state: "done",
+        label: raw ? "✓ Déjà mis en forme · Refaire" : "✓ Déjà mis en forme",
+        stateNote: when ? `Déjà mis en forme le ${when}` : "Tous les passages ont déjà été traités / insérés",
+      });
+    } else if (allSelectedAlreadyInserted) {
+      EM_COMMON.setAiActionButtonState?.(formatBtn, {
+        state: "modified",
+        label: "↻ Remettre en forme IA",
+        stateNote: "Les passages sélectionnés ont déjà été insérés dans la note",
+      });
+    } else {
+      EM_COMMON.setAiActionButtonState?.(formatBtn, {
+        state: "idle",
+        label: "✨ Mettre en forme IA",
+        stateNote: "",
+      });
+    }
+  }
+
   const autoResizeEditField = (field) => {
     if (!field) return;
     field.style.height = "auto";
@@ -586,55 +635,6 @@ function initTranscription(ctx) {
     }
   };
   window.addEventListener("beforeunload", handleBeforeUnload);
-
-  let lastFormattedTranscriptHash = "";
-  let lastFormattedTranscriptAt = "";
-  let isFormattingTranscript = false;
-
-  const exportSelectionOrAll = ({ includeTimestamps }) => {
-    const segments = sessionStore.getSegments();
-    const useSelection = selectedSegmentIds.size > 0;
-    const exportedIds = useSelection
-      ? [...selectedSegmentIds]
-      : sessionStore.getUninsertedSegments().map((seg) => seg.id);
-    const raw = EM_DICTATION.buildExportText(segments, {
-      selectedIds: useSelection ? selectedSegmentIds : null,
-      onlyUninserted: !useSelection,
-      includeTimestamps,
-    });
-    return { raw, segments, exportedIds, useSelection };
-  };
-
-  function syncFormatBtnState() {
-    if (!formatBtn || isFormattingTranscript) return;
-    const includeTs = Boolean(includeTimestampsEl && includeTimestampsEl.checked);
-    const { raw, segments, exportedIds, useSelection } = exportSelectionOrAll({ includeTimestamps: includeTs });
-    const curHash = raw && typeof EM_COMMON.hashAiText === "function" ? EM_COMMON.hashAiText(raw) : "";
-    const allSelectedAlreadyInserted = useSelection && exportedIds.length > 0 && exportedIds.every((id) => {
-      const seg = segments.find((s) => s.id === id);
-      return Boolean(seg?.inserted);
-    });
-    const when = EM_COMMON.formatAiDate?.(lastFormattedTranscriptAt) || "";
-    if ((segments.length > 0 && !useSelection && !raw) || (raw && lastFormattedTranscriptHash && curHash === lastFormattedTranscriptHash)) {
-      EM_COMMON.setAiActionButtonState?.(formatBtn, {
-        state: "done",
-        label: raw ? "✓ Déjà mis en forme · Refaire" : "✓ Déjà mis en forme",
-        stateNote: when ? `Déjà mis en forme le ${when}` : "Tous les passages ont déjà été traités / insérés",
-      });
-    } else if (allSelectedAlreadyInserted) {
-      EM_COMMON.setAiActionButtonState?.(formatBtn, {
-        state: "modified",
-        label: "↻ Remettre en forme IA",
-        stateNote: "Les passages sélectionnés ont déjà été insérés dans la note",
-      });
-    } else {
-      EM_COMMON.setAiActionButtonState?.(formatBtn, {
-        state: "idle",
-        label: "✨ Mettre en forme IA",
-        stateNote: "",
-      });
-    }
-  }
 
   const markExportCompleted = (exportedIds, useSelection) => {
     if (useSelection) selectedSegmentIds.clear();
