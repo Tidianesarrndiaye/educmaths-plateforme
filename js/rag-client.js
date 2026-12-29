@@ -7,14 +7,17 @@
   const GEMINI_EMBEDDING_MODEL = "gemini-embedding-001";
   const GEMINI_EMBEDDING_DIM = 768;
   const GEMINI_EMBED_BATCH_SIZE = 25;
-  const GEMINI_EMBED_RPM_LIMIT = 100;
+  const GEMINI_EMBED_RPM_LIMIT = 75; // Marge anti-TPM (~30k tokens/min) pour éviter les 429 inutiles
   const GEMINI_EMBED_RPD_LIMIT = 1000;
   const GEMINI_EMBED_QUOTA_STORAGE_KEY = "em_gemini_embed_quota_v1";
   const GEMINI_EMBED_QUOTA_SETTING_KEY = "gemini_embed_quota_v1";
   const GEMINI_EMBED_URL = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_EMBEDDING_MODEL}:embedContent`;
   const GEMINI_BATCH_EMBED_URL = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_EMBEDDING_MODEL}:batchEmbedContents`;
   const CLOUD_STATS_CACHE_TTL_MS = 60 * 1000;
+  const QUERY_EMBED_CACHE_TTL_MS = 10 * 60 * 1000;
+  const QUERY_EMBED_CACHE_MAX = 60;
   const _cloudStatsCache = new Map();
+  const _queryEmbedCache = new Map();
   let _quotaState = null;
 
   function todayUtcKey(nowMs = Date.now()) {
@@ -187,8 +190,45 @@
     }
   }
 
+  function refundGeminiEmbedQuota(count, reservedAtMs = null, nowMs = Date.now()) {
+    const refund = Math.max(0, Number(count) || 0);
+    if (!refund) return getGeminiEmbedQuotaStatus(nowMs);
+    const state = loadQuotaState(nowMs);
+    state.used = Math.max(0, state.used - refund);
+    if (reservedAtMs !== null) {
+      let rem = refund;
+      for (let i = state.rpmWindow.length - 1; i >= 0 && rem > 0; i--) {
+        const entry = state.rpmWindow[i];
+        if (!entry || (entry.ts !== reservedAtMs && i < state.rpmWindow.length - 1)) continue;
+        const take = Math.min(rem, Number(entry.count) || 0);
+        entry.count -= take;
+        rem -= take;
+        if (entry.count <= 0) state.rpmWindow.splice(i, 1);
+      }
+    }
+    persistQuotaState(state);
+    saveQuotaToSettingsAsync(state);
+    return getGeminiEmbedQuotaStatus(nowMs);
+  }
+
+  function classifyGeminiEmbedError(status, errText = "") {
+    const s = Number(status) || 0;
+    const txt = String(errText || "");
+    if (s === 503 || s === 500 || s === 502 || s === 504) return "GEMINI_TRANSIENT_ERROR";
+    if (s === 429) {
+      // Seuls les marqueurs explicitement journaliers doivent bloquer toute la journée.
+      // "exceeded your current quota" arrive aussi pour les pics RPM/TPM sur le palier gratuit.
+      if (/per\s*day|generate\w*perday|daily|\brpd\b/i.test(txt)) {
+        return "GEMINI_DAILY_QUOTA";
+      }
+      return "GEMINI_RATE_LIMIT";
+    }
+    return "GEMINI_HTTP_ERROR";
+  }
+
   function resetGeminiEmbedQuotaForTests() {
     _quotaState = null;
+    _queryEmbedCache.clear();
     try {
       if (typeof localStorage !== "undefined") localStorage.removeItem(GEMINI_EMBED_QUOTA_STORAGE_KEY);
     } catch (_) { /* ignore */ }
@@ -218,26 +258,46 @@
     const key = String(apiKey || "").trim();
     const cleanText = String(text || "").trim();
     if (!key || !cleanText) return null;
+    const cacheKey = cleanText.toLowerCase().slice(0, 500);
+    const cached = _queryEmbedCache.get(cacheKey);
+    if (cached && (Date.now() - cached.ts) < QUERY_EMBED_CACHE_TTL_MS) {
+      return cached.vec;
+    }
+    const reservedAt = Date.now();
     await reserveGeminiEmbedQuota(1, { waitForMinute: false, ...opts });
-    const res = await fetch(`${GEMINI_EMBED_URL}?key=${encodeURIComponent(key)}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model: `models/${GEMINI_EMBEDDING_MODEL}`,
-        content: { parts: [{ text: cleanText.slice(0, 4000) }] },
-        taskType: "RETRIEVAL_QUERY",
-        outputDimensionality: GEMINI_EMBEDDING_DIM,
-      }),
-    });
+    let res;
+    try {
+      res = await fetch(`${GEMINI_EMBED_URL}?key=${encodeURIComponent(key)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: `models/${GEMINI_EMBEDDING_MODEL}`,
+          content: { parts: [{ text: cleanText.slice(0, 4000) }] },
+          taskType: "RETRIEVAL_QUERY",
+          outputDimensionality: GEMINI_EMBEDDING_DIM,
+        }),
+      });
+    } catch (netErr) {
+      refundGeminiEmbedQuota(1, reservedAt);
+      throw netErr;
+    }
     if (!res.ok) {
+      const errText = await res.text().catch(() => "");
+      refundGeminiEmbedQuota(1, reservedAt);
       const err = new Error(`Embedding requête Gemini HTTP ${res.status}`);
       err.status = res.status;
-      err.code = res.status === 429 ? "GEMINI_RATE_LIMIT" : "GEMINI_HTTP_ERROR";
+      err.code = classifyGeminiEmbedError(res.status, errText);
+      if (err.code === "GEMINI_DAILY_QUOTA") markGeminiDailyQuotaExhausted("daily");
       throw err;
     }
     const data = await res.json();
     const vec = normalizeAndRoundVector(data?.embedding?.values);
     if (!vec) throw new Error("Réponse d’embedding Gemini invalide");
+    if (_queryEmbedCache.size >= QUERY_EMBED_CACHE_MAX) {
+      const oldest = _queryEmbedCache.keys().next().value;
+      if (oldest !== undefined) _queryEmbedCache.delete(oldest);
+    }
+    _queryEmbedCache.set(cacheKey, { vec, ts: Date.now() });
     return vec;
   }
 
@@ -253,6 +313,7 @@
     const results = new Array(list.length);
     for (let start = 0; start < list.length; start += GEMINI_EMBED_BATCH_SIZE) {
       const slice = list.slice(start, start + GEMINI_EMBED_BATCH_SIZE);
+      const reservedAt = nowFn();
       await reserveGeminiEmbedQuota(slice.length, { waitForMinute, onWait, sleepFn, nowFn });
       const requests = slice.map((t) => ({
         model: `models/${GEMINI_EMBEDDING_MODEL}`,
@@ -260,20 +321,26 @@
         taskType: "RETRIEVAL_DOCUMENT",
         outputDimensionality: GEMINI_EMBEDDING_DIM,
       }));
-      const res = await fetch(`${GEMINI_BATCH_EMBED_URL}?key=${encodeURIComponent(key)}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ requests }),
-      });
+      let res;
+      try {
+        res = await fetch(`${GEMINI_BATCH_EMBED_URL}?key=${encodeURIComponent(key)}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ requests }),
+        });
+      } catch (netErr) {
+        // Erreur réseau avant réponse : rembourser la réservation locale
+        refundGeminiEmbedQuota(slice.length, reservedAt, nowFn());
+        netErr.code = "GEMINI_TRANSIENT_ERROR";
+        throw netErr;
+      }
       if (!res.ok) {
         const errText = await res.text().catch(() => "");
+        // 503 / 500 / 429 refusé par Google : non consommé, rembourser le compteur local
+        refundGeminiEmbedQuota(slice.length, reservedAt, nowFn());
         const err = new Error(`Embeddings Gemini HTTP ${res.status}${errText ? ` (${errText.slice(0, 140)})` : ""}`);
         err.status = res.status;
-        err.code = res.status === 429
-          ? (/per\s*day|daily|\brpd\b|exceeded your current quota|plan and billing|quota exceeded for metric.*day/i.test(errText)
-            ? "GEMINI_DAILY_QUOTA"
-            : "GEMINI_RATE_LIMIT")
-          : "GEMINI_HTTP_ERROR";
+        err.code = classifyGeminiEmbedError(res.status, errText);
         if (err.code === "GEMINI_DAILY_QUOTA") {
           markGeminiDailyQuotaExhausted("daily", nowFn());
         }
@@ -793,6 +860,8 @@
     getGeminiEmbedQuotaStatus,
     syncQuotaFromSettings,
     reserveGeminiEmbedQuota,
+    refundGeminiEmbedQuota,
+    classifyGeminiEmbedError,
     markGeminiDailyQuotaExhausted,
     resetGeminiEmbedQuotaForTests,
     normalizeAndRoundVector,

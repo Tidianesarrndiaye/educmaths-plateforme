@@ -659,9 +659,26 @@
     let afterId = 0;
     let errorMsg = null;
     let stoppedByQuota = false;
+    let stoppedByTransient = false;
     let quotaReason = null;
     const PAGE_SIZE = 25;
-    const PATCH_CONCURRENCY = 5;
+
+    if (!acquireEmbedLock()) {
+      return {
+        cloud: true,
+        model,
+        computed: 0,
+        failed: 0,
+        remaining: initialStats?.pendingCount ?? 0,
+        alreadyRunning: true,
+        stoppedByQuota: false,
+        stoppedByTransient: false,
+        quotaReason: null,
+        quota: quotaStatus,
+      };
+    }
+
+    try {
 
     if (quotaStatus && quotaStatus.dailyRemaining <= 0) {
       return {
@@ -740,42 +757,82 @@
         });
       } catch (err) {
         errorMsg = err?.message || String(err);
-        if (err?.status === 429 || err?.code === "GEMINI_DAILY_QUOTA" || err?.code === "GEMINI_RATE_LIMIT") {
+        if (err?.code === "GEMINI_TRANSIENT_ERROR" || err?.status === 503 || err?.status === 500 || err?.status === 502 || err?.status === 504) {
+          stoppedByTransient = true;
+        } else if (err?.status === 429 || err?.code === "GEMINI_DAILY_QUOTA" || err?.code === "GEMINI_RATE_LIMIT") {
           stoppedByQuota = true;
           quotaReason = err?.code === "GEMINI_DAILY_QUOTA" ? "daily" : "rate_limit";
         }
         break;
       }
 
-      for (let i = 0; i < rows.length; i += PATCH_CONCURRENCY) {
-        const slice = rows.slice(i, i + PATCH_CONCURRENCY);
-        const results = await Promise.allSettled(
-          slice.map((row, j) => root.EM_CLOUD.updateRagChunkEmbedding({
-            id: row.id,
-            contentHash: row.content_hash || "",
-            semesterId: sem,
-            embedding: vectors[i + j],
-            embeddingModel: model,
-          }))
-        );
-        for (const r of results) {
-          if (r.status === "fulfilled" && r.value) computed++;
-          else failed++;
-        }
-        const postQuota = root.EM_RAG.getGeminiEmbedQuotaStatus ? root.EM_RAG.getGeminiEmbedQuotaStatus() : null;
-        if (typeof onProgress === "function") {
-          onProgress({
-            phase: "progress",
-            done: computed + failed,
-            total: totalEstimate || computed + failed,
-            computed,
-            failed,
-            dailyUsed: postQuota?.used,
-            dailyLimit: postQuota?.dailyLimit,
+      // 1 seul upsert atomique vers Supabase pour tout le lot de 25 (évite de perdre des vecteurs déjà calculés par Gemini)
+      const upsertRows = [];
+      for (let i = 0; i < rows.length; i++) {
+        const vec = vectors[i];
+        if (rows[i]?.id && Array.isArray(vec) && vec.length === 768) {
+          upsertRows.push({
+            chunk_id: rows[i].id,
+            semester_id: sem,
+            content_hash: String(rows[i].content_hash || ""),
             model,
+            dim: 768,
+            embedding: vec,
           });
         }
       }
+
+      let savedCount = 0;
+      if (upsertRows.length) {
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            if (typeof root.EM_CLOUD.upsertRagEmbeddings === "function") {
+              savedCount = await root.EM_CLOUD.upsertRagEmbeddings(upsertRows);
+            } else {
+              const results = await Promise.allSettled(
+                upsertRows.map((r) => root.EM_CLOUD.updateRagChunkEmbedding({
+                  id: r.chunk_id,
+                  contentHash: r.content_hash,
+                  semesterId: r.semester_id,
+                  embedding: r.embedding,
+                  embeddingModel: r.model,
+                }))
+              );
+              savedCount = results.filter((r) => r.status === "fulfilled" && r.value).length;
+            }
+            break;
+          } catch (saveErr) {
+            if (attempt < 2) {
+              await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+            } else {
+              errorMsg = saveErr?.message || String(saveErr);
+              stoppedByTransient = true;
+            }
+          }
+        }
+      }
+      computed += savedCount;
+      failed += Math.max(0, rows.length - savedCount);
+      renewEmbedLock();
+
+      const postQuota = root.EM_RAG.getGeminiEmbedQuotaStatus ? root.EM_RAG.getGeminiEmbedQuotaStatus() : null;
+      if (typeof onProgress === "function") {
+        onProgress({
+          phase: "progress",
+          done: computed + failed,
+          total: totalEstimate || computed + failed,
+          computed,
+          failed,
+          dailyUsed: postQuota?.used,
+          dailyLimit: postQuota?.dailyLimit,
+          model,
+        });
+      }
+      if (stoppedByTransient) break;
+    }
+
+    } finally {
+      releaseEmbedLock();
     }
 
     root.EM_RAG?.invalidateCloudEmbeddingStats?.(sem);
@@ -791,6 +848,7 @@
       failed,
       remaining: finalStats?.pendingCount ?? 0,
       stoppedByQuota,
+      stoppedByTransient,
       quotaReason,
       quota: finalQuota,
       ...(errorMsg ? { error: errorMsg } : {}),
@@ -799,11 +857,62 @@
 
   /* ---------- Worker automatique d'embeddings Gemini en arrière-plan (Cloud) ---------- */
   const AUTO_EMBED_SETTING_KEY = "em_rag_auto_embed_enabled";
+  const EMBED_LOCK_KEY = "em_rag_embed_lock_v1";
+  const EMBED_LOCK_TTL_MS = 90 * 1000;
+  const _embedTabId = `tab_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
   let _autoEmbedTimer = null;
   let _autoEmbedRunning = false;
   let _autoEmbedLastEvent = null;
   let _autoEmbedStopFlag = false;
   let _autoEmbedConsecutiveRateLimits = 0;
+  let _autoEmbedConsecutiveTransient = 0;
+
+  function acquireEmbedLock() {
+    const now = Date.now();
+    try {
+      const raw = root.localStorage?.getItem(EMBED_LOCK_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.owner !== _embedTabId && (Number(parsed.expiresAt) || 0) > now) {
+          return false;
+        }
+      }
+      root.localStorage?.setItem(EMBED_LOCK_KEY, JSON.stringify({
+        owner: _embedTabId,
+        expiresAt: now + EMBED_LOCK_TTL_MS,
+      }));
+      // Relecture immédiate pour limiter la fenêtre de course entre 2 onglets
+      const check = JSON.parse(root.localStorage?.getItem(EMBED_LOCK_KEY) || "{}");
+      return check.owner === _embedTabId;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  function renewEmbedLock() {
+    try {
+      const raw = root.localStorage?.getItem(EMBED_LOCK_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.owner === _embedTabId) {
+        root.localStorage?.setItem(EMBED_LOCK_KEY, JSON.stringify({
+          owner: _embedTabId,
+          expiresAt: Date.now() + EMBED_LOCK_TTL_MS,
+        }));
+      }
+    } catch (_) { /* ignore */ }
+  }
+
+  function releaseEmbedLock() {
+    try {
+      const raw = root.localStorage?.getItem(EMBED_LOCK_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.owner === _embedTabId) {
+        root.localStorage?.removeItem(EMBED_LOCK_KEY);
+      }
+    } catch (_) { /* ignore */ }
+  }
 
   function emitRagEmbedProgress(detail) {
     _autoEmbedLastEvent = detail ? { ...detail, ts: Date.now() } : null;
@@ -938,6 +1047,46 @@
         totalComputed += Number(batchRes.computed) || 0;
         totalFailed += Number(batchRes.failed) || 0;
 
+        if (batchRes.alreadyRunning) {
+          emitRagEmbedProgress({ running: false, phase: "idle" });
+          break;
+        }
+
+        if (batchRes.stoppedByTransient) {
+          // 503 / 500 / réseau : NON comptabilisé dans le quota jour, simple pause courte puis reprise
+          _autoEmbedConsecutiveTransient++;
+          if (_autoEmbedConsecutiveTransient >= 5) {
+            emitRagEmbedProgress({
+              running: false,
+              phase: "error",
+              computed: totalComputed,
+              failed: totalFailed,
+              remaining: batchRes.remaining,
+              dailyUsed: batchRes.quota?.used,
+              dailyLimit: batchRes.quota?.dailyLimit,
+              error: batchRes.error || "Service Gemini temporairement indisponible (503).",
+              model,
+            });
+            break;
+          }
+          const waitMs = Math.min(60000, 15000 * _autoEmbedConsecutiveTransient);
+          emitRagEmbedProgress({
+            running: true,
+            phase: "wait",
+            waitMs,
+            computed: totalComputed,
+            failed: totalFailed,
+            dailyUsed: batchRes.quota?.used,
+            dailyLimit: batchRes.quota?.dailyLimit,
+            minuteUsed: batchRes.quota?.minuteUsed,
+            minuteLimit: batchRes.quota?.minuteLimit,
+            model,
+          });
+          await new Promise((r) => setTimeout(r, waitMs));
+          continue;
+        }
+        _autoEmbedConsecutiveTransient = 0;
+
         if (batchRes.stoppedByQuota) {
           if (batchRes.quotaReason === "daily") {
             root.EM_RAG?.markGeminiDailyQuotaExhausted?.("daily");
@@ -954,27 +1103,13 @@
             });
             break;
           }
-          // Erreur 429 transitoire (RPM ou TPM) : une seule pause de 65s, puis arrêt jour si elle se répète
+          // 429 RPM/TPM : pause de 65s sans bloquer la journée entière
           _autoEmbedConsecutiveRateLimits++;
-          if (_autoEmbedConsecutiveRateLimits >= 2) {
-            root.EM_RAG?.markGeminiDailyQuotaExhausted?.("rate_limit_persistent");
-            emitRagEmbedProgress({
-              running: false,
-              phase: "daily_exhausted",
-              computed: totalComputed,
-              failed: totalFailed,
-              remaining: batchRes.remaining,
-              dailyUsed: batchRes.quota?.used,
-              dailyLimit: batchRes.quota?.dailyLimit,
-              error: "Quota Gemini temporairement saturé — reprise automatique demain.",
-              model,
-            });
-            break;
-          }
+          const waitMs = _autoEmbedConsecutiveRateLimits >= 3 ? 180000 : 65000;
           emitRagEmbedProgress({
             running: true,
             phase: "wait",
-            waitMs: 65000,
+            waitMs,
             computed: totalComputed,
             failed: totalFailed,
             dailyUsed: batchRes.quota?.used,
@@ -983,7 +1118,21 @@
             minuteLimit: batchRes.quota?.minuteLimit,
             model,
           });
-          await new Promise((r) => setTimeout(r, 65000));
+          await new Promise((r) => setTimeout(r, waitMs));
+          if (_autoEmbedConsecutiveRateLimits >= 5) {
+            emitRagEmbedProgress({
+              running: false,
+              phase: "error",
+              computed: totalComputed,
+              failed: totalFailed,
+              remaining: batchRes.remaining,
+              dailyUsed: batchRes.quota?.used,
+              dailyLimit: batchRes.quota?.dailyLimit,
+              error: "Quota Gemini RPM/TPM saturé — pause temporaire.",
+              model,
+            });
+            break;
+          }
           continue;
         }
 
