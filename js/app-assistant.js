@@ -196,6 +196,10 @@ async function loadSettings() {
   if (geminiAutoFallback) {
     geminiAutoFallback.checked = (await EM_DB.getSetting("gemini_auto_fallback", true)) !== false;
   }
+  const geminiSearchGrounding = document.getElementById("s-gemini-search-grounding");
+  if (geminiSearchGrounding) {
+    geminiSearchGrounding.checked = Boolean(await EM_DB.getSetting("gemini_search_grounding", false));
+  }
   const geminiLiveModelInput = document.getElementById("s-gemini-live-model");
   if (geminiLiveModelInput) {
     geminiLiveModelInput.value = await EM_DB.getSetting("gemini_live_model", EM_GEMINI.DEFAULT_LIVE_MODEL || "gemini-transcribe-live-1");
@@ -417,6 +421,10 @@ async function saveSettings() {
     const geminiAutoFallback = document.getElementById("s-gemini-auto-fallback");
     if (geminiAutoFallback) {
       entries.gemini_auto_fallback = Boolean(geminiAutoFallback.checked);
+    }
+    const geminiSearchGrounding = document.getElementById("s-gemini-search-grounding");
+    if (geminiSearchGrounding) {
+      entries.gemini_search_grounding = Boolean(geminiSearchGrounding.checked);
     }
     const geminiLiveModelInput = document.getElementById("s-gemini-live-model");
     if (geminiLiveModelInput) {
@@ -1061,6 +1069,10 @@ async function renderChatHistory() {
         const sourcesEl = window.EM_RAG.renderSourcesElement(msg.sources, msg.ragMode || null);
         if (sourcesEl) el.parentElement.appendChild(sourcesEl);
       }
+      if (Array.isArray(msg.webSources) && msg.webSources.length && window.EM_GEMINI?.renderWebSourcesElement) {
+        const webEl = window.EM_GEMINI.renderWebSourcesElement(msg.webSources, msg.searchQueries || []);
+        if (webEl) el.parentElement.appendChild(webEl);
+      }
       const metaLabel = msg.modelLabel || [msg.providerLabel, msg.model].filter(Boolean).join(" · ");
       if (metaLabel) {
         const metaEl = document.createElement("div");
@@ -1407,17 +1419,22 @@ async function executeChatTurn(userText, failedMsgId = null, attachedItems = nul
         })
       : `Tu es un tuteur pédagogique spécialisé dans les matières suivantes : ${subjectList}. `;
 
+    const useWebSearch = Boolean(document.getElementById("ctx-web-search")?.checked);
     const result = await EM_AI.callAI({
       system:
         systemIntro +
         "Si on te demande quelles matières tu couvres, cite-les TOUTES explicitement, sans en omettre ni en résumer certaines sous couvert d'autres : " +
         "chacune des matières listées ci-dessus mérite sa propre entrée, même celle avec peu de contenu pour l'instant. " +
         "Explique les notions clairement, avec rigueur pédagogique et des exemples si utile, en français. " +
+        (useWebSearch
+          ? "Appuie-toi d'abord sur les supports du cours transmis ; si un point manque ou est peu détaillé, complète avec la recherche Google en indiquant brièvement ce qui vient du web. "
+          : "") +
         "Si le contexte fourni contient un emploi du temps ou des statistiques, utilise-les pour personnaliser tes conseils. " +
         (EM_COMMON.READER_FORMAT_INSTRUCTION || EM_COMMON.LATEX_INSTRUCTION),
       messages,
       maxTokens: 8000,
-      cacheKey: "chat",
+      useSearchGrounding: useWebSearch,
+      cacheKey: useWebSearch ? "chat::web" : "chat",
     });
     const reply = result.truncated
       ? `${result.text}\n\n> La réponse a atteint la limite de sortie du modèle. Demande « continue à partir de la dernière section » pour poursuivre.`
@@ -1435,6 +1452,12 @@ async function executeChatTurn(userText, failedMsgId = null, attachedItems = nul
     if (ragMeta.sources.length) {
       botEntry.sources = ragMeta.sources;
       botEntry.ragMode = ragMeta.ragMode;
+    }
+    if (Array.isArray(result.webSources) && result.webSources.length) {
+      botEntry.webSources = result.webSources;
+      if (Array.isArray(result.searchQueries) && result.searchQueries.length) {
+        botEntry.searchQueries = result.searchQueries;
+      }
     }
     currentSession.messages.push(botEntry);
     currentSession.updatedAt = Date.now();
@@ -1628,6 +1651,15 @@ async function mount() {
     renderCtxTree();
   });
   document.getElementById("ctx-rag-scope")?.addEventListener("change", updateCtxSelectionUI);
+  const ctxWebSearchEl = document.getElementById("ctx-web-search");
+  if (ctxWebSearchEl) {
+    EM_DB.getSetting("gemini_search_grounding", false).then((val) => {
+      ctxWebSearchEl.checked = Boolean(val);
+    }).catch(() => {});
+    ctxWebSearchEl.addEventListener("change", () => {
+      EM_DB.setSetting("gemini_search_grounding", Boolean(ctxWebSearchEl.checked)).catch(() => {});
+    });
+  }
 
   apiKeysChangeHandler = () => { updateMissingKeyBanner().catch(() => {}); };
   document.addEventListener("em:apikeyschange", apiKeysChangeHandler);

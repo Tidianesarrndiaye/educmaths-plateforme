@@ -198,6 +198,232 @@ async function loadWorkspaceSettingsUI() {
   fillProfileFormFields(profile);
 }
 
+const VOICE_PRESETS_CUSTOM_VALUE = "__custom__";
+const VOICE_COMBO_REGISTRY = [];
+
+const HTTP_LOCAL_TTS_MODEL_PRESETS = [
+  { value: "kokoro", label: "kokoro (Kokoro-82M — léger & rapide)" },
+  { value: "piper", label: "piper (Piper HTTP — ultra-léger)" },
+];
+const HTTP_LOCAL_TTS_VOICES_BY_MODEL = {
+  kokoro: [
+    { value: "ff_siwis", label: "ff_siwis (FR féminin)" },
+    { value: "af_heart", label: "af_heart (EN féminin)" },
+    { value: "af_bella", label: "af_bella (EN féminin)" },
+    { value: "am_adam", label: "am_adam (EN masculin)" },
+    { value: "bf_emma", label: "bf_emma (UK féminin)" },
+  ],
+  piper: [
+    { value: "fr_FR-siwis-medium", label: "fr_FR-siwis-medium (FR)" },
+    { value: "fr_FR-upmc-medium", label: "fr_FR-upmc-medium (FR)" },
+    { value: "en_US-lessac-medium", label: "en_US-lessac-medium (EN)" },
+  ],
+};
+const GEMINI_TTS_MODEL_PRESETS = [
+  { value: "gemini-2.5-flash-preview-tts", label: "gemini-2.5-flash-preview-tts (standard actuel)" },
+  { value: "gemini-3.8-flash-tts", label: "gemini-3.8-flash-tts (nouvelle génération)" },
+  { value: "gemini-3.8-flash-lite-tts", label: "gemini-3.8-flash-lite-tts (léger & rapide)" },
+];
+const GEMINI_TTS_VOICE_PRESETS = [
+  { value: "Kore", label: "Kore" },
+  { value: "Aoede", label: "Aoede" },
+  { value: "Puck", label: "Puck" },
+  { value: "Charon", label: "Charon" },
+  { value: "Fenrir", label: "Fenrir" },
+  { value: "Leda", label: "Leda" },
+  { value: "Orus", label: "Orus" },
+  { value: "Zephyr", label: "Zephyr" },
+];
+const GROQ_TTS_MODEL_PRESETS = [
+  { value: "canopylabs/orpheus-v1-english", label: "canopylabs/orpheus-v1-english (EN — 200 car./req)" },
+  { value: "canopylabs/orpheus-arabic-saudi", label: "canopylabs/orpheus-arabic-saudi (AR — 200 car./req)" },
+];
+const GROQ_TTS_VOICES_BY_MODEL = {
+  "canopylabs/orpheus-v1-english": [
+    { value: "autumn", label: "autumn (EN)" },
+    { value: "diana", label: "diana (EN)" },
+    { value: "hannah", label: "hannah (EN)" },
+    { value: "austin", label: "austin (EN)" },
+    { value: "daniel", label: "daniel (EN)" },
+    { value: "troy", label: "troy (EN)" },
+  ],
+  "canopylabs/orpheus-arabic-saudi": [
+    { value: "fahad", label: "fahad (AR)" },
+    { value: "sultan", label: "sultan (AR)" },
+    { value: "abdullah", label: "abdullah (AR)" },
+    { value: "lulwa", label: "lulwa (AR)" },
+    { value: "noura", label: "noura (AR)" },
+  ],
+};
+const GEMINI_S2S_MODEL_PRESETS = [
+  { value: "gemini-live-1", label: "gemini-live-1 (officiel Live S2S — recommandé, fr-FR verrouillé)" },
+  { value: "gemini-live-duplex-1", label: "gemini-live-duplex-1 (full-duplex temps réel, v1beta)" },
+  { value: "gemini-4-live", label: "gemini-4-live (Gemini 4 Live — temps réel & raisonnement)" },
+  { value: "gemini-3.8-live", label: "gemini-3.8-live (Gemini 3.8 Live)" },
+  { value: "gemini-3.1-flash-live-preview", label: "gemini-3.1-flash-live-preview (Flash Live preview)" },
+  { value: "gemini-2.5-flash-native-audio-preview-12-2025", label: "gemini-2.5-flash-native-audio-preview-12-2025 (legacy preview, 1M TPM)" },
+];
+
+function getGeneralTtsVoicePresets() {
+  const provider = document.getElementById("s-tts-provider")?.value || "browser";
+  if (provider === "browser" && typeof window !== "undefined" && window.EM_VOICE?.hasBrowserTts?.()) {
+    const rawVoices = Array.from(window.speechSynthesis?.getVoices?.() || []);
+    const sorted = rawVoices.slice().sort((a, b) => {
+      const aFr = String(a.lang || "").toLowerCase().startsWith("fr") ? 1 : 0;
+      const bFr = String(b.lang || "").toLowerCase().startsWith("fr") ? 1 : 0;
+      if (aFr !== bFr) return bFr - aFr;
+      const scoreDiff = (window.EM_VOICE.scoreBrowserVoice?.(b, "fr-FR") || 0) - (window.EM_VOICE.scoreBrowserVoice?.(a, "fr-FR") || 0);
+      if (scoreDiff !== 0) return scoreDiff;
+      return String(a.name || "").localeCompare(String(b.name || ""), "fr");
+    });
+    const list = [{ value: "", label: "Auto (meilleure voix disponible)" }];
+    for (const v of sorted) {
+      if (!v?.name) continue;
+      const star = window.EM_VOICE.isRecommendedBrowserVoice?.(v) ? "★ " : "";
+      list.push({ value: v.name, label: `${star}${v.name} (${v.lang})` });
+    }
+    return list;
+  }
+  if (provider === "local") {
+    return [
+      { value: "", label: "Auto selon la langue (Piper / SAPI / espeak)" },
+      { value: "fr", label: "fr (espeak / SAPI français)" },
+      { value: "fr-FR", label: "fr-FR" },
+      { value: "en-US", label: "en-US" },
+    ];
+  }
+  return [
+    { value: "", label: "Auto (utilise le sélecteur dédié ci-dessous)" },
+  ];
+}
+
+function createPresetCombo(inputId, getOptions, { onChange = null } = {}) {
+  const input = document.getElementById(inputId);
+  if (!input) return null;
+  let select = input.parentElement?.querySelector?.(`[data-combo-for="${inputId}"]`) || null;
+  if (!select) {
+    select = document.createElement("select");
+    select.className = "settings-combo-select";
+    select.dataset.comboFor = inputId;
+    select.setAttribute("aria-label", input.closest(".field")?.querySelector(".field-label")?.textContent?.trim() || inputId);
+    input.classList.add("settings-combo-input");
+    const parent = input.parentElement;
+    if (parent && getComputedStyle(parent).display === "flex") {
+      // Préserve l'alignement quand un bouton (ex. 🔊 Tester) est à côté du champ
+      const wrap = document.createElement("div");
+      wrap.style.cssText = "flex:1; min-width:0;";
+      parent.insertBefore(wrap, input);
+      wrap.appendChild(select);
+      wrap.appendChild(input);
+    } else {
+      parent?.insertBefore(select, input);
+    }
+    select.addEventListener("change", () => {
+      if (select.value === VOICE_PRESETS_CUSTOM_VALUE) {
+        input.hidden = false;
+        input.focus();
+      } else {
+        input.value = select.value;
+        input.hidden = true;
+      }
+      onChange?.(input.value);
+    });
+    input.addEventListener("input", () => {
+      onChange?.(input.value);
+    });
+  }
+
+  const sync = ({ fallbackToFirst = false } = {}) => {
+    const opts = Array.isArray(getOptions()) ? getOptions() : [];
+    const curVal = String(input.value || "").trim();
+    select.innerHTML = "";
+    for (const o of opts) {
+      const optEl = document.createElement("option");
+      optEl.value = o.value;
+      optEl.textContent = o.label || o.value;
+      select.appendChild(optEl);
+    }
+    const customOpt = document.createElement("option");
+    customOpt.value = VOICE_PRESETS_CUSTOM_VALUE;
+    customOpt.textContent = "✎ Autre (saisie libre)…";
+    select.appendChild(customOpt);
+
+    const hasMatch = opts.some((o) => o.value === curVal);
+    if (hasMatch) {
+      select.value = curVal;
+      input.hidden = true;
+    } else if (fallbackToFirst && opts.length) {
+      input.value = opts[0].value;
+      select.value = opts[0].value;
+      input.hidden = true;
+    } else {
+      select.value = VOICE_PRESETS_CUSTOM_VALUE;
+      input.hidden = false;
+    }
+  };
+
+  return { input, select, sync };
+}
+
+let settingsVoicesChangedBound = false;
+
+function initVoicePresetCombos() {
+  VOICE_COMBO_REGISTRY.length = 0;
+  const generalVoiceCombo = createPresetCombo("s-tts-voice", getGeneralTtsVoicePresets);
+  const ttsProviderSel = document.getElementById("s-tts-provider");
+  if (ttsProviderSel && !ttsProviderSel.dataset.comboSyncBound) {
+    ttsProviderSel.dataset.comboSyncBound = "1";
+    ttsProviderSel.addEventListener("change", () => generalVoiceCombo?.sync({ fallbackToFirst: false }));
+  }
+  if (typeof window !== "undefined" && window.speechSynthesis?.addEventListener && !settingsVoicesChangedBound) {
+    settingsVoicesChangedBound = true;
+    window.speechSynthesis.addEventListener("voiceschanged", () => {
+      if (VOICE_COMBO_REGISTRY[0]?.input?.isConnected) {
+        VOICE_COMBO_REGISTRY[0].sync({ fallbackToFirst: false });
+      }
+    });
+  }
+
+  const httpVoiceCombo = createPresetCombo("s-local-tts-http-voice", () => {
+    const model = (document.getElementById("s-local-tts-http-model")?.value || "").trim().toLowerCase();
+    if (model.includes("piper")) return HTTP_LOCAL_TTS_VOICES_BY_MODEL.piper;
+    if (model.includes("kokoro")) return HTTP_LOCAL_TTS_VOICES_BY_MODEL.kokoro;
+    return [...HTTP_LOCAL_TTS_VOICES_BY_MODEL.kokoro, ...HTTP_LOCAL_TTS_VOICES_BY_MODEL.piper];
+  });
+  const httpModelCombo = createPresetCombo("s-local-tts-http-model", () => HTTP_LOCAL_TTS_MODEL_PRESETS, {
+    onChange: () => httpVoiceCombo?.sync({ fallbackToFirst: false }),
+  });
+
+  const geminiVoiceCombo = createPresetCombo("s-gemini-tts-voice", () => GEMINI_TTS_VOICE_PRESETS);
+  const geminiModelCombo = createPresetCombo("s-gemini-tts-model", () => GEMINI_TTS_MODEL_PRESETS, {
+    onChange: () => geminiVoiceCombo?.sync({ fallbackToFirst: false }),
+  });
+
+  const groqVoiceCombo = createPresetCombo("s-groq-tts-voice", () => {
+    const model = (document.getElementById("s-groq-tts-model")?.value || "").trim();
+    return GROQ_TTS_VOICES_BY_MODEL[model] || GROQ_TTS_VOICES_BY_MODEL["canopylabs/orpheus-v1-english"];
+  });
+  const groqModelCombo = createPresetCombo("s-groq-tts-model", () => GROQ_TTS_MODEL_PRESETS, {
+    onChange: () => groqVoiceCombo?.sync({ fallbackToFirst: true }),
+  });
+
+  const s2sVoiceCombo = createPresetCombo("s-gemini-s2s-voice", () => GEMINI_TTS_VOICE_PRESETS);
+  const s2sModelCombo = createPresetCombo("s-gemini-s2s-model", () => GEMINI_S2S_MODEL_PRESETS, {
+    onChange: () => s2sVoiceCombo?.sync({ fallbackToFirst: false }),
+  });
+
+  [generalVoiceCombo, httpModelCombo, httpVoiceCombo, geminiModelCombo, geminiVoiceCombo, groqModelCombo, groqVoiceCombo, s2sModelCombo, s2sVoiceCombo]
+    .filter(Boolean)
+    .forEach((c) => VOICE_COMBO_REGISTRY.push(c));
+}
+
+function syncVoicePresetCombos() {
+  if (!VOICE_COMBO_REGISTRY.length || !VOICE_COMBO_REGISTRY[0]?.input?.isConnected) {
+    initVoicePresetCombos();
+  }
+  VOICE_COMBO_REGISTRY.forEach((c) => c.sync());
+}
+
 async function loadSettings() {
   document.getElementById("s-provider").value = await EM_AI.getAIProvider();
   const aiAutoFallback = document.getElementById("s-ai-auto-fallback");
@@ -219,6 +445,10 @@ async function loadSettings() {
   const geminiAutoFallback = document.getElementById("s-gemini-auto-fallback");
   if (geminiAutoFallback) {
     geminiAutoFallback.checked = (await EM_DB.getSetting("gemini_auto_fallback", true)) !== false;
+  }
+  const geminiSearchGrounding = document.getElementById("s-gemini-search-grounding");
+  if (geminiSearchGrounding) {
+    geminiSearchGrounding.checked = Boolean(await EM_DB.getSetting("gemini_search_grounding", false));
   }
   const geminiLiveModelInput = document.getElementById("s-gemini-live-model");
   if (geminiLiveModelInput) {
@@ -287,6 +517,7 @@ async function loadSettings() {
     setV("s-oral-asr-engine", s2sCfg.asrEngine);
     setV("s-gemini-s2s-model", s2sCfg.geminiModel);
     setV("s-gemini-s2s-voice", s2sCfg.geminiVoice);
+    syncVoicePresetCombos();
   }
   updateProviderFieldsVisibility();
   document.getElementById("s-semester-start").value = await EM_DATE.getSemesterStart();
@@ -332,6 +563,10 @@ async function saveSettings() {
     const geminiAutoFallback = document.getElementById("s-gemini-auto-fallback");
     if (geminiAutoFallback) {
       entries.gemini_auto_fallback = Boolean(geminiAutoFallback.checked);
+    }
+    const geminiSearchGrounding = document.getElementById("s-gemini-search-grounding");
+    if (geminiSearchGrounding) {
+      entries.gemini_search_grounding = Boolean(geminiSearchGrounding.checked);
     }
     const geminiLiveModelInput = document.getElementById("s-gemini-live-model");
     if (geminiLiveModelInput) {
@@ -709,9 +944,12 @@ async function mount() {
       const ollamaCount = byModel[ollamaModelName] || 0;
       const geminiCount = byModel[geminiModelName] || 0;
       if (providerSel && !providerSel.dataset.userChanged) {
-        providerSel.value = st.ollamaAvailable ? "ollama" : "gemini";
+        let savedProvider = "";
+        try { savedProvider = localStorage.getItem("em_rag_embed_provider") || ""; } catch (_) { /* ignore */ }
+        // En mode local, Ollama est le moteur par défaut (même si le service n'est pas encore démarré)
+        providerSel.value = (savedProvider === "ollama" || savedProvider === "gemini") ? savedProvider : "ollama";
       }
-      const selected = providerSel ? providerSel.value : (st.ollamaAvailable ? "ollama" : "gemini");
+      const selected = providerSel ? providerSel.value : "ollama";
       const activeCount = selected === "ollama" ? ollamaCount : geminiCount;
       const embPct = st.totalChunks ? Math.round((activeCount / st.totalChunks) * 100) : 0;
       const stateTag = st.indexing ? "Indexation en cours…" : st.embedding ? "Vectorisation en cours…" : st.ready ? "Prêt" : "Non indexé";
@@ -770,8 +1008,21 @@ async function mount() {
   }
 
   const ragProviderSel = document.getElementById("rag-embed-provider");
+  if (ragProviderSel) {
+    try {
+      const savedProvider = localStorage.getItem("em_rag_embed_provider");
+      if (savedProvider === "ollama" || savedProvider === "gemini") {
+        ragProviderSel.value = savedProvider;
+      } else {
+        ragProviderSel.value = "ollama";
+      }
+    } catch (_) {
+      ragProviderSel.value = "ollama";
+    }
+  }
   ragProviderSel?.addEventListener("change", () => {
     ragProviderSel.dataset.userChanged = "1";
+    try { localStorage.setItem("em_rag_embed_provider", ragProviderSel.value); } catch (_) { /* ignore */ }
     refreshRagStatus();
   });
   const ragAutoEmbedToggle = document.getElementById("rag-auto-embed-toggle");
@@ -1067,7 +1318,7 @@ async function mount() {
         const played = await EM_VOICE.playBase64Audio(audio.audioBase64, audio.mimeType);
         if (!played?.ok) EM_COMMON.toast(`⚠️ Lecture audio échouée : ${played?.error?.message || "erreur"}`, 5000);
       } catch (err) {
-        EM_COMMON.toast(`⚠️ Test voix échoué : ${err?.message || "Mimvox/HTTP local indisponible"}`, 5000);
+        EM_COMMON.toast(`⚠️ Test voix échoué : ${err?.message || "HTTP local indisponible"}`, 5000);
       }
       return;
     }
@@ -1102,7 +1353,7 @@ async function mount() {
       parts.push(`Ollama : ${st.localAi?.ollama?.available ? `✅ (${(st.localAi.ollama.models || []).length} modèle(s))` : "arrêté"}`);
       parts.push(`LM Studio : ${st.localAi?.lmStudio?.available ? "✅" : "arrêté"}`);
       parts.push(`TTS local : ${st.tts?.localAvailable ? `✅ (${st.tts.engines.join(", ")})` : "navigateur seul"}`);
-      parts.push(`Mimvox/HTTP : ${st.tts?.httpLocal?.available ? "✅" : "arrêté"}`);
+      parts.push(`HTTP local : ${st.tts?.httpLocal?.available ? "✅" : "arrêté"}`);
       parts.push(`ASR local : ${st.asr?.localAvailable ? `✅ (${st.asr.engines.join(", ")})` : "non installé"}`);
       vEl.textContent = parts.join(" · ");
     } catch (_) {
@@ -1110,6 +1361,16 @@ async function mount() {
     }
   })();
   document.getElementById("save-settings-btn").addEventListener("click", saveSettings);
+  const tdCountInput = document.getElementById("s-td-count");
+  const adjustTdCount = (delta) => {
+    if (!tdCountInput) return;
+    const min = Number(tdCountInput.min) || 1;
+    const max = Number(tdCountInput.max) || 20;
+    const cur = Number(tdCountInput.value) || min;
+    tdCountInput.value = String(Math.max(min, Math.min(max, cur + delta)));
+  };
+  document.getElementById("s-td-count-dec")?.addEventListener("click", () => adjustTdCount(-1));
+  document.getElementById("s-td-count-inc")?.addEventListener("click", () => adjustTdCount(1));
   document.getElementById("ws-new-semester-btn")?.addEventListener("click", () => {
     EM_COMMON.openNewSemesterModal?.(async () => {
       await loadWorkspaceSettingsUI();

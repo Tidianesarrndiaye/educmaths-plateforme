@@ -16,6 +16,7 @@
   let history = [];
   let dictation = null;
   let ragScope = "course";
+  let webSearchEnabled = false;
 
   function currentPageSlug() {
     const page = location.pathname.split("/").pop();
@@ -831,6 +832,10 @@
           const sourcesEl = window.EM_RAG.renderSourcesElement(item.sources, item.ragMode || null);
           if (sourcesEl) message.appendChild(sourcesEl);
         }
+        if (Array.isArray(item.webSources) && item.webSources.length && window.EM_GEMINI?.renderWebSourcesElement) {
+          const webEl = window.EM_GEMINI.renderWebSourcesElement(item.webSources, item.searchQueries || []);
+          if (webEl) message.appendChild(webEl);
+        }
         const metaLabel = item.modelLabel || [item.providerLabel, item.model].filter(Boolean).join(" · ");
         if (metaLabel) {
           const metaEl = document.createElement("div");
@@ -1005,7 +1010,9 @@
         + "Réponds en français avec clarté et rigueur. "
         + "Va directement à la réponse : pas de « Bonjour », pas de « En tant qu'assistant pédagogique », ni de formule de politesse répétitive en introduction ou conclusion. "
         + "Adapte la longueur à la question (explique en détail quand on te demande d'approfondir une notion, reste concis sinon). "
-        + "Utilise le contexte transmis et indique si une information manque. "
+        + (webSearchEnabled
+          ? "Appuie-toi d'abord sur le contexte transmis ; si une information manque ou est peu détaillée dans le cours, complète-la avec la recherche Google en précisant brièvement ce qui vient du web. "
+          : "Utilise le contexte transmis et indique si une information manque. ")
         + (ctx.systemAddon ? `${ctx.systemAddon} ` : "")
         + scheduleRule
         + (EM_COMMON.READER_FORMAT_INSTRUCTION || EM_COMMON.LATEX_INSTRUCTION);
@@ -1013,7 +1020,8 @@
         system: systemPrompt,
         messages: [...prior, { role: "user", content: [...contextBlocks, { type: "text", text }] }],
         maxTokens: 8000,
-        cacheKey: `context-chat::${ctx.key}::${ragScope}`,
+        useSearchGrounding: webSearchEnabled,
+        cacheKey: `context-chat::${ctx.key}::${ragScope}${webSearchEnabled ? "::web" : ""}`,
       });
       const modelLabel = [result.providerLabel, result.model].filter(Boolean).join(" · ") || result.model || result.providerLabel || "";
       const assistantEntry = {
@@ -1030,6 +1038,12 @@
       if (ragSources.length) {
         assistantEntry.sources = ragSources;
         assistantEntry.ragMode = ragMode;
+      }
+      if (Array.isArray(result.webSources) && result.webSources.length) {
+        assistantEntry.webSources = result.webSources;
+        if (Array.isArray(result.searchQueries) && result.searchQueries.length) {
+          assistantEntry.searchQueries = result.searchQueries;
+        }
       }
       currentSession.messages.push(assistantEntry);
       currentSession.updatedAt = Date.now();
@@ -1144,6 +1158,10 @@
                 <option value="subject">📚 Cette matière (RAG)</option>
                 <option value="all">🌐 Tout le semestre (RAG)</option>
               </select>
+              <label class="context-chat-web-toggle" title="Compléter les réponses avec Google Search Grounding (Gemini)">
+                <input type="checkbox" id="context-chat-web-search" />
+                <span>🌐 Web</span>
+              </label>
             </div>
             <div class="context-chat-status" id="context-chat-status" role="status"></div>
             <div class="context-chat-closed-notice" id="context-chat-closed-notice" hidden>
@@ -1293,6 +1311,17 @@
       syncRagScopeControl();
       scopeSelect.addEventListener("change", () => {
         ragScope = scopeSelect.value || "course";
+      });
+    }
+    const webSearchInput = document.getElementById("context-chat-web-search");
+    if (webSearchInput) {
+      EM_DB.getSetting("gemini_search_grounding", false).then((val) => {
+        webSearchEnabled = Boolean(val);
+        webSearchInput.checked = webSearchEnabled;
+      }).catch(() => {});
+      webSearchInput.addEventListener("change", () => {
+        webSearchEnabled = Boolean(webSearchInput.checked);
+        EM_DB.setSetting("gemini_search_grounding", webSearchEnabled).catch(() => {});
       });
     }
     const close = () => { dictation.stop(); panel.hidden = true; root.classList.remove("is-open"); launcher.setAttribute("aria-expanded", "false"); launcher.focus(); };

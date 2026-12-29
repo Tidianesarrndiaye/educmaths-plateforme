@@ -261,72 +261,81 @@
     <div class="tab-panel" id="panel-oral">
       <div class="card oral-card">
         <div class="oral-header">
-          <div>
-            <h3 style="margin:0; font-size:15px;">🎙 Interrogation orale &amp; Speech-to-Speech</h3>
-            <div class="desc" style="margin-top:4px;">Récite à voix haute (voix + micro optionnels, repli écrit toujours disponible). Les questions générées sont synchronisées avec ta progression.</div>
+          <div class="oral-header-title">
+            <h3 style="margin:0; font-size:15px;">🎙 Interrogation orale</h3>
+            <div class="oral-mode-tabs" role="tablist" aria-label="Mode oral">
+              <button type="button" class="oral-mode-tab is-active" data-oral-mode="qa" role="tab" aria-selected="true">Q/R évaluée</button>
+              <button type="button" class="oral-mode-tab" data-oral-mode="s2s" role="tab" aria-selected="false">Live S2S</button>
+            </div>
           </div>
           <div class="oral-toggles">
-            <label class="ctx-check"><input type="checkbox" id="oral-voice-enabled" checked /><span>Voix active</span></label>
-            <label class="ctx-check"><input type="checkbox" id="oral-autoplay-enabled" checked /><span>Lecture auto</span></label>
-            <label class="ctx-check"><input type="checkbox" id="oral-mic-enabled" checked /><span>Micro actif</span></label>
+            <label class="ctx-check"><input type="checkbox" id="oral-voice-enabled" checked /><span>Voix</span></label>
+            <label class="ctx-check"><input type="checkbox" id="oral-autoplay-enabled" checked /><span>Auto</span></label>
+            <label class="ctx-check"><input type="checkbox" id="oral-mic-enabled" checked /><span>Micro</span></label>
           </div>
         </div>
 
-        <div class="grid cols-2 oral-settings-grid">
-          <div class="field" style="margin:0;">
-            <label class="field-label" for="oral-mode-select">Mode</label>
-            <select id="oral-mode-select">
-              <option value="qa">Question-Réponse évaluée (TTS + micro → note /20)</option>
-              <option value="s2s">Dialogue Speech-to-Speech (voix ↔ voix)</option>
-            </select>
-          </div>
-          <div class="field" style="margin:0;">
-            <label class="field-label" for="oral-lang-select">Langue</label>
-            <select id="oral-lang-select">
-              <option value="fr-FR">🇫🇷 Français (fr-FR)</option>
-              <option value="en-US">🇬🇧 English (en-US)</option>
-              <option value="ar-SA">🇸🇦 العربية (ar-SA)</option>
-            </select>
-          </div>
-          <div class="field" style="margin:0;">
-            <label class="field-label" for="oral-tts-select">Moteur synthèse vocale (TTS)</label>
-            <select id="oral-tts-select">
-              <option value="browser">🌐 Navigateur (SpeechSynthesis)</option>
-              <option value="local">💻 Local serveur (Piper / SAPI / espeak-ng)</option>
-              <option value="local-openai">🎧 HTTP local OpenAI (Mimvox / Kokoro)</option>
-              <option value="gemini">✨ Gemini TTS</option>
-              <option value="groq">🚀 Groq TTS</option>
-            </select>
-          </div>
-          <div class="field" style="margin:0;">
-            <label class="field-label" for="oral-asr-select">Moteur micro (ASR)</label>
-            <select id="oral-asr-select">
-              <option value="browser">🌐 Navigateur (Web Speech)</option>
-              <option value="local">💻 Whisper local (hors ligne)</option>
-              <option value="groq">🚀 Groq Whisper</option>
-              <option value="gemini">✨ Gemini Audio</option>
-              <option value="nvidia">🟢 NVIDIA NIM</option>
-            </select>
-          </div>
-          <div class="field" id="oral-browser-voice-field" style="margin:0;">
-            <label class="field-label" for="oral-browser-voice-select">Voix du navigateur</label>
-            <div style="display:flex; gap:6px; align-items:center;">
-              <select id="oral-browser-voice-select" style="flex:1; min-width:0;">
-                <option value="">Auto (meilleure voix disponible)</option>
+        <details class="oral-settings-panel" id="oral-settings-panel">
+          <summary class="oral-settings-summary">
+            <span class="oral-settings-summary-title">⚙ Audio &amp; voix</span>
+            <span class="oral-settings-chips" id="oral-settings-summary-text">Q/R · fr-FR · Navigateur · 1.0×</span>
+          </summary>
+          <div class="oral-settings-grid">
+            <div class="field" style="margin:0;">
+              <label class="field-label" for="oral-mode-select">Mode</label>
+              <select id="oral-mode-select">
+                <option value="qa">Question-Réponse évaluée (TTS + micro → note /20)</option>
+                <option value="s2s">Dialogue Speech-to-Speech (voix ↔ voix)</option>
               </select>
-              <button type="button" class="btn sm" id="oral-test-voice-btn" title="Tester la voix sélectionnée">▶ Tester</button>
+            </div>
+            <div class="field" style="margin:0;">
+              <label class="field-label" for="oral-lang-select">Langue</label>
+              <select id="oral-lang-select">
+                <option value="fr-FR">🇫🇷 Français (fr-FR)</option>
+                <option value="en-US">🇬🇧 English (en-US)</option>
+                <option value="ar-SA">🇸🇦 العربية (ar-SA)</option>
+              </select>
+            </div>
+            <div class="field" style="margin:0;">
+              <label class="field-label" for="oral-tts-select">Synthèse vocale (TTS)</label>
+              <select id="oral-tts-select">
+                <option value="browser">🌐 Navigateur (SpeechSynthesis)</option>
+                <option value="local">💻 Local serveur (Piper / SAPI / espeak-ng)</option>
+                <option value="local-openai">🎧 HTTP local OpenAI (Kokoro / Piper)</option>
+                <option value="gemini">✨ Gemini TTS</option>
+                <option value="groq">🚀 Groq TTS (Orpheus EN/AR)</option>
+              </select>
+            </div>
+            <div class="field" style="margin:0;">
+              <label class="field-label" for="oral-asr-select">Micro (ASR)</label>
+              <select id="oral-asr-select">
+                <option value="browser">🌐 Navigateur (Web Speech)</option>
+                <option value="local">💻 Whisper local (hors ligne)</option>
+                <option value="groq">🚀 Groq Whisper</option>
+                <option value="gemini">✨ Gemini Audio</option>
+                <option value="nvidia">🟢 NVIDIA NIM</option>
+              </select>
+            </div>
+            <div class="field" id="oral-browser-voice-field" style="margin:0;">
+              <label class="field-label" for="oral-browser-voice-select">Voix du navigateur</label>
+              <div style="display:flex; gap:6px; align-items:center;">
+                <select id="oral-browser-voice-select" style="flex:1; min-width:0;">
+                  <option value="">Auto (meilleure voix disponible)</option>
+                </select>
+                <button type="button" class="btn sm" id="oral-test-voice-btn" title="Tester la voix sélectionnée">▶</button>
+              </div>
+            </div>
+            <div class="field" style="margin:0;">
+              <label class="field-label" for="oral-rate-select">Vitesse</label>
+              <select id="oral-rate-select">
+                <option value="0.9">0.9× (posé)</option>
+                <option value="1" selected>1.0× (normal)</option>
+                <option value="1.15">1.15× (dynamique)</option>
+                <option value="1.25">1.25× (rapide)</option>
+              </select>
             </div>
           </div>
-          <div class="field" style="margin:0;">
-            <label class="field-label" for="oral-rate-select">Vitesse de lecture</label>
-            <select id="oral-rate-select">
-              <option value="0.9">0.9× (posé)</option>
-              <option value="1" selected>1.0× (normal)</option>
-              <option value="1.15">1.15× (dynamique)</option>
-              <option value="1.25">1.25× (rapide)</option>
-            </select>
-          </div>
-        </div>
+        </details>
 
         <div id="oral-status" class="oral-status" role="status" aria-live="polite"></div>
 
@@ -343,8 +352,8 @@
               <option value="3" selected>3 questions</option>
               <option value="5">5 questions</option>
             </select>
-            <button type="button" class="btn primary sm" id="oral-gen-question-btn">🎲 Générer</button>
-            <button type="button" class="btn sm" id="oral-add-question-btn">➕ Ajouter</button>
+            <button type="button" class="btn primary sm" id="oral-gen-question-btn" title="Remplace la série par le nombre de questions sélectionné">🎲 Générer</button>
+            <button type="button" class="btn sm" id="oral-add-question-btn" title="Génère et ajoute 1 nouvelle question à la série en cours">➕ +1 question IA</button>
           </div>
 
           <div id="oral-queue-bar" class="oral-queue-bar" hidden>
@@ -362,16 +371,26 @@
 
           <div class="field">
             <div class="oral-field-head">
-              <label class="field-label" for="oral-question-input" style="margin:0;">Question de l'examinateur (modifiable)</label>
-              <button type="button" class="btn sm oral-speak-btn" id="oral-speak-toggle-btn">🔊 Écouter la question</button>
+              <label class="field-label" for="oral-question-input" style="margin:0;">Question de l'examinateur</label>
+              <div class="oral-field-actions">
+                <button type="button" class="btn sm ghost" id="oral-edit-q-btn" title="Modifier la question en texte/LaTeX">✎ Modifier</button>
+                <button type="button" class="btn sm oral-speak-btn" id="oral-speak-toggle-btn">
+                  <span class="oral-wave-bars oral-wave-bars--sm" aria-hidden="true"><i></i><i></i><i></i></span>
+                  <span id="oral-speak-label">🔊 Écouter la question</span>
+                </button>
+              </div>
             </div>
+            <div id="oral-question-render" class="oral-question-render markdown-body" hidden></div>
             <textarea id="oral-question-input" rows="2" placeholder="Clique sur « Générer » pour créer une série de questions ou écris ta propre question…"></textarea>
           </div>
           <div id="oral-hints-box" style="margin-bottom:10px; font-size:12.5px;"></div>
           <div class="field">
             <div class="oral-field-head">
               <label class="field-label" for="oral-answer-input" style="margin:0;">Ta réponse (dictée ou écrite)</label>
-              <button type="button" class="btn sm" id="oral-record-btn">🎙 Répondre au micro</button>
+              <button type="button" class="btn sm oral-record-btn" id="oral-record-btn">
+                <span class="oral-wave-bars oral-wave-bars--sm" aria-hidden="true"><i></i><i></i><i></i></span>
+                <span id="oral-record-label">🎙 Répondre au micro</span>
+              </button>
             </div>
             <textarea id="oral-answer-input" rows="4" placeholder="Parle au micro ou tape ta réponse ici…"></textarea>
           </div>
@@ -388,15 +407,25 @@
         <div id="oral-s2s-wrap" style="display:none;">
           <div class="oral-s2s-toolbar">
             <select id="oral-s2s-select" class="oral-inline-select" aria-label="Moteur Speech-to-Speech">
-              <option value="pipeline">🔁 Pipeline universel (ASR → LLM → TTS)</option>
-              <option value="gemini-live">⚡ Gemini Live Speech-to-Speech (WebSocket audio)</option>
+              <option value="gemini-live">⚡ Gemini Live (direct voix ↔ voix — recommandé)</option>
+              <option value="pipeline">🔁 Étape par étape (Micro → IA → Voix)</option>
             </select>
             <button type="button" class="btn primary sm" id="oral-s2s-start-btn">▶ Démarrer le dialogue</button>
+            <button type="button" class="btn sm" id="oral-s2s-pause-btn" hidden disabled>⏸ Pause</button>
             <button type="button" class="btn sm danger" id="oral-s2s-stop-btn" hidden disabled>⏹ Arrêter</button>
+            <button type="button" class="btn sm" id="oral-s2s-clear-btn" title="Effacer l'historique du dialogue" disabled>🗑 Effacer</button>
           </div>
           <div id="oral-s2s-live-state" class="oral-s2s-state">
-            <span class="oral-mic-dot" id="oral-s2s-mic-dot"></span>
-            <span id="oral-s2s-live-text">Dialogue arrêté — clique sur « Démarrer le dialogue » pour commencer.</span>
+            <button type="button" class="oral-wave-orb" id="oral-s2s-orb-btn" title="Démarrer ou activer/couper le micro" aria-label="Contrôle vocal en direct">
+              <span class="oral-wave-bars" aria-hidden="true"><i></i><i></i><i></i></span>
+            </button>
+            <div class="oral-s2s-stage-info">
+              <div class="oral-s2s-stage-badge">
+                <span class="oral-mic-dot" id="oral-s2s-mic-dot"></span>
+                <span id="oral-s2s-stage-label">En attente</span>
+              </div>
+              <span id="oral-s2s-live-text">Clique sur le bouton rond ou « Démarrer le dialogue » pour lancer l'échange oral.</span>
+            </div>
           </div>
           <div id="oral-s2s-log" class="oral-s2s-log"></div>
           <div class="oral-s2s-input-row">

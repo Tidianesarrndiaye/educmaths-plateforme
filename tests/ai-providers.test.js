@@ -422,6 +422,58 @@ const providerCtx = loadScript('js/ai-providers.js', {
     /limite de tokens/i
   );
 
+  // Google Search Grounding : extraction sécurisée, envoi `tools: [{ googleSearch: {} }]` et bascule vers gemini-2.5-flash
+  const groundingCalls = [];
+  const geminiGroundingCtx = loadScript('js/ai-gemini.js', {
+    setTimeout: (fn) => { fn(); return 0; },
+    EM_COMMON: { toast() {} },
+    EM_DB: {
+      getSetting: async (key, fallback = null) => {
+        if (key === 'gemini_api_key') return 'AIza-test';
+        if (key === 'gemini_model') return 'gemini-3.5-flash-lite';
+        return fallback;
+      },
+    },
+    fetch: async (url, init) => {
+      const m = url.match(/models\/([^:]+):generateContent/);
+      const modelUsed = m ? decodeURIComponent(m[1]) : '';
+      const body = JSON.parse(init.body || '{}');
+      groundingCalls.push({ modelUsed, hasSearchTool: Boolean(body.tools?.some((t) => t.googleSearch !== undefined)) });
+      if (modelUsed === 'gemini-3.5-flash-lite' && body.tools) {
+        return { ok: false, status: 429, text: async () => JSON.stringify({ error: { message: 'Quota exceeded for googleSearch grounding' } }) };
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          candidates: [{
+            content: { parts: [{ text: 'Réponse enrichie via Google.' }] },
+            groundingMetadata: {
+              webSearchQueries: ['théorème lax milgram'],
+              groundingChunks: [
+                { web: { title: 'Wikipédia', uri: 'https://fr.wikipedia.org/wiki/Lax-Milgram' } },
+                { web: { title: 'Doublon', uri: 'https://fr.wikipedia.org/wiki/Lax-Milgram' } },
+                { web: { title: 'Invalide', uri: 'javascript:alert(1)' } },
+              ],
+            },
+          }],
+        }),
+      };
+    },
+  }).window.EM_GEMINI;
+
+  const groundedRes = await geminiGroundingCtx.callGemini({
+    messages: [{ role: 'user', content: 'Détaille Lax-Milgram' }],
+    useSearchGrounding: true,
+  });
+  assert.equal(groundedRes.model, 'gemini-2.5-flash');
+  assert.deepStrictEqual(groundingCalls, [
+    { modelUsed: 'gemini-3.5-flash-lite', hasSearchTool: true },
+    { modelUsed: 'gemini-2.5-flash', hasSearchTool: true },
+  ]);
+  assert.equal(groundedRes.webSources.length, 1);
+  assert.equal(groundedRes.webSources[0].uri, 'https://fr.wikipedia.org/wiki/Lax-Milgram');
+  assert.deepStrictEqual(groundedRes.searchQueries, ['théorème lax milgram']);
+
 
   // Infobulle modèle actif & notification détaillée de bascule auto (EM_AI.describeActiveModel / callAI)
   {
