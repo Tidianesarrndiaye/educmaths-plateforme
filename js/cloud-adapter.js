@@ -488,6 +488,21 @@
     return Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
   }
 
+  async function getLibraryFileMetadata(r2Key) {
+    if (!r2Key) return null;
+    try {
+      const res = await supabaseFetch(
+        `/rest/v1/library_files?select=updated_at,size_bytes,mime_type&r2_key=eq.${encodeURIComponent(String(r2Key))}&limit=1`,
+        { cache: "no-store" }
+      );
+      if (!res.ok) return null;
+      const rows = await res.json();
+      return Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   async function deleteLibraryFileRow(fileId) {
     const res = await supabaseFetch(
       `/rest/v1/library_files?id=eq.${encodeURIComponent(String(fileId))}`,
@@ -1022,6 +1037,7 @@
     listCourseFiles,
     registerLibraryFile,
     updateLibraryFileMetadata,
+    getLibraryFileMetadata,
     deleteLibraryFileRow,
     listIndexedRagPaths,
     upsertRagChunks,

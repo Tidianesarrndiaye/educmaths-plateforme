@@ -1638,6 +1638,33 @@ async function mount() {
     e.target.value = "";
   });
 
+  const readerCacheStatsEl = document.getElementById("reader-cache-stats");
+  const clearReaderCacheBtn = document.getElementById("clear-reader-cache-btn");
+  const refreshReaderCacheStats = async () => {
+    if (!readerCacheStatsEl) return;
+    if (!window.EM_READER_CACHE?.getCacheStats) {
+      readerCacheStatsEl.textContent = "Cache indisponible dans ce navigateur.";
+      if (clearReaderCacheBtn) clearReaderCacheBtn.disabled = true;
+      return;
+    }
+    const { count, totalBytes } = await window.EM_READER_CACHE.getCacheStats();
+    const sizeLabel = window.EM_COMMON?.formatBytes ? window.EM_COMMON.formatBytes(totalBytes) : `${totalBytes} o`;
+    readerCacheStatsEl.textContent = count > 0
+      ? `${count} fichier${count > 1 ? "s" : ""} en cache (${sizeLabel})`
+      : "Aucun fichier en cache (0 o)";
+    if (clearReaderCacheBtn) clearReaderCacheBtn.disabled = count === 0;
+  };
+  refreshReaderCacheStats().catch(() => {});
+  if (clearReaderCacheBtn) {
+    clearReaderCacheBtn.addEventListener("click", async () => {
+      if (!window.EM_READER_CACHE?.clearFiles) return;
+      clearReaderCacheBtn.disabled = true;
+      await window.EM_READER_CACHE.clearFiles();
+      await refreshReaderCacheStats();
+      EM_COMMON.toast("Cache local du lecteur vidé ✅");
+    });
+  }
+
   if (!workspaceChangeHandler) {
     workspaceChangeHandler = () => {
       if (!document.getElementById("settings-card")) return;

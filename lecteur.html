@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="fr">
 <head>
 <meta charset="UTF-8" />
@@ -163,18 +163,18 @@
   .pdfa-group { display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0; }
   .pdfa-sep { width: 1px; height: 18px; background: var(--border); flex-shrink: 0; margin: 0 2px; }
   .pdfa-btn {
-    display: inline-flex; align-items: center; justify-content: center; gap: 3px;
-    min-height: 28px; min-width: 28px; padding: 0 6px; border-radius: 6px;
+    display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+    min-height: 28px; min-width: 28px; padding: 0 8px; border-radius: 6px;
     border: 1px solid transparent; background: transparent; color: var(--text);
     font-size: 13px; font-weight: 500; cursor: pointer; white-space: nowrap;
     transition: background-color 0.15s ease, border-color 0.15s ease;
   }
-  .pdfa-lbl { display: none; }
+  .pdfa-lbl { display: inline; font-size: 12px; }
   .pdfa-btn:hover:not(:disabled) { background: var(--surface-2); border-color: var(--border); }
   .pdfa-btn:disabled { opacity: 0.38; cursor: default; }
   .pdfa-btn.active { background: rgba(79, 109, 245, 0.14); border-color: rgba(79, 109, 245, 0.45); color: var(--primary); font-weight: 600; }
   .pdfa-hl-split { position: relative; display: inline-flex; align-items: center; }
-  .pdfa-hl-main { border-top-right-radius: 0; border-bottom-right-radius: 0; padding-right: 5px; gap: 4px; }
+  .pdfa-hl-main { border-top-right-radius: 0; border-bottom-right-radius: 0; padding-right: 6px; gap: 5px; }
   .pdfa-hl-dot {
     width: 11px; height: 11px; border-radius: 999px; display: inline-block;
     border: 1px solid rgba(0, 0, 0, 0.25); box-sizing: border-box; flex-shrink: 0;
@@ -238,6 +238,19 @@
     padding: 10px 12px 24px; box-sizing: border-box;
     touch-action: pan-x pan-y pinch-zoom;
   }
+  @media (max-width: 1039px) {
+    .pdfa-lbl { display: none; }
+    .pdfa-btn { gap: 3px; padding: 0 6px; }
+    .pdfa-hl-main { padding-right: 5px; gap: 4px; }
+  }
+  @media (max-width: 900px) {
+    .lecteur-bar { gap: 8px; padding: 7px 10px; }
+    .lecteur-btn-lbl { display: none; }
+    .lecteur-actions { gap: 4px; }
+    .lecteur-actions .btn {
+      min-width: 34px; min-height: 34px; padding: 0 8px; justify-content: center;
+    }
+  }
   @media (max-width: 720px) {
     .pdfa-toolbar { justify-content: flex-start; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: thin; }
   }
@@ -291,15 +304,15 @@
   }
 
   @media (max-width: 640px) {
-    .lecteur-bar { flex-wrap: wrap; gap: 8px; padding: 8px 12px; }
-    .lecteur-title-group { flex: 1 1 100%; }
-    .lecteur-actions { width: 100%; justify-content: flex-end; gap: 6px; flex-wrap: wrap; }
-    .lecteur-actions .btn { min-height: 36px; }
+    .lecteur-bar { flex-wrap: nowrap; gap: 6px; padding: 6px 8px; }
+    .lecteur-bar .name { font-size: 13px; }
+    .lecteur-actions { gap: 3px; flex-wrap: nowrap; }
+    .lecteur-actions .btn { min-width: 32px; min-height: 32px; padding: 0 6px; }
     .reader-md-view { padding: 16px 14px 96px; }
     .reader-line-num { width: 42px; padding-right: 8px; }
-    .pdfa-toolbar { padding: 6px 8px; gap: 4px; }
-    .pdfa-lbl { display: none; }
-    .pdfa-btn { min-height: 38px; min-width: 38px; padding: 0 8px; }
+    .pdfa-toolbar { padding: 4px 6px; gap: 3px; }
+    .pdfa-btn { min-height: 34px; min-width: 34px; padding: 0 6px; }
+    .pdfa-save-btn:not(.is-dirty) .pdfa-save-lbl { display: none; }
     .pdfa-color-btn { width: 36px; height: 36px; }
     .pdfa-color-btn span { width: 20px; height: 20px; }
     .pdfa-scroll { padding: 10px 6px calc(96px + env(safe-area-inset-bottom)); }
@@ -314,11 +327,12 @@
     </div>
     <div class="lecteur-actions">
       <input type="file" id="replace-source-input" hidden />
-      <button type="button" class="btn sm ghost" id="replace-source-btn" title="Remplacer le fichier source par une version modifiée/surlignée et réindexer" hidden>🔄 Remplacer la source</button>
-      <a class="btn sm ghost" id="blob-open-btn" target="_blank" rel="noopener noreferrer" hidden>↗ Ouvrir</a>
-      <a class="btn sm ghost" id="download-btn" hidden>⬇ Télécharger</a>
-      <button type="button" class="btn sm" id="fullscreen-btn">⛶ Plein écran</button>
-      <button type="button" class="btn sm ghost" id="close-btn">✕ Fermer</button>
+      <button type="button" class="btn sm primary" id="reader-refresh-btn" title="Une version plus récente de ce fichier a été téléchargée depuis le cloud" aria-label="Charger la nouvelle version" hidden>↻<span class="lecteur-btn-lbl"> Nouvelle version</span></button>
+      <button type="button" class="btn sm ghost" id="replace-source-btn" title="Remplacer le fichier source par une version modifiée/surlignée et réindexer" aria-label="Remplacer la source" hidden>🔄<span class="lecteur-btn-lbl"> Remplacer la source</span></button>
+      <a class="btn sm ghost" id="blob-open-btn" target="_blank" rel="noopener noreferrer" title="Ouvrir dans le lecteur natif du navigateur" aria-label="Ouvrir" hidden>↗<span class="lecteur-btn-lbl"> Ouvrir</span></a>
+      <a class="btn sm ghost" id="download-btn" title="Télécharger le fichier" aria-label="Télécharger" hidden>⬇<span class="lecteur-btn-lbl"> Télécharger</span></a>
+      <button type="button" class="btn sm" id="fullscreen-btn" title="Plein écran" aria-label="Plein écran">⛶<span class="lecteur-btn-lbl"> Plein écran</span></button>
+      <button type="button" class="btn sm ghost" id="close-btn" title="Fermer" aria-label="Fermer">✕<span class="lecteur-btn-lbl"> Fermer</span></button>
     </div>
   </div>
 
@@ -348,6 +362,7 @@
   </div>
 
 <script src="js/cloud-adapter.js"></script>
+<script src="js/reader-cache.js"></script>
 <script src="js/cloud-files.js"></script>
 <script src="js/db.js"></script>
 <script src="js/workspace-config.js"></script>
