@@ -38,6 +38,20 @@ const GEMINI_FALLBACK_CHAIN = [
   "gemini-3.5-flash-lite",
   "gemini-3-flash-preview",
 ];
+const GEMINI_HEAVY_FALLBACK_CHAIN = [
+  "gemini-3.5-flash-lite",
+  "gemini-3.5-flash",
+  "gemini-3.1-flash-lite",
+  "gemini-flash-lite-latest",
+  "gemini-3-flash-preview",
+];
+
+function getGeminiFallbackChain(task = "chat", primaryModel = "") {
+  if (task === "heavy" || isGeminiReasoningModel(primaryModel)) {
+    return GEMINI_HEAVY_FALLBACK_CHAIN;
+  }
+  return GEMINI_FALLBACK_CHAIN;
+}
 
 const GEMINI_AVAILABLE_MODELS = [
   { id: "gemini-flash-lite-latest", label: "gemini-flash-lite-latest (recommandé — ultra-rapide & faible demande)" },
@@ -214,8 +228,23 @@ function blockToGeminiPart(block) {
  */
 const GEMINI_REQUEST_TIMEOUT_MS = 90000;
 const GEMINI_LIGHT_TIMEOUT_MS = 30000;
-const GEMINI_MODEL_COOLDOWN_MS = 3 * 60 * 1000;
+const GEMINI_MODEL_COOLDOWN_MS = 10 * 60 * 1000;
+const GEMINI_RATE_LIMIT_COOLDOWN_MS = 5 * 60 * 1000;
+const GEMINI_DAILY_QUOTA_COOLDOWN_MS = 60 * 60 * 1000;
+const GEMINI_TIMEOUT_COOLDOWN_MS = 5 * 60 * 1000;
 const modelCooldowns = new Map();
+
+function cooldownDurationForError(err) {
+  const status = Number(err?.status || 0);
+  const msg = String(err?.message || "");
+  if (status === 429) {
+    if (/per\s*day|daily|rpd|requestsperday/i.test(msg)) return GEMINI_DAILY_QUOTA_COOLDOWN_MS;
+    return GEMINI_RATE_LIMIT_COOLDOWN_MS;
+  }
+  if (status === 408) return GEMINI_TIMEOUT_COOLDOWN_MS;
+  if (status === 503) return GEMINI_MODEL_COOLDOWN_MS;
+  return 0;
+}
 
 function isModelInCooldown(model, now = Date.now()) {
   const until = modelCooldowns.get(model);
@@ -355,6 +384,7 @@ async function callGemini({
   maxTokens = 2048,
   task = "chat",
   modelOverride = null,
+  preferredModel = null,
   timeoutMs = undefined,
   useSearchGrounding = false,
 }) {
@@ -362,8 +392,9 @@ async function callGemini({
   if (!apiKey) {
     throw new Error("Aucune clé API Gemini configurée. Va dans 'Assistant IA' → Réglages pour l'ajouter.");
   }
-  const primaryModel = modelOverride || await geminiModelForTask(task);
+  const primaryModel = modelOverride || preferredModel || await geminiModelForTask(task);
   const autoFallback = !modelOverride && await geminiAutoFallbackEnabled();
+  const fallbackChain = getGeminiFallbackChain(task, primaryModel);
   const wantSearch = Boolean(useSearchGrounding);
 
   const contents = messages.map((m) => ({
@@ -373,9 +404,14 @@ async function callGemini({
 
   // Les modèles de raisonnement Gemini (ex. gemini-4-hydrogen, gemini-3.6-flash, pro)
   // décomptent les tokens de réflexion interne (thought) dans maxOutputTokens.
+  // Pour les tâches lourdes (mise en forme, résumé), on réserve un budget plus large
+  // afin d'éviter les troncatures MAX_TOKENS et le découpage récursif en cascade.
   const effectiveMaxTokens = (model) => {
     const base = Number(maxTokens) || 2048;
     if (isGeminiReasoningModel(model) && base >= 2000) {
+      return Math.max(base, 32768);
+    }
+    if (task === "heavy" && base >= 4000) {
       return Math.max(base, 16384);
     }
     return base;
@@ -419,20 +455,24 @@ async function callGemini({
     }
   };
 
-  // Disjoncteur temporaire : évite de retenter un modèle récemment saturé (double 503)
+  // Disjoncteur temporaire : évite de retenter un modèle récemment saturé (503 / 429 / 408)
   // sur chaque bloc suivant d'une mise en forme longue.
   if (autoFallback && isModelInCooldown(primaryModel)) {
     const triedCooldown = new Set([primaryModel]);
     let lastCdErr = null;
-    for (const fallbackModel of GEMINI_FALLBACK_CHAIN) {
+    for (const fallbackModel of fallbackChain) {
       if (triedCooldown.has(fallbackModel) || isModelInCooldown(fallbackModel)) continue;
       triedCooldown.add(fallbackModel);
-      console.info(`[EducMaths IA] ↻ Modèle en pause temporaire (503 récent) : ${primaryModel} → ${fallbackModel}`);
+      console.info(`[EducMaths IA] ↻ Modèle en pause temporaire (503/429/408 récent) : ${primaryModel} → ${fallbackModel}`);
       try {
-        return await callWithSearchFallback(fallbackModel);
+        const cdRes = await callWithSearchFallback(fallbackModel);
+        return cdRes && typeof cdRes === "object"
+          ? { ...cdRes, fallbackFromModel: primaryModel }
+          : cdRes;
       } catch (cdErr) {
         lastCdErr = cdErr;
-        if (cdErr.status === 503) markModelCooldown(fallbackModel);
+        const cdMs = cooldownDurationForError(cdErr);
+        if (cdMs > 0) markModelCooldown(fallbackModel, cdMs);
         if (cdErr.status !== 503 && cdErr.status !== 429 && cdErr.status !== 404 && cdErr.status !== 408) {
           throw cdErr;
         }
@@ -449,20 +489,26 @@ async function callGemini({
     }
 
     let lastErr = firstErr;
-    // Sur 503 (surcharge momentanée), 1 nouvelle tentative rapide sur le même modèle avant de basculer.
-    if (firstErr.status === 503) {
+    const firstCooldownMs = cooldownDurationForError(firstErr);
+    // Pour les modèles légers uniquement, 1 nouvelle tentative rapide sur 503 avant bascule.
+    // Sur les modèles lourds / de raisonnement (ex. gemini-4-hydrogen), bascule immédiate
+    // pour éviter les doubles 503 et les attentes inutiles sur les longues mises en forme.
+    if (firstErr.status === 503 && !isGeminiReasoningModel(primaryModel)) {
       await new Promise((resolve) => setTimeout(resolve, 900));
       try {
         return await callWithSearchFallback(primaryModel);
       } catch (retryErr) {
         lastErr = retryErr;
-        if (retryErr.status === 503) markModelCooldown(primaryModel);
+        const retryCdMs = cooldownDurationForError(retryErr);
+        if (retryCdMs > 0) markModelCooldown(primaryModel, retryCdMs);
         if (retryErr.status !== 503 && retryErr.status !== 429 && retryErr.status !== 408) throw retryErr;
       }
+    } else if (firstCooldownMs > 0) {
+      markModelCooldown(primaryModel, firstCooldownMs);
     }
 
     const tried = new Set([primaryModel]);
-    for (const fallbackModel of GEMINI_FALLBACK_CHAIN) {
+    for (const fallbackModel of fallbackChain) {
       if (tried.has(fallbackModel) || isModelInCooldown(fallbackModel)) continue;
       tried.add(fallbackModel);
       console.info(`[EducMaths IA] ↻ Bascule intra-Gemini : ${primaryModel} → ${fallbackModel} (${lastErr.status})`);
@@ -471,10 +517,13 @@ async function callGemini({
         if (typeof window !== "undefined" && typeof window.EM_COMMON?.toast === "function") {
           window.EM_COMMON.toast(`⚠️ ${primaryModel} indisponible (${lastErr.status}) → réponse via ${fallbackModel}`, 4500);
         }
-        return result;
+        return result && typeof result === "object"
+          ? { ...result, fallbackFromModel: primaryModel }
+          : result;
       } catch (fbErr) {
         lastErr = fbErr;
-        if (fbErr.status === 503) markModelCooldown(fallbackModel);
+        const fbCdMs = cooldownDurationForError(fbErr);
+        if (fbCdMs > 0) markModelCooldown(fallbackModel, fbCdMs);
         if (fbErr.status !== 503 && fbErr.status !== 429 && fbErr.status !== 404 && fbErr.status !== 408) {
           throw fbErr;
         }
@@ -825,6 +874,9 @@ window.EM_GEMINI = {
   LIGHT_TIMEOUT_MS: GEMINI_LIGHT_TIMEOUT_MS,
   REQUEST_TIMEOUT_MS: GEMINI_REQUEST_TIMEOUT_MS,
   MODEL_COOLDOWN_MS: GEMINI_MODEL_COOLDOWN_MS,
+  RATE_LIMIT_COOLDOWN_MS: GEMINI_RATE_LIMIT_COOLDOWN_MS,
+  DAILY_QUOTA_COOLDOWN_MS: GEMINI_DAILY_QUOTA_COOLDOWN_MS,
+  TIMEOUT_COOLDOWN_MS: GEMINI_TIMEOUT_COOLDOWN_MS,
   resolveTimeoutMs,
   clearModelCooldowns,
   isModelInCooldown,
@@ -832,6 +884,8 @@ window.EM_GEMINI = {
   LIVE_FALLBACK_CHAIN: GEMINI_LIVE_FALLBACK_CHAIN,
   LIVE_MODELS: GEMINI_LIVE_MODELS,
   FALLBACK_CHAIN: GEMINI_FALLBACK_CHAIN,
+  HEAVY_FALLBACK_CHAIN: GEMINI_HEAVY_FALLBACK_CHAIN,
+  getGeminiFallbackChain,
   AVAILABLE_MODELS: GEMINI_AVAILABLE_MODELS,
   buildLiveTranscribeSetupMessage,
   buildLiveAudioChunkMessage,
