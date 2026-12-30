@@ -71,6 +71,25 @@
     return typeof window !== "undefined" && window.innerWidth <= 640;
   }
 
+  function computeOutputScale(vpWidth, vpHeight, {
+    devicePixelRatio = (typeof window !== "undefined" ? window.devicePixelRatio : 1) || 1,
+    mobile = isMobileViewport(),
+  } = {}) {
+    const w = Math.max(1, Number(vpWidth) || 1);
+    const h = Math.max(1, Number(vpHeight) || 1);
+    const dpr = Math.max(1, Number(devicePixelRatio) || 1);
+    // Sur mobile (écrans 3x OLED + pinch-zoom) et sur écrans 1x (formules LaTeX fines),
+    // garantit une largeur physique confortable tout en plafonnant la surface mémoire.
+    const minTargetWidth = mobile ? 1280 : 1600;
+    const minScaleForWidth = minTargetWidth / w;
+    const desired = Math.min(mobile ? 3.5 : 3.0, Math.max(dpr, 2, minScaleForWidth));
+    const maxPixels = mobile ? 4500000 : 8000000;
+    const maxSide = 4096;
+    const capByPixels = Math.sqrt(maxPixels / (w * h));
+    const capBySide = Math.min(maxSide / w, maxSide / h);
+    return Math.max(1, Math.min(desired, capByPixels, capBySide));
+  }
+
   function toPdfDate(date) {
     const pad = (n) => String(n).padStart(2, "0");
     return (
@@ -289,9 +308,11 @@
     bytes,
     fileName = "Document.pdf",
     initialPage = null,
+    initialOffsetRatio = 0,
     canSave = true,
     onSave = null,
     onDirtyChange = null,
+    onPageChange = null,
   } = {}) {
     if (_activeInstance) {
       _activeInstance.destroy();
@@ -372,10 +393,10 @@
       <div class="pdfa-root">
         <div class="pdfa-toolbar" role="toolbar" aria-label="Outils PDF et surlignage">
           <div class="pdfa-group">
-            <button type="button" class="pdfa-btn active" data-pdfa-tool="select" title="Sélection libre">↖</button>
+            <button type="button" class="pdfa-btn active" data-pdfa-tool="select" title="Sélection libre" aria-label="Sélection libre">↖<span class="pdfa-lbl">Sélection</span></button>
             <div class="pdfa-hl-split">
-              <button type="button" class="pdfa-btn pdfa-hl-main" data-pdfa-tool="highlight" title="Surligner le texte sélectionné (couleur active)">🖍<span class="pdfa-hl-dot" id="pdfa-active-dot" style="background:${COLORS[state.activeColor].dot};"></span></button>
-              <button type="button" class="pdfa-btn pdfa-hl-caret" id="pdfa-color-menu-btn" title="Choisir la couleur de surlignage" aria-haspopup="menu" aria-expanded="false">▾</button>
+              <button type="button" class="pdfa-btn pdfa-hl-main" data-pdfa-tool="highlight" title="Surligner le texte sélectionné (couleur active)" aria-label="Surligner">🖍<span class="pdfa-lbl">Surligner</span><span class="pdfa-hl-dot" id="pdfa-active-dot" style="background:${COLORS[state.activeColor].dot};"></span></button>
+              <button type="button" class="pdfa-btn pdfa-hl-caret" id="pdfa-color-menu-btn" title="Choisir la couleur de surlignage" aria-label="Couleur de surlignage" aria-haspopup="menu" aria-expanded="false">▾</button>
               <div class="pdfa-color-menu" id="pdfa-color-menu" role="menu" hidden>
                 ${COLOR_ORDER.map((k) => {
                   const c = COLORS[k];
@@ -383,8 +404,8 @@
                 }).join("")}
               </div>
             </div>
-            <button type="button" class="pdfa-btn" data-pdfa-tool="box" title="Surligner une zone (formule / scan)">▭</button>
-            <button type="button" class="pdfa-btn" data-pdfa-tool="erase" title="Gomme : cliquer un surlignage pour le supprimer">⌫</button>
+            <button type="button" class="pdfa-btn" data-pdfa-tool="box" title="Surligner une zone (formule / scan)" aria-label="Surligner une zone">▭<span class="pdfa-lbl">Zone</span></button>
+            <button type="button" class="pdfa-btn" data-pdfa-tool="erase" title="Gomme : cliquer un surlignage pour le supprimer" aria-label="Gomme">⌫<span class="pdfa-lbl">Gomme</span></button>
           </div>
           <div class="pdfa-sep"></div>
           <div class="pdfa-group">
@@ -775,6 +796,19 @@
       floatBar.style.top = "";
     }
 
+    function pruneDistantCanvases(centerPage) {
+      const keepRadius = isMobileViewport() ? 8 : 14;
+      for (const [p, m] of state.pageMeta.entries()) {
+        if (Math.abs(p - centerPage) <= keepRadius) continue;
+        if (m.rendering || !m.renderedScale) continue;
+        if (m.canvas && (m.canvas.width > 0 || m.canvas.height > 0)) {
+          m.canvas.width = 0;
+          m.canvas.height = 0;
+          m.renderedScale = 0;
+        }
+      }
+    }
+
     async function renderPage(pageNum) {
       if (state.destroyed) return;
       const meta = state.pageMeta.get(pageNum);
@@ -789,24 +823,29 @@
           meta.heightPts = vp1.height;
         }
         const vp = page.getViewport({ scale: state.scale });
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const outputScale = computeOutputScale(vp.width, vp.height);
 
+        const cssW = Math.floor(vp.width);
+        const cssH = Math.floor(vp.height);
         meta.viewport = vp;
-        meta.el.style.width = `${Math.floor(vp.width)}px`;
-        meta.el.style.height = `${Math.floor(vp.height)}px`;
+        meta.el.style.width = `${cssW}px`;
+        meta.el.style.height = `${cssH}px`;
         meta.el.style.setProperty("--scale-factor", String(vp.scale));
 
-        meta.canvas.width = Math.floor(vp.width * dpr);
-        meta.canvas.height = Math.floor(vp.height * dpr);
-        meta.canvas.style.width = `${Math.floor(vp.width)}px`;
-        meta.canvas.style.height = `${Math.floor(vp.height)}px`;
+        meta.canvas.width = Math.max(1, Math.round(vp.width * outputScale));
+        meta.canvas.height = Math.max(1, Math.round(vp.height * outputScale));
+        meta.canvas.style.width = `${cssW}px`;
+        meta.canvas.style.height = `${cssH}px`;
 
         const ctx = meta.canvas.getContext("2d", { alpha: false });
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = "high";
+        const transform = outputScale !== 1 ? [outputScale, 0, 0, outputScale, 0, 0] : null;
         // Désactive le dessin des annotations dans le canvas pdf.js : sinon les /Highlight
         // sont peints deux fois (canvas + .pdfa-annot-layer) et ne disparaissent pas à la gomme.
         const disableAnnots = pdfjsLib.AnnotationMode?.DISABLE ?? 0;
-        await page.render({ canvasContext: ctx, viewport: vp, annotationMode: disableAnnots }).promise;
+        await page.render({ canvasContext: ctx, viewport: vp, transform, annotationMode: disableAnnots }).promise;
         if (state.destroyed) return;
 
         // Couche texte sélectionnable
@@ -852,6 +891,7 @@
 
         meta.renderedScale = state.scale;
         drawPageAnnotations(pageNum);
+        pruneDistantCanvases(state.currentPage);
       } catch (err) {
         if (!state.destroyed) console.warn("PDF render page error:", pageNum, err);
       } finally {
@@ -875,29 +915,73 @@
       for (const meta of state.pageMeta.values()) io.observe(meta.el);
     }
 
+    let isRestoringInitial = false;
+    let pageSaveTimer = null;
+
+    function computeCurrentPageOffsetRatio() {
+      const meta = state.pageMeta.get(state.currentPage);
+      if (!meta || !meta.el || !meta.el.offsetHeight) return 0;
+      const delta = scrollEl.scrollTop - meta.el.offsetTop;
+      if (delta <= 0) return 0;
+      return Math.max(0, Math.min(0.95, delta / meta.el.offsetHeight));
+    }
+
+    function emitPageChange() {
+      if (state.destroyed || isRestoringInitial || typeof onPageChange !== "function") return;
+      try {
+        onPageChange({
+          page: state.currentPage,
+          numPages,
+          pageOffsetRatio: computeCurrentPageOffsetRatio(),
+        });
+      } catch (_) { /* ignore */ }
+    }
+
+    function schedulePageChange(immediate = false) {
+      if (state.destroyed || isRestoringInitial || typeof onPageChange !== "function") return;
+      clearTimeout(pageSaveTimer);
+      if (immediate) {
+        emitPageChange();
+      } else {
+        pageSaveTimer = setTimeout(emitPageChange, 220);
+      }
+    }
+
     function updateCurrentPageOnScroll() {
+      if (isRestoringInitial) return;
       const mid = scrollEl.scrollTop + scrollEl.clientHeight * 0.3;
       let best = state.currentPage;
       for (const meta of state.pageMeta.values()) {
         if (meta.el.offsetTop <= mid) best = meta.pageNum;
         else break;
       }
-      if (best !== state.currentPage) {
+      const changed = best !== state.currentPage;
+      if (changed) {
         state.currentPage = best;
         if (pageInput && document.activeElement !== pageInput) {
           pageInput.value = String(best);
         }
       }
+      schedulePageChange(changed);
     }
 
-    function jumpToPage(n) {
+    function jumpToPage(n, { instant = false, offsetRatio = 0 } = {}) {
       const p = Math.max(1, Math.min(numPages, parseInt(n, 10) || 1));
       state.currentPage = p;
       if (pageInput) pageInput.value = String(p);
       const meta = state.pageMeta.get(p);
       if (!meta) return;
-      meta.el.scrollIntoView({ behavior: "smooth", block: "start" });
+      const ratio = Math.max(0, Math.min(0.95, Number(offsetRatio) || 0));
+      if (instant) {
+        const extra = ratio > 0 ? Math.round(ratio * (meta.el.offsetHeight || 0)) : 0;
+        scrollEl.scrollTop = Math.max(0, meta.el.offsetTop + extra - 10);
+      } else {
+        meta.el.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
       renderPage(p);
+      if (p > 1) renderPage(p - 1);
+      if (p < numPages) renderPage(p + 1);
+      if (!isRestoringInitial) schedulePageChange(true);
     }
 
     function applyZoom(newScale, { fitMode = "manual" } = {}) {
@@ -1144,13 +1228,43 @@
     };
     window.addEventListener("resize", onResize);
 
+    const onPageHide = () => emitPageChange();
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") emitPageChange();
+    };
+    window.addEventListener("pagehide", onPageHide);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
     buildPagePlaceholders();
     observePages();
     updateFitButton();
     updateControls();
+
+    const safeInitialRatio = Math.max(0, Math.min(0.95, Number(initialOffsetRatio) || 0));
+    const shouldRestoreOffset = state.currentPage > 1 || safeInitialRatio > 0;
+    if (shouldRestoreOffset) {
+      isRestoringInitial = true;
+      jumpToPage(state.currentPage, { instant: true, offsetRatio: safeInitialRatio });
+    }
     await renderPage(state.currentPage);
-    if (state.currentPage > 1) {
-      setTimeout(() => jumpToPage(state.currentPage), 60);
+    if (shouldRestoreOffset && !state.destroyed) {
+      // Recale une seconde fois une fois la hauteur réelle de la page rendue connue
+      jumpToPage(state.currentPage, { instant: true, offsetRatio: safeInitialRatio });
+      await new Promise((resolve) => {
+        if (typeof requestAnimationFrame === "function") requestAnimationFrame(resolve);
+        else setTimeout(resolve, 16);
+      });
+      if (!state.destroyed) {
+        jumpToPage(state.currentPage, { instant: true, offsetRatio: safeInitialRatio });
+      }
+      isRestoringInitial = false;
+    } else {
+      isRestoringInitial = false;
+    }
+    if (!state.destroyed) {
+      if (state.currentPage > 1) renderPage(state.currentPage - 1);
+      if (state.currentPage < numPages) renderPage(state.currentPage + 1);
+      emitPageChange();
     }
 
     const instance = {
@@ -1159,17 +1273,28 @@
       undo,
       redo,
       getDirtyCount: dirtyCount,
+      getCurrentPage: () => state.currentPage,
+      getNumPages: () => numPages,
+      getReadingPosition: () => ({
+        page: state.currentPage,
+        numPages,
+        pageOffsetRatio: computeCurrentPageOffsetRatio(),
+      }),
       getRawBytes: () => rawBytes.slice(),
       destroy() {
+        emitPageChange();
         state.destroyed = true;
         if (io) io.disconnect();
         clearTimeout(selTimer);
         clearTimeout(resizeTimer);
+        clearTimeout(pageSaveTimer);
         document.removeEventListener("click", onDocClickCloseMenu);
         toolbarEl?.removeEventListener("scroll", onToolbarScrollCloseMenu);
         document.removeEventListener("selectionchange", onSelectionChange);
+        document.removeEventListener("visibilitychange", onVisibilityChange);
         window.removeEventListener("keydown", onKeyDown);
         window.removeEventListener("beforeunload", onBeforeUnload);
+        window.removeEventListener("pagehide", onPageHide);
         window.removeEventListener("resize", onResize);
         try { pdfDoc.destroy(); } catch (_) { /* ignore */ }
       },
@@ -1181,6 +1306,7 @@
   root.EM_PDF_ANNOTATOR = {
     mount,
     COLORS,
+    computeOutputScale,
     normalizePdfColor,
     quadPointsToRects,
     mergeLineRects,

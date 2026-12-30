@@ -18,23 +18,6 @@ const MAX_INLINE_PDF_BYTES = 14 * 1024 * 1024;
 const MAX_INLINE_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_TEXT_CONTEXT_CHARS = 40000;
 
-const PDF_MODE_STORAGE_KEY = "em_reader_pdf_mode";
-
-function loadSavedPdfMode() {
-  try {
-    const saved = localStorage.getItem(PDF_MODE_STORAGE_KEY);
-    if (saved === "native" || saved === "annotate") return saved;
-  } catch (_) { /* ignore */ }
-  return "native";
-}
-
-function savePdfMode(mode) {
-  if (mode !== "native" && mode !== "annotate") return;
-  try {
-    localStorage.setItem(PDF_MODE_STORAGE_KEY, mode);
-  } catch (_) { /* ignore */ }
-}
-
 const _createdBlobUrls = [];
 const READER_DOC = {
   name: "Document",
@@ -43,6 +26,7 @@ const READER_DOC = {
   ext: "",
   relPath: "",
   r2Key: "",
+  docKey: "",
   canReplaceSource: false,
   slug: "",
   courseId: "",
@@ -56,10 +40,63 @@ const READER_DOC = {
   totalLines: 0,
   initialPage: null,
   initialLine: null,
+  currentPage: 1,
   viewMode: "preview", // "preview" | "source"
-  pdfMode: loadSavedPdfMode(), // "native" | "annotate"
+  pdfMode: "annotate", // "annotate" (PDF.js intégré) | "native" (repli erreur uniquement)
   activeSheetIndex: 0,
+  restoredToastShown: false,
+  pendingFreshBlob: null,
 };
+
+function getSavedReadingPosition() {
+  if (!READER_DOC.docKey || !window.EM_READER_CACHE?.getPosition) return null;
+  return window.EM_READER_CACHE.getPosition(READER_DOC.docKey);
+}
+
+function saveReadingPosition(patch) {
+  if (!READER_DOC.docKey || !window.EM_READER_CACHE?.savePosition) return;
+  window.EM_READER_CACHE.savePosition(READER_DOC.docKey, patch);
+}
+
+let _cleanupScrollTracker = null;
+function detachScrollPositionTracker() {
+  if (typeof _cleanupScrollTracker === "function") {
+    try { _cleanupScrollTracker(); } catch (_) { /* ignore */ }
+    _cleanupScrollTracker = null;
+  }
+}
+
+function attachScrollPositionTracker(box) {
+  detachScrollPositionTracker();
+  if (!box || !READER_DOC.docKey) return;
+  let timer = null;
+  const persist = () => {
+    if (READER_DOC.subtype === "pdf") return;
+    saveReadingPosition({ scrollTop: box.scrollTop });
+  };
+  const onScroll = () => {
+    clearTimeout(timer);
+    timer = setTimeout(persist, 220);
+  };
+  const onPageHide = () => persist();
+  box.addEventListener("scroll", onScroll, { passive: true });
+  window.addEventListener("pagehide", onPageHide);
+  _cleanupScrollTracker = () => {
+    clearTimeout(timer);
+    box.removeEventListener("scroll", onScroll);
+    window.removeEventListener("pagehide", onPageHide);
+  };
+}
+
+function restoreNonPdfScrollPosition(box) {
+  if (!box || READER_DOC.initialLine) return;
+  const saved = getSavedReadingPosition();
+  if (saved && saved.scrollTop > 0) {
+    requestAnimationFrame(() => {
+      box.scrollTop = saved.scrollTop;
+    });
+  }
+}
 
 function qsl(name) { return new URLSearchParams(location.search).get(name); }
 
@@ -144,12 +181,15 @@ function encodePathSegments(src) {
   return String(src || "").split("/").map((seg) => encodeURIComponent(seg)).join("/");
 }
 
-function setHeaderFileActions(localUrl, name, { allowOpen = true, kind = "other" } = {}) {
+function setHeaderFileActions(localUrl, name, { allowOpen = true, kind = "other", page = null } = {}) {
   const openBtn = document.getElementById("blob-open-btn");
   const dlBtn = document.getElementById("download-btn");
   if (openBtn) {
     if (localUrl && allowOpen) {
-      openBtn.href = localUrl;
+      const targetHref = (kind === "pdf" && page && page > 0)
+        ? withPageHash(localUrl, page)
+        : localUrl;
+      openBtn.href = targetHref;
       openBtn.hidden = false;
     } else {
       openBtn.removeAttribute("href");
@@ -166,6 +206,14 @@ function setHeaderFileActions(localUrl, name, { allowOpen = true, kind = "other"
       dlBtn.hidden = true;
     }
   }
+}
+
+function updateOpenBtnPageHash(page) {
+  if (READER_DOC.subtype !== "pdf" || !READER_DOC.blobUrl) return;
+  const openBtn = document.getElementById("blob-open-btn");
+  if (!openBtn || openBtn.hidden) return;
+  const n = Math.max(1, parseInt(page, 10) || 1);
+  openBtn.href = withPageHash(READER_DOC.blobUrl, n);
 }
 
 function setModeToggle(modes, activeId, onChange) {
@@ -445,9 +493,25 @@ function renderXlsxViewer(box, sheets) {
   box.querySelectorAll("[data-sheet-idx]").forEach((btn) => {
     btn.addEventListener("click", () => {
       READER_DOC.activeSheetIndex = Number(btn.getAttribute("data-sheet-idx"));
+      saveReadingPosition({ sheetIndex: READER_DOC.activeSheetIndex, scrollTop: 0 });
       renderXlsxViewer(box, sheets);
     });
   });
+}
+
+function resolveInitialPdfPosition() {
+  if (READER_DOC.initialPage && READER_DOC.initialPage > 0) {
+    return { page: READER_DOC.initialPage, offsetRatio: 0, restoredFromSaved: false };
+  }
+  const saved = getSavedReadingPosition();
+  if (saved && saved.page >= 1) {
+    return {
+      page: saved.page,
+      offsetRatio: Number(saved.pageOffsetRatio) || 0,
+      restoredFromSaved: saved.page > 1,
+    };
+  }
+  return { page: 1, offsetRatio: 0, restoredFromSaved: false };
 }
 
 async function renderCurrentPdfMode(box, name, safeName) {
@@ -458,29 +522,30 @@ async function renderCurrentPdfMode(box, name, safeName) {
   const inlineSupported = canRenderInlinePdf();
   const hasAnnotator = Boolean(window.EM_PDF_ANNOTATOR?.mount);
 
-  const modes = hasAnnotator
-    ? [{ id: "native", label: "Natif" }, { id: "annotate", label: "Annoter" }]
-    : [];
-  const handlePdfModeChange = (nextMode) => {
-    if (nextMode === READER_DOC.pdfMode) return;
-    const inst = window.EM_PDF_ANNOTATOR?.getActiveInstance?.();
-    if (inst && inst.getDirtyCount() > 0) {
-      if (!confirm("Tu as des surlignages non enregistrés. Changer de mode sans enregistrer ?")) return;
-    }
-    READER_DOC.pdfMode = nextMode;
-    savePdfMode(nextMode);
-    renderCurrentPdfMode(box, name, safeName);
-  };
-  setModeToggle(modes, READER_DOC.pdfMode, handlePdfModeChange);
+  // Le lecteur intégré PDF.js (annotable, compatible desktop + mobile) est le lecteur unique ;
+  // le bouton « ↗ Ouvrir » reste disponible pour ouvrir dans le lecteur natif du navigateur.
+  setModeToggle([], "", () => {});
 
-  if (READER_DOC.pdfMode === "annotate" && hasAnnotator && READER_DOC.blob) {
+  const startPos = resolveInitialPdfPosition();
+  READER_DOC.currentPage = startPos.page;
+  READER_DOC.initialPage = null;
+  updateOpenBtnPageHash(startPos.page);
+
+  if (hasAnnotator && READER_DOC.blob) {
+    READER_DOC.pdfMode = "annotate";
     try {
       const buf = await READER_DOC.blob.arrayBuffer();
       await window.EM_PDF_ANNOTATOR.mount(box, {
         bytes: buf,
         fileName: downloadFilenameFor(name, "pdf"),
-        initialPage: READER_DOC.initialPage,
+        initialPage: startPos.page,
+        initialOffsetRatio: startPos.offsetRatio,
         canSave: READER_DOC.canReplaceSource,
+        onPageChange: ({ page, pageOffsetRatio }) => {
+          READER_DOC.currentPage = page;
+          updateOpenBtnPageHash(page);
+          saveReadingPosition({ page, pageOffsetRatio });
+        },
         onSave: async (file) => {
           const res = await window.EM_DB.replaceSourceFile({
             relPath: READER_DOC.relPath,
@@ -495,7 +560,19 @@ async function renderCurrentPdfMode(box, name, safeName) {
           READER_DOC.blob = file;
           READER_DOC.blobUrl = freshBlobUrl;
           READER_DOC.mimeType = "application/pdf";
-          setHeaderFileActions(freshBlobUrl, name, { allowOpen: true, kind: "pdf" });
+          setHeaderFileActions(freshBlobUrl, name, {
+            allowOpen: true,
+            kind: "pdf",
+            page: READER_DOC.currentPage,
+          });
+          if (READER_DOC.r2Key && READER_DOC.docKey && window.EM_READER_CACHE?.putFile) {
+            const version = window.EM_READER_CACHE.buildVersionTag(res?.row || { size_bytes: file.size });
+            window.EM_READER_CACHE.putFile(READER_DOC.docKey, {
+              blob: file,
+              mimeType: "application/pdf",
+              version,
+            }).catch(() => {});
+          }
 
           const rag = res?.rag;
           if (rag?.error) {
@@ -508,27 +585,31 @@ async function renderCurrentPdfMode(box, name, safeName) {
           }
         },
       });
+      if (startPos.restoredFromSaved && !READER_DOC.restoredToastShown) {
+        READER_DOC.restoredToastShown = true;
+        EM_COMMON.toast(`Reprise à la page ${startPos.page}`, 2200);
+      }
       return;
     } catch (err) {
       console.warn("Repli lecteur PDF natif :", err);
-      EM_COMMON.toast("⚠️ Mode Annoter indisponible pour ce PDF, bascule en lecteur natif.");
+      EM_COMMON.toast("⚠️ Lecteur intégré indisponible pour ce PDF, bascule en lecteur natif.");
       READER_DOC.pdfMode = "native";
-      setModeToggle(modes, "native", handlePdfModeChange);
     }
   }
 
   const targetUrl = READER_DOC.blobUrl || READER_DOC.sourceUrl;
   const useIframe = Boolean(READER_DOC.blobUrl && isRemoteHttpUrl(READER_DOC.sourceUrl));
   if (inlineSupported) {
-    mountInlinePdf(box, targetUrl, safeName, useIframe, READER_DOC.initialPage);
+    mountInlinePdf(box, targetUrl, safeName, useIframe, startPos.page);
   } else {
     mountMobilePdfCard(box, targetUrl, name, { sizeBytes: READER_DOC.blob?.size || 0, useIframe });
   }
 }
 
-function renderViewer(url, kind, name, { initialBlob = null, initialMime = "" } = {}) {
+function renderViewer(url, kind, name, { initialBlob = null, initialMime = "", cacheSave = null } = {}) {
   const prevAnnot = window.EM_PDF_ANNOTATOR?.getActiveInstance?.();
   if (prevAnnot) prevAnnot.destroy();
+  detachScrollPositionTracker();
 
   const box = document.getElementById("viewer-box");
   const safeUrl = EM_COMMON.escapeHtml(url);
@@ -545,6 +626,15 @@ function renderViewer(url, kind, name, { initialBlob = null, initialMime = "" } 
   READER_DOC.text = null;
   READER_DOC.sheets = null;
   READER_DOC.mimeType = initialMime || initialBlob?.type || "";
+
+  const persistToCache = (blob, mimeType) => {
+    if (!cacheSave?.docKey || !blob || !window.EM_READER_CACHE?.putFile) return;
+    window.EM_READER_CACHE.putFile(cacheSave.docKey, {
+      blob,
+      mimeType: mimeType || blob.type || "application/octet-stream",
+      version: cacheSave.version || "",
+    }).catch(() => {});
+  };
 
   setHeaderFileActions(null, name, { kind });
   setModeToggle([], "", () => {});
@@ -574,6 +664,7 @@ function renderViewer(url, kind, name, { initialBlob = null, initialMime = "" } 
         const pdfBlob = blob.type && /pdf/i.test(blob.type)
           ? blob
           : new Blob([blob], { type: "application/pdf" });
+        persistToCache(pdfBlob, "application/pdf");
         const blobUrl = trackBlobUrl(URL.createObjectURL(pdfBlob));
         READER_DOC.blob = pdfBlob;
         READER_DOC.blobUrl = blobUrl;
@@ -585,7 +676,7 @@ function renderViewer(url, kind, name, { initialBlob = null, initialMime = "" } 
         if (/^HTTP \d+/i.test(String(err?.message || ""))) {
           showError(`Impossible de charger « ${name} » (${err.message}).`);
         } else if (inlineSupported) {
-          mountInlinePdf(box, url, safeName, false, READER_DOC.initialPage);
+          mountInlinePdf(box, url, safeName, false, resolveInitialPdfPosition().page);
         } else {
           mountMobilePdfCard(box, url, name, { useIframe: false });
         }
@@ -609,16 +700,26 @@ function renderViewer(url, kind, name, { initialBlob = null, initialMime = "" } 
       wrap.appendChild(img);
       box.appendChild(wrap);
     };
+    if (initialBlob) {
+      const blobUrl = trackBlobUrl(URL.createObjectURL(initialBlob));
+      READER_DOC.blob = initialBlob;
+      READER_DOC.blobUrl = blobUrl;
+      READER_DOC.mimeType = initialMime || initialBlob.type || "image/png";
+      mountImg(blobUrl, true);
+      return;
+    }
     if (remote) {
       box.innerHTML = `<div style="padding:40px; text-align:center; color:var(--muted);">Chargement de « ${safeName} »…</div>`;
       fetch(url)
         .then(async (res) => {
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           const blob = await res.blob();
+          const mime = blob.type || "image/png";
+          persistToCache(blob, mime);
           const blobUrl = trackBlobUrl(URL.createObjectURL(blob));
           READER_DOC.blob = blob;
           READER_DOC.blobUrl = blobUrl;
-          READER_DOC.mimeType = blob.type || "image/png";
+          READER_DOC.mimeType = mime;
           mountImg(blobUrl, true);
         })
         .catch((err) => {
@@ -644,21 +745,38 @@ function renderViewer(url, kind, name, { initialBlob = null, initialMime = "" } 
   }
 
   if (subtype === "xlsx") {
+    const mountXlsxFromBlob = async (blob, blobUrl) => {
+      READER_DOC.blob = blob;
+      READER_DOC.blobUrl = blobUrl;
+      setHeaderFileActions(blobUrl, name, { allowOpen: false, kind: "other" });
+      if (!window.XLSX_LITE?.parseXlsxToSheets) {
+        throw new Error("Module Excel indisponible.");
+      }
+      const buf = await blob.arrayBuffer();
+      const sheets = await window.XLSX_LITE.parseXlsxToSheets(buf);
+      const saved = getSavedReadingPosition();
+      if (saved && saved.sheetIndex != null) {
+        READER_DOC.activeSheetIndex = saved.sheetIndex;
+      }
+      renderXlsxViewer(box, sheets);
+      attachScrollPositionTracker(box);
+      restoreNonPdfScrollPosition(box);
+    };
     box.innerHTML = `<div style="padding:40px; text-align:center; color:var(--muted);">Lecture du classeur Excel « ${safeName} »…</div>`;
+    if (initialBlob) {
+      const blobUrl = trackBlobUrl(URL.createObjectURL(initialBlob));
+      mountXlsxFromBlob(initialBlob, blobUrl).catch((err) => {
+        showError(`Impossible d’afficher « ${name} » (${err?.message || "erreur"}).`);
+      });
+      return;
+    }
     fetch(url)
       .then(async (res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const blob = await res.blob();
+        persistToCache(blob, blob.type || "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
         const blobUrl = remote ? trackBlobUrl(URL.createObjectURL(blob)) : url;
-        READER_DOC.blob = blob;
-        READER_DOC.blobUrl = blobUrl;
-        setHeaderFileActions(blobUrl, name, { allowOpen: false, kind: "other" });
-        if (!window.XLSX_LITE?.parseXlsxToSheets) {
-          throw new Error("Module Excel indisponible.");
-        }
-        const buf = await blob.arrayBuffer();
-        const sheets = await window.XLSX_LITE.parseXlsxToSheets(buf);
-        renderXlsxViewer(box, sheets);
+        await mountXlsxFromBlob(blob, blobUrl);
       })
       .catch((err) => {
         showError(`Impossible d’afficher « ${name} » (${err?.message || "erreur"}).`);
@@ -667,27 +785,50 @@ function renderViewer(url, kind, name, { initialBlob = null, initialMime = "" } 
   }
 
   if (subtype === "markdown" || subtype === "csv" || subtype === "tsv" || subtype === "code") {
+    const mountTextContent = (txt) => {
+      READER_DOC.text = txt;
+      READER_DOC.totalLines = txt.split(/\r?\n/).length;
+      READER_DOC.viewMode = (subtype === "markdown" || subtype === "csv" || subtype === "tsv")
+        ? (READER_DOC.initialLine ? "source" : "preview")
+        : "source";
+      const textBlobUrl = trackBlobUrl(URL.createObjectURL(new Blob([txt], { type: "text/plain;charset=utf-8" })));
+      READER_DOC.blobUrl = textBlobUrl;
+      setHeaderFileActions(textBlobUrl, name, { allowOpen: false, kind: "text" });
+      renderCurrentTextSubtype();
+      attachScrollPositionTracker(box);
+      if (READER_DOC.initialLine) {
+        setTimeout(() => jumpToLine(READER_DOC.initialLine), 80);
+      } else {
+        restoreNonPdfScrollPosition(box);
+      }
+    };
     box.innerHTML = `<div style="padding:40px; text-align:center; color:var(--muted);">Chargement de « ${safeName} »…</div>`;
+    if (initialBlob) {
+      initialBlob.text()
+        .then(mountTextContent)
+        .catch(() => showError(`Impossible de lire "${name}".`));
+      return;
+    }
     fetch(url)
-      .then((r) => {
+      .then(async (r) => {
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        return r.text();
+        const blob = await r.blob();
+        persistToCache(blob, blob.type || "text/plain;charset=utf-8");
+        return blob.text();
       })
-      .then((txt) => {
-        READER_DOC.text = txt;
-        READER_DOC.totalLines = txt.split(/\r?\n/).length;
-        READER_DOC.viewMode = (subtype === "markdown" || subtype === "csv" || subtype === "tsv")
-          ? (READER_DOC.initialLine ? "source" : "preview")
-          : "source";
-        const textBlobUrl = trackBlobUrl(URL.createObjectURL(new Blob([txt], { type: "text/plain;charset=utf-8" })));
-        READER_DOC.blobUrl = textBlobUrl;
-        setHeaderFileActions(textBlobUrl, name, { allowOpen: false, kind: "text" });
-        renderCurrentTextSubtype();
-        if (READER_DOC.initialLine) {
-          setTimeout(() => jumpToLine(READER_DOC.initialLine), 80);
-        }
-      })
+      .then(mountTextContent)
       .catch(() => showError(`Impossible de lire "${name}".`));
+    return;
+  }
+
+  if (initialBlob) {
+    const blobUrl = trackBlobUrl(URL.createObjectURL(initialBlob));
+    READER_DOC.blob = initialBlob;
+    READER_DOC.blobUrl = blobUrl;
+    setHeaderFileActions(blobUrl, name, { allowOpen: false, kind: "other" });
+    box.innerHTML =
+      `<div style="padding:40px; text-align:center;">Format non prévisualisable dans le navigateur.<br>` +
+      `<a class="btn sm" href="${EM_COMMON.escapeHtml(blobUrl)}" download="${safeName}" style="margin-top:12px; display:inline-flex;">⬇ Télécharger "${safeName}"</a></div>`;
     return;
   }
 
@@ -697,6 +838,7 @@ function renderViewer(url, kind, name, { initialBlob = null, initialMime = "" } 
       .then(async (res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const blob = await res.blob();
+        persistToCache(blob, blob.type || "application/octet-stream");
         const blobUrl = trackBlobUrl(URL.createObjectURL(blob));
         READER_DOC.blob = blob;
         READER_DOC.blobUrl = blobUrl;
@@ -951,6 +1093,22 @@ async function confirmReplaceSource() {
 
     closeReplaceSourceModal();
 
+    if (READER_DOC.r2Key && READER_DOC.docKey && window.EM_READER_CACHE?.putFile) {
+      const version = window.EM_READER_CACHE.buildVersionTag(res?.row || { size_bytes: file.size });
+      window.EM_READER_CACHE.putFile(READER_DOC.docKey, {
+        blob: file,
+        mimeType: file.type || READER_DOC.mimeType || "application/octet-stream",
+        version,
+      }).catch(() => {});
+    }
+
+    const activeAnnot = window.EM_PDF_ANNOTATOR?.getActiveInstance?.();
+    if (activeAnnot?.getReadingPosition) {
+      const pos = activeAnnot.getReadingPosition();
+      READER_DOC.currentPage = pos.page;
+      saveReadingPosition({ page: pos.page, pageOffsetRatio: pos.pageOffsetRatio });
+    }
+
     // Affiche immédiatement le fichier fraîchement enregistré (zéro problème de cache / signature R2)
     const freshBlobUrl = trackBlobUrl(URL.createObjectURL(file));
     renderViewer(freshBlobUrl, READER_DOC.kind, READER_DOC.name, {
@@ -1038,6 +1196,96 @@ function initReplaceSourceUi() {
   });
 }
 
+/* ---------- Chargement Cloud R2 avec cache local IndexedDB ---------- */
+
+function showFreshVersionButton(freshBlob, mimeType) {
+  READER_DOC.pendingFreshBlob = { blob: freshBlob, mimeType: mimeType || freshBlob.type || "" };
+  const btn = document.getElementById("reader-refresh-btn");
+  if (btn) btn.hidden = false;
+}
+
+function initRefreshVersionUi() {
+  const btn = document.getElementById("reader-refresh-btn");
+  if (!btn) return;
+  btn.addEventListener("click", () => {
+    const pending = READER_DOC.pendingFreshBlob;
+    if (!pending?.blob) {
+      btn.hidden = true;
+      return;
+    }
+    const inst = window.EM_PDF_ANNOTATOR?.getActiveInstance?.();
+    if (inst && inst.getDirtyCount() > 0) {
+      if (!confirm("Tu as des surlignages non enregistrés. Charger la nouvelle version sans enregistrer ?")) {
+        return;
+      }
+    }
+    if (inst?.getReadingPosition) {
+      const pos = inst.getReadingPosition();
+      READER_DOC.currentPage = pos.page;
+      saveReadingPosition({ page: pos.page, pageOffsetRatio: pos.pageOffsetRatio });
+    }
+    READER_DOC.pendingFreshBlob = null;
+    btn.hidden = true;
+    const freshBlobUrl = trackBlobUrl(URL.createObjectURL(pending.blob));
+    renderViewer(freshBlobUrl, READER_DOC.kind, READER_DOC.name, {
+      initialBlob: pending.blob,
+      initialMime: pending.mimeType || READER_DOC.mimeType,
+    });
+    EM_COMMON.toast("Document actualisé ✅", 2200);
+  });
+}
+
+async function checkCloudFreshnessInBackground(r2Key, docKey, cached) {
+  if (!r2Key || !docKey || !window.EM_CLOUD?.getLibraryFileMetadata || !window.EM_READER_CACHE) return;
+  try {
+    const meta = await window.EM_CLOUD.getLibraryFileMetadata(r2Key);
+    const remoteVersion = window.EM_READER_CACHE.buildVersionTag(meta);
+    if (!remoteVersion) return;
+    if (cached.version && remoteVersion === cached.version) return;
+    if (!cached.version && Number(meta?.size_bytes) > 0 && Number(meta.size_bytes) === Number(cached.blob?.size)) {
+      window.EM_READER_CACHE.updateVersion(docKey, remoteVersion).catch(() => {});
+      return;
+    }
+    const signedUrl = await window.EM_CLOUD.getSignedR2Url(r2Key, "get");
+    const res = await fetch(signedUrl);
+    if (!res.ok) return;
+    const freshBlob = await res.blob();
+    if (!freshBlob || freshBlob.size <= 0) return;
+    const mime = freshBlob.type || meta?.mime_type || cached.mimeType || "application/octet-stream";
+    await window.EM_READER_CACHE.putFile(docKey, { blob: freshBlob, mimeType: mime, version: remoteVersion });
+    showFreshVersionButton(freshBlob, mime);
+  } catch (_) {
+    // Hors-ligne ou erreur transitoire : on garde la version en cache sans perturber la lecture
+  }
+}
+
+async function loadCloudFile(r2Key, kind, name) {
+  const docKey = window.EM_READER_CACHE?.buildDocKey?.({ r2Key }) || `r2:${r2Key}`;
+  READER_DOC.docKey = docKey;
+
+  const cached = window.EM_READER_CACHE?.getFile
+    ? await window.EM_READER_CACHE.getFile(docKey)
+    : null;
+  if (cached?.blob) {
+    const cachedUrl = trackBlobUrl(URL.createObjectURL(cached.blob));
+    renderViewer(cachedUrl, kind, name, {
+      initialBlob: cached.blob,
+      initialMime: cached.mimeType || cached.blob.type || "",
+    });
+    checkCloudFreshnessInBackground(r2Key, docKey, cached);
+    return;
+  }
+
+  const [signedUrl, meta] = await Promise.all([
+    window.EM_CLOUD.getSignedR2Url(r2Key, "get"),
+    window.EM_CLOUD.getLibraryFileMetadata?.(r2Key).catch(() => null) || Promise.resolve(null),
+  ]);
+  const version = window.EM_READER_CACHE?.buildVersionTag?.(meta) || "";
+  renderViewer(signedUrl, kind, name, {
+    cacheSave: { docKey, version },
+  });
+}
+
 /* ---------- Initialisation ---------- */
 
 function parseInitialTarget() {
@@ -1107,7 +1355,17 @@ function parseInitialTarget() {
     if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
     else document.exitFullscreen();
   });
+  document.getElementById("blob-open-btn")?.addEventListener("click", () => {
+    const inst = window.EM_PDF_ANNOTATOR?.getActiveInstance?.();
+    if (inst?.getReadingPosition) {
+      const pos = inst.getReadingPosition();
+      READER_DOC.currentPage = pos.page;
+      saveReadingPosition({ page: pos.page, pageOffsetRatio: pos.pageOffsetRatio });
+      updateOpenBtnPageHash(pos.page);
+    }
+  });
   initReplaceSourceUi();
+  initRefreshVersionUi();
 
   const r2Key = qsl("r2");
   if (r2Key) {
@@ -1130,8 +1388,7 @@ function parseInitialTarget() {
         READER_DOC.relPath = m[2];
       }
       enableReplaceSourceButton();
-      const signedUrl = await window.EM_CLOUD.getSignedR2Url(r2Key, "get");
-      renderViewer(signedUrl, kind, name);
+      await loadCloudFile(r2Key, kind, name);
     } catch (err) {
       showError(err?.message || "Impossible de charger le fichier depuis Cloudflare R2.");
     }
@@ -1168,14 +1425,16 @@ function parseInitialTarget() {
         const key = `users/${session.user.id}/${semId}/${rel}`;
         READER_DOC.r2Key = key;
         enableReplaceSourceButton();
-        const signedUrl = await window.EM_CLOUD.getSignedR2Url(key, "get");
-        renderViewer(signedUrl, kind, name);
+        await loadCloudFile(key, kind, name);
         return;
       }
     } catch (err) {
       showError(err?.message || "Impossible de charger le fichier depuis Cloudflare R2.");
       return;
     }
+    const localSemId = qsl("sem") || window.EM_WORKSPACE?.getActiveSemesterSync?.()?.id || "";
+    READER_DOC.semId = localSemId;
+    READER_DOC.docKey = window.EM_READER_CACHE?.buildDocKey?.({ semId: localSemId, relPath: src }) || `local:${src}`;
     enableReplaceSourceButton();
     renderViewer(encodePathSegments(src), kind, name);
     return;

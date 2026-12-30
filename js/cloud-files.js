@@ -1550,6 +1550,12 @@
       });
     }
 
+    if (root.EM_READER_CACHE?.putFile) {
+      const cacheKey = root.EM_READER_CACHE.buildDocKey({ r2Key: effR2Key });
+      const version = root.EM_READER_CACHE.buildVersionTag(row || { size_bytes: file.size });
+      root.EM_READER_CACHE.putFile(cacheKey, { blob: file, mimeType, version }).catch(() => {});
+    }
+
     const effSubjectSlug = row?.subject_slug || subjectSlug || "";
     const effCourseId = row?.course_id || courseId || "";
     let indexedChunks = 0;
@@ -1907,6 +1913,11 @@
       throw new Error(`Suppression R2 échouée (HTTP ${delRes.status}).`);
     }
     await root.EM_CLOUD.deleteLibraryFileRow(fileRow.id);
+    if (root.EM_READER_CACHE?.deleteFile && fileRow.r2_key) {
+      const cacheKey = root.EM_READER_CACHE.buildDocKey({ r2Key: fileRow.r2_key });
+      root.EM_READER_CACHE.deleteFile(cacheKey).catch(() => {});
+      root.EM_READER_CACHE.clearPosition?.(cacheKey);
+    }
     if (fileRow.rel_path && root.EM_CLOUD.deleteRagChunksForFile) {
       try {
         await root.EM_CLOUD.deleteRagChunksForFile({

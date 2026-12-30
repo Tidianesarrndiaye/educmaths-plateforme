@@ -979,37 +979,102 @@ async function run() {
     assert.match(cssSrc, /\.markdown-body \.katex-display/);
   }
 
-  // Lecteur PDF : mode Natif par défaut, ordre des boutons et persistance dans localStorage
+  // Lecteur PDF : lecteur intégré PDF.js par défaut (annotable, desktop + mobile),
+  // reprise de page locale (localStorage) + cache binaire local (IndexedDB / LRU)
   {
+    const lecteurHtml = fs.readFileSync('lecteur.html', 'utf8');
     const lecteurSrc = fs.readFileSync('js/app-lecteur.js', 'utf8');
-    assert.match(lecteurSrc, /const PDF_MODE_STORAGE_KEY = "em_reader_pdf_mode";/);
-    assert.match(lecteurSrc, /pdfMode:\s*loadSavedPdfMode\(\)/);
-    assert.match(lecteurSrc, /\[\{\s*id:\s*"native",\s*label:\s*"Natif"\s*\},\s*\{\s*id:\s*"annotate",\s*label:\s*"Annoter"\s*\}\]/);
-    assert.match(lecteurSrc, /savePdfMode\(nextMode\);/);
-    assert.doesNotMatch(lecteurSrc, /pdfMode:\s*"annotate"/);
-    // Vérification comportementale directe des helpers loadSavedPdfMode / savePdfMode
-    const vm = require('vm');
-    const storage = new Map();
-    const sandbox = {
-      localStorage: {
-        getItem: (k) => (storage.has(k) ? storage.get(k) : null),
-        setItem: (k, v) => storage.set(k, String(v)),
-      },
+    const annotSrc = fs.readFileSync('js/pdf-annotator.js', 'utf8');
+    const reglagesHtml = fs.readFileSync('reglages.html', 'utf8');
+
+    assert.match(lecteurHtml, /src="js\/reader-cache\.js"/);
+    assert.match(lecteurHtml, /id="reader-refresh-btn"/);
+    assert.match(lecteurHtml, /class="lecteur-btn-lbl"/);
+    assert.match(lecteurHtml, /@media \(max-width:\s*900px\)[\s\S]*\.lecteur-btn-lbl\s*\{\s*display:\s*none;\s*\}/);
+    assert.match(lecteurHtml, /\.pdfa-lbl\s*\{\s*display:\s*inline;/);
+    assert.match(lecteurHtml, /@media \(max-width:\s*1039px\)[\s\S]*\.pdfa-lbl\s*\{\s*display:\s*none;\s*\}/);
+    assert.match(annotSrc, /class="pdfa-lbl">Sélection<\/span>/);
+    assert.match(annotSrc, /class="pdfa-lbl">Surligner<\/span>/);
+    assert.match(annotSrc, /class="pdfa-lbl">Zone<\/span>/);
+    assert.match(annotSrc, /class="pdfa-lbl">Gomme<\/span>/);
+    assert.match(reglagesHtml, /src="js\/reader-cache\.js"/);
+    assert.match(reglagesHtml, /id="clear-reader-cache-btn"/);
+
+    // Le lecteur intégré PDF.js est le mode par défaut (plus de bascule Natif/Annoter en barre d'en-tête)
+    assert.match(lecteurSrc, /pdfMode:\s*"annotate"/);
+    assert.doesNotMatch(lecteurSrc, /\[\{\s*id:\s*"native",\s*label:\s*"Natif"\s*\},\s*\{\s*id:\s*"annotate",\s*label:\s*"Annoter"\s*\}\]/);
+    assert.match(lecteurSrc, /updateOpenBtnPageHash\(/);
+    assert.match(lecteurSrc, /resolveInitialPdfPosition\(/);
+    assert.match(lecteurSrc, /loadCloudFile\(/);
+    assert.match(lecteurSrc, /checkCloudFreshnessInBackground\(/);
+    assert.match(annotSrc, /onPageChange\s*=\s*null/);
+    assert.match(annotSrc, /initialOffsetRatio\s*=\s*0/);
+    assert.match(annotSrc, /getCurrentPage:\s*\(\)\s*=>\s*state\.currentPage/);
+
+    // Tests comportementaux directs de js/reader-cache.js
+    const readerCache = require('../js/reader-cache.js');
+    assert.equal(readerCache.buildDocKey({ r2Key: 'users/u1/s7/EDP/Cours1.pdf' }), 'r2:users/u1/s7/EDP/Cours1.pdf');
+    assert.equal(readerCache.buildDocKey({ semId: 's7', relPath: 'EDP\\Cours1.pdf' }), 'local:s7:EDP/Cours1.pdf');
+    assert.equal(readerCache.buildDocKey({}), '');
+
+    assert.equal(readerCache.buildVersionTag({ updated_at: '2026-12-30T10:00:00Z', size_bytes: 12345 }), '2026-12-30T10:00:00Z|12345');
+    assert.equal(readerCache.buildVersionTag(null), '');
+
+    // Éviction LRU : respecte le plafond de taille et de nombre d'entrées tout en gardant keepKey
+    const evictBySize = readerCache.computeEvictionKeys([
+      { key: 'a', sizeBytes: 60, lastAccessAt: 100 },
+      { key: 'b', sizeBytes: 60, lastAccessAt: 200 },
+      { key: 'c', sizeBytes: 60, lastAccessAt: 300 },
+    ], 'c', 120, 10);
+    assert.deepEqual(evictBySize, ['a']);
+
+    const evictKeepEvenIfOldest = readerCache.computeEvictionKeys([
+      { key: 'keep', sizeBytes: 80, lastAccessAt: 10 },
+      { key: 'other', sizeBytes: 80, lastAccessAt: 20 },
+    ], 'keep', 100, 10);
+    assert.deepEqual(evictKeepEvenIfOldest, ['other']);
+
+    const evictByCount = readerCache.computeEvictionKeys([
+      { key: 'p1', sizeBytes: 10, lastAccessAt: 1 },
+      { key: 'p2', sizeBytes: 10, lastAccessAt: 2 },
+      { key: 'p3', sizeBytes: 10, lastAccessAt: 3 },
+    ], 'p3', 1000, 2);
+    assert.deepEqual(evictByCount, ['p1']);
+
+    // Persistance locale des positions de lecture (page PDF, offset, scroll, feuille Excel)
+    const memStore = new Map();
+    const fakeStorage = {
+      getItem: (k) => (memStore.has(k) ? memStore.get(k) : null),
+      setItem: (k, v) => memStore.set(k, String(v)),
     };
-    const helperMatch = lecteurSrc.match(/const PDF_MODE_STORAGE_KEY[\s\S]*?function savePdfMode\(mode\)\s*\{[\s\S]*?\n\}/);
-    assert.ok(helperMatch, 'Helpers loadSavedPdfMode / savePdfMode introuvables');
-    vm.runInNewContext(helperMatch[0], sandbox);
-    assert.equal(sandbox.loadSavedPdfMode(), 'native');
-    storage.set('em_reader_pdf_mode', 'invalide');
-    assert.equal(sandbox.loadSavedPdfMode(), 'native');
-    sandbox.savePdfMode('annotate');
-    assert.equal(storage.get('em_reader_pdf_mode'), 'annotate');
-    assert.equal(sandbox.loadSavedPdfMode(), 'annotate');
-    sandbox.savePdfMode('native');
-    assert.equal(storage.get('em_reader_pdf_mode'), 'native');
-    assert.equal(sandbox.loadSavedPdfMode(), 'native');
-    sandbox.savePdfMode('bogus');
-    assert.equal(storage.get('em_reader_pdf_mode'), 'native');
+    const keyA = readerCache.buildDocKey({ r2Key: 'users/u1/s7/Analyse/Poly.pdf' });
+    assert.equal(readerCache.getPosition(keyA, fakeStorage), null);
+    assert.equal(readerCache.savePosition(keyA, { page: 9, pageOffsetRatio: 0.4216 }, fakeStorage), true);
+    const restored = readerCache.getPosition(keyA, fakeStorage);
+    assert.equal(restored.page, 9);
+    assert.equal(restored.pageOffsetRatio, 0.422);
+    assert.ok(restored.updatedAt > 0);
+
+    // Bornage du ratio et sauvegarde de feuille Excel / scroll
+    readerCache.savePosition(keyA, { page: 12, pageOffsetRatio: 5, scrollTop: 340.7, sheetIndex: 2 }, fakeStorage);
+    const restored2 = readerCache.getPosition(keyA, fakeStorage);
+    assert.equal(restored2.page, 12);
+    assert.equal(restored2.pageOffsetRatio, 0.95);
+    assert.equal(restored2.scrollTop, 341);
+    assert.equal(restored2.sheetIndex, 2);
+
+    assert.equal(readerCache.clearPosition(keyA, fakeStorage), true);
+    assert.equal(readerCache.getPosition(keyA, fakeStorage), null);
+
+    // Qualité de rendu PDF.js (HiDPI mobile 3x + desktop 1x + plafond mémoire au fort zoom)
+    const annotWin = loadScript('js/pdf-annotator.js').window;
+    const mobileScale = annotWin.EM_PDF_ANNOTATOR.computeOutputScale(350, 262, { devicePixelRatio: 3, mobile: true });
+    assert.ok(mobileScale >= 3, `Mobile 3x DPR devrait rendre à >= 3x (reçu ${mobileScale})`);
+    assert.ok(Math.round(350 * mobileScale) >= 1050, 'Largeur physique mobile >= 1050px');
+    const desktop1xScale = annotWin.EM_PDF_ANNOTATOR.computeOutputScale(860, 1216, { devicePixelRatio: 1, mobile: false });
+    assert.ok(desktop1xScale >= 2, `Desktop 1x devrait suréchantillonner à >= 2x (reçu ${desktop1xScale})`);
+    const zoomedMobileScale = annotWin.EM_PDF_ANNOTATOR.computeOutputScale(2000, 2800, { devicePixelRatio: 3, mobile: true });
+    assert.ok(2000 * zoomedMobileScale * 2800 * zoomedMobileScale <= 5600001, 'Doit plafonner la surface canvas au fort zoom');
   }
 
   // Zone drag & drop réutilisable : validation d'extensions, assignation via DataTransfer, export EM_COMMON
