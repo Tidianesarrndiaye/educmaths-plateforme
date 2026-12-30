@@ -375,29 +375,108 @@ const providerCtx = loadScript('js/ai-providers.js', {
   assert.equal((await geminiRoutingCtx.callGemini({ messages: [{ role: 'user', content: 'hi' }], task: 'audio' })).text, 'ok:gemini-3.1-flash-lite');
   assert.equal((await geminiRoutingCtx.callGemini({ messages: [{ role: 'user', content: 'hi' }], task: 'heavy' })).text, 'ok:gemini-3.6-flash');
 
-  // 429 sur gemini-3.6-flash -> bascule immédiate sur gemini-3.1-flash-lite (sans retry sur 3.6)
+  // 429 sur gemini-3.6-flash (task heavy) -> bascule immédiate sur gemini-3.5-flash-lite + cooldown 429
   geminiTaskCalls.length = 0;
   nextGeminiStatuses = [429, 200];
   const after429 = await geminiRoutingCtx.callGemini({ messages: [{ role: 'user', content: 'hi' }], task: 'heavy' });
-  assert.equal(after429.text, 'ok:gemini-3.1-flash-lite');
-  assert.deepStrictEqual(geminiTaskCalls, ['gemini-3.6-flash', 'gemini-3.1-flash-lite']);
+  assert.equal(after429.text, 'ok:gemini-3.5-flash-lite');
+  assert.equal(after429.fallbackFromModel, 'gemini-3.6-flash');
+  assert.deepStrictEqual(geminiTaskCalls, ['gemini-3.6-flash', 'gemini-3.5-flash-lite']);
+  assert.equal(geminiRoutingCtx.isModelInCooldown('gemini-3.6-flash'), true);
+  geminiRoutingCtx.clearModelCooldowns();
 
-  // 503 sur gemini-3.6-flash -> 1 retry sur le même modèle, puis bascule sur gemini-3.1-flash-lite
+  // 503 sur gemini-3.6-flash (modèle de raisonnement / heavy) -> bascule immédiate sur gemini-3.5-flash-lite (sans double 503)
   geminiTaskCalls.length = 0;
-  nextGeminiStatuses = [503, 503, 200];
+  nextGeminiStatuses = [503, 200];
   const after503 = await geminiRoutingCtx.callGemini({ messages: [{ role: 'user', content: 'hi' }], task: 'heavy' });
-  assert.equal(after503.text, 'ok:gemini-3.1-flash-lite');
-  assert.deepStrictEqual(geminiTaskCalls, ['gemini-3.6-flash', 'gemini-3.6-flash', 'gemini-3.1-flash-lite']);
+  assert.equal(after503.text, 'ok:gemini-3.5-flash-lite');
+  assert.equal(after503.fallbackFromModel, 'gemini-3.6-flash');
+  assert.deepStrictEqual(geminiTaskCalls, ['gemini-3.6-flash', 'gemini-3.5-flash-lite']);
 
   // Disjoncteur (cooldown 503) : l'appel suivant saute immédiatement gemini-3.6-flash
   assert.equal(geminiRoutingCtx.isModelInCooldown('gemini-3.6-flash'), true);
   geminiTaskCalls.length = 0;
   nextGeminiStatuses = [200];
   const duringCooldown = await geminiRoutingCtx.callGemini({ messages: [{ role: 'user', content: 'hi' }], task: 'heavy' });
-  assert.equal(duringCooldown.text, 'ok:gemini-3.1-flash-lite');
-  assert.deepStrictEqual(geminiTaskCalls, ['gemini-3.1-flash-lite']);
+  assert.equal(duringCooldown.text, 'ok:gemini-3.5-flash-lite');
+  assert.equal(duringCooldown.fallbackFromModel, 'gemini-3.6-flash');
+  assert.deepStrictEqual(geminiTaskCalls, ['gemini-3.5-flash-lite']);
   geminiRoutingCtx.clearModelCooldowns();
   assert.equal(geminiRoutingCtx.isModelInCooldown('gemini-3.6-flash'), false);
+
+  // Vérifie le budget maxOutputTokens (32768 sur modèles de raisonnement, 16384 en heavy) et l'absence de retour sur hydrogen
+  const longRunBodies = [];
+  const longRunSettings = {
+    gemini_api_key: 'AIza-long',
+    gemini_heavy_model: 'gemini-4-hydrogen',
+    gemini_auto_fallback: true,
+    ai_provider: 'gemini',
+    ai_auto_fallback: true,
+  };
+  const longRunGemini = loadScript('js/ai-gemini.js', {
+    setTimeout: (fn) => { fn(); return 0; },
+    EM_COMMON: { toast() {} },
+    EM_DB: {
+      getSetting: async (key, fallback = null) => (key in longRunSettings ? longRunSettings[key] : fallback),
+      setSetting: async (key, val) => { longRunSettings[key] = val; },
+    },
+    fetch: async (url, init) => {
+      const m = url.match(/models\/([^:]+):generateContent/);
+      const modelUsed = m ? decodeURIComponent(m[1]) : '';
+      const body = JSON.parse(init.body || '{}');
+      longRunBodies.push({ modelUsed, maxOutputTokens: body.generationConfig?.maxOutputTokens });
+      if (modelUsed === 'gemini-4-hydrogen') {
+        return { ok: false, status: 503, text: async () => JSON.stringify({ error: { message: 'High demand' } }) };
+      }
+      // Simule une troncature sur le bloc 2/4 ET une expiration du cooldown en plein milieu de la note
+      const promptText = body.contents?.[0]?.parts?.map((p) => p.text || '').join('') || '';
+      const isTruncatedTest = promptText.includes('(partie 2/4)') && modelUsed === 'gemini-3.5-flash-lite';
+      if (isTruncatedTest) longRunGemini.clearModelCooldowns();
+      return {
+        ok: true,
+        json: async () => ({
+          candidates: [{
+            content: { parts: [{ text: `## Bloc formaté (${modelUsed})\n\nContenu propre.` }] },
+            finishReason: isTruncatedTest ? 'MAX_TOKENS' : 'STOP',
+          }],
+        }),
+      };
+    },
+  }).window.EM_GEMINI;
+  const longRunAI = loadScript('js/ai-providers.js', {
+    EM_DB: {
+      getSetting: async (key, fallback = null) => (key in longRunSettings ? longRunSettings[key] : fallback),
+      setSetting: async (key, val) => { longRunSettings[key] = val; },
+    },
+    EM_GEMINI: longRunGemini,
+    EM_COMMON: { toast() {} },
+  }).window.EM_AI;
+  const longFormatCtx = loadScript('js/cours-dictation-format.js', {
+    EM_AI: longRunAI,
+    EM_DB: { listCourseNotes: async () => [], readCourseNote: async () => ({ text: '' }) },
+    EM_COMMON: { LATEX_INSTRUCTION: '', DIAGRAM_FORMAT_INSTRUCTION: '' },
+  }).window.EM_COURS_DICTATION_FORMAT;
+
+  const longRawNote = Array.from({ length: 4 }, (_, i) => `Section ${i + 1} ` + 'analyse intégrale théorème de Stokes '.repeat(260)).join('\n\n');
+  assert.ok(longRawNote.length > 32000);
+  const longMeta = {};
+  const longFormatted = await longFormatCtx.formatTranscriptWithAI(longRawNote, {
+    subject: { name: 'Maths', slug: 'maths', courses: [] },
+    course: { id: 'c1', title: 'Analyse' },
+    sourceType: 'note',
+    includeDiagrams: false,
+    meta: longMeta,
+  });
+  assert.ok(longFormatted.includes('gemini-3.5-flash-lite'));
+  // Hydrogen tenté UNE seule fois au tout début, avec 32768 tokens ; repli 3.5-flash-lite avec 16384 tokens
+  assert.equal(longRunBodies[0].modelUsed, 'gemini-4-hydrogen');
+  assert.equal(longRunBodies[0].maxOutputTokens, 32768);
+  assert.equal(longRunBodies[1].modelUsed, 'gemini-3.5-flash-lite');
+  assert.equal(longRunBodies[1].maxOutputTokens, 16384);
+  assert.equal(longRunBodies.filter((b) => b.modelUsed === 'gemini-4-hydrogen').length, 1);
+  // Même si le cooldown avait expiré entre deux blocs, stickyGeminiModel garde 3.5-flash-lite
+  assert.equal(longMeta.didFallback, true);
+  assert.deepStrictEqual(Array.from(longMeta.models), ['Gemini (Google) · gemini-4-hydrogen', 'Gemini (Google) · gemini-3.5-flash-lite']);
 
   // Timeout adaptatif : 30 s pour modèles légers interactifs, 90 s pour heavy/reasoning
   assert.equal(geminiRoutingCtx.resolveTimeoutMs('gemini-3.1-flash-lite', 'chat'), 30000);

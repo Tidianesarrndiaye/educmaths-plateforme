@@ -211,7 +211,9 @@ function notifyFallback(message) {
 }
 
 async function callAI(opts) {
-  const requestedId = await getAIProvider();
+  const requestedId = opts?.preferredProvider && AI_PROVIDERS[opts.preferredProvider]
+    ? opts.preferredProvider
+    : await getAIProvider();
   const enabledMap = await getEnabledProviders();
   const baseOrder = messagesHavePdf(opts?.messages) ? AI_PDF_FALLBACK_ORDER : AI_FALLBACK_ORDER;
   let primaryId = AI_PROVIDERS[requestedId] ? requestedId : DEFAULT_AI_PROVIDER;

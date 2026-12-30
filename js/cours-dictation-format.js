@@ -164,6 +164,8 @@ async function formatTranscriptWithAI(
   const formattedChunks = [];
   const usedModels = [];
   let didFallback = false;
+  let stickyProviderId = null;
+  let stickyGeminiModel = null;
   const keepTimestamps = includeTimestamps || (isNoteSource && hasTimestampMarkers(rawText));
   const timestampInstruction = keepTimestamps
     ? ` Des repères temporels [M:SS] (ou [H:MM:SS]) sont présents : conserve des repères temporels [M:SS] en début de section ou de puce clé pour situer les moments importants.`
@@ -219,7 +221,31 @@ async function formatTranscriptWithAI(
       }],
       maxTokens: 8000,
       task: "heavy",
+      ...(stickyProviderId ? { preferredProvider: stickyProviderId } : {}),
+      ...(stickyGeminiModel && !stickyProviderId ? { preferredModel: stickyGeminiModel } : {}),
     });
+
+    const providerLabel = result.providerLabel || result.provider || "";
+    if (result.fallbackFromModel) {
+      didFallback = true;
+      const fromLbl = providerLabel ? `${providerLabel} · ${result.fallbackFromModel}` : result.fallbackFromModel;
+      if (!usedModels.includes(fromLbl)) usedModels.push(fromLbl);
+      if ((!result.provider || result.provider === "gemini") && result.model) {
+        stickyGeminiModel = result.model;
+      }
+    }
+    if (result.fallbackFrom) {
+      didFallback = true;
+      if (result.provider && result.provider !== "gemini") {
+        stickyProviderId = result.provider;
+        stickyGeminiModel = null;
+      }
+    }
+    const usedLabel = providerLabel && result.model
+      ? `${providerLabel} · ${result.model}`
+      : (result.model || providerLabel);
+    if (usedLabel && !usedModels.includes(usedLabel)) usedModels.push(usedLabel);
+
     if (result.truncated) {
       if (depth < 2 && chunkText.length > 1500) {
         const subChunks = splitTranscriptForFormatting(chunkText, Math.ceil(chunkText.length / 2));
@@ -249,12 +275,6 @@ async function formatTranscriptWithAI(
     if (!formatted) {
       throw new Error(`L'IA n'a renvoyé aucun contenu. ${sourceLabel} a été conservée.`);
     }
-    const providerLabel = result.providerLabel || result.provider || "";
-    const usedLabel = providerLabel && result.model
-      ? `${providerLabel} · ${result.model}`
-      : (result.model || providerLabel);
-    if (usedLabel && !usedModels.includes(usedLabel)) usedModels.push(usedLabel);
-    if (result.fallbackFrom) didFallback = true;
     return formatted;
   }
 
